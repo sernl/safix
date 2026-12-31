@@ -79,14 +79,14 @@ impl Image {
     pub(super) fn detect(identity: PathBuf) -> Result<Self> {
         if !cfg!(target_os = "linux") {
             return Err(fail("only Linux has an initrd phase"));
-            if Path::new("/boot/.safix-previous")
-                .symlink_metadata()
-                .is_ok()
-            {
-                return Err(fail(
-                    "review the existing /boot/.safix-previous recovery directory before setting up early boot",
-                ));
-            }
+        }
+        if Path::new("/boot/.safix-previous")
+            .symlink_metadata()
+            .is_ok()
+        {
+            return Err(fail(
+                "review the existing /boot/.safix-previous recovery directory before setting up early boot",
+            ));
         }
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;

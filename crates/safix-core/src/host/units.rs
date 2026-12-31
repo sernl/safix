@@ -184,10 +184,17 @@ impl Manager {
     pub(super) fn unregister(self, user: bool, rotation: bool) -> Result<()> {
         match self {
             Self::Systemd => {
-                if rotation {
+                let directory = if user {
+                    home()?.join(".config/systemd/user")
+                } else {
+                    PathBuf::from("/etc/systemd/system")
+                };
+                if rotation && directory.join("safix-rotate.timer").exists() {
                     run(systemctl(user).args(["disable", "--now", "safix-rotate.timer"]))?;
                 }
-                run(systemctl(user).args(["disable", "safix.service"]))?;
+                if directory.join("safix.service").exists() {
+                    run(systemctl(user).args(["disable", "safix.service"]))?;
+                }
             }
             Self::Launchd => {
                 for label in labels(rotation) {
@@ -197,7 +204,11 @@ impl Manager {
                     }
                 }
             }
-            Self::OpenRc => run(Command::new("rc-update").args(["del", "safix", "boot"]))?,
+            Self::OpenRc => {
+                if Path::new("/etc/runlevels/boot/safix").is_symlink() {
+                    run(Command::new("rc-update").args(["del", "safix", "boot"]))?;
+                }
+            }
         }
         Ok(())
     }

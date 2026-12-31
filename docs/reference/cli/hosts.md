@@ -112,6 +112,8 @@ Alternatively, build a bundle as an ordinary user and review it before `sudo saf
 System state lives in `/var/lib/safix` on Linux and `/var/db/safix` on macOS.
 User state lives in `~/.local/state/safix/host`.
 Setup records the service definitions and their hashes; a generated `identity.txt` survives removal.
+If setup stops after creating its record, run `safix host remove` and repeat setup.
+If it stops before creating the record, repeat setup directly.
 A deployment keeps the current and previous encrypted bundles and uses a third slot for staging.
 The runtime service store is reached through `/run/safix` on Linux or `/var/run/safix` on macOS, or `safix` below the user's runtime directory.
 A hook failure after publication does not undo publication.

@@ -139,12 +139,13 @@ pub(super) fn host(input: &[String]) -> Outcome {
             Action::UserStore(args.required("--user-store")?.to_owned(), operation)
         }
         ["setup", name] if !name.is_empty() => {
+            let subject = (*name).to_owned();
             let initrd_identity = args.flags.remove("--initrd-identity").map(Into::into);
             if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
                 return Err(args.usage());
             }
             Action::Setup(Setup {
-                subject: (*name).to_owned(),
+                subject,
                 machine: args.machine(user).map(str::to_owned),
                 from: args.flags.remove("--from").map(Into::into),
                 initrd_identity,

@@ -33,6 +33,13 @@ else
     store=/run/safix
     unit=/etc/systemd/system/safix.service
 fi
+if [[ $(uname) == Linux ]]; then
+    machine setup web --generate-key --yes
+    sudo systemctl disable safix.service
+    sudo rm "$unit"
+    machine remove --yes
+    sudo test ! -e "$state/setup.json"
+fi
 machine setup web --generate-key --yes
 recipient=$(sudo "$(command -v age-keygen)" -y "$state/identity.txt")
 export SAFIX_AGE_KEY_FILE=$work/operator.txt
@@ -51,6 +58,7 @@ recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [machines.web]
 recipient = "$recipient"
 templates.env = { content = "TOKEN=<safix:token>" }
+templates.copy = { content = "TOKEN=<safix:token>", delivery = "copy" }
 [profiles.default]
 TOKEN = { held_by = "alice", shared_with = ["web"] }
 EOF
@@ -63,6 +71,7 @@ mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice token; }
 verify() {
     safix get alice token | sudo cmp - "$store/token"
     { printf 'TOKEN='; safix get alice token; } | sudo cmp - "$store/env"
+    { printf 'TOKEN='; safix get alice token; } | sudo cmp - "$store.d/copy/copy"
 }
 mint
 safix bundle web --output "$work/first"
@@ -80,7 +89,7 @@ verify
 if [[ $(uname) == Linux ]]; then
     trusted=/root/safix-ci-checkout
     git config core.fsmonitor "$trusted/trap"
-    printf '#!/bin/sh\ntouch /root/safix-ran-git\n' >trap
+    printf '#!/bin/sh\ntouch /root/safix-ran-git\n' >./trap
     chmod +x trap
     printf 'throw "not a flake"\n' >flake.nix
     sudo cp -R . "$trusted"
@@ -137,3 +146,4 @@ sudo cp "$work/unit" "$unit"
 machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]
+sudo test ! -e "$store.d/copy/copy"

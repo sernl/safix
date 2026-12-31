@@ -62,7 +62,7 @@ fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
         if meta.is_symlink() {
             let link = at.read_link().map_err(io(&at))?;
             at.pop();
-            at = resolve(&at.join(link), name, depth + 1)?;
+            at = resolve(&at.join(link), name, depth.saturating_add(1))?;
         }
     }
     at.canonicalize().map_err(io(&at))

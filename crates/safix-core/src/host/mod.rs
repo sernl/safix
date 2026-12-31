@@ -341,6 +341,36 @@ impl Host<'_> {
         Ok(())
     }
 
+    fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
+        for path in files.keys() {
+            if path.symlink_metadata().is_ok() {
+                return Err(fail(format!(
+                    "{} already exists; refusing to overwrite it",
+                    path.display()
+                )));
+            }
+        }
+        let mut preview = format!(
+            "Create {} and register installation at boot or login:",
+            self.root.display()
+        );
+        for path in files.keys() {
+            let _ = write!(preview, "\n  {}", path.display());
+        }
+        if generate {
+            let _ = write!(
+                preview,
+                "\nUse age identity {} (retained on removal).",
+                self.key().display()
+            );
+        }
+        if early {
+            preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
+        }
+        log(self.progress, &preview);
+        Ok(())
+    }
+
     fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
         if options.subject.is_empty() || (!self.user && options.machine.is_some()) {
             return Err(fail(
@@ -357,7 +387,9 @@ impl Host<'_> {
         }
         let record = self.root.join("setup.json");
         if record.exists() {
-            return Err(fail("already configured; use host update or host remove"));
+            return Err(fail(
+                "already configured; use host update, or host remove before retrying an interrupted setup",
+            ));
         }
         let manager = units::Manager::detect(self.user)?;
         let programs = tools::capture(self.user)?;
@@ -389,32 +421,7 @@ impl Host<'_> {
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
-        for path in files.keys() {
-            if path.symlink_metadata().is_ok() {
-                return Err(fail(format!(
-                    "{} already exists; refusing to overwrite it",
-                    path.display()
-                )));
-            }
-        }
-        let mut preview = format!(
-            "Create {} and register installation at boot or login:",
-            self.root.display()
-        );
-        for path in files.keys() {
-            let _ = write!(preview, "\n  {}", path.display());
-        }
-        if options.generate_key {
-            let _ = write!(
-                preview,
-                "\nUse age identity {} (retained on removal).",
-                self.key().display()
-            );
-        }
-        if initrd.is_some() {
-            preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
-        }
-        log(self.progress, &preview);
+        self.preview_setup(&files, options.generate_key, initrd.is_some())?;
         if !confirm("Proceed with host setup? [y/N] ")? {
             return Err(fail("setup cancelled"));
         }
@@ -439,9 +446,12 @@ impl Host<'_> {
         } else if !self.user {
             runtime::show_ssh(self.progress)?;
         }
-        runtime::prepare(self, &config)?;
-        write_new(&record, &json(&config)?, 0o600)?;
+        let pending = self.root.join("setup.pending");
+        unlink(&pending)?;
+        write_new(&pending, &json(&config)?, 0o600)?;
+        fs::rename(&pending, &record).map_err(io(&record))?;
         sync(&self.root)?;
+        runtime::prepare(self, &config)?;
         units::place(&files)?;
         manager.register(self.user, config.rotation.is_some())?;
         Ok(())
