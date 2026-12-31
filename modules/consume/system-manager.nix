@@ -45,6 +45,14 @@ let
       restartIfChanged = false;
     };
 
+  # A disabled import must not unmount a store installed by another tool.
+  markStore = phase: ''
+    mount=${lib.escapeShellArg (installer.mountOf phase)}
+    if [[ -f $mount/copies.json ]]; then
+      touch -- "$mount/.system-manager"
+    fi
+  '';
+
   # System Manager reloads the daemon after dropping obsolete unit files, so
   # an ExecStop on a removed service cannot retire its old store. Retire on
   # the switch that disables the phase, before dropping the module itself.
@@ -61,6 +69,7 @@ let
       unitConfig = {
         DefaultDependencies = false;
         ConditionPathIsMountPoint = mount;
+        ConditionPathExists = "${mount}/.system-manager";
       };
       serviceConfig.Type = "oneshot";
       path = [ pkgs.util-linux ];
@@ -69,14 +78,15 @@ let
         mount=${lib.escapeShellArg mount}
         link=${lib.escapeShellArg link}
         [[ ! -L $mount && -L $link && $(readlink -- "$link") == "$mount"/* ]]
-        [[ $(findmnt -n -o FSTYPE -M "$mount") =~ ^(ramfs|tmpfs)$ ]]
-        if [[ -f $mount/copies.json ]]; then
+        while [[ -f $mount/.system-manager ]]; do
+          [[ $(findmnt -n -o FSTYPE -M "$mount") =~ ^(ramfs|tmpfs)$ ]]
+          [[ -O $mount && -O $mount/copies.json && ! -L $mount/copies.json ]]
           ${pkgs.jq}/bin/jq --raw-output0 '.[]' "$mount/copies.json" |
-            while IFS= read -r -d ''' copy; do
+            while IFS= read -r -d "" copy; do
               if [[ -f $copy && ! -L $copy ]]; then rm -- "$copy"; fi
             done
-        fi
-        umount -- "$mount"
+          umount -- "$mount"
+        done
         rm -- "$link"
         rmdir -- "$mount"
       '';
@@ -143,6 +153,7 @@ in
           activate installer.usersInstallerScript [ "userborn.service" ]
           // {
             description = "Install root-only safix secrets before user creation";
+            postStart = markStore "users";
             after = keyUnit;
             requires = keyUnit;
             requiredBy = [
@@ -155,6 +166,7 @@ in
           activate installer.installerScript [ "shutdown.target" ]
           // {
             description = "Install safix secrets and render public templates";
+            postStart = markStore "services";
             conflicts = [ "shutdown.target" ];
             requires = keyUnit ++ earlyUnit;
             wants = lib.optional userborn "userborn.service";

@@ -17,6 +17,11 @@ diagnose() {
 }
 trap 'diagnose "$LINENO"' ERR
 repo=$PWD
+sudo swapoff --all
+if [[ -n $(swapon --show --noheadings) ]]; then
+  echo 'This test requires a runner without active swap.' >&2
+  exit 1
+fi
 work=$(mktemp -d)
 cp modules/flake/checks/system-manager/flake.nix "$work/"
 cd "$work"
@@ -26,26 +31,34 @@ case $(uname -m) in
   x86_64|aarch64) printf '%s-linux' "$(uname -m)" >system ;;
   *) exit 1 ;;
 esac
-# Keep both identities outside the flake and the only plaintext in pipes or the stores.
-key=/run/safix-test-key
+# The machine and user run on separate identities outside the flake.
+if [[ $profile == home-manager ]]; then
+  key=/run/safix-home-key
+else
+  key=/run/safix-test-key
+fi
 sudo test ! -e "$key"
 sudo "$(command -v age-keygen)" -o "$key"
 recipient=$(sudo "$(command -v age-keygen)" -y "$key")
 rotate() {
-  head -c 48 /dev/urandom | age -r "$recipient" >token.age
+  head -c 48 /dev/urandom | base64 | age -r "$recipient" >token.age
 }
 rotate
 nix flake lock
 if [[ $profile == home-manager ]]; then
-  sudo useradd --create-home safix-home
+  # The image may retain a runtime directory for a deleted low-numbered UID.
+  sudo test ! -e /run/user/21010
+  sudo useradd --uid 21010 --create-home safix-home
   uid=$(id -u safix-home)
   runtime=/run/user/$uid
   sudo loginctl enable-linger safix-home
   sudo systemctl start "user@$uid.service"
-  sudo install -m 0600 -o safix-home "$key" /run/safix-home-key
+  sudo chown safix-home "$key"
+  [[ $(stat -c '%u:%a' "$runtime") == "$uid:700" ]]
   as_home() {
     sudo -Hu safix-home env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" PATH="$PATH" "$@"
   }
+  as_home test -w "$runtime"
   check_home() {
     sudo "$(command -v age)" -d -i "$key" token.age | as_home cmp -s - "$runtime/safix/token"
   }
@@ -113,7 +126,7 @@ if [[ $(uname -m) == x86_64 ]]; then
   echo 'System Manager: build the documented example with fresh recipients'
   # Never include the walk's HOME in the flake source.
   scratch=$(mktemp -d /dev/shm/safix-walk.XXXXXXXX)
-  export HOME="$scratch/home" WALK_PYTHON=/usr/bin/python3
+  export HOME="$scratch/home"
   mkdir "$HOME" "$scratch/sample"
   git config --global user.email alice@example.com
   git config --global user.name alice
@@ -124,5 +137,5 @@ if [[ $(uname -m) == x86_64 ]]; then
   [[ $source == *path:../..* ]]
   cd "$scratch/sample"
   printf '%s\n' "${source/path:..\/../git+file:\/\/$repo}" >flake.nix
-  bash "$repo/modules/flake/checks/walk-harness.sh" ./walk.sh
+  head -c 48 /dev/urandom | base64 | bash ./walk.sh
 fi
