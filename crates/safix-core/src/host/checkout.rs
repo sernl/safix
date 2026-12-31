@@ -71,7 +71,20 @@ pub(super) fn build(from: &Path, subject: &str, machine: &str, user: bool) -> Re
     };
     let install =
         declaration_file::select_machine(&declarations, machine, user.then_some(subject))?;
-    Bundle::build(install, subject, Some(machine), user, |relative| {
+    let bundle = Bundle::resolve(install, subject, Some(machine), user)?;
+    let proof = if declarations.signing.required {
+        Some(super::proof::Proof::collect(
+            &bundle.target(),
+            |in_vault, relative| {
+                let base = if in_vault { &vault } else { &root };
+                let path = crate::workspace::beneath(base, relative, in_vault && nested.is_some())?;
+                super::bundle::read_bounded(open(&path, &root)?, &path, super::bundle::LIMIT)
+            },
+        )?)
+    } else {
+        None
+    };
+    bundle.pack(proof, |relative| {
         let path = crate::workspace::beneath(&vault, relative, nested.is_some())?;
         if !path.starts_with(&vault) {
             return Err(refuse(&path));

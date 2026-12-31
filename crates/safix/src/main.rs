@@ -608,6 +608,15 @@ fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
         [arg] if arg == grammar::ROSTER.spelling => Action::Roster,
         [arg] if arg == grammar::DECLARATIONS.spelling => Action::Declarations,
         [arg] if arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
+        [flag, name] if matches!(flag.as_str(), "--machine" | "--user") => {
+            return hosts::sign(name, None, flag == "--user");
+        }
+        [m, machine, u, person] if u == "--user" && m == "--machine" => {
+            return hosts::sign(person, Some(machine), true);
+        }
+        [u, person, m, machine] if u == "--user" && m == "--machine" => {
+            return hosts::sign(person, Some(machine), true);
+        }
         [path] if !path.starts_with('-') => Action::File(path),
         _ => {
             return Err(Refusal::Usage {

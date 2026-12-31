@@ -15,9 +15,13 @@ pub use commands::{Action, manage};
 pub(crate) use session::{Declaration, Losses, Session, Write, admit_foreign};
 pub use session::{Options, Scope};
 mod machine;
+pub(crate) mod plans;
+pub(crate) use commands::describe;
 pub use machine::{MachinePlan, MachineScope, MachineTarget};
+pub(crate) use trust::Chain;
 pub(crate) use trust::{place, uncommitted};
 mod ssh;
+pub(crate) use ssh::Directory;
 #[cfg(test)]
 mod tests;
 

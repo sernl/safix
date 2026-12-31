@@ -245,7 +245,7 @@ pub(crate) enum Losses {
 }
 
 pub(crate) struct Session {
-    pub(super) roster: Roster,
+    pub(crate) roster: Roster,
     documents: Snapshot,
     readable: Option<Snapshot>,
     pub(crate) orphans: Vec<String>,
@@ -1016,6 +1016,11 @@ impl Changes {
             let at = statement_path(&path);
             let doc = files.get_mut(&path).ok_or_else(super::malformed)?;
             if let Some(bytes) = &next {
+                if let Some(old) = &doc.statement
+                    && Statement::parse(old).is_ok()
+                {
+                    changed.insert(super::plans::retain(root, old)?);
+                }
                 put(root, &at, bytes)?;
                 if let Some(trust) = &mut local {
                     trust.remember(

@@ -5,9 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::proof::{Trust, refuse};
 use super::{
     Action, Bundle, Config, Host, Result, fail, io, json, run, runtime, sync, unlink, write_new,
 };
+use crate::digest::sha256_hex;
 use crate::install::{self, Manifest, Options, Phase};
 use crate::progress::log;
 use serde::{Deserialize, Serialize};
@@ -17,9 +19,86 @@ use serde::{Deserialize, Serialize};
 struct Index {
     current: Option<u8>,
     previous: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trust: Option<Trust>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retained: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checksum: Option<String>,
 }
 
 impl Index {
+    fn encode(&mut self) -> Result<Vec<u8>> {
+        self.checksum = None;
+        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() {
+            self.checksum = Some(sha256_hex(&json(self)?));
+        }
+        json(self)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut state: Self = serde_json::from_slice(bytes)
+            .map_err(|_| fail("invalid deployment index; restore a trusted copy"))?;
+        let checksum = state.checksum.take();
+        state.encode()?;
+        if state.checksum != checksum {
+            return Err(refuse(
+                "Damaged local trust or generation record. Restore the last accepted index.",
+            ));
+        }
+        Ok(state)
+    }
+
+    fn selected(&self, bundle: &Bundle, previous: bool) -> Result<()> {
+        let expected = if previous {
+            &self.retained
+        } else {
+            &self.accepted
+        };
+        match expected {
+            Some(hash)
+                if *hash == bundle.fingerprint()?
+                    && (!previous || self.trust.is_none() || bundle.verified.is_some()) =>
+            {
+                Ok(())
+            }
+            None if self.trust.is_none() && bundle.verified.is_none() => Ok(()),
+            _ => Err(refuse(
+                "Not a locally accepted installation. Restore the retained bundle and index before boot or rollback.",
+            )),
+        }
+    }
+
+    fn next(&self, slot: u8, bundle: &Bundle) -> Result<Self> {
+        let rollback = self.previous == Some(slot);
+        let trust = if rollback {
+            self.selected(bundle, true)?;
+            self.trust.clone()
+        } else if let Some(trust) = &self.trust {
+            Some(trust.advance(bundle)?)
+        } else if bundle.verified.is_some() {
+            return Err(refuse(
+                "No local signing record. Compare fingerprints with safix host trust --from DIR first.",
+            ));
+        } else {
+            None
+        };
+        Ok(Self {
+            current: Some(slot),
+            previous: self.current,
+            trust,
+            accepted: bundle
+                .verified
+                .as_ref()
+                .map(|_| bundle.fingerprint())
+                .transpose()?,
+            retained: self.accepted.clone(),
+            checksum: None,
+        })
+    }
+
     fn staging(&self) -> Result<u8> {
         (0..3)
             .find(|&slot| Some(slot) != self.current && Some(slot) != self.previous)
@@ -81,13 +160,156 @@ impl Config {
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
         let path = self.root.join("index.json");
-        match fs::read(&path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|_| fail("invalid deployment index"))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Index::default()),
-            Err(error) => Err(io(&path)(error)),
+        let index = match fs::read(&path) {
+            Ok(bytes) => Index::decode(&bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Index::default(),
+            Err(error) => return Err(io(&path)(error)),
+        };
+        let marker = self.root.join("trusted");
+        let repository = match fs::read_to_string(&marker) {
+            Ok(id) => Some(id),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io(&marker)(error)),
+        };
+        if repository.as_ref() != index.trust.as_ref().map(|trust| &trust.repository) {
+            return Err(refuse(
+                "Missing or damaged local signing record. Restore the accepted index and repository identifier.",
+            ));
         }
+        Ok(index)
+    }
+
+    fn save_index(&self, mut index: Index) -> Result<()> {
+        let path = self.root.join("index.json");
+        let temp = self.root.join("journal.tmp");
+        unlink(&temp)?;
+        write_new(&temp, &index.encode()?, 0o600)?;
+        fs::rename(&temp, &path).map_err(io(&path))?;
+        sync(&self.root)
+    }
+
+    pub(super) fn establish(&self, bundle: &Bundle, pin: Option<&str>) -> Result<Option<Trust>> {
+        let env = std::env::var_os("SAFIX_TRUSTED_ROSTER")
+            .map(|value| {
+                value
+                    .into_string()
+                    .map_err(|_| refuse("Invalid SAFIX_TRUSTED_ROSTER. Compare the roster digest."))
+            })
+            .transpose()?;
+        if let (Some(flag), Some(value)) = (pin, env.as_deref())
+            && flag != value
+        {
+            return Err(refuse(
+                "--trusted-roster and SAFIX_TRUSTED_ROSTER differ. Compare the roster digest.",
+            ));
+        }
+        let pin = pin.or(env.as_deref());
+        let Some(verified) = &bundle.verified else {
+            if pin.is_some() {
+                return Err(refuse(
+                    "Unsigned bundle. Supply a signed bundle for this roster.",
+                ));
+            }
+            return Ok(None);
+        };
+        super::require("ssh-keygen")?;
+        let shown = crate::signing::describe(&verified.roster, Some(&verified.versions.roster))?;
+        if pin.is_some() {
+            log(self.progress, &shown);
+        }
+        match pin {
+            Some(hash) if !verified.chain.contains(hash) => {
+                return Err(refuse(
+                    "Roster does not descend from the supplied digest. Compare safix trust --show with a colleague.",
+                ));
+            }
+            None if crate::terminal::ask(
+                "",
+                &format!(
+                    "{shown}Compared the repository, roster digest and fingerprints independently? Trust them? [y/N] "
+                ),
+            ) != Some(true) =>
+            {
+                return Err(refuse(
+                    "Trust was not established. Compare at a terminal or supply --trusted-roster DIGEST from a trusted clone.",
+                ));
+            }
+            _ => (),
+        }
+        Ok(Some(verified.versions.clone()))
+    }
+
+    pub(super) fn pin(&self, trust: Trust) -> Result<()> {
+        let mut index = self.index()?;
+        if index.trust.is_some() {
+            return Err(refuse(
+                "Trust already established. Use safix host update to advance it, or safix host trust --forget before changing repositories.",
+            ));
+        }
+        if self.root.join("next.json").exists() {
+            return Err(fail(
+                "run safix host boot to recover the interrupted deployment first",
+            ));
+        }
+        if let Some(slot) = index.current {
+            index.accepted = Some(Bundle::open(&self.slot(slot))?.fingerprint()?);
+        }
+        let marker = self.root.join("trusted");
+        write_new(&marker, trust.repository.as_bytes(), 0o600)?;
+        index.trust = Some(trust);
+        self.save_index(index)
+    }
+
+    pub(super) fn trust(&self, config: &Config, from: &Path, pin: Option<&str>) -> Result<()> {
+        let bundle = self.pull(from, &config.subject, config.machine())?;
+        config.check_target(&bundle, self.user)?;
+        let trust = self
+            .establish(&bundle, pin)?
+            .ok_or_else(|| refuse("No roster. Use a signed bundle or checkout."))?;
+        self.pin(trust)
+    }
+
+    pub(super) fn forget(&self) -> Result<()> {
+        let mut index = self.index()?;
+        let trust = index
+            .trust
+            .take()
+            .ok_or_else(|| refuse("This machine has no trusted roster."))?;
+        if self.root.join("next.json").exists() {
+            return Err(fail(
+                "run safix host boot to recover the interrupted deployment first",
+            ));
+        }
+        if crate::terminal::ask(
+            "",
+            &format!(
+                "Forget repository {} and roster {}? Unsigned updates will be allowed. [y/N] ",
+                trust.repository, trust.roster
+            ),
+        ) != Some(true)
+        {
+            return Err(refuse(
+                "Trust retained. Confirm forgetting it at a terminal.",
+            ));
+        }
+        self.save_index(index)?;
+        unlink(&self.root.join("trusted"))?;
+        sync(&self.root)
+    }
+
+    pub(super) fn image_source(&self, source: &Path, bundle: &Bundle) -> Result<()> {
+        let index = self.index()?;
+        if index.current.is_some_and(|s| self.slot(s) == source) {
+            return index.selected(bundle, false);
+        }
+        let pending = self.root.join("next.json");
+        let next = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
+        if !next.current.is_some_and(|s| self.slot(s) == source) {
+            return Err(fail(
+                "image source is not the selected or pending installation",
+            ));
+        }
+        next.selected(bundle, false)
     }
 
     fn slot(&self, slot: u8) -> PathBuf {
@@ -104,7 +326,6 @@ impl Host<'_> {
         } else {
             super::checkout::build(from, subject, machine, self.user)?
         };
-        bundle.preview(self.progress);
         Ok(bundle)
     }
 
@@ -116,6 +337,7 @@ impl Host<'_> {
             .transpose()?;
         if let Some(bundle) = &live {
             config.check_target(bundle, self.user)?;
+            index.selected(bundle, false)?;
         }
         if matches!(action, Action::Status) {
             log(
@@ -135,13 +357,13 @@ impl Host<'_> {
         }
         let pending = self.root.join("next.json");
         if pending.try_exists().map_err(io(&pending))? {
-            let journal: Index = serde_json::from_slice(&fs::read(&pending).map_err(io(&pending))?)
-                .map_err(|_| fail("invalid deployment journal"))?;
+            let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
             let slot = journal
                 .current
                 .ok_or_else(|| fail("missing interrupted deployment"))?;
             let candidate = Bundle::open(&self.slot(slot))?;
             config.check_target(&candidate, self.user)?;
+            journal.selected(&candidate, false)?;
             self.restore(config, &index, live.as_ref(), &candidate)?;
             unlink(&pending)?;
             if matches!(action, Action::Boot) {
@@ -186,7 +408,8 @@ impl Host<'_> {
         };
         if let Some(bundle) = incoming {
             config.check_target(&bundle, self.user)?;
-            runtime::identity(self, config.generated, &bundle)?;
+            index.next(slot, &bundle)?;
+            bundle.preview(self.progress);
             let path = self.slot(slot);
             clear_slot(&path)?;
             bundle.save(&path)?;
@@ -209,18 +432,20 @@ impl Host<'_> {
         let next = self.root.join("next.json");
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
-        let manifests = self.prepare_bundle(config, &self.slot(slot), &mut bundle, true)?;
+        let mut proposed = index.next(slot, &bundle)?;
+        let snapshot = bundle.snapshot()?;
+        let manifests = self.prepare_bundle(
+            config,
+            snapshot
+                .as_ref()
+                .map_or(self.slot(slot).as_path(), |dir| dir.0.as_path()),
+            &mut bundle,
+            true,
+        )?;
         let current = self.root.join("index.json");
         let temporary = self.root.join("journal.tmp");
         unlink(&temporary)?;
-        write_new(
-            &temporary,
-            &json(&Index {
-                current: Some(slot),
-                previous: index.current,
-            })?,
-            0o600,
-        )?;
+        write_new(&temporary, &proposed.encode()?, 0o600)?;
         fs::rename(&temporary, &next).map_err(io(&next))?;
         sync(&self.root)?;
         let install = self
@@ -262,7 +487,9 @@ impl Host<'_> {
         let runtime = runtime::directory(self, config)?;
         if let Some((slot, previous)) = index.current.zip(live) {
             let path = self.slot(slot);
-            self.install_bundle(config, &path, &mut Bundle::open(&path)?, true)?;
+            let mut restored = Bundle::open(&path)?;
+            index.selected(&restored, false)?;
+            self.install_bundle(config, &path, &mut restored, true)?;
             retire(candidate, previous, &runtime)?;
         } else {
             clean_bundle(candidate, &runtime)?;
@@ -281,7 +508,13 @@ impl Host<'_> {
         bundle: &mut Bundle,
         updating: bool,
     ) -> Result<Hooks> {
-        let manifests = self.prepare_bundle(config, path, bundle, updating)?;
+        let snapshot = bundle.snapshot()?;
+        let manifests = self.prepare_bundle(
+            config,
+            snapshot.as_ref().map_or(path, |dir| dir.0.as_path()),
+            bundle,
+            updating,
+        )?;
         self.publish(config, path, manifests, updating)
     }
 
@@ -364,22 +597,24 @@ impl Host<'_> {
         if let Some(path) = self.current()? {
             let bundle = Bundle::open(&path)?;
             config.check_target(&bundle, self.user)?;
+            self.index()?.selected(&bundle, false)?;
             let runtime = runtime::directory(self, config)?;
             clean_bundle(&bundle, &runtime)?;
         }
         let journal = self.root.join("next.json");
         if journal.exists() {
-            let next: Index = serde_json::from_slice(&fs::read(&journal).map_err(io(&journal))?)
-                .map_err(|_| fail("invalid deployment journal"))?;
+            let next = Index::decode(&fs::read(&journal).map_err(io(&journal))?)?;
             if let Some(slot) = next.current {
                 let bundle = Bundle::open(&self.slot(slot))?;
                 config.check_target(&bundle, self.user)?;
+                next.selected(&bundle, false)?;
                 clean_bundle(&bundle, &runtime::directory(self, config)?)?;
             }
         }
         unlink(&self.root.join("journal.tmp"))?;
         unlink(&self.root.join("next.json"))?;
         unlink(&self.root.join("index.json"))?;
+        unlink(&self.root.join("trusted"))?;
         for slot in 0..3 {
             clear_slot(&self.slot(slot))?;
         }

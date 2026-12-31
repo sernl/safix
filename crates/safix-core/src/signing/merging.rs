@@ -389,6 +389,12 @@ impl Merging {
             } else {
                 None
             };
+            for parent in parents {
+                files.insert(
+                    super::plans::ancestor(&crate::digest::sha256_hex(parent)),
+                    Some(parent.to_vec()),
+                );
+            }
             files.insert(at, signed);
         }
         files.extend(self.changes);

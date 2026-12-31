@@ -27,13 +27,14 @@ impl<'a> Args<'a> {
         while let Some(word) = words.next() {
             let value = match word {
                 "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
-                | "--user-store" => words
+                | "--user-store" | "--trusted-roster" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .ok_or_else(|| Refusal::OptionNeedsValue {
                         option: word.into(),
                     })?,
                 "--user"
+                | "--forget"
                 | "--yes"
                 | "--generate-key"
                 | "--accept-unencrypted-identity"
@@ -114,6 +115,18 @@ fn deliver(input: &[String], remote: bool) -> Outcome {
     )?;
     Ok(ExitCode::SUCCESS)
 }
+pub(super) fn sign(subject: &str, machine: Option<&str>, user: bool) -> Outcome {
+    if std::iter::once(subject)
+        .chain(machine)
+        .any(|name| name.is_empty() || name.starts_with('-'))
+    {
+        return Err(Refusal::Usage {
+            form: grammar::SIGN.form,
+        });
+    }
+    host::sign(&workspace()?, subject, machine, user, &Terminal)?;
+    Ok(ExitCode::SUCCESS)
+}
 
 pub(super) fn bundle(input: &[String]) -> Outcome {
     deliver(input, false)
@@ -126,6 +139,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
+    let forget = args.words == ["trust"] && args.flag("--forget");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
     let action = match args.words.as_slice() {
         [verb @ ("setup" | "remove" | "mount")]
@@ -148,12 +162,19 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 subject,
                 machine: args.machine(user).map(str::to_owned),
                 from: args.flags.remove("--from").map(Into::into),
+                trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),
                 allow_disk_store: args.flag("--allow-disk-store"),
             })
         }
+        ["trust"] if forget => Action::Forget,
+        ["trust"] => Action::Trust {
+            from: args.required("--from")?.into(),
+            trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
+        },
+        ["early"] if !user => Action::Early,
         ["update"] | ["update", _] => Action::Update {
             subject,
             from: args.required("--from")?.into(),
