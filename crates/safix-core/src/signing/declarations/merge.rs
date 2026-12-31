@@ -1,6 +1,6 @@
 use super::{
     Author, BTreeSet, PATH, Parts, Record, Result, Roster, Selection, Snapshot, Trust, Workspace,
-    confirm, fail, permitted, review, sha256_hex, trust,
+    confirm, permitted, review, sha256_hex, trust,
 };
 use crate::{
     merge::{Index, Operation, Repo, Side},
@@ -16,7 +16,7 @@ pub(in crate::signing) fn merge(
     author: &Author,
     local: &mut Trust,
 ) -> Result<Option<Vec<u8>>> {
-    let Some(stages) = index.get(PATH) else {
+    let Some(stages) = index.get(PATH).filter(|_| ws.root() == repo.root) else {
         let current = Snapshot::load(ws, roster, local, false)?;
         current.verify_vault(ws)?;
         return Ok(None);

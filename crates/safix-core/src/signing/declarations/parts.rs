@@ -200,9 +200,11 @@ impl Selection {
                     }
                     parts.insert(path, value);
                 }
-                let prompt = &entry["generator"]["prompts"][name];
                 let path = key("prompt", user, name);
-                if self.includes(&path) && prompt["persist"] == true {
+                if self.includes(&path)
+                    && let Some(prompt) = entry["generator"]["prompts"].get(name)
+                    && prompt["persist"] == true
+                {
                     parts.insert(path, prompt.clone());
                 }
             }

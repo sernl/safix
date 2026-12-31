@@ -245,15 +245,10 @@ impl Merging {
             Some(author) => author,
             None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
         };
-        if ws.root() == repo.root {
-            if let Some(signed) = super::declarations::merge(
-                ws, repo, index, operation, &roster, &author, &mut local,
-            )? {
-                changes.insert(super::declarations::PATH.to_owned(), Some(signed));
-            }
-        } else {
-            let current = super::declarations::Snapshot::load(ws, &roster, &mut local, false)?;
-            current.verify_vault(ws)?;
+        if let Some(signed) =
+            super::declarations::merge(ws, repo, index, operation, &roster, &author, &mut local)?
+        {
+            changes.insert(super::declarations::PATH.to_owned(), Some(signed));
         }
         let documents = inventory(ws)?;
         let line = trust::line(ws, repo.root)?;
