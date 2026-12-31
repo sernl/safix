@@ -34,7 +34,7 @@ case $1 in
         install safix sops /usr/local/bin/
         if [[ $ID == fedora ]]; then
             dnf -y install age nginx audit policycoreutils-python-utils
-            semanage fcontext -a -t httpd_config_t '/var/run/safix\.d/[0-9]+/session'
+            semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/session'
             restorecon /usr/local/bin/{safix,sops}
             systemctl enable --now auditd
             mkdir -p /etc/systemd/system/nginx.service.d

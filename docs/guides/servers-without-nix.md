@@ -76,7 +76,7 @@ After=safix.service
 For example, to use `/run/safix/token` as nginx's `ssl_password_file`, install `policycoreutils-python-utils` and register the type before deploying:
 
 ```sh
-sudo semanage fcontext -a -t httpd_config_t '/var/run/safix\.d/[0-9]+/token'
+sudo semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/token'
 ```
 
 The rule names the actual file in each numbered generation, not the `/run/safix` symlink.
