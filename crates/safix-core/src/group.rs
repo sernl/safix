@@ -35,6 +35,7 @@
 //! [`delegation`], and note that a group no silo set names is editable by whoever
 //! can commit, exactly as it was before delegation was recorded.
 
+use crate::declaration_file::edit;
 use crate::error::{Error, Result};
 use crate::progress::{Progress, log, note};
 use crate::workspace::Workspace;
@@ -76,12 +77,6 @@ pub fn declaration_path(group: &str) -> String {
 /// [`Error::UncommittedChanges`], [`Error::NoGroupDeclaration`],
 /// [`Error::Unparsable`], [`Error::PolicyEvalAfterScaffold`] and
 /// [`Error::FileUnwritable`], in that order of reachability.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one straight-line sequence — preflight, edit, parse-check, stage, regenerate \
-              the policy, commit — and splitting it loses the ordering a reader needs to see \
-              it as one"
-)]
 pub fn run(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -89,17 +84,13 @@ pub fn run(
     group: &str,
     subject: &str,
 ) -> Result<()> {
-    workspace.require_nix(
-        "group",
-        "groups are declared in nix only, and these declarations are a declaration file",
-        String::new(),
-    )?;
     refuse_undeclared(workspace, group, subject)?;
 
     let scope = delegation::over_group(workspace, group)?;
     scope.announce(progress);
 
-    let relative = declaration_path(group);
+    let target = edit::Target::group(workspace, group)?;
+    let relative = target.relative.clone();
     crate::set::refuse_bad_repository_state(
         workspace,
         &[
@@ -108,7 +99,6 @@ pub fn run(
         ],
     )?;
 
-    let absolute = workspace.absolute(&relative)?;
     let original =
         workspace
             .read_relative(&relative)?
@@ -118,7 +108,11 @@ pub fn run(
             })?;
 
     let edited = match act {
-        Act::Add => match declaration::add_group_member(&original, group, subject) {
+        Act::Add => match if target.toml() {
+            edit::add_member(&original, group, subject)?
+        } else {
+            declaration::add_group_member(&original, group, subject)
+        } {
             declaration::Edit::Inserted(edited) => Some(edited),
             declaration::Edit::AlreadyPresent => {
                 note(
@@ -134,7 +128,11 @@ pub fn run(
                 });
             }
         },
-        Act::Remove => match declaration::remove_group_member(&original, group, subject) {
+        Act::Remove => match if target.toml() {
+            edit::remove_member(&original, group, subject)?
+        } else {
+            declaration::remove_group_member(&original, group, subject)
+        } {
             declaration::Removal::Removed(edited) => Some(edited),
             declaration::Removal::NotPresent => {
                 note(
@@ -163,20 +161,7 @@ pub fn run(
             Act::Remove => format!("safix: removing {subject} from {relative}"),
         },
     );
-    std::fs::write(&absolute, &edited).map_err(|cause| Error::FileUnwritable {
-        path: absolute.display().to_string(),
-        cause,
-    })?;
-
-    // Parsed before anything is staged, and put back when it does not parse: the
-    // file was a valid declaration a moment ago and the edit is this module's, so
-    // an edit that does not parse is this module's to undo.
-    if !workspace.nix().parses(&absolute) {
-        let _ = std::fs::write(&absolute, &original);
-        return Err(Error::Unparsable {
-            path: absolute.display().to_string(),
-        });
-    }
+    target.write(workspace, &original, &edited)?;
 
     // Staged before the policy is regenerated, for the reason `adduser` states at
     // length: an evaluation reads the files git tracks, so regenerating first
@@ -184,7 +169,7 @@ pub fn run(
     workspace
         .git()
         .stage(workspace.root(), std::slice::from_ref(&relative))?;
-    regenerate_policy(workspace)?;
+    regenerate_policy(&edit::fresh(workspace))?;
 
     let mut message = format!(
         "feat(safix): {} {subject} {} the {group} group",
@@ -240,7 +225,7 @@ fn refuse_undeclared(workspace: &Workspace, group: &str, subject: &str) -> Resul
 
 /// The recipient policy the edited declarations imply, in place of the committed
 /// one.
-fn regenerate_policy(workspace: &Workspace) -> Result<()> {
+pub(crate) fn regenerate_policy(workspace: &Workspace) -> Result<()> {
     let root = workspace.root();
     let staging = workspace.absolute(".sops.yaml.new")?;
     workspace

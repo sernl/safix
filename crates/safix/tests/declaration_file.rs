@@ -184,7 +184,14 @@ fn every_command_accepts_a_project_without_nix() {
         &["group", "add", "ops", "alice"],
         &["rotate", "alice", "absent"],
         &["rotation", "set", "alice", "api_token", "weekly"],
-        &["upload", "missing", "--directory", ".", "--identity", "missing"],
+        &[
+            "upload",
+            "missing",
+            "--directory",
+            ".",
+            "--identity",
+            "missing",
+        ],
         &["completions", "bash"],
         &["schema"],
         &["provider"],
@@ -206,7 +213,11 @@ fn every_command_accepts_a_project_without_nix() {
             .find(|args| args[0] == verb)
             .unwrap_or_else(|| panic!("no invocation for {verb}"));
         let run = fixture.run_graphical_env(args, &env);
-        assert!(!run.stderr.contains("safix::needs_nix"), "{verb}: {}", run.stderr);
+        assert!(
+            !run.stderr.contains("safix::needs_nix"),
+            "{verb}: {}",
+            run.stderr
+        );
         assert!(run.code.is_some(), "{verb} did not exit normally");
     }
 }
@@ -220,7 +231,10 @@ fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
     let path = fixture.repo.join("safix.toml");
     let base = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("API_TOKEN = { description = \"token\",", "'API_TOKEN' = { description = 'token',")
+        .replace(
+            "API_TOKEN = { description = \"token\",",
+            "'API_TOKEN' = { description = 'token',",
+        )
         .replace('\n', "\r\n");
     let base = format!("{base}\r\n[rotation.weekly]\r\nevery = '7d' # keep\r\n");
     std::fs::write(&path, &base).unwrap();
@@ -229,13 +243,28 @@ fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
     let added = std::fs::read_to_string(&path).unwrap();
     assert!(added.starts_with(&base));
     assert!(added.contains(&format!("[users.carol]\r\nrecipient = \"{recipient}\"\r\n")));
-    assert!(fixture.git(&["show", "HEAD:.sops.yaml"]).contains(&recipient));
+    assert!(
+        fixture
+            .git(&["show", "HEAD:.sops.yaml"])
+            .contains(&recipient)
+    );
     assert_eq!(fixture.paths_in("HEAD"), [".sops.yaml", "safix.toml"]);
 
-    run(&fixture, &["rotation", "set", "alice", "api_token", "weekly"], None)
-        .expect_success("rotation set");
+    run(
+        &fixture,
+        &["rotation", "set", "alice", "api_token", "weekly"],
+        None,
+    )
+    .expect_success("rotation set");
     let set = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(set, added.replacen("held_by = \"alice\"", "held_by = \"alice\", rotation = \"weekly\"", 1));
+    assert_eq!(
+        set,
+        added.replacen(
+            "held_by = \"alice\"",
+            "held_by = \"alice\", rotation = \"weekly\"",
+            1
+        )
+    );
     run(&fixture, &["rotation", "unset", "alice", "api_token"], None)
         .expect_success("rotation unset");
     assert_eq!(std::fs::read_to_string(path).unwrap(), added);

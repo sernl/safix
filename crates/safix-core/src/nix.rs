@@ -231,6 +231,7 @@ pub(crate) struct LockedSource {
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct FlakeMetadata {
     locks: LocksSection,
+    pub(crate) path: Option<PathBuf>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -367,6 +368,10 @@ impl Nix {
             Some(leaf) => ("safix", Some(format!("safix: safix.{leaf} or null"))),
             None => (attribute.as_str(), None),
         };
+        self.expression(root, path, apply)
+    }
+
+    fn expression(&self, root: &Path, path: &str, apply: Option<String>) -> Vec<OsString> {
         let mut target = if let Some(entry) = &self.entry {
             vec![
                 OsString::from("--file"),
@@ -598,13 +603,40 @@ impl Nix {
             .map(|text| text.trim().to_owned())
     }
 
+    /// Read edit provenance only when a command is about to change a declaration.
+    pub(crate) fn declaration_file<T: DeserializeOwned>(&self, root: &Path) -> Result<Option<T>> {
+        let apply = "s: if s ? lib.declarationSources then s.lib.declarationSources else if (s.declarationFile or null) == null then null else {}";
+        let target = self.expression(root, "safix", Some(apply.to_owned()));
+        let output = self.evaluate(root, "flake.safix.declarationFile", "--json", target)?;
+        serde_json::from_slice(&output).map_err(|_| Error::DeclarationInvalid {
+            file: "flake.safix.declarationFile".to_owned(),
+            table: "declaration sources".to_owned(),
+            rule: "cannot tell which definitions come from nix; update the safix input or edit the declarations by hand".to_owned(),
+        })
+    }
+
     /// Standard error is inherited unless [`Nix::quiet`] was asked for: nix's
     /// own diagnosis of a broken declaration is the useful half of the
     /// failure, and a refusal of ours that swallowed it would leave the
     /// operator with "could not evaluate".
     fn eval(&self, root: &Path, attribute: Attribute, format: &str) -> Result<Vec<u8>> {
+        self.evaluate(
+            root,
+            attribute.declared_as(),
+            format,
+            self.target(root, attribute),
+        )
+    }
+
+    fn evaluate(
+        &self,
+        root: &Path,
+        attribute: &'static str,
+        format: &str,
+        target: Vec<OsString>,
+    ) -> Result<Vec<u8>> {
         let failed = |cause| Error::NixEvalFailed {
-            attribute: attribute.declared_as(),
+            attribute,
             root: root.display().to_string(),
             cause,
         };
@@ -612,7 +644,7 @@ impl Nix {
         command
             .arg("eval")
             .arg(format)
-            .args(self.target(root, attribute))
+            .args(target)
             .stdin(Stdio::null())
             .stderr(if self.quiet {
                 Stdio::null()

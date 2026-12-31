@@ -225,6 +225,10 @@ impl Declarations {
 
 /// Read a declaration file and every file it extends.
 pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
+    merge(files(path, repository_root)?)
+}
+
+pub(super) fn files(path: &Path, repository_root: &Path) -> Result<Vec<DeclarationFile>> {
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
@@ -234,7 +238,7 @@ pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> 
         reason: "does not exist",
     })?;
     visit(&start, &root, &mut stack, &mut order)?;
-    merge(order)
+    Ok(order)
 }
 
 fn label(path: &Path, root: &Path) -> String {
@@ -289,7 +293,7 @@ fn visit(
 }
 
 /// Merge files given ancestors first; the last is the file the run named.
-fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
+pub(super) fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();

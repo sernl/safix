@@ -363,9 +363,8 @@ pub fn declaration_path(user: &str) -> String {
 /// parse it with the real parser and put it back when it does not parse, then
 /// stage and commit.
 ///
-/// No policy is regenerated and nothing is re-wrapped: a deadline places no
-/// key in any audience, so the `.sops.yaml` this edit implies is the one
-/// already committed.
+/// A deadline does not change an audience. A declaration file travels with
+/// its regenerated policy even when that policy needs no change.
 ///
 /// # Errors
 ///
@@ -382,16 +381,24 @@ pub fn scaffold(
     user: &str,
     name: &str,
 ) -> Result<()> {
-    refuse_declaration_file(workspace, act, name)?;
-    refuse_undeclared(workspace, act, user, name)?;
+    use crate::declaration_file::edit;
+    let placement = workspace.placement_name(name)?;
+    refuse_undeclared(workspace, act, user, &placement)?;
 
     let scope = delegation::over_person(workspace, user)?;
     scope.announce(progress);
 
-    let relative = declaration_path(user);
-    crate::set::refuse_bad_repository_state(workspace, &[(workspace.root(), relative.as_str())])?;
-
-    let absolute = workspace.absolute(&relative)?;
+    let (target, entry) = edit::Target::entry(workspace, user, &placement)?;
+    let relative = target.relative.clone();
+    let mut paths = vec![relative.clone()];
+    if target.toml() {
+        paths.push(".sops.yaml".to_owned());
+    }
+    let touches: Vec<_> = paths
+        .iter()
+        .map(|path| (workspace.root(), path.as_str()))
+        .collect();
+    crate::set::refuse_bad_repository_state(workspace, &touches)?;
     let original =
         workspace
             .read_relative(&relative)?
@@ -401,41 +408,23 @@ pub fn scaffold(
                 file: relative.clone(),
             })?;
 
-    let edited = match act {
-        Act::Set(policy) => match declaration::set_entry_rotation(&original, name, policy) {
-            declaration::Edit::Inserted(edited) => Some(edited),
-            declaration::Edit::AlreadyPresent => {
-                note(
-                    progress,
-                    &format!("'{name}' already rotates on '{policy}'; nothing was written."),
-                );
-                None
-            }
-            declaration::Edit::NoAnchor => {
-                return Err(Error::NoEntryDeclaration {
-                    user: user.to_owned(),
-                    name: name.to_owned(),
-                    file: relative,
-                });
-            }
-        },
-        Act::Unset => match declaration::remove_entry_rotation(&original, name) {
-            declaration::Removal::Removed(edited) => Some(edited),
-            declaration::Removal::NotPresent => {
-                note(
-                    progress,
-                    &format!("'{name}' declares no rotation policy; nothing was removed."),
-                );
-                None
-            }
-            declaration::Removal::NoAnchor => {
-                return Err(Error::NoEntryDeclaration {
-                    user: user.to_owned(),
-                    name: name.to_owned(),
-                    file: relative,
-                });
-            }
-        },
+    let edited = if let Some((profile, key)) = entry {
+        let policy = match act {
+            Act::Set(policy) => Some(policy.as_str()),
+            Act::Unset => None,
+        };
+        let edited = edit::rotation(&original, &profile, &key, policy)?;
+        if edited.is_none() {
+            note(
+                progress,
+                &format!(
+                    "'{name}' already has the requested rotation setting; nothing was written."
+                ),
+            );
+        }
+        edited
+    } else {
+        edit_native(act, user, name, &relative, &original, progress)?
     };
 
     let Some(edited) = edited else {
@@ -451,24 +440,14 @@ pub fn scaffold(
             Act::Unset => format!("safix: removing {name}'s rotation policy from {relative}"),
         },
     );
-    std::fs::write(&absolute, &edited).map_err(|cause| Error::FileUnwritable {
-        path: absolute.display().to_string(),
-        cause,
-    })?;
-
-    // Parsed before anything is staged, and put back when it does not parse:
-    // the file was a valid declaration a moment ago and the edit is this
-    // module's, so an edit that does not parse is this module's to undo.
-    if !workspace.nix().parses(&absolute) {
-        let _ = std::fs::write(&absolute, &original);
-        return Err(Error::Unparsable {
-            path: absolute.display().to_string(),
-        });
-    }
+    target.write(workspace, &original, &edited)?;
 
     workspace
         .git()
         .stage(workspace.root(), std::slice::from_ref(&relative))?;
+    if target.toml() {
+        crate::group::regenerate_policy(&edit::fresh(workspace))?;
+    }
 
     let mut message = match act {
         Act::Set(policy) => {
@@ -489,7 +468,7 @@ pub fn scaffold(
         "",
         &message,
         &[],
-        std::slice::from_ref(&relative),
+        &paths,
         &identity,
     )?;
 
@@ -497,22 +476,50 @@ pub fn scaffold(
     Ok(())
 }
 
-/// Refuse under a declaration file, printing the `safix.toml` edit that does
-/// what the scaffold would.
-fn refuse_declaration_file(workspace: &Workspace, act: &Act, name: &str) -> Result<()> {
-    let remedy = match act {
-        Act::Set(policy) => format!(
-            "\n\nName the policy on the declaration of '{name}' in safix.toml instead:\n\n    rotation = {policy:?}"
-        ),
-        Act::Unset => format!(
-            "\n\nRemove the `rotation` field from the declaration of '{name}' in safix.toml instead."
-        ),
-    };
-    workspace.require_nix(
-        "rotation",
-        "it edits nix declarations, and these are a declaration file",
-        remedy,
-    )
+fn edit_native(
+    act: &Act,
+    user: &str,
+    name: &str,
+    relative: &str,
+    original: &str,
+    progress: &dyn Progress,
+) -> Result<Option<String>> {
+    Ok(match act {
+        Act::Set(policy) => match declaration::set_entry_rotation(original, name, policy) {
+            declaration::Edit::Inserted(edited) => Some(edited),
+            declaration::Edit::AlreadyPresent => {
+                note(
+                    progress,
+                    &format!("'{name}' already rotates on '{policy}'; nothing was written."),
+                );
+                None
+            }
+            declaration::Edit::NoAnchor => {
+                return Err(Error::NoEntryDeclaration {
+                    user: user.to_owned(),
+                    name: name.to_owned(),
+                    file: relative.to_owned(),
+                });
+            }
+        },
+        Act::Unset => match declaration::remove_entry_rotation(original, name) {
+            declaration::Removal::Removed(edited) => Some(edited),
+            declaration::Removal::NotPresent => {
+                note(
+                    progress,
+                    &format!("'{name}' declares no rotation policy; nothing was removed."),
+                );
+                None
+            }
+            declaration::Removal::NoAnchor => {
+                return Err(Error::NoEntryDeclaration {
+                    user: user.to_owned(),
+                    name: name.to_owned(),
+                    file: relative.to_owned(),
+                });
+            }
+        },
+    })
 }
 
 /// Refuse an entry or a policy the declarations do not carry.
