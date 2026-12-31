@@ -211,6 +211,7 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         | Finding::PolicyDiffers
         | Finding::UngovernableExtra { .. }
         | Finding::VaultGitignoreMissing
+        | Finding::VaultCommitDiffers { .. }
         | Finding::VaultRelocationPending { .. } => {
             push_policy(out, finding, declared);
         }
@@ -405,6 +406,19 @@ fn push_policy(out: &mut String, finding: &Finding, declared: &Declared) {
                  rendering left behind by an interrupted run could be staged and committed.",
             );
             remedy(out, "add .sops-vault-rules.yaml to the vault's .gitignore");
+        }
+
+        Finding::VaultCommitDiffers { file } => {
+            headline(
+                out,
+                &format!(
+                    "the vault at {file} is not at the commit recorded in the declaration repository."
+                ),
+            );
+            remedy(
+                out,
+                "review the vault commit, then commit the submodule path or restore the recorded checkout with git submodule update",
+            );
         }
 
         Finding::VaultRelocationPending { file } => {

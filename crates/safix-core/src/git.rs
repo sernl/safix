@@ -220,6 +220,33 @@ impl Git {
         self.run(root, &arguments, identity)
     }
 
+    pub(crate) fn gitlink(&self, root: &Path, path: &str) -> Result<Option<String>> {
+        let row = self.capture(
+            root,
+            &[
+                "ls-tree".into(),
+                "-z".into(),
+                "HEAD".into(),
+                "--".into(),
+                format!(":(literal){path}").into(),
+            ],
+        )?;
+        Ok(row
+            .strip_prefix("160000 commit ")
+            .and_then(|tail| tail.split_once('\t'))
+            .map(|(hash, _)| hash.to_owned()))
+    }
+
+    pub(crate) fn head_oid(&self, root: &Path) -> Result<String> {
+        Ok(self
+            .capture(
+                root,
+                &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+            )?
+            .trim_end()
+            .to_owned())
+    }
+
     /// The abbreviated object name of the current commit.
     ///
     /// # Errors

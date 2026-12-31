@@ -38,6 +38,7 @@
           { "$ref": "#/$defs/derivedValueStale" },
           { "$ref": "#/$defs/rotationDue" },
           { "$ref": "#/$defs/vaultGitignoreMissing" },
+          { "$ref": "#/$defs/vaultCommitDiffers" },
           { "$ref": "#/$defs/vaultRelocationPending" },
           { "$ref": "#/$defs/valuelessOptional" },
           { "$ref": "#/$defs/restsOnFallback" },
@@ -531,6 +532,17 @@
         "remedies": { "$ref": "#/$defs/remedies" }
       }
     },
+    "vaultCommitDiffers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file"],
+      "properties": {
+        "code": { "const": "safix::check::vault_commit_differs" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" }
+      }
+    },
     "vaultRelocationPending": {
       "type": "object",
       "additionalProperties": false,
@@ -572,6 +584,7 @@
               "safix::check::derived_value_stale",
               "safix::check::rotation_due",
               "safix::check::vault_gitignore_missing",
+    "safix::check::vault_commit_differs",
               "safix::check::vault_relocation_pending",
               "safix::check::valueless_optional",
               "safix::check::rests_on_fallback",
