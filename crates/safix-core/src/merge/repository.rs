@@ -11,7 +11,7 @@ use super::{Result, Side, fail};
 use crate::git::Git;
 use crate::{Workspace, scratch};
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Stages {
     pub base: Option<String>,
     pub ours: Option<String>,
