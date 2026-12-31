@@ -131,8 +131,10 @@ impl Resolved<'_> {
                                     .is_some_and(|m| m.pending)
                             })
                             .collect();
-                        if !pending.is_empty() {
-                            doc["pending"] = json!(pending);
+                        if !pending.is_empty()
+                            && let Some(fields) = doc.as_object_mut()
+                        {
+                            fields.insert("pending".to_owned(), json!(pending));
                         }
                     }
                     if vault && let Some(fields) = doc.as_object_mut() {
