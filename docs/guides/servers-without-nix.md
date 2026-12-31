@@ -2,7 +2,7 @@
 title: "A Linux server without Nix"
 ---
 
-Install `safix` from the [release](../../README.md) at a stable, root-owned path on both machines.
+Use the [Debian, Ubuntu or Fedora package](install-linux-packages.md) or install the [verified archive](verifying-a-release.md) at a stable, root-owned path on both machines.
 Install `sops` for SOPS files, `age` for raw age files and `age-keygen` for age identities on the server.
 Prefer the distribution's packages in `/usr/bin` and `/usr/sbin`.
 For standalone binaries, verify the download and use `sudo install -o root -g root -m 755 safix sops /usr/local/bin/`.

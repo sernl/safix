@@ -21,8 +21,15 @@ The commands below install the CLI for your own use.
 
 ### Installing without Nix
 
-Each release attaches the command for Linux on x86_64 and ARM64, as static executables, and for macOS on Apple silicon.
-[Verifying a release download](docs/guides/verifying-a-release.md) lists the files a release attaches and how to check them before you run anything.
+| Platform | Install |
+| --- | --- |
+| Debian or Ubuntu | [Download and verify the `.deb`](docs/guides/install-linux-packages.md), then `sudo apt install "./$file"` |
+| Fedora | [Download and verify the `.rpm`](docs/guides/install-linux-packages.md), then `sudo dnf install "./$file"` |
+| Apple silicon or Linux with [Homebrew](docs/guides/install-homebrew.md) | `brew tap sernl/safix https://github.com/sernl/safix` then `brew install sernl/safix/safix` |
+
+The Linux packages start with 0.10.0.
+Install [SOPS and a suitable age version](docs/guides/install-linux-packages.md) separately unless using Homebrew.
+For other Linux systems and manual installs on Apple silicon, [verify the release archive](docs/guides/verifying-a-release.md) before extracting it:
 
 ```console
 $ version=0.9.1 target=x86_64-unknown-linux-musl
@@ -41,7 +48,7 @@ Elsewhere, cargo builds it with Rust 1.99 or later:
 $ cargo install --locked --git https://github.com/sernl/safix --tag v0.9.1 --bin safix safix
 ```
 
-Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
+The standalone command runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
 It is tested against sops 3.13.3, git 2.56.0, and age 1.3.2 and 1.4.0; GnuPG identities need GnuPG 2.4.9 or later.
 
 ### Installing with Nix

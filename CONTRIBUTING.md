@@ -221,6 +221,8 @@ Fuzzing proper runs on demand with `nix run .#fuzz -- <target>`; `fuzz/README.md
 
 A release is a signed tag on `main`, and the archives a user without Nix installs are attached to it by `.github/workflows/release.yml`.
 The flake builds them: `nix build .#safix-release-archive` gives this platform's archive, and the checks `safix-release-archive`, plus `safix-release-static` on linux and `safix-release-system-libraries` on darwin, hold what it must be.
+On Linux `nix build .#safix-release-packages` builds the `.deb` and `.rpm` from that archive and `checks.<system>.safix-release-packages` compares their contents with it.
+Both packages go through the same two-build comparison and attestation as the archive.
 
 1. Land the release commit on `main`. It changes the version in `[workspace.package]` and in the `safix-core` entry of `[workspace.dependencies]`, `Cargo.lock`, `CHANGELOG.md`, and the tag the README's install section names.
 2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built every archive twice, found each pair equal, and published nothing.
@@ -244,6 +246,41 @@ Check what was published as a user would, following `docs/guides/verifying-a-rel
 The workflow also runs on every push and pull request that touches the crates, the flake or the workflow, building and checking the archives and keeping them as workflow artefacts for fourteen days.
 Only a `v*` tag publishes.
 Release 0.5.2 is the first with archives; the flake at `v0.5.1` defines none, so that tag cannot be given any.
+
+### Update the tap
+
+After publishing, run `bash modules/flake/release/homebrew.sh --update` from the repository root with an authenticated GitHub CLI.
+The script finds the newest stable release with archives, verifies the attestation on `SHA256SUMS` against the release workflow and tag, and writes `Formula/safix.rb`.
+Run `bash modules/flake/release/homebrew.sh --check` and submit the generated change for review.
+The host workflow checks the tap, not the tag publisher, so a tag can publish before the tap changes.
+Do not edit versions or checksums by hand.
+
+`modules/flake/release/package.nix` is a separate nixpkgs expression for a published source tag.
+Update its tag version, source hash and Cargo vendor hash together and build `nix build .#checks.x86_64-linux.safix-nixpkgs` before proposing it upstream.
+
+### Enable Mac notarisation
+
+With an Apple Developer Program membership, create a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) for the team in Certificates, Identifiers & Profiles.
+In Keychain Access export the certificate together with its private key as a password-protected PKCS#12 file.
+In App Store Connect → Users and Access → Integrations → App Store Connect API, create a **team** key with the Developer role and download the `.p8` file when offered.
+Record the Key ID and team Issuer ID.
+
+In GitHub → Settings → Environments create `apple-notarisation`, restrict deployments to protected `v*` tags and require a release reviewer.
+Store the following as environment secrets, never as repository files or command arguments.
+For the two binary inputs, pipe `base64 < file | tr -d '\n'` directly to `gh secret set NAME --env apple-notarisation`.
+
+| Name | Value |
+| --- | --- |
+| `APPLE_P12_BASE64` | Base64 of the exported `.p12` |
+| `APPLE_P12_PASSWORD` | Its export password |
+| `APPLE_API_KEY_BASE64` | Base64 of the downloaded `.p8` |
+| `APPLE_KEY_ID` | App Store Connect key ID |
+| `APPLE_ISSUER_ID` | App Store Connect team issuer UUID |
+
+With no secrets, the job reports the skip in its summary.
+A partial set, a signing failure or an Apple rejection stops publication.
+The job signs a copy with hardened runtime and a timestamp, verifies it and waits for Apple to accept the ZIP.
+The original archive remains unchanged.
 
 ## Commits and changes
 

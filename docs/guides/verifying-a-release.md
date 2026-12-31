@@ -4,8 +4,8 @@ title: "Verifying a release download"
 
 ## What you will have
 
-This page shows you how to check a prebuilt `safix` archive before you run it.
-At the end you know the archive is the one the release lists, that a workflow of `sernl/safix` built it from a tagged commit, whether two builds of it agreed, and what none of these tells you.
+Check a release download before installing it.
+A checksum detects damage, an attestation identifies the workflow and tag, and the reproducibility record compares two builds.
 
 Release 0.5.2 is the first release with prebuilt archives.
 Earlier releases are installed with `cargo install`, as [Installing without Nix](../../README.md#installing-without-nix) describes.
@@ -22,6 +22,12 @@ Each release from 0.6.0 on also carries `REPRODUCIBILITY`, the record of two bui
 | macOS on Apple silicon | `safix-<version>-aarch64-apple-darwin.tar.gz` |
 
 There is no archive for macOS on Intel, because the Nix release safix builds with no longer supports that platform.
+From 0.10.0, [Linux packages](install-linux-packages.md) contain the same executable and completions as the corresponding archive, both licence files and `man safix` generated from the command’s help.
+Look for `safix_<version>-1_amd64.deb` or `safix_<version>-1_arm64.deb`, and `safix-<version>-1.x86_64.rpm` or `safix-<version>-1.aarch64.rpm`.
+The [Homebrew formula](install-homebrew.md) uses the archives.
+
+When Apple accepts the signed command, `safix-<version>-aarch64-apple-darwin-notarised.zip` contains that command alone.
+Signing changes the executable and adds a timestamp, so the original archive stays separate for reproducible builds.
 
 Each archive unpacks to one directory, `safix-<version>-<target>/`, holding:
 
@@ -34,7 +40,8 @@ The Linux command is a static executable linked against musl: it needs no loader
 The macOS command loads only libraries the system ships under `/usr/lib` and `/System/Library`.
 Neither loads anything from a Nix store, and neither names a store path.
 
-`SHA256SUMS` lists the SHA-256 digest of every archive in the release, and of `REPRODUCIBILITY` where the release carries one.
+`SHA256SUMS` lists each archive, package and optional ZIP in the release, and `REPRODUCIBILITY` where the release carries one.
+To verify a package or ZIP use its exact filename instead of the archive name in both commands below.
 
 The release publishes no software bill of materials.
 
@@ -58,7 +65,7 @@ It does not tell you who built it: anyone who can change the release can change 
 
 ## Check the attestation
 
-The release workflow signs a build provenance attestation for every archive, for `SHA256SUMS`, and for `REPRODUCIBILITY` where the release carries one.
+The release workflow signs a build provenance attestation for every download, including `SHA256SUMS` and `REPRODUCIBILITY` where present.
 The attestation is signed with a short-lived Sigstore certificate issued to the workflow run, and GitHub stores it with the repository.
 The GitHub CLI verifies it:
 
@@ -88,7 +95,8 @@ The two builds run as separate jobs on GitHub-hosted runners of different images
 | Linux on ARM64 | `ubuntu-24.04-arm` | `ubuntu-22.04-arm` |
 | macOS on Apple silicon | `macos-26` | `macos-15` |
 
-`REPRODUCIBILITY` has one line per target, after three comment lines.
+`REPRODUCIBILITY` has one line per archive and, from 0.10.0, one per package with `.deb` or `.rpm` appended to the target.
+There is no comparison line for the signed ZIP.
 Each line holds the verdict, the target, and then the runner label, image name and version, and SHA-256 of each build, separated by tabs:
 
 ```console
@@ -102,7 +110,7 @@ REPRODUCED	aarch64-apple-darwin
 ```
 
 A published release only ever records `REPRODUCED`, because a run whose two builds of any target differ fails before it publishes.
-Each line's digests are the digest of that target's archive in `SHA256SUMS`.
+Each line's digests match the corresponding file in `SHA256SUMS`.
 `gh attestation verify REPRODUCIBILITY --repo sernl/safix` checks the file's provenance like an archive's.
 
 Each job compiles safix and its dependencies itself.
@@ -148,7 +156,10 @@ For the published 0.5.2 release, the downloaded `safix-0.5.2-x86_64-unknown-linu
 No comparison outside GitHub has been made for ARM64 Linux or macOS.
 To compare a release yourself, run `nix build .#safix-release-archive` at the release tag on a machine of the same platform, and compare the result with `sha256sum`.
 
-The macOS command is not signed with an Apple Developer ID and not notarised by Apple.
+The command in the Mac `.tar.gz` is not signed with an Apple Developer ID or notarised by Apple.
+For a notarised download, verify the ZIP as above, unpack it with `ditto -x -k "$file" ./signed`, then check `codesign --verify --strict ./signed/safix` and `spctl --assess --type execute --verbose ./signed/safix` online.
+If no ZIP is listed, that release offers only the original archive for macOS.
+
 Apple documents two Gatekeeper behaviours that bear on it ([Gatekeeper and runtime protection in macOS](https://support.apple.com/guide/security/sec5599b66df/web)).
 Software is checked for known malicious content the first time it is opened, however it arrived.
 Software that was downloaded needs the user's approval before it is first opened.
