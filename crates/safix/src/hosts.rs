@@ -5,8 +5,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::{Refusal, Terminal, grammar, prompt, workspace};
+use super::{json, output};
 use safix_core::generate::Interaction as _;
+use safix_core::host::deploy::{self, Machine, Status, Targets};
 use safix_core::host::{self, Action, Destination, Setup};
+use serde::Serialize;
 
 type Outcome = Result<ExitCode, Refusal>;
 
@@ -27,13 +30,16 @@ impl<'a> Args<'a> {
         while let Some(word) = words.next() {
             let value = match word {
                 "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
-                | "--user-store" | "--trusted-roster" => words
+                | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .ok_or_else(|| Refusal::OptionNeedsValue {
                         option: word.into(),
                     })?,
                 "--user"
+                | "--all"
+                | "--keep-going"
+                | "--dry-run"
                 | "--forget"
                 | "--yes"
                 | "--generate-key"
@@ -86,22 +92,11 @@ impl<'a> Args<'a> {
     }
 }
 
-fn deliver(input: &[String], remote: bool) -> Outcome {
-    let mut args = Args::parse(
-        input,
-        if remote {
-            grammar::DEPLOY.form
-        } else {
-            grammar::BUNDLE.form
-        },
-    )?;
+pub(super) fn bundle(input: &[String]) -> Outcome {
+    let mut args = Args::parse(input, grammar::BUNDLE.form)?;
     let user = args.flag("--user");
     let machine = args.machine(user);
-    let destination = if remote {
-        Destination::Remote(args.required("--to")?)
-    } else {
-        Destination::Directory(Path::new(args.required("--output")?))
-    };
+    let destination = Destination::Directory(Path::new(args.required("--output")?));
     args.finish()?;
     let [subject] = args.words.as_slice() else {
         return Err(args.usage());
@@ -129,11 +124,122 @@ pub(super) fn sign(subject: &str, machine: Option<&str>, user: bool, full: bool)
     Ok(ExitCode::SUCCESS)
 }
 
-pub(super) fn bundle(input: &[String]) -> Outcome {
-    deliver(input, false)
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Summary {
+    planned: usize,
+    installed: usize,
+    failed: usize,
+    not_started: usize,
+    skipped: usize,
 }
+
+impl Summary {
+    fn finish(&mut self, machine: &Machine) {
+        let (count, label) = match machine.status {
+            Status::Planned => (&mut self.planned, "planned"),
+            Status::Installed => (&mut self.installed, "installed"),
+            Status::Failed => (&mut self.failed, "failed"),
+            Status::Unreachable => (&mut self.failed, "unreachable"),
+            Status::NotStarted => (&mut self.not_started, "not started"),
+            Status::Skipped => (&mut self.skipped, "skipped"),
+        };
+        *count = count.saturating_add(1);
+        if !json::requested() {
+            if let Some(changes) = &machine.changes {
+                output::err!("{changes}");
+            }
+            let mut detail = machine.reason.unwrap_or_default().to_owned();
+            if machine.status == Status::Planned {
+                detail = machine.outputs.join(", ");
+                if machine.needs_approval {
+                    detail.push_str(" (deploy will ask for approval)");
+                }
+            }
+            output::outln!(
+                "{}: {label}{}{}",
+                safix_core::terminal::inline(&machine.name),
+                if detail.is_empty() { "" } else { ": " },
+                safix_core::terminal::inline(&detail)
+            );
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Report {
+    #[serde(flatten)]
+    envelope: json::Envelope,
+    machines: Vec<Machine>,
+    summary: Summary,
+}
+
 pub(super) fn deploy(input: &[String]) -> Outcome {
-    deliver(input, true)
+    let mut args = Args::parse(input, grammar::DEPLOY.form)?;
+    let user = args.flag("--user");
+    let machine = args.machine(user);
+    let to = args.flags.remove("--to");
+    let all = args.flag("--all");
+    let tag = args.flags.remove("--tag");
+    let dry_run = args.flag("--dry-run");
+    let keep_going = args.flag("--keep-going");
+    let jobs = args
+        .flags
+        .remove("--jobs")
+        .unwrap_or("4")
+        .parse()
+        .map_err(|_| args.usage())?;
+    args.finish()?;
+    let targets = match (args.words.as_slice(), user, all, tag) {
+        ([], false, true, _) | ([], false, false, Some(_)) if to.is_none() => Targets::All(tag),
+        ([person], true, false, None) => Targets::User(person, machine, to),
+        (names @ [_, ..], false, false, None) if to.is_none() || names.len() == 1 => {
+            Targets::Named(names, to)
+        }
+        _ => return Err(args.usage()),
+    };
+    let progress: &dyn safix_core::progress::Progress = if json::requested() {
+        &json::JsonTerminal
+    } else {
+        &Terminal
+    };
+    let deployment = deploy::prepare(&workspace()?, targets, dry_run, progress)?;
+    let mut summary = Summary::default();
+    let mut machines = Vec::new();
+    super::abort::drain_transfers();
+    deployment.run(jobs, keep_going, progress, |result| {
+        summary.finish(&result);
+        if json::requested() {
+            machines.push(result);
+        }
+    });
+    let interrupted = safix_core::scratch::interrupted();
+    let ok = summary.failed == 0 && summary.not_started == 0 && interrupted.is_none();
+    if json::requested() {
+        json::emit(&Report {
+            envelope: json::Envelope::new("deploy/1", ok),
+            machines,
+            summary,
+        });
+    } else {
+        output::outln!(
+            "{} planned, {} installed, {} failed, {} not started, {} skipped",
+            summary.planned,
+            summary.installed,
+            summary.failed,
+            summary.not_started,
+            summary.skipped
+        );
+    }
+    if let Some(status) = interrupted {
+        safix_core::scratch::cleanup();
+        return Ok(super::abort::exit_code(status));
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 pub(super) fn host(input: &[String]) -> Outcome {

@@ -272,7 +272,10 @@ impl Registry {
             |name: &String| self.users.contains_key(name) || f.organizations.contains_key(name);
         for (n, m) in &f.machines {
             let at = format!("[machines.{n}]");
-            if m.deploy_to.as_deref().is_some_and(|address| !crate::host::valid_address(address)) {
+            if m.deploy_to
+                .as_deref()
+                .is_some_and(|address| !crate::host::valid_address(address))
+            {
                 return Err(refuse.at(&at, "deploy_to must be an SSH host or user@host"));
             }
             if m.pending && m.recipient.is_some() {

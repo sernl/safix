@@ -1993,9 +1993,16 @@ Signed projects ask for approval at a terminal if the installation plan changes.
 
 /// `safix deploy -h`.
 pub const DEPLOY: &str = "\
-safix deploy <name> --to ADDRESS [--user [--machine NAME]]
+safix deploy (<name>... | --all | --tag TAG) [--to ADDRESS]
+             [--jobs N] [--keep-going] [--dry-run] [--json]
+safix deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]
 
-Build a bundle and send it over SSH to a known host after host setup.
+Use deploy_to (Nix: deployTo), or --to for one name. Automatic selection skips
+pending machines, system configurations and machines without an address.
+Preview offline with --dry-run. Review all changed plans before connecting.
+The first reachable machine must succeed before the rest run (default: 4 at once).
+--keep-going tries another first machine on connection failure and continues
+after later failures. Interrupt to stop starting transfers and wait for running ones.
 Unless using --user or root@host, the remote account needs sudo -n.
 For signed projects, establish host trust on the receiving machine first.
 ";
@@ -2257,7 +2264,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix upload   <machine> --directory DIR | --to ADDRESS
                                                     seed a machine's host identity
   safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
-  safix deploy   <name> --to ADDRESS                install a bundle over SSH
+  safix deploy   <name>... | --all | --tag TAG     install bundles over SSH
   safix host     setup|trust|update|rollback|status|remove manage local installation at boot or login
   safix completions bash|zsh|fish|nushell
                                                     print a shell's completion script

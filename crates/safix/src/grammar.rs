@@ -898,9 +898,24 @@ pub(crate) const BUNDLE: Grammar = Grammar {
 };
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy <name> --to ADDRESS [--user [--machine NAME]]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--user [--machine NAME]] [--jobs N] [--keep-going] [--dry-run] [--json]",
     summary: "install a bundle over SSH",
-    forms: &[form(&[TO, USER_SCOPE, MACHINE], &[Kind::Machine])],
+    forms: &[Form {
+        flags: &[
+            TO,
+            USER_SCOPE,
+            MACHINE,
+            ALL_ENTRIES,
+            Flag::valued("--tag", Kind::Free),
+            Flag::valued("--jobs", Kind::Free),
+            Flag::switch("--keep-going"),
+            DRY_RUN,
+            JSON,
+        ],
+        slots: &[Kind::Machine],
+        repeats_last: true,
+        flags_first: false,
+    }],
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",

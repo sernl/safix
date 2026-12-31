@@ -361,7 +361,9 @@ let
     subjects = {
       machines = lib.mapAttrs (
         _: m:
-        { inherit (m) owner tags; }
+        {
+          inherit (m) owner tags;
+        }
         // lib.optionalAttrs m.pending { inherit (m) pending; }
         // lib.optionalAttrs (m.deployTo != null) { inherit (m) deployTo; }
       ) cfg.machines;

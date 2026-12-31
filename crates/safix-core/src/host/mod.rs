@@ -3,6 +3,7 @@
 mod boot;
 mod bundle;
 mod checkout;
+pub mod deploy;
 mod proof;
 pub(crate) use proof::Policy;
 #[cfg(target_os = "macos")]
@@ -16,7 +17,11 @@ pub use tools::secure_cli;
 
 pub(crate) fn valid_address(address: &str) -> bool {
     static ADDRESS: std::sync::LazyLock<std::result::Result<regex_lite::Regex, regex_lite::Error>> =
-        std::sync::LazyLock::new(|| regex_lite::Regex::new(r"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\[[a-fA-F0-9:.%]+\])$"));
+        std::sync::LazyLock::new(|| {
+            regex_lite::Regex::new(
+                r"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\[[a-fA-F0-9:.%]+\])$",
+            )
+        });
     ADDRESS
         .as_ref()
         .is_ok_and(|pattern| pattern.is_match(address))
@@ -213,8 +218,12 @@ pub fn deliver(
     match destination {
         Destination::Directory(directory) => bundle.save(directory),
         Destination::Remote(address) => {
+            if !valid_address(address) {
+                return Err(fail("expected an SSH host or user@host"));
+            }
+            require("ssh")?;
             bundle.preview(progress);
-            bundle.send(address)
+            deploy::single(bundle, address, progress)
         }
     }
 }

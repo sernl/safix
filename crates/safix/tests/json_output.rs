@@ -178,7 +178,7 @@ fn a_cause_chain_carries_its_codes() {
 /// The committed schemas, embedded at compile time so a run of one test in a
 /// sandbox without the source tree still compares against the committed bytes.
 /// The registry's own unit test holds the command's list to the directory.
-const COMMITTED: [(&str, &[u8]); 10] = [
+const COMMITTED: [(&str, &[u8]); 11] = [
     (
         "access-log-record",
         include_bytes!("../../../schema/access-log-record.schema.json"),
@@ -188,6 +188,10 @@ const COMMITTED: [(&str, &[u8]); 10] = [
     (
         "declaration-file",
         include_bytes!("../../../schema/declaration-file.schema.json"),
+    ),
+    (
+        "deploy",
+        include_bytes!("../../../schema/deploy.schema.json"),
     ),
     ("list", include_bytes!("../../../schema/list.schema.json")),
     (
@@ -497,7 +501,11 @@ deploy_to = "root@spare"
     assert_eq!(edge["summary"]["planned"], 1);
     let (named, _) = both(&fixture, &["deploy", "web", "db", "--dry-run"], &no_nix);
     assert_eq!(named["machines"][0]["name"], "web");
-    let (other, _) = both(&fixture, &["deploy", "web", "--to", "root@other", "--dry-run"], &no_nix);
+    let (other, _) = both(
+        &fixture,
+        &["deploy", "web", "--to", "root@other", "--dry-run"],
+        &no_nix,
+    );
     assert_eq!(other["machines"][0]["address"], "root@other");
     for invalid in [
         &["web", "db", "--to", "other"][..],

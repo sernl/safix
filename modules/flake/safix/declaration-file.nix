@@ -412,7 +412,11 @@ let
           pending = bool;
           deploy_to =
             at: key: v:
-            if builtins.match "([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\\[[a-fA-F0-9:.%]+\\])" (str at key v) == null then
+            if
+              builtins.match
+                "([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\\[[a-fA-F0-9:.%]+\\])"
+                (str at key v) == null
+            then
               invalid file at "deploy_to must be an SSH host or user@host"
             else
               v;

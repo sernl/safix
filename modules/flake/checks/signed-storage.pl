@@ -65,7 +65,7 @@ my %reviewed = (
     'declaration_file/edit/target.rs:restore' => 2,
     # Proof reads signed roster, plan and statement records; Bundle verifies
     # their signatures and binds them to the actual document bytes.
-    'host/proof.rs:prepare' => 2,
+    'host/proof.rs:prepared' => 2,
     'init.rs:run' => 3, 'import.rs:declare' => 5,
     'adduser.rs:refuse_existing' => 1, 'adduser.rs:run' => 6,
     'adduser.rs:write_scaffold' => 1, 'rotate.rs:scaffold' => 6,

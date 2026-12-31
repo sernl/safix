@@ -227,6 +227,13 @@ impl Workspace {
         matches!(self.source, DeclarationSource::DeclarationFile { .. })
     }
 
+    pub(crate) fn managed_machines(&self) -> Result<std::collections::BTreeSet<String>> {
+        if self.resolved_without_nix() {
+            return Ok(std::collections::BTreeSet::new());
+        }
+        self.nix.managed_machines(&self.root)
+    }
+
     pub(crate) fn machine_install(
         &self,
         machine: &str,

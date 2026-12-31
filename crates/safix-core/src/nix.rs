@@ -609,6 +609,21 @@ impl Nix {
             .map(|text| text.trim().to_owned())
     }
 
+    pub(crate) fn managed_machines(
+        &self,
+        root: &Path,
+    ) -> Result<std::collections::BTreeSet<String>> {
+        const ATTRIBUTE: &str = "system configuration names";
+        let target = self.expression(root, if self.entry.is_some() { "" } else { "." }, Some(
+            "outputs: builtins.attrNames ((outputs.nixosConfigurations or {}) // (outputs.darwinConfigurations or {}) // (outputs.systemConfigs or {}))".into(),
+        ));
+        let output = self.evaluate(root, ATTRIBUTE, "--json", target)?;
+        serde_json::from_slice(&output).map_err(|cause| Error::NixSchemaMismatch {
+            attribute: ATTRIBUTE,
+            cause: cause.to_string(),
+        })
+    }
+
     pub(crate) fn machine_install(
         &self,
         root: &Path,

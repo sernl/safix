@@ -2,7 +2,7 @@
 //! by the plan digest; it is never itself authority to install anything.
 pub(crate) mod ancestors;
 use super::{
-    BTreeMap, BTreeSet, MachinePlan, MachineScope, MachineTarget, Result, Roster, Session, Version,
+    BTreeMap, BTreeSet, MachinePlan, MachineScope, MachineTarget, Result, Session, Version,
     Workspace, canonical, fail,
     history::{Kind, Lineage, Node, Scene},
     inventory::{inventory, put},
@@ -250,6 +250,23 @@ pub(crate) fn approve(
     full: bool,
     progress: &dyn Progress,
 ) -> Result<()> {
+    approve_many(ws, [(target, policy)], full, false, progress).map(|_| ())
+}
+
+struct Change<'a> {
+    target: &'a MachineTarget,
+    normalized: Vec<u8>,
+    prior: Option<Vec<u8>>,
+    display: String,
+}
+
+pub(crate) fn approve_many<'a>(
+    ws: &Workspace,
+    plans: impl IntoIterator<Item = (&'a MachineTarget, &'a Policy)>,
+    full: bool,
+    dry_run: bool,
+    progress: &dyn Progress,
+) -> Result<BTreeMap<String, String>> {
     let session = ws
         .signed
         .as_ref()
@@ -257,18 +274,110 @@ pub(crate) fn approve(
     let scene = scene(ws, session);
     let _lock = trust::lock(ws)?;
     let mut local = Trust::load(ws)?;
-    let at = path(target)?;
-    let review = copy(target)?;
-    let normalized = crate::host::json(policy)?;
     let lineage = Lineage::at(PLANS, trust::head(ws, ws.root())?);
-    let prior = current(scene, &lineage, local.as_ref(), &at)?;
-    let roster: &Roster = &session.roster;
+    let mut changes = Vec::new();
+    for (target, policy) in plans {
+        let prior = current(scene, &lineage, local.as_ref(), &path(target)?)?;
+        if let Some(change) = review_plan(scene, target, policy, prior, full, progress)? {
+            changes.push(change);
+        }
+    }
+    if dry_run {
+        return Ok(changes
+            .into_iter()
+            .map(|c| (c.target.machine.clone(), c.display))
+            .collect());
+    }
+    if changes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut question = String::new();
+    for change in &changes {
+        question.push_str(&change.display);
+    }
+    question.push_str(if changes.len() == 1 {
+        "Sign this installation plan? [y/N] "
+    } else {
+        "Sign all these installation plans? [y/N] "
+    });
+    if session.options.unattended
+        || !session.persist
+        || crate::terminal::ask("", &question) != Some(true)
+    {
+        return Err(fail(
+            "Installation plan not approved. Review it at a terminal with safix sign --machine NAME or safix sign --user PERSON [--machine NAME].",
+        ));
+    }
+    let author = session.author(ws)?;
+    let mut signed = Vec::new();
+    for change in changes {
+        let parents = change.prior.as_deref().into_iter().collect::<Vec<_>>();
+        let record = MachinePlan::new(
+            &session.roster.repository,
+            change.target,
+            &change.normalized,
+            author,
+            &parents,
+        )?;
+        let bytes = record.sign(author, &session.roster.signers)?;
+        signed.push((change, bytes, record.serial));
+    }
+    let mut paths = Vec::new();
+    if !ancestors::enabled(ws)? {
+        ancestors::seed(scene, &mut paths, progress)?;
+    }
+    let line = trust::line(ws, ws.root())?;
+    for (change, bytes, serial) in signed {
+        let at = path(change.target)?;
+        let review = copy(change.target)?;
+        if let Some(old) = change.prior {
+            paths.push(retain(ws.root(), &old)?);
+        }
+        put(ws.root(), &at, &bytes)?;
+        put(ws.root(), &review, &change.normalized)?;
+        if let Some(trust) = &mut local {
+            trust.remember(
+                &line,
+                &at,
+                Version {
+                    serial,
+                    digest: sha256_hex(&bytes),
+                },
+                None,
+            );
+        }
+        paths.extend([at, review]);
+    }
+    crate::git::commit_written_files(
+        ws.git(),
+        ws.root(),
+        progress,
+        "chore(safix): approve installation plan",
+        &paths,
+        Some(&ws.git().author_identity(ws.root())?),
+    )?;
+    if let Some(trust) = local {
+        trust.save(ws)?;
+    }
+    Ok(BTreeMap::new())
+}
+
+fn review_plan<'a>(
+    scene: Scene<'_>,
+    target: &'a MachineTarget,
+    policy: &Policy,
+    prior: Option<Vec<u8>>,
+    full: bool,
+    progress: &dyn Progress,
+) -> Result<Option<Change<'a>>> {
+    let normalized = crate::host::json(policy)?;
+    let roster = scene.roster;
     let mut display = format!(
         "{:?} installation of {:?} on {:?}\n",
         target.scope, target.subject, target.machine
     );
     if let Some(bytes) = prior.as_deref() {
-        let old = required(ws.root(), &review)?;
+        let old = required(scene.root, &copy(target)?)?;
         if MachinePlan::parse(bytes)?.plan != sha256_hex(&old) {
             return Err(malformed());
         }
@@ -286,7 +395,7 @@ pub(crate) fn approve(
                 policy.describe(&mut display);
                 progress.write(&display);
             }
-            return Ok(());
+            return Ok(None);
         }
         if full {
             display.push_str("Previous plan:\n");
@@ -300,47 +409,10 @@ pub(crate) fn approve(
         display.push_str("New plan:\n");
         policy.describe(&mut display);
     }
-    if session.options.unattended
-        || !session.persist
-        || crate::terminal::ask("", &format!("{display}Sign this installation plan? [y/N] "))
-            != Some(true)
-    {
-        return Err(fail(
-            "Installation plan not approved. Review it at a terminal with safix sign --machine NAME or safix sign --user PERSON [--machine NAME].",
-        ));
-    }
-    let author = session.author(ws)?;
-    let parents = prior.as_deref().into_iter().collect::<Vec<_>>();
-    let record = MachinePlan::new(&roster.repository, target, &normalized, author, &parents)?;
-    let bytes = record.sign(author, &roster.signers)?;
-    let mut paths = vec![at.clone(), review.clone()];
-    if let Some(old) = prior {
-        paths.push(retain(ws.root(), &old)?);
-    } else if !ancestors::enabled(ws)? {
-        ancestors::seed(scene, &mut paths, progress)?;
-    }
-    put(ws.root(), &at, &bytes)?;
-    put(ws.root(), &review, &normalized)?;
-    let identity = ws.git().author_identity(ws.root())?;
-    crate::git::commit_written_files(
-        ws.git(),
-        ws.root(),
-        progress,
-        "chore(safix): approve installation plan",
-        &paths,
-        Some(&identity),
-    )?;
-    if let Some(trust) = &mut local {
-        trust.remember(
-            &trust::line(ws, ws.root())?,
-            &at,
-            Version {
-                serial: record.serial,
-                digest: sha256_hex(&bytes),
-            },
-            None,
-        );
-        trust.save(ws)?;
-    }
-    Ok(())
+    Ok(Some(Change {
+        target,
+        normalized,
+        prior,
+        display,
+    }))
 }

@@ -148,9 +148,12 @@ impl Selection {
                 if self.includes(&path)
                     && let Some(address) = &machine.deploy_to
                 {
-                    parts.insert(path, json!({
-                        "deployTo": address, "tags": machine.tags, "pending": machine.pending
-                    }));
+                    parts.insert(
+                        path,
+                        json!({
+                            "deployTo": address, "tags": machine.tags, "pending": machine.pending
+                        }),
+                    );
                 }
             }
         }
