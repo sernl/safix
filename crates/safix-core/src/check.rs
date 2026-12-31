@@ -1776,10 +1776,24 @@ impl<'a> Strays<'a> {
             .chain(governed.managed.iter().map(String::as_str))
             .collect();
         let mut found = Vec::new();
+        let inspect = |file: String, readable: bool| -> Result<Finding> {
+            if workspace.signed.is_some() {
+                return Ok(Finding::SignatureInvalid {
+                    reason: format!(
+                        "Unexpected unsigned ciphertext {file}. Review it and restore the declaration or remove the file."
+                    ),
+                });
+            }
+            let path = if readable {
+                workspace.absolute(&file)?
+            } else {
+                workspace.vault_absolute(&file)?
+            };
+            self.judge(file, &read_bytes(&path)?, in_vault && !readable, readable)
+        };
         for file in ciphertext_files(workspace.vault_root(), &governed.encrypted_root)? {
             if !named.contains(file.as_str()) {
-                let bytes = read_bytes(&workspace.vault_absolute(&file)?)?;
-                found.push(self.judge(file, &bytes, in_vault, false)?);
+                found.push(inspect(file, false)?);
             }
         }
         if let Some(readable) = governed.readable_root.as_deref() {
@@ -1789,8 +1803,7 @@ impl<'a> Strays<'a> {
                 .collect();
             for file in ciphertext_files(workspace.root(), readable)? {
                 if !twins.contains(file.as_str()) {
-                    let bytes = read_bytes(&workspace.absolute(&file)?)?;
-                    found.push(self.judge(file, &bytes, false, true)?);
+                    found.push(inspect(file, true)?);
                 }
             }
         }

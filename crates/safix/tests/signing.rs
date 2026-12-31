@@ -463,6 +463,80 @@ fn signed_write_and_substitution() {
 }
 
 #[test]
+fn a_stray_ciphertext_has_no_statement_to_consult() {
+    let p = Project::new();
+    let file = p.fixture.repo.join(p.document());
+    fs::copy(&file, file.with_file_name("extra.yaml")).unwrap();
+    let run = p.run(&["check"], None);
+    assert!(
+        !run.succeeded() && run.stderr.contains("extra.yaml") && run.stderr.contains("unsigned"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let path = f.repo.join("safix.toml");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text = text.replace(
+        "[profiles.default]",
+        "[profiles.default]\nSHARED = { held_by = 'alice', shared_with = ['web'] }",
+    );
+    writeln!(text, "\n[machines.web]\nrecipient = '{}'", f.bob).unwrap();
+    fs::write(&path, &text).unwrap();
+    f.git(&["commit", "-qam", "declare web"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("add web");
+    p.run(&["fix", "--yes"], None)
+        .expect_success("refresh policy");
+    p.run(
+        &["--accept-recipients", "set", "alice", "shared"],
+        Some("first"),
+    )
+    .expect_success("write web value");
+    let file = f
+        .paths_in("HEAD")
+        .into_iter()
+        .find(|p| p.ends_with(".yaml"))
+        .unwrap();
+    let out = f.work.join("offline");
+    let build = ["bundle", "web", "--output", out.to_str().unwrap()];
+    p.run(&build, None).expect_success("verified bundle");
+    fs::remove_dir_all(&out).unwrap();
+    f.make_sops_file(&file, &["shared"]);
+    for args in [build, ["deploy", "web", "--to", "nobody@invalid.invalid"]] {
+        let run = p.run(&args, None);
+        assert!(
+            !run.succeeded() && run.stderr.contains(&file),
+            "{args:?} {}",
+            run.stderr
+        );
+    }
+    assert!(!out.exists());
+    fs::write(path, text.replace(&f.bob, &f.alice)).unwrap();
+    let run = p.run(
+        &[
+            "upload",
+            "web",
+            "--directory",
+            out.to_str().unwrap(),
+            "--identity",
+            "/absent",
+        ],
+        None,
+    );
+    assert!(
+        !run.succeeded() && run.stderr.contains("roster"),
+        "{}",
+        run.stderr
+    );
+    assert!(!out.exists());
+}
+
+#[test]
 fn branch_switch_is_not_a_replay() {
     let p = Project::new();
     let initial = p.fixture.git(&["branch", "--show-current"]);
