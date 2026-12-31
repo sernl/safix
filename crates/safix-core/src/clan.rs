@@ -25,7 +25,7 @@
 //! Machine discovery is `clan machines list`, every machine name clan's own
 //! fleet declares. It exists solely to resolve the machine that addresses a
 //! shared mapping's clan side, since nothing declares one: a caller tries each
-//! name in turn against [`Self::read`] until one resolves, rather than
+//! name in turn against `Self::read` until one resolves, rather than
 //! building a second copy of clan's own registry.
 //!
 //! Enumeration is `clan vars list <machine>`, one line per var that machine's

@@ -237,7 +237,7 @@ pub(crate) trait Backend {
         Ok(())
     }
 
-    /// [`Endpoint::settle`], for a store whose writes are confirmed together.
+    /// `Endpoint::settle`, for a store whose writes are confirmed together.
     fn unconfirmed(&mut self) -> Vec<(String, Error)> {
         Vec::new()
     }

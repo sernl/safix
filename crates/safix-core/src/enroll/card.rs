@@ -872,7 +872,7 @@ impl Ykman {
     /// A refusal carrying what was said and what came back.
     ///
     /// The arguments go in verbatim, which they can because no construction in
-    /// this module carries a credential — [`PUBLIC_WORDS`] is what holds that, and
+    /// this module carries a credential — `PUBLIC_WORDS` is what holds that, and
     /// it is what let the redaction this used to need be deleted rather than
     /// maintained.
     fn refused(arguments: &[String], finished: &std::process::Output) -> Error {

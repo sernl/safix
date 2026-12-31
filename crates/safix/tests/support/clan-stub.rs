@@ -179,7 +179,7 @@ fn get(machine: &str, id: &str) -> ! {
 ///
 /// Read out of the same store [`get`] and [`set`] use, keyed by machine, so a
 /// test declares a var for this to find the way it declares one for `get` to
-/// find: through [`Fixture::clan_seed`] or through a `set` the run itself
+/// find: through `Fixture::clan_seed` or through a `set` the run itself
 /// performed. A stored var's state is `********`, what clan prints for a secret
 /// var with a value. A var named in [`UNSET`] and not stored is listed as
 /// `<not set>`, what clan prints for a declared var without one

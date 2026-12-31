@@ -79,7 +79,7 @@ pub(crate) fn selection_flag(
 
 /// Settle the reason and record the access, before anything is decrypted.
 ///
-/// For a plan that asks neither a store nor a person; [`settled`] is the one
+/// For a plan that asks neither a store nor a person; `settled` is the one
 /// that may.
 pub(crate) fn record(
     workspace: &safix_core::Workspace,

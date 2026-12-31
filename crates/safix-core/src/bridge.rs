@@ -744,7 +744,7 @@ pub fn commit_subject(mapping: &Mapping) -> String {
 /// Converging a two-way mapping toward whichever side changed since the last
 /// recorded agreement.
 ///
-/// [`decide`] reaches [`crate::endpoint::judge`], which is the one statement of
+/// `decide` reaches [`crate::endpoint::judge`], which is the one statement of
 /// the three-way decision every target's convergence rests on; what stays here
 /// is the mapping of its verdict onto this target's own five outcome words, and
 /// the `agrees` closure this target's own format tag builds.
@@ -905,7 +905,7 @@ pub mod bridge_sync {
     /// What a mapping's two current sides, and its remembered agreement, say
     /// to do about it.
     ///
-    /// No `Debug`, for the reason [`crate::sync::Decision`] has none: every
+    /// No `Debug`, for the reason `crate::sync::Decision` has none: every
     /// value held here is a secret, however briefly.
     enum Decision {
         /// Nothing to do.
@@ -1035,7 +1035,7 @@ pub mod bridge_sync {
     ///
     /// The comparison that decides a write is happening at all already ran in
     /// [`decide`]; what remains here is the stale-generator refusal
-    /// [`one_export`] has, so a two-way push into clan is refused under
+    /// `one_export` has, so a two-way push into clan is refused under
     /// the identical condition and the identical message a safix-to-clan
     /// write of the same mapping would be.
     fn push(
@@ -1181,7 +1181,7 @@ pub mod bridge_sync {
     /// Reached from the same `sync clan` dispatch as [`super::sync`], with
     /// the same `direction`/`only`: a two-way mapping named under a one-way
     /// `--direction` filter, or a one-way mapping named under `--direction
-    /// two-way`, is refused by [`selected`]'s own generic mismatch refusal
+    /// two-way`, is refused by `selected`'s own generic mismatch refusal
     /// before this function's own loop is reached \u{2014} the same refusal
     /// [`super::sync`] raises for its own two directions.
     ///

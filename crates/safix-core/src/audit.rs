@@ -415,7 +415,7 @@ pub struct OnePasswordReport {
     /// outcome.
     pub compared: Vec<OnePasswordFinding>,
     /// Items in a declared vault that no declared mapping accounts for, in the
-    /// same shape [`onepassword::Report::lingering`] gives it.
+    /// same shape `onepassword::Report::lingering` gives it.
     ///
     /// Information rather than a finding: excluded from
     /// [`OnePasswordReport::is_clean`] the way every other target's is, so an

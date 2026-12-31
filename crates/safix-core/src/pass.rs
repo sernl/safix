@@ -414,7 +414,7 @@ pub struct Store {
 impl Store {
     /// The declared store, checked to be one, with its own names read.
     ///
-    /// The check happens here rather than in [`Endpoint::unlock`] and before
+    /// The check happens here rather than in `Endpoint::unlock` and before
     /// any mapping is read, which is what makes it a refusal that costs the
     /// operator nothing: a run that treated an absent store as an empty one
     /// would report every mapping as one-sided and, in `backup` mode, write.

@@ -1,7 +1,7 @@
 //! The values a delivery reads from a mapped store because safix holds none.
 //!
 //! An entry's declaration names the stores, evaluation found the mapping each
-//! is read through, and [`Stores::ask`] walks them in order. One answer moves
+//! is read through, and `Stores::ask` walks them in order. One answer moves
 //! it on, that the store holds no such item; every other answer that is not a
 //! value ends the run with that store's refusal, because a store that is
 //! locked or signed out says nothing about whether the item is there.

@@ -42,7 +42,7 @@
 //! # What it records
 //!
 //! Every role played, one word per line, in the order it was played — what
-//! [`crates/safix/tests/harness/mod.rs`]'s `transport_invocations` reads,
+//! `crates/safix/tests/harness/mod.rs`'s `transport_invocations` reads,
 //! and what the no-network and no-write-session claims are asserted against: a
 //! `--directory` run's list holds no `ssh-keyscan` and no `ssh`. `ssh`'s own
 //! argument vector and the bytes it read from standard input — the tarball

@@ -90,7 +90,7 @@ pub(crate) fn render(stamp: Option<u64>) -> String {
 /// One stamp at one offset, `dd/mm/yyyy hh:mmam`.
 ///
 /// Separated from [`render`] by the offset so the arithmetic is testable
-/// without a timezone: the machine's own answer is [`offset`]'s business.
+/// without a timezone: the machine's own answer is `offset`'s business.
 fn local(seconds: u64, offset: i64) -> String {
     let at = i64::try_from(seconds)
         .unwrap_or(i64::MAX)

@@ -63,7 +63,7 @@
 //! by every process on the host through `/proc/*/cmdline`, where an environment
 //! is readable by the same uid and root alone, so the key is placed in the
 //! lesser exposure rather than in none, which this transport does not offer.
-//! [`tests::no_argument_vector_can_carry_a_value`] is what holds that decision.
+//! `tests::no_argument_vector_can_carry_a_value` is what holds that decision.
 //!
 //! # Every write is a read-modify-write
 //!
@@ -71,7 +71,7 @@
 //! the value, the declared fields and — on a two-way mapping — the memory field
 //! on that object, and sends the whole object back. A write that constructed a
 //! fresh payload would delete every field of the item the declaration does not
-//! govern, which is what [`tests::an_edit_carries_the_rest_of_the_item_forward`]
+//! govern, which is what `tests::an_edit_carries_the_rest_of_the_item_forward`
 //! holds.
 
 use std::cell::RefCell;
