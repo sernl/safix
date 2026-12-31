@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
 source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
 nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.outPath')
 work=$(mktemp -d)
@@ -9,10 +10,11 @@ unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
 if [[ $(uname) == Linux ]]; then
     guest=$(docker run --rm -id --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
         --mount "type=bind,src=$work,dst=/delivery,readonly" \
+        --mount "type=bind,src=/usr/local/bin/sops,dst=/usr/local/bin/sops,readonly" \
         --mount "type=bind,src=/usr/local/bin/safix,dst=/usr/local/bin/safix,readonly" alpine:latest sh)
     trap 'docker stop -t 1 "$guest" >/dev/null' EXIT
     target() { docker exec -i "$guest" "$@"; }
-    target apk add --no-cache age openrc diffutils
+    target apk add --no-cache age openrc diffutils openssh-keygen
     store=/run/safix
     state=/var/lib/safix
     directory=/delivery
@@ -39,10 +41,10 @@ cat >flake.nix <<EOF
   outputs = { self, nixpkgs, safix }: {
     safix.lib = (import (safix + "/lib") { inherit (nixpkgs) lib; }).mkVault {
       root = ./.;
-      modules = [{ flake.safix = {
+      modules = [ ./signing.nix { flake.safix = {
         users.alice = {
           recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")";
-          private.token.format = "age";
+          private.token = {};
           sharedWith.web.token = {};
           perTag.edge.force.token.mode = "0600";
         };
@@ -56,7 +58,8 @@ cat >flake.nix <<EOF
   };
 }
 EOF
-git add flake.nix
+printf '{}\n' >signing.nix
+git add flake.nix signing.nix
 nix flake lock
 git add flake.lock
 git commit -qm declare
@@ -64,9 +67,25 @@ safix fix --yes
 git add -A
 git commit --allow-empty -qm policy
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
-safix bundle web --output "$work/web"
 safix bundle alice --user --machine web --output "$work/person"
 grep -Eq '"mode"[[:space:]]*:[[:space:]]*"0600"' "$work/person/manifest.json"
+safix fix --yes
+git add -A
+git commit -qm 'record recipients' --allow-empty
+export SAFIX_SIGNING_KEY=$RUNNER_TEMP/flake-signer
+ssh-keygen -t ed25519 -q -N '' -f "$SAFIX_SIGNING_KEY"
+cat >signing.nix <<EOF
+{
+  flake.safix.signing.required = true;
+  flake.safix.users.alice.signingKey = "$(cat "$SAFIX_SIGNING_KEY.pub")";
+}
+EOF
+git commit -qam 'require signing'
+printf 'yes\n' | safix sign --adopt
+approve sign --machine web
+roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+safix bundle web --output "$work/web"
+target safix host trust --from "$directory/web" --trusted-roster "$roster"
 target safix host update --from "$directory/web"
 safix get alice token | target cmp -s - "$store/token"
 { printf 'TOKEN='; safix get alice token; } | target cmp -s - "$store/env"
