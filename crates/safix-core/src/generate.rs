@@ -1249,7 +1249,9 @@ fn run_fragment(
     let input = child.stdin.take();
     let feed = move || match (candidate, input) {
         (Some(value), Some(mut pipe)) => value.write_to(&mut pipe),
-        (Some(_), None) => Err(std::io::Error::other("validation input pipe is unavailable")),
+        (Some(_), None) => Err(std::io::Error::other(
+            "validation input pipe is unavailable",
+        )),
         (None, _) => Ok(()),
     };
     #[cfg(target_os = "macos")]

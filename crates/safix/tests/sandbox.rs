@@ -134,7 +134,7 @@ exit 8
             .run_env(&["generate", "alice", "fail"], None, &[NO_NIX])
             .expect_refusal("exit 8");
         failed.silent_about("orphan-");
-        assert!(fixture.staging_roots().is_empty());
+        assert_eq!(fixture.staging_roots(), Vec::<std::path::PathBuf>::new());
     }
 
     #[test]
@@ -157,7 +157,7 @@ kill -ABRT "$$"
             .run_env(&["generate", "alice"], None, &[NO_NIX])
             .expect_refusal("a generator killed by SIGABRT");
         run.says("aborting");
-        assert!(fixture.staging_roots().is_empty());
+        assert_eq!(fixture.staging_roots(), Vec::<std::path::PathBuf>::new());
     }
 
     #[test]
