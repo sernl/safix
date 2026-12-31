@@ -2,7 +2,7 @@
 title: "Commands: drift and convergence"
 ---
 
-This page describes `check`, which reports where the repository disagrees with its declarations, `fix`, which converges what can be converged without a decision, and `prune`, which removes the generated files no declaration names.
+`check` reports drift, `fix` converges policy and ciphertext, `merge` resolves Git conflicts by entry and `prune` removes generated files no declaration names.
 What every subcommand shares is in [Command reference](../cli.md).
 
 ## check
@@ -86,6 +86,7 @@ Neither flag changes it.
 | Code | When |
 | --- | --- |
 | `safix::recipients_unreadable` | A governed file's recipients could not be read; a raw age header that is not age v1 arrives as its cause, `safix::age_header_unreadable` |
+| `safix::conflict_entries` | A governed file is unmerged in Git's index; run `safix merge` |
 | `safix::stanza_unreadable`, `safix::document_unreadable` | A SOPS document or its metadata is malformed |
 | `safix::stamp_record_unparsable` | A per-value record is not the one line safix writes |
 
@@ -159,6 +160,59 @@ It commits nothing: re-wrapping every governed file is a diff to read first, wit
 | `safix::vault_relocation_unclaimed` | A document to relocate holds a value no declaration claims; nothing changed |
 | `safix::vault_relocation_conflict` | A name to relocate holds another value at its destination; nothing changed |
 | `safix::mid_operation`, `safix::conflict_entries`, `safix::uncommitted_changes` | The repository is mid-operation, or a file `fix` would rewrite has unmerged entries or changes of yours |
+
+## merge
+
+```text
+safix merge [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]
+safix merge --ours-all [--accept-recipients]
+safix merge --theirs-all [--accept-recipients]
+safix merge --setup
+safix merge --driver <base> <ours> <theirs> <path>
+```
+
+Reads conflicting versions from the Git index in the storage repository.
+Resolves independent and identical edits automatically and asks on a terminal about competing edits.
+The result is encrypted for the current declarations, checked by decryption and staged without committing or continuing Git.
+See [Merging encrypted files](../../guides/merging.md) for the driver, examples and recovery.
+
+### Options
+
+```text
+--ours <entry>    force stage two for an entry or user/entry; repeat for more entries
+--theirs <entry>  force stage three for an entry or user/entry; repeat for more entries
+--ours-all        keep stage two for all disputed entries
+--theirs-all      keep stage three for all disputed entries
+--accept-recipients  approve all listed additions to the current SOPS audience without a prompt
+--setup           install the clone-local Git driver and update .gitattributes
+--driver          for Git only; merge %O, %A and %B for %P into %A
+```
+
+During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
+Choices apply to the entire group of outputs of a generator.
+Named choices override independent edits, but blanket choices do not.
+Without approval, new SOPS recipients prevent staging even if all entries merged automatically.
+
+### What it writes
+
+`merge` stages the resolved encrypted files, their associated public outputs and records, and a regenerated `.sops.yaml` if it conflicted.
+It removes an encrypted file when no entries remain.
+It does not commit or continue the Git operation.
+
+`--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
+`--driver` replaces only the temporary file Git supplies for the current side, and only after verification.
+
+### Exit status
+
+Zero on success, nonzero on refusal.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::merge` | A choice is missing, declarations are unresolved, a stage is unsafe or installation fails |
+| `safix::no_audience_for_file` | No declared audience covers the document |
+| `safix::storage_path_unwalkable` | A storage path crosses a symbolic link or `.git` |
 
 ## prune
 

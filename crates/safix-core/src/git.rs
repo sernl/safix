@@ -358,7 +358,7 @@ impl Git {
         })
     }
 
-    fn command(&self, root: &Path) -> Command {
+    pub(crate) fn command(&self, root: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command.arg("-C").arg(root);
         command

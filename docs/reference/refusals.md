@@ -82,7 +82,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::entries_differ` | The two entries differ, and nothing was written | Re-run and type the same value twice |
 | `safix::empty_value` | The value is empty | Supply a value; an empty pipe is the state a failed upstream command leaves behind |
 | `safix::mid_operation` | The repository is part-way through an operation a commit would disturb | Finish or abort it before setting a secret |
-| `safix::conflict_entries` | The target file has unmerged conflict entries | Resolve them before setting a secret |
+| `safix::conflict_entries` | Git has unmerged index stages for the named file | Review declarations and run [`safix merge`](../guides/merging.md) |
+| `safix::merge` | Resolution or driver setup cannot proceed safely | Resolve declaration conflicts, check identities and answer disputed entries as directed in [Merging encrypted files](../guides/merging.md) |
 | `safix::uncommitted_changes` | The target file already has changes a commit here would sweep up | Commit or discard them first, then re-run |
 | `safix::git_unavailable` | The git binary could not be run | Install it, or name the one to use in `SAFIX_GIT` |
 | `safix::git_command_failed` | git ran and refused | It names the arguments it ran |
