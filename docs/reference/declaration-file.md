@@ -110,6 +110,8 @@ Each `[organizations.<name>.custody.<anchor>]` holds a public `key` and an optio
 
 The user's `per_host.<hostname>` and `per_tag.<tag>` select entries for that person, not for the system.
 Each has `add`, `omit` and `force` tables keyed by entry name, applied in that order across matching scopes.
+Within each step a host override applies first and tags follow in the machine’s declared order.
+The last matching override replaces the whole earlier override for that entry.
 An override can set `path`, `mode` or `rotation`.
 Here `force` restores the entry the host omitted.
 These selections do not grant a recipient access.
@@ -498,7 +500,10 @@ In nix the same rules are flake checks; a declaration file has no flake check un
 
 `extends` merges the named files in order, a later one winning and a shared ancestor applied once.
 A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, a store target's fields and mappings replace per name, a mirror is replaced whole, `[storage]` merges per field, and `[project]` is never inherited.
-A target that is missing, resolves outside the repository after symbolic links are followed, or forms a cycle is refused with `safix::declaration_extends_unresolvable`.
+A later machine, service, group, organization or silo set replaces the earlier record of that name in full, including its recipients or members.
+Check the resulting recipient policy with `safix check` before sharing any values.
+A missing target, a cycle, a path leaving the repository or a symbolic link below the repository root (including the initial declaration file) is refused with `safix::declaration_extends_unresolvable`.
+Use a regular declaration file and write the real path in `extends`.
 
 ## What is refused
 

@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Both readers refuse a symbolic link in `safix.toml` or any component of an `extends` path below the repository root.
+  Use a regular declaration file and write the real path in `extends`.
+
 ### Added
 
 - `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
