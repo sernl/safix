@@ -232,13 +232,13 @@ if [[ $(uname) == Linux ]]; then
     [[ $rc == 1 ]]
 fi
 signed_lifecycle "$work" "$state" "$store"
-sudo cp "$unit" "$work/unit"
+sudo cp "$unit" "$work/service-backup"
 printf '\n' | sudo tee -a "$unit" >/dev/null
 machine boot
 verify
 if machine update --from "$work/first"; then exit 1; fi
 if machine remove --yes; then exit 1; fi
-sudo cp "$work/unit" "$unit"
+sudo cp "$work/service-backup" "$unit"
 machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]
