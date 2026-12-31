@@ -367,6 +367,10 @@ A script writes the entry it belongs to and each further output in `files` under
 Declare those entries for the same holder.
 
 ```toml
+[project]
+name = "web"
+revision = "1.0"
+
 [profiles.default]
 SEED = { type = "hex", generate = true }
 LABEL = {}

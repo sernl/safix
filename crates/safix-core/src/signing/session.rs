@@ -104,6 +104,18 @@ pub(super) fn roster_delta(
     Ok(report)
 }
 
+/// Which documents an invocation requires.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Verify every file and reject statements outside the inventory.
+    #[default]
+    All,
+    /// Collect obsolete statements for a confirmed prune.
+    Prune,
+    /// Authenticate only the requested documents, on first use.
+    OnDemand,
+}
+
 /// A CLI invocation's explicit replay and recipient decisions.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Options {
@@ -113,10 +125,8 @@ pub struct Options {
     pub accept_recipients: bool,
     /// Do not ask for approval in unattended jobs.
     pub unattended: bool,
-    /// List obsolete statements for a confirmed prune instead of stopping at the first.
-    pub pruning: bool,
-    /// Verify documents on first use, rather than scanning the complete repository.
-    pub on_demand: bool,
+    /// How much of the repository the command inspects.
+    pub scope: Scope,
 }
 
 pub(crate) struct Session {
@@ -291,7 +301,7 @@ impl Session {
         let mut session = Self::snapshot(
             ws,
             Options {
-                on_demand: false,
+                scope: Scope::All,
                 ..self.options
             },
             roster,
@@ -311,7 +321,7 @@ impl Session {
                 .ok_or_else(super::malformed)?;
             session.roster.parents = BTreeSet::from([super::sha256_hex(&previous)]);
             session.roster.recipients = subjects(ws)?;
-            session.roster.signer = author.name().to_owned();
+            author.name().clone_into(&mut session.roster.signer);
             let signed = session.roster.sign(author, &self.roster.signers)?;
             session.enrollment = Some((previous, signed));
         }
@@ -338,14 +348,14 @@ impl Session {
         let root = ws.vault_root();
         let files = inventory::inventory(ws)?;
         let mut orphans = Vec::new();
-        if !options.on_demand {
+        if options.scope != Scope::OnDemand {
             for path in crate::check::files_under(root, ".safix/statements")? {
                 if !path
                     .strip_prefix(".safix/statements/")
                     .and_then(|p| p.strip_suffix(".sig"))
                     .is_some_and(|f| files.contains_key(f))
                 {
-                    if options.pruning {
+                    if options.scope == Scope::Prune {
                         orphans.push(path);
                         continue;
                     }
@@ -362,16 +372,16 @@ impl Session {
             Some(Snapshot::new(ws, ws.root(), inventory::readable(ws)?)?)
         };
         let session = Self {
-            persist,
-            enrollment: None,
             roster,
             documents,
             readable,
             orphans,
             author: OnceLock::new(),
             options,
+            persist,
+            enrollment: None,
         };
-        if !options.on_demand {
+        if options.scope != Scope::OnDemand {
             session.documents.load(ws, root, &session, trust, None)?;
             if let Some(readable) = &session.readable {
                 readable.load(ws, ws.root(), &session, trust, None)?;
@@ -533,7 +543,7 @@ impl Session {
     ) -> Result<()> {
         let mut vault = self.files()?;
         let mut pending = self.prepare(ws, &vault, self.root(), paths)?;
-        if self.options.pruning {
+        if self.options.scope == Scope::Prune {
             for path in paths {
                 if self.documents.members.contains_key(path)
                     || read(ws.vault_root(), path)?.is_some()
@@ -599,7 +609,8 @@ impl Session {
             let mut diff = doc.diff(root)?;
             if root == self.root()
                 && diff.contains(path)
-                && path.ends_with(".age")
+                && crate::ciphertext::Format::from_path(Path::new(path))?
+                    == crate::ciphertext::Format::Age
                 && let Some(cipher) = read(root, path)?
                 && let Some(record) = age_audience::record_for(ws.placements()?, path)
             {

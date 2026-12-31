@@ -201,25 +201,10 @@ pub fn run_committing(
     })?;
     scratch::keep_dirs();
 
-    // Whether this write changed anything, asked of git and asked before the
-    // stamp is touched. `updated` dates the last change to a value rather than
-    // the last run of this command: re-setting the identical value is the
-    // "unchanged" case `commit_written_files` already declines to commit, and
-    // a stamp moved there would put a bookkeeping-only commit in the history
-    // for a write that did not happen. Staging the one path is what makes the
-    // question answerable, and it is the same staging the commit below repeats.
-    let value_path = std::slice::from_ref(&relative);
     let changed = if let Some(session) = &workspace.signed {
         session.changed(&relative)?
     } else {
-        workspace
-            .git()
-            .stage(workspace.vault_root(), value_path)
-            .map_err(|error| workspace.vault_commit_error(error))?;
-        workspace
-            .git()
-            .has_staged_changes(workspace.vault_root(), value_path)
-            .map_err(|error| workspace.vault_commit_error(error))?
+        value_changed(workspace, std::slice::from_ref(&relative))?
     };
     let mut written = vec![relative.clone()];
     if changed {
@@ -235,6 +220,16 @@ pub fn run_committing(
         workspace.record_vault_commit(progress)?;
     }
     Ok(0)
+}
+
+// A repeated value must not move its stamp. Compare the staged document
+// before touching the stamp that would travel in the same commit.
+fn value_changed(workspace: &Workspace, paths: &[String]) -> Result<bool> {
+    let git = workspace.git();
+    let root = workspace.vault_root();
+    git.stage(root, paths)
+        .and_then(|()| git.has_staged_changes(root, paths))
+        .map_err(|error| workspace.vault_commit_error(error))
 }
 
 /// Hands `set` a value read before the write began.

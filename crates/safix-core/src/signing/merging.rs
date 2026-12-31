@@ -207,9 +207,9 @@ impl Merging {
             roster,
             author,
             documents,
+            base,
             ours,
             theirs,
-            base,
             staged,
             changes,
         }))

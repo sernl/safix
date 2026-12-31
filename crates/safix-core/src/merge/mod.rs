@@ -546,6 +546,40 @@ impl Resolution<'_> {
         Ok(())
     }
 
+    fn seal(
+        &self,
+        workspace: &Workspace,
+        documents: BTreeMap<String, Entries>,
+        age_records: &BTreeSet<&str>,
+        files: &mut Files,
+    ) -> Result<()> {
+        for (n, (path, entries)) in documents.into_iter().enumerate() {
+            let layout = self.layouts.get(&path).ok_or_else(declarations)?;
+            let recipients = audience(workspace, &path)?;
+            let candidate = self.scratch.0.join(format!("sealed-{n}"));
+            let bytes = if entries.is_empty() {
+                None
+            } else {
+                layout.seal(&candidate, &entries, recipients, self.ids)?;
+                Some(fs::read(candidate).map_err(|_| fail("Cannot read verified document."))?)
+            };
+            if layout.format == Format::Age
+                && let Some(record) = age_audience::record_for(workspace.placements()?, &path)
+                && (self.signed.is_some() || age_records.contains(record))
+            {
+                files.insert(
+                    record.to_owned(),
+                    bytes.as_deref().map(|data| {
+                        age_audience::line(&age_audience::audience_digest(recipients), data)
+                            .into_bytes()
+                    }),
+                );
+            }
+            files.insert(path, bytes);
+        }
+        Ok(())
+    }
+
     fn resolve(
         &mut self,
         placements: &Placements,
@@ -787,7 +821,6 @@ pub fn run(
     let scratch = Scratch::new(repo.root)?;
     let ids = Identities::from_environment()?;
     let mut resolution = Resolution {
-        signed,
         repo,
         index,
         operation,
@@ -796,6 +829,7 @@ pub fn run(
         ids: &ids,
         layouts: &layouts,
         opened: BTreeMap::new(),
+        signed,
     };
     let mut current = BTreeMap::new();
     let mut age_records = BTreeSet::new();
@@ -858,30 +892,7 @@ pub fn run(
             "Review new recipients first. Use --accept-recipients only if you approve the listed access.",
         ));
     }
-    for (n, (path, entries)) in documents.into_iter().enumerate() {
-        let layout = layouts.get(&path).ok_or_else(declarations)?;
-        let recipients = audience(workspace, &path)?;
-        let candidate = scratch.0.join(format!("sealed-{n}"));
-        let bytes = if entries.is_empty() {
-            None
-        } else {
-            layout.seal(&candidate, &entries, recipients, &ids)?;
-            Some(fs::read(candidate).map_err(|_| fail("Cannot read verified document."))?)
-        };
-        if layout.format == Format::Age
-            && let Some(record) = age_audience::record_for(placements, &path)
-            && age_records.contains(record)
-        {
-            files.insert(
-                record.to_owned(),
-                bytes.as_deref().map(|data| {
-                    age_audience::line(&age_audience::audience_digest(recipients), data)
-                        .into_bytes()
-                }),
-            );
-        }
-        files.insert(path, bytes);
-    }
+    resolution.seal(workspace, documents, &age_records, &mut files)?;
     if let Some(verified) = resolution.signed.take() {
         verified.finish(&mut files, &resolution.index)?;
     }
