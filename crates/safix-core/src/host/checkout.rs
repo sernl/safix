@@ -1,7 +1,6 @@
 //! A local deployment reads data, never Git configuration, filters, hooks or a flake.
 
 use std::fs::File;
-use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path};
 
@@ -77,17 +76,6 @@ pub(super) fn build(from: &Path, subject: &str, machine: &str, user: bool) -> Re
         if !path.starts_with(&vault) {
             return Err(refuse(&path));
         }
-        let file = open(&path, &root)?;
-        if !file.metadata().map_err(io(&path))?.is_file() {
-            return Err(refuse(&path));
-        }
-        let mut bytes = Vec::new();
-        file.take(super::bundle::LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(io(&path))?;
-        if bytes.len() as u64 > super::bundle::LIMIT {
-            return Err(fail("ciphertext exceeds 512 MiB"));
-        }
-        Ok(bytes)
+        super::bundle::read_bounded(open(&path, &root)?, &path, super::bundle::LIMIT)
     })
 }

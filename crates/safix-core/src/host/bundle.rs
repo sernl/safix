@@ -1,11 +1,12 @@
 //! The transport accepts a closed set of content-addressed files, not an archive.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
 
 use super::{Result, fail, io, json, require, write_new};
@@ -380,7 +381,17 @@ impl Bundle {
     }
 
     pub(super) fn open(directory: &Path) -> Result<Self> {
-        let bundle = Self::decode(|name| read_file(&directory.join(name)))?;
+        let dir = open(directory, READ_FLAGS | OFlags::DIRECTORY, Mode::empty())
+            .map_err(|cause| io(directory)(cause.into()))?;
+        let mut remaining = LIMIT;
+        let bundle = Self::decode(|name| {
+            let path = directory.join(name);
+            let file = openat(&dir, name, READ_FLAGS, Mode::empty())
+                .map_err(|cause| io(&path)(cause.into()))?;
+            let bytes = read_bounded(file.into(), &path, remaining)?;
+            remaining = remaining.saturating_sub(bytes.len() as u64);
+            Ok(bytes)
+        })?;
         for entry in fs::read_dir(directory).map_err(io(directory))? {
             let name = entry.map_err(io(directory))?.file_name();
             if !name.to_str().is_some_and(|name| {
@@ -389,6 +400,7 @@ impl Bundle {
                 return Err(fail("unreferenced file in bundle directory"));
             }
         }
+        bundle.validate()?;
         Ok(bundle)
     }
 
@@ -428,13 +440,11 @@ impl Bundle {
                 documents.insert(name.to_owned(), bytes);
             }
         }
-        let bundle = Self {
+        Ok(Self {
             header,
             manifest,
             documents,
-        };
-        bundle.validate()?;
-        Ok(bundle)
+        })
     }
 
     pub(super) fn receive(mut input: impl Read) -> Result<Self> {
@@ -462,6 +472,7 @@ impl Bundle {
         if input.read(&mut [0]).map_err(broken)? != 0 {
             return Err(fail("unexpected data after bundle"));
         }
+        bundle.validate()?;
         Ok(bundle)
     }
 
@@ -512,10 +523,29 @@ impl Bundle {
     }
 }
 
+const READ_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NONBLOCK);
+
 pub(super) fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let meta = path.symlink_metadata().map_err(io(path))?;
-    if !meta.is_file() || meta.len() > LIMIT {
-        return Err(fail("expected a regular bundle file of at most 512 MiB"));
+    let file = open(path, READ_FLAGS, Mode::empty()).map_err(|cause| io(path)(cause.into()))?;
+    read_bounded(file.into(), path, LIMIT)
+}
+
+pub(super) fn read_bounded(file: File, path: &Path, remaining: u64) -> Result<Vec<u8>> {
+    let meta = file.metadata().map_err(io(path))?;
+    if !meta.is_file() || meta.len() > remaining {
+        return Err(fail(
+            "expected regular files within the bundle limit of 512 MiB",
+        ));
     }
-    fs::read(path).map_err(io(path))
+    let mut bytes = Vec::new();
+    file.take(remaining.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io(path))?;
+    if bytes.len() as u64 > remaining {
+        return Err(fail("bundle exceeds 512 MiB"));
+    }
+    Ok(bytes)
 }
