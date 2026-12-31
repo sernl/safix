@@ -2331,6 +2331,28 @@ fn include_group(
     Ok(())
 }
 
+fn mirror_scopes(
+    reader: &Reader<'_>,
+    table: &Map<String, Value>,
+    at: &str,
+    where_: &str,
+) -> Result<Option<BTreeSet<(String, String)>>> {
+    if !table.contains_key("scopes") {
+        return Ok(None);
+    }
+    let scopes = reader.strings(table, at, "scopes")?;
+    if let Some(unknown) = scopes
+        .iter()
+        .find(|scope| !reader.declarations.scopes.contains_key(*scope))
+    {
+        return Err(reader.invalid(
+            at,
+            format!("{where_}.scopes names '{unknown}', which [scopes] does not declare"),
+        ));
+    }
+    Ok(Some(reader.scoped(&scopes)))
+}
+
 /// Every mirror's mappings, per target, sorted by id; refused as the nix
 /// expansion refuses them.
 fn expand(
@@ -2366,20 +2388,7 @@ fn expand(
         }
         include_group(reader, table, &at, &mut users)?;
         reader.names_only_stored(&at, &where_, &names)?;
-        let scopes = table
-            .get("scopes")
-            .map(|_| reader.strings(table, &at, "scopes"))
-            .transpose()?;
-        if let Some(unknown) = scopes
-            .iter()
-            .flatten()
-            .find(|scope| !reader.declarations.scopes.contains_key(*scope))
-        {
-            return Err(reader.invalid(
-                &at,
-                format!("{where_}.scopes names '{unknown}', which [scopes] does not declare"),
-            ));
-        }
+        let within = mirror_scopes(reader, table, &at, &where_)?;
         if users.is_empty() && !table.contains_key("group") {
             return Err(reader.invalid(&at, format!("{where_} covers no user: declare users")));
         }
@@ -2396,7 +2405,6 @@ fn expand(
             ));
         }
         let people: BTreeSet<&String> = users.iter().collect();
-        let within = scopes.map(|scopes| reader.scoped(&scopes));
         let patterns: Vec<Vec<char>> = names.iter().map(|p| p.chars().collect()).collect();
         for target in targets() {
             let Some(leg) = table.get(target.table) else {
