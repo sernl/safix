@@ -38,12 +38,20 @@ signing_key = "{}"
 required = true
 [profiles.default]
 API_TOKEN = {{ description = "token", held_by = "alice" }}
+[pass]
+store = "{}"
+[pass.mappings.api]
+mode = "safix-to-pass"
+safix = {{ user = "alice", name = "api_token" }}
+pass = {{ path = "alice/api" }}
 "#,
                 fixture.alice,
-                public.trim()
+                public.trim(),
+                fixture.pass_store().display()
             ),
         )
         .unwrap();
+        fixture.pass_store_exists();
         fixture.git(&["add", "-A"]);
         fixture.git(&["commit", "-qm", "declare signing"]);
         let project = Self {
@@ -56,11 +64,14 @@ API_TOKEN = {{ description = "token", held_by = "alice" }}
         project
             .run(&["fix", "--yes"], None)
             .expect_success("policy");
+        project
+            .fixture
+            .git(&["commit", "-qm", "record policy", "--", ".sops.yaml"]);
         project.set("original").expect_success("set");
         project
     }
     fn run(&self, args: &[&str], input: Option<&str>) -> Run {
-        let store = self.fixture.store_env();
+        let store = self.fixture.pass_env();
         let mut env: Vec<(&str, &str)> = store
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -73,6 +84,19 @@ API_TOKEN = {{ description = "token", held_by = "alice" }}
     }
     fn set(&self, value: &str) -> Run {
         self.run(&["set", "alice", "api_token"], Some(value))
+    }
+    fn add_generator(&self) {
+        let path = self.fixture.repo.join("safix.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            text.replace(
+                "description = \"token\"",
+                "type = \"password\", generate = true",
+            ),
+        )
+        .unwrap();
+        self.fixture.git(&["commit", "-qam", "enable generation"]);
     }
     fn document(&self) -> String {
         self.fixture
@@ -129,9 +153,9 @@ fn signed_write_and_substitution() {
         &["check", "--json"],
         &["fix", "--yes"],
         &["set", "alice", "api_token"],
-        &["generate"],
-        &["audit", "keepassxc", "alice"],
-        &["sync", "keepassxc", "alice"],
+        &["run", "--only", "api_token", "alice", "--", "true"],
+        &["audit", "pass"],
+        &["sync", "pass"],
     ] {
         let run = p.run(args, Some("different"));
         assert!(!run.succeeded(), "{args:?}");
@@ -151,7 +175,15 @@ fn signed_write_and_substitution() {
             run.stderr
         );
     }
-    assert_eq!(head, p.fixture.git(&["rev-parse", "HEAD"]));
+    assert!(p.fixture.pass_holds("alice/api").is_none());
+    p.add_generator();
+    let run = p.run(&["generate", "alice", "api_token"], None);
+    assert!(
+        !run.succeeded() && run.stderr.contains(&path),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(head.trim(), p.fixture.git(&["rev-parse", "HEAD~1"]).trim());
 }
 
 #[test]
@@ -181,6 +213,7 @@ fn unsigned_input_never_reaches_a_generator() {
         return;
     }
     let p = Project::new();
+    p.add_generator();
     let path = p.document();
     fs::remove_file(
         p.fixture
@@ -191,6 +224,80 @@ fn unsigned_input_never_reaches_a_generator() {
     let run = p.run(&["generate", "alice", "api_token"], None);
     assert!(!run.succeeded());
     assert!(run.stderr.contains("Missing statement"), "{}", run.stderr);
+}
+
+#[test]
+fn a_replaced_roster_record_or_declaration_blocks_readers_and_writers() {
+    let p = Project::new();
+    let path = p.document();
+    let statement = fs::read(
+        p.fixture
+            .repo
+            .join(safix_core::signing::statement_path(&path)),
+    )
+    .unwrap();
+    let record = safix_core::signing::Statement::parse(&statement)
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|(f, hash)| f != &path && hash.is_some())
+        .unwrap()
+        .0;
+    let toml = fs::read_to_string(p.fixture.repo.join("safix.toml")).unwrap();
+    let head = p.fixture.git(&["rev-parse", "HEAD"]);
+    for (target, substitution) in [
+        (record.as_str(), "forged".to_owned()),
+        (".safix/roster", "forged".to_owned()),
+        ("safix.toml", toml.replace(&p.fixture.alice, &p.fixture.bob)),
+        (
+            "safix.toml",
+            toml.replace("[signing]\nrequired = true\n", "")
+                .lines()
+                .filter(|s| !s.starts_with("signing_key"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    ] {
+        let at = p.fixture.repo.join(target);
+        let original = fs::read(&at).unwrap();
+        fs::write(&at, substitution).unwrap();
+        for args in [
+            &["check"][..],
+            &["get", "alice", "api_token"],
+            &["fix", "--yes"],
+            &["set", "alice", "api_token"],
+            &["sync", "pass"],
+        ] {
+            let run = p.run(args, Some("different"));
+            assert!(!run.succeeded(), "{args:?} accepted {target}");
+            assert!(!run.output().contains("original"));
+        }
+        assert!(p.fixture.pass_holds("alice/api").is_none());
+        assert_eq!(head, p.fixture.git(&["rev-parse", "HEAD"]));
+        fs::write(at, original).unwrap();
+    }
+}
+
+#[test]
+fn a_repo_key_cannot_substitute_for_a_missing_personal_key() {
+    let p = Project::new();
+    let head = p.fixture.git(&["rev-parse", "HEAD"]);
+    let key = p.fixture.repo.join("signer");
+    fs::rename(&p.key, &key).unwrap();
+    p.fixture
+        .git(&["config", "user.signingkey", key.to_str().unwrap()]);
+    let run = p.set("different");
+    assert!(
+        !run.succeeded() && run.stderr.contains("SAFIX_SIGNING_KEY"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(head, p.fixture.git(&["rev-parse", "HEAD"]));
+    assert_eq!(
+        p.fixture
+            .git(&["status", "--porcelain", "--untracked-files=no"]),
+        ""
+    );
 }
 
 #[test]
