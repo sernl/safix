@@ -1278,6 +1278,7 @@ fn run_fragment(
 /// cannot reuse its identifier for an unrelated process.
 #[cfg(target_os = "macos")]
 fn wait_group(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    use rustix::io::Errno;
     use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
     let group = Pid::from_child(child);
@@ -1289,15 +1290,17 @@ fn wait_group(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
         match waitid(WaitId::Pid(group), options) {
             Ok(Some(_)) => break Ok(()),
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
-            Err(rustix::io::Errno::INTR) => {}
+            Err(Errno::INTR) => {}
             Err(error) => break Err(error),
         }
     };
     let ended = kill_process_group(group, Signal::KILL);
     let waited = child.wait();
     observed?;
+    // Darwin returns EPERM when the only member is the unreaped zombie.
+    // A live leader, including one interrupted by the operator, is signalable.
     if let Err(error) = ended
-        && error != rustix::io::Errno::SRCH
+        && !matches!(error, Errno::SRCH | Errno::PERM)
     {
         return Err(error.into());
     }
