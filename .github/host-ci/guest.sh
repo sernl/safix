@@ -33,16 +33,16 @@ inspect() (
     echo 'No installed values in regular files or unpacked image.'
 )
 case $1 in
-    prepare)
-        apt-get update -q
-        apt-get install -y --no-install-recommends age git initramfs-tools grub2-common
-        for key in operator web early; do age-keygen -o "/root/$key.txt"; done
-        mkdir repo
-        cd repo
-        git init -q
-        git config user.name test
-        git config user.email test@example.invalid
-        cat >safix.toml <<EOF
+prepare)
+    apt-get update -q
+    apt-get install -y --no-install-recommends age git initramfs-tools grub2-common
+    for key in operator web early; do age-keygen -o "/root/$key.txt"; done
+    mkdir repo
+    cd repo
+    git init -q
+    git config user.name test
+    git config user.email test@example.invalid
+    cat >safix.toml <<EOF
 [project]
 name = "delivery"
 revision = "1.0"
@@ -60,96 +60,111 @@ UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "init
 LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }
 BEFORE = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }
 EOF
-        git add safix.toml
-        git commit -qm declare
-        safix fix --yes
-        git add -A
-        git commit --allow-empty -qm policy
-        for name in session unlock loader before; do
-            head -c 24 /dev/urandom | base64 | safix set alice "$name"
-        done
-        safix bundle web --output /root/bundle
-        cat >/etc/grub.d/41_safix_check <<'SH'
+    git add safix.toml
+    git commit -qm declare
+    safix fix --yes
+    git add -A
+    git commit --allow-empty -qm policy
+    for name in session unlock loader before; do
+        head -c 24 /dev/urandom | base64 | safix set alice "$name"
+    done
+    safix bundle web --output /root/bundle
+    cat >/etc/grub.d/41_safix_check <<'SH'
 #!/bin/sh
 if [ -s /run/safix-for-bootloader/loader ]; then touch /root/grub-read-value; fi
 SH
-        chmod +x /etc/grub.d/41_safix_check
-        ;;
-    initramfs | dracut)
-        if [[ $1 == dracut ]]; then
-            apt-get install -y --no-install-recommends dracut
-            if command -v mkinitramfs; then exit 1; fi
-        fi
-        safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
-        image=/boot/initrd.img-$(uname -r)
-        cp "$image" /boot/initramfs-0-rescue-ci.img
-        safix host update --from /root/bundle
-        test -f /root/grub-read-value
-        rm /root/grub-read-value
-        test ! -e /run/safix-for-bootloader
-        test -s /run/safix/session
-        cmp -s "/boot/.safix-previous/${image##*/}" /boot/initramfs-0-rescue-ci.img
-        test "$(stat -c %a "$image")" = 600
-        if [[ $1 == dracut ]]; then
-            lsinitrd "$image" | grep -F 'etc/safix-initrd/identity.txt'
-        else
-            lsinitramfs "$image" | grep -F 'etc/safix-initrd/identity.txt'
-        fi
-        inspect
-        cp /proc/sys/kernel/random/boot_id /root/before-reboot
-        ;;
-    rebuild)
+    chmod +x /etc/grub.d/41_safix_check
+    ;;
+initramfs | dracut)
+    if [[ $1 == dracut ]]; then
+        apt-get install -y --no-install-recommends dracut
+        if command -v mkinitramfs; then exit 1; fi
+    fi
+    safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
+    image=/boot/initrd.img-$(uname -r)
+    cp "$image" /boot/initramfs-0-rescue-ci.img
+    safix host update --from /root/bundle
+    test -f /root/grub-read-value
+    rm /root/grub-read-value
+    test ! -e /run/safix-for-bootloader
+    test -s /run/safix/session
+    cmp -s "/boot/.safix-previous/${image##*/}" /boot/initramfs-0-rescue-ci.img
+    test "$(stat -c %a "$image")" = 600
+    if [[ $1 == dracut ]]; then
+        lsinitrd "$image" | grep -F 'etc/safix-initrd/identity.txt'
+    else
+        lsinitramfs "$image" | grep -F 'etc/safix-initrd/identity.txt'
+    fi
+    inspect
+    cp /proc/sys/kernel/random/boot_id /root/before-reboot
+    ;;
+rebuild)
+    if [[ $2 == dracut ]]; then
+        hook=/etc/safix-dracut/start.sh
+        module=/etc/safix-dracut/module-setup.sh
+        inject='    inst_multiple age-keygen || exit 1'
+        build=(dracut --force "/boot/initrd.img-$(uname -r)" "$(uname -r)")
+    else
+        hook=/etc/initramfs-tools/scripts/init-premount/safix
+        module=/etc/initramfs-tools/hooks/safix
+        inject='copy_exec /usr/bin/age-keygen /usr/bin/age-keygen'
+        build=(update-initramfs -u -k "$(uname -r)")
+    fi
+    cp -p "$hook" /root/original
+    cp -p "$module" /root/original-module
+    trap 'cp -p /root/original "$hook"; cp -p /root/original-module "$module"' EXIT
+    head -n 1 /root/original >"$hook"
+    echo "if [ \"\${1:-}\" != prereqs ] && [ -f /etc/safix-initrd/identity.txt ]; then" >>"$hook"
+    echo "echo 'safix: testing $3' >/dev/kmsg || :" >>"$hook"
+    case $3 in
+    missing) echo 'rm -f /usr/bin/age /usr/local/bin/age /bin/age' >>"$hook" ;;
+    identity)
         if [[ $2 == dracut ]]; then
-            hook=/etc/safix-dracut/start.sh
-            build=(dracut --force "/boot/initrd.img-$(uname -r)" "$(uname -r)")
+            head -n -1 /root/original-module >"$module"
+            printf '%s\n}\n' "$inject" >>"$module"
         else
-            hook=/etc/initramfs-tools/scripts/init-premount/safix
-            build=(update-initramfs -u -k "$(uname -r)")
+            printf '%s\n' "$inject" >>"$module"
         fi
-        cp -p "$hook" /root/original
-        trap 'cp -p /root/original "$hook"' EXIT
-        head -n 1 /root/original >"$hook"
-        echo "if [ \"\${1:-}\" != prereqs ] && [ -f /etc/safix-initrd/identity.txt ]; then" >>"$hook"
-        echo "echo 'safix: testing $3' >/dev/kmsg || :" >>"$hook"
-        case $3 in
-            missing) echo 'rm -f /usr/bin/age /usr/local/bin/age /bin/age' >>"$hook" ;;
-            identity) echo ': >/etc/safix-initrd/identity.txt' >>"$hook" ;;
-            damaged) echo "for f in /etc/safix-initrd/????????????????????????????????????????????????????????????????; do : >\"\$f\"; done" >>"$hook" ;;
-            clean) ;;
-            *) exit 1 ;;
-        esac
-        echo 'fi' >>"$hook"
-        tail -n +2 /root/original >>"$hook"
-        "${build[@]}"
-        cp /proc/sys/kernel/random/boot_id /root/before-reboot
+        echo 'age-keygen >/etc/safix-initrd/identity.txt 2>/dev/null || echo "safix: keygen error" >/dev/kmsg' >>"$hook"
         ;;
-    booted)
-        # procfs reports zero length; cmp -s can decide from st_size without reading the ID.
-        [[ $(</root/before-reboot) != "$(</proc/sys/kernel/random/boot_id)" ]]
-        systemctl is-active safix.service
-        ;;
-    verify)
-        dmesg | grep -F 'safix:' || true
-        if [[ ${2:-clean} == clean ]]; then
-            dmesg | grep -F 'safix: initrd installation succeeded'
-        else
-            dmesg | grep -F 'safix: initrd installation failed; continuing without early values'
-        fi
-        test -s /run/safix/session
-        test -s /run/safix-for-users/before
-        test ! -e /run/safix-for-initrd
-        findmnt --mountpoint /run/safix.d --types ramfs,tmpfs
-        if [[ ${2:-clean} == clean ]]; then inspect; fi
-        ;;
-    remove)
-        image=/boot/initrd.img-$(uname -r)
-        cp "$image" "$image.old-dkms-ci"
-        safix host remove --yes 2>&1 | grep -F 'old-dkms-ci: still contains the safix identity'
-        rm "$image.old-dkms-ci" /boot/initramfs-0-rescue-ci.img
-        test ! -e /boot/.safix-previous
-        test ! -e /run/safix
-        test ! -e /run/safix-for-users
-        inspect
-        ;;
+    damaged) echo "for f in /etc/safix-initrd/????????????????????????????????????????????????????????????????; do : >\"\$f\"; done" >>"$hook" ;;
+    clean) ;;
     *) exit 1 ;;
+    esac
+    echo 'fi' >>"$hook"
+    tail -n +2 /root/original >>"$hook"
+    "${build[@]}"
+    cp /proc/sys/kernel/random/boot_id /root/before-reboot
+    ;;
+booted)
+    # procfs reports zero length; cmp -s can decide from st_size without reading the ID.
+    [[ $(</root/before-reboot) != "$(</proc/sys/kernel/random/boot_id)" ]]
+    systemctl is-active safix.service
+    ;;
+verify)
+    dmesg | grep -F 'safix:' || true
+    if [[ ${2:-clean} == clean ]]; then
+        dmesg | grep -F 'safix: initrd installation succeeded'
+    else
+        dmesg | grep -F "safix: testing $2"
+        if dmesg | grep -F 'safix: keygen error'; then exit 1; fi
+        dmesg | grep -F 'safix: initrd installation failed; continuing without early values'
+    fi
+    test -s /run/safix/session
+    test -s /run/safix-for-users/before
+    test ! -e /run/safix-for-initrd
+    findmnt --mountpoint /run/safix.d --types ramfs,tmpfs
+    if [[ ${2:-clean} == clean ]]; then inspect; fi
+    ;;
+remove)
+    image=/boot/initrd.img-$(uname -r)
+    cp "$image" "$image.old-dkms-ci"
+    safix host remove --yes 2>&1 | grep -F 'old-dkms-ci: still contains the safix identity'
+    rm "$image.old-dkms-ci" /boot/initramfs-0-rescue-ci.img
+    test ! -e /boot/.safix-previous
+    test ! -e /run/safix
+    test ! -e /run/safix-for-users
+    inspect
+    ;;
+*) exit 1 ;;
 esac
