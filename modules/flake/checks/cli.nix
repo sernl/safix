@@ -1908,6 +1908,7 @@
                             ${../safix}
                             { _module.args.self = "/entry-fixture-root"; }
                             { flake.safix = $fleetText; }
+                            $repo/safix/groups/oncall.nix
                           ];
                         }).config.flake.safix.lib;
                       in {

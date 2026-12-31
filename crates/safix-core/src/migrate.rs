@@ -2217,7 +2217,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a scratch directory");
-        directory
+        std::fs::canonicalize(directory).expect("a path without links")
     }
 
     fn record() -> Journal {

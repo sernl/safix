@@ -251,7 +251,7 @@ mod tests {
             .recursive(true)
             .create(&directory)
             .unwrap();
-        directory
+        std::fs::canonicalize(directory).unwrap()
     }
 
     // Drill: comparing by path prefix in `allows` (`root.starts_with(listed)`)
