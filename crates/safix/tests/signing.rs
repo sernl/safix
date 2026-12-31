@@ -85,6 +85,31 @@ API_TOKEN = {{ description = "token", held_by = "alice" }}
 }
 
 #[test]
+fn piped_confirmation_cannot_replace_trust() {
+    let p = Project::new();
+    let path = p.fixture.repo.join(".git/safix-trust");
+    let before = fs::read(&path).unwrap();
+    let run = p.run(&["trust"], Some("yes\n"));
+    assert!(!run.succeeded());
+    assert!(run.stderr.contains("terminal"), "{}", run.stderr);
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn unrelated_damage_blocks_check_but_not_get() {
+    let p = Project::new();
+    let path = p.fixture.repo.join(".safix/statements/unknown.sig");
+    fs::write(path, b"invalid").unwrap();
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"original"
+    );
+    let check = p.run(&["check"], None);
+    assert!(!check.succeeded());
+    assert!(check.stderr.contains("unknown.sig"), "{}", check.stderr);
+}
+
+#[test]
 fn signed_write_and_substitution() {
     let p = Project::new();
     let path = p.document();

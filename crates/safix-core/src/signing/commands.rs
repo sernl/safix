@@ -28,6 +28,29 @@ pub enum Action<'a> {
     Forget,
 }
 
+fn confirm_trust(question: &str) -> Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    let mut tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .map_err(|_| {
+            fail("Changing trust requires a terminal. Review the fingerprints interactively.")
+        })?;
+    let mut response = String::new();
+    if write!(tty, "{question}").is_ok()
+        && std::io::BufReader::new(tty)
+            .read_line(&mut response)
+            .is_ok()
+        && matches!(response.trim(), "yes" | "y")
+    {
+        return Ok(());
+    }
+    Err(fail(
+        "Trust was not confirmed. Compare the fingerprints before retrying.",
+    ))
+}
+
 fn confirm(prompt: &mut dyn Interaction, question: &str) -> Result<()> {
     if prompt.confirm(question)? {
         Ok(())
@@ -270,6 +293,7 @@ pub fn manage(
     prompt: &mut dyn Interaction,
 ) -> Result<()> {
     let ws = Workspace::discover_roots(nix)?;
+    let _lock = trust::lock(&ws)?;
     let local = Trust::load(&ws)?;
     if matches!(action, Action::Forget | Action::Show) {
         let anchor =
@@ -279,12 +303,11 @@ pub fn manage(
             anchor.repository, anchor.serial, anchor.roster
         ));
         if matches!(action, Action::Forget) {
-            confirm(prompt, "Forget trust in this clone? [y/N] ")?;
+            confirm_trust("Forget trust in this clone? [y/N] ")?;
             return Trust::forget(&ws);
         }
-        let raw = trust::current(&ws)?;
         return print_keys(
-            &trust::verify_chain(&ws, &raw, Some(&anchor), None)?,
+            anchor.trusted.as_ref().ok_or_else(super::malformed)?,
             progress,
         );
     }
@@ -314,9 +337,16 @@ pub fn manage(
     let bytes = trust::current(&ws)?;
     if matches!(action, Action::Trust) {
         let roster = trust::verify_chain(&ws, &bytes, None, None)?;
+        if let Some(old) = local.as_ref().and_then(|t| t.trusted.as_ref()) {
+            progress.write(&format!(
+                "Previously trusted repository {}, roster {}. Changes:\n{}",
+                old.repository,
+                old.serial,
+                super::session::roster_delta(old, &roster.signers, &roster.recipients)?
+            ));
+        }
         print_keys(&roster, progress)?;
-        confirm(
-            prompt,
+        confirm_trust(
             "Compared these fingerprints and repository identifier with a colleague? Trust them? [y/N] ",
         )?;
         let mut anchor = local

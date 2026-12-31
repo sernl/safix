@@ -55,9 +55,16 @@ pub(super) fn require_known(roster: &Roster, file: &str, recipients: &[String]) 
 }
 
 pub(super) fn differences(ws: &Workspace, roster: &Roster, declared: &Signers) -> Result<String> {
+    roster_delta(roster, declared, &subjects(ws)?)
+}
+
+pub(super) fn roster_delta(
+    roster: &Roster,
+    declared: &Signers,
+    current: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<String> {
     use std::fmt::Write as _;
     let mut report = String::new();
-    let current = subjects(ws)?;
     for name in roster
         .recipients
         .keys()
@@ -164,9 +171,11 @@ impl std::fmt::Debug for Session {
 
 impl Session {
     pub(crate) fn open(ws: &Workspace, options: Options) -> Result<Option<Self>> {
+        let declared = ws.signing_declaration()?;
+        let _lock = declared.is_some().then(|| trust::lock(ws)).transpose()?;
         let local = Trust::load(ws)?;
         let pins = trust::ci()?;
-        let Some(declared) = ws.signing_declaration()? else {
+        let Some(declared) = declared else {
             if local.is_some() || pins.is_some() {
                 return Err(fail(
                     "Signing is no longer declared. Restore the declaration or review the removal with safix trust --forget.",
@@ -501,6 +510,7 @@ impl Changes {
                 remove(root, member)?;
             }
         }
+        let _lock = trust::lock(ws)?;
         let mut local = Trust::load(ws)?;
         let branch = trust::branch(ws, root)?;
         for (path, next) in prepared {
