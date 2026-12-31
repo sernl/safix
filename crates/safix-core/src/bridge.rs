@@ -387,6 +387,14 @@ pub fn sync(
     let _guard = scratch::Guard;
 
     let mappings = selected(workspace, direction, only)?;
+    if workspace.signed.is_some() {
+        for mapping in &mappings {
+            if mapping.direction == Direction::ClanToSafix {
+                let side = &mapping.safix;
+                workspace.prepare_write(&workspace.resolve(&side.user, &side.name)?.file)?;
+            }
+        }
+    }
     if mappings.iter().all(|m| m.direction == Direction::TwoWay) {
         return Ok(Run {
             transferred: Vec::new(),
@@ -1164,6 +1172,14 @@ pub mod bridge_sync {
             return Ok(Report {
                 converged: Vec::new(),
             });
+        }
+        if workspace.signed.is_some() {
+            for mapping in &mappings {
+                let side = &mapping.safix;
+                for name in [&side.name, &companion_name(mapping)] {
+                    workspace.prepare_write(&workspace.resolve(&side.user, name)?.file)?;
+                }
+            }
         }
 
         let flake = workspace

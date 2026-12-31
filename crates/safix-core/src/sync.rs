@@ -342,6 +342,47 @@ impl<'a> Selection<'a> {
                 .collect::<Result<_>>()?,
         })
     }
+
+    // Opening a store can itself prompt for a password. Authorize every
+    // possible pull before opening any store, including for two-way sync.
+    fn authorize_pulls(&self) -> Result<()> {
+        if self.workspace.signed.is_none() {
+            return Ok(());
+        }
+        let approve = |flow, side: &crate::model::SafixSide| {
+            if matches!(flow, Flow::ToSafix | Flow::TwoWay) {
+                let entry = self.workspace.resolve(&side.user, &side.name)?;
+                self.workspace.prepare_write(&entry.file)?;
+            }
+            Ok(())
+        };
+        if let Some((_, chosen)) = &self.keepassxc {
+            for m in chosen {
+                approve(flow(m.mode.as_str(), "keepassxc"), &m.safix)?;
+            }
+        }
+        if let Some((_, chosen)) = &self.pass {
+            for m in chosen {
+                approve(flow(m.mode.as_str(), "pass"), &m.safix)?;
+            }
+        }
+        if let Some((_, chosen)) = &self.onepassword {
+            for m in chosen {
+                approve(flow(m.mode.as_str(), "1password"), &m.safix)?;
+            }
+        }
+        if let Some((_, chosen)) = &self.bitwarden {
+            for m in chosen {
+                approve(flow(m.mode.as_str(), "bitwarden"), &m.safix)?;
+            }
+        }
+        for (store, _, chosen) in &self.stores {
+            for m in chosen {
+                approve(flow(&m.mode, store.word()), &m.safix)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Every store a selection reaches, opened, in the order they are opened.
@@ -715,6 +756,7 @@ pub fn run(
     if let Some((_, chosen)) = &selection.onepassword {
         onepassword::admit_under_connect(chosen.iter().copied())?;
     }
+    selection.authorize_pulls()?;
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);

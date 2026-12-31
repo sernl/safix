@@ -443,6 +443,36 @@ fn unrelated_damage_blocks_check_but_not_get() {
 }
 
 #[test]
+fn an_inbound_sync_checks_the_signer_before_reading_the_store() {
+    let mut p = Project::new();
+    let f = &p.fixture;
+    let declarations = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&declarations).unwrap();
+    fs::write(
+        &declarations,
+        original.replace("safix-to-pass", "pass-to-safix"),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "pull from pass"]);
+    f.pass_seed("alice/api", "incoming\n");
+    let key = std::mem::replace(&mut p.key, "/absent/signer".to_owned());
+    let refused = p.run(&["sync", "pass"], None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("SAFIX_SIGNING_KEY"),
+        "{}",
+        refused.stderr
+    );
+    assert!(f.pass_recorded("argv").is_empty());
+    p.key = key;
+    p.run(&["sync", "pass"], None)
+        .expect_success("pull and sign");
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"incoming\n"
+    );
+}
+
+#[test]
 fn signed_write_and_substitution() {
     let p = Project::new();
     let path = p.document();

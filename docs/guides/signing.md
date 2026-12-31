@@ -67,6 +67,10 @@ Run `safix fix` and review who gains access to each file.
 Use `safix --accept-recipients fix` only when you have already reviewed the exact changes.
 A removed reader may have kept a previous copy: [rotate exposed values](../concepts/threat-model.md#taking-access-away).
 
+For `sync`, a pull or a two-way mapping can write a secret even if the two copies agreed last time.
+Have your signing key ready before opening the store.
+An export-only mapping needs no signing key.
+
 Before you leave, ask another unrestricted signer who will remain on the roster to sign your removal.
 If a signer loses a key, have another unrestricted signer approve the replacement.
 Review files attributed to the old key before signing them again.
