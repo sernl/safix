@@ -29,10 +29,10 @@ pub(crate) struct Machine {
     pub pending: bool,
     pub owner: Option<String>,
     pub tags: Vec<String>,
-    pub identity: super::machine::Identity,
-    pub installer: super::machine::Installer,
-    pub templates: Named<super::machine::Template>,
-    pub converted_secrets: Named<super::machine::Conversion>,
+    pub(super) identity: super::machine::Identity,
+    pub(super) installer: super::machine::Installer,
+    pub(super) templates: Named<super::machine::Template>,
+    pub(super) converted_secrets: Named<super::machine::Conversion>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]

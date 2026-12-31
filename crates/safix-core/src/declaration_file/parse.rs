@@ -1143,7 +1143,7 @@ impl Reader<'_> {
                                 self.invalid(at, "generate.dependencies expects declaration keys")
                             })
                         })
-                        .collect::<Result<_>>()?
+                        .collect::<Result<_>>()?;
                 }
                 "prompts" => {
                     generate.prompts = self.decode(item, at, key)?;
