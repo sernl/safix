@@ -138,7 +138,10 @@
           refused = lib.mapAttrs (rev: _: pkgs.testers.testBuildFailure (manifest (profile rev))) refusals;
         in
         pkgs.runCommand "safix-signed-${name}" { } ''
-          test -s ${assert !(builtins.tryEval bypass.drvPath).success; manifest (profile "first")}
+          test -s ${
+            assert !(builtins.tryEval bypass.drvPath).success;
+            manifest (profile "first")
+          }
           ${lib.concatStringsSep "\n" (
             lib.mapAttrsToList (rev: reason: ''
               grep -F ${lib.escapeShellArg reason} ${refused.${rev}}/testBuildFailure.log
@@ -163,16 +166,15 @@
       checks = {
         safix-signed-home = test "home" home;
         safix-signed-system = test "system" system;
-        safix-signed-public =
-          pkgs.runCommand "safix-signed-public" { } ''
-            test -f ${
-              assert
-                (projection "first").publicValue "bob" "peer" != (projection "public").publicValue "bob" "peer";
-              public "first"
-            }
-            grep -F '(bob)' ${pkgs.testers.testBuildFailure (public "public")}/testBuildFailure.log
-            touch "$out"
-          '';
+        safix-signed-public = pkgs.runCommand "safix-signed-public" { } ''
+          test -f ${
+            assert
+              (projection "first").publicValue "bob" "peer" != (projection "public").publicValue "bob" "peer";
+            public "first"
+          }
+          grep -F '(bob)' ${pkgs.testers.testBuildFailure (public "public")}/testBuildFailure.log
+          touch "$out"
+        '';
       }
       // lib.optionalAttrs isLinux {
         safix-signed-builds-vm = pkgs.testers.runNixOSTest {

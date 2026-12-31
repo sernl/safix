@@ -34,9 +34,11 @@ let
   plan =
     installed:
     let
-      required = lib.genAttrs (map toString installed) (_: true);
+      # Only the index is context-free; members retain their store dependencies.
+      index = path: builtins.unsafeDiscardStringContext (toString path);
+      required = lib.genAttrs (map index installed) (_: true);
       selected = lib.filterAttrs (
-        file: entries: required ? ${toString (source file)} || public entries
+        file: entries: required ? ${index (source file)} || public entries
       ) grouped;
     in
     pkgs.writeText "safix-verification.json" (
