@@ -397,6 +397,15 @@ A persisted prompt names its output; a hidden answer cannot become a public file
 Read the pipe to check its contents; its file size does not tell you how many bytes it carries.
 See [Generators](../guides/generators.md).
 
+### Changing a credential at its service
+
+`generate.service` applies to one existing `password`, `passphrase`, `hex`, `base64`, `uuid` or `command` output without prompts, dependencies or extra files.
+Use `generator.service` in Nix, with `runtimeInputs` instead of `runtime_inputs`.
+`verify` must print `old`, `new` or `both` and exit successfully; `change` installs the candidate, and optional `retire` revokes the previous credential after deployment.
+The scripts receive read-once file paths `$old` and `$new`, their own `runtime_inputs` and a separate `network` grant, off by default.
+A `command` generator can read `$old`; giving the generator itself network access requires `retire` and permits omitting `change` for server-issued tokens.
+See [Rotating secrets](../guides/rotating-secrets.md#change-a-password-at-the-service) for setup, script requirements and recovery.
+
 
 ## Custody
 

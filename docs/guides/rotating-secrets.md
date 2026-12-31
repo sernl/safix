@@ -165,6 +165,122 @@ A value no generator declares is not minted here.
 The named form refuses and names `safix set`.
 `--due` lists every due entry no generator mints, with the `safix set` each one needs, and exits zero, because refusing over one would leave the values it could mint unminted.
 
+## Change a password at the service
+
+A single-password service stops accepting the old login as soon as the change takes effect.
+**Clients will fail to reconnect until you deploy the new value.**
+Reserve a maintenance window or use a service that can keep two credentials valid.
+Use one durable checkout as the only writer, including for timers, and a machine that keeps plaintext out of swap.
+The lock coordinates commands in this checkout, not writers in other clones.
+
+### PostgreSQL with one login
+
+Start with a [project without Nix](../tutorials/first-secret-without-nix.md), a disposable PostgreSQL server on `127.0.0.1:5432`, and Python 3 with `psycopg2` installed for the system interpreter.
+Use a fresh test database with SCRAM password authentication for TCP connections, not `trust` or a connection pool.
+As the administrator, run `CREATE ROLE blue LOGIN;` in `psql`, then `\password blue` to set a password interactively.
+The role needs to connect to `postgres` and change its own password, not administer other roles.
+
+Add `DB_PASSWORD = { held_by = "alice" }` under `[profiles.default]` in `safix.toml`.
+Save and commit the declaration, run `safix fix --yes`, then enter the same password at `safix set alice db_password`.
+Check that the application can connect using the stored value before proceeding.
+Replace the `DB_PASSWORD` line with the following tables, placing them after the other entries.
+
+```toml
+[profiles.default.DB_PASSWORD]
+held_by = "alice"
+type = "hex"
+[profiles.default.DB_PASSWORD.generate]
+bytes = 32
+[profiles.default.DB_PASSWORD.generate.service]
+network = true
+runtime_inputs = ["python3"]
+verify = '''python3 - <<'PY'
+import os, psycopg2 as pg
+def works(key):
+    try:
+        with open(os.environ[key]) as f:
+            pg.connect(host='127.0.0.1', dbname='postgres', user='blue',
+                       password=f.read(), connect_timeout=5).close()
+        return True
+    except pg.OperationalError as e:
+        if 'password authentication failed' in str(e): return False
+        raise SystemExit('cannot verify login') from None
+a, b = works('old'), works('new')
+if not (a or b): raise SystemExit(1)
+print('both' if a and b else 'old' if a else 'new')
+PY'''
+change = '''python3 - <<'PY'
+import os, psycopg2 as pg
+from psycopg2.extensions import encrypt_password
+with open(os.environ['old']) as f: old = f.read()
+with open(os.environ['new']) as f: new = f.read()
+def login():
+    return pg.connect(host='127.0.0.1', dbname='postgres', user='blue',
+                      password=old, connect_timeout=5)
+with login() as db, db.cursor() as cur:
+    cur.execute('SELECT pg_advisory_xact_lock(4071)')
+    login().close()
+    digest = encrypt_password(new, 'blue', db, 'scram-sha-256')
+    cur.execute('ALTER ROLE blue PASSWORD %s', (digest,))
+PY'''
+```
+
+Use English server messages for this example: only an explicit wrong password counts as rejection.
+The transaction takes a lock and tests the old password again, so a late request cannot overwrite a later rotation.
+For a remote service require certificate and hostname verification and bound the service's lock and statement times.
+Keep credentials and password hashes out of server logs.
+
+```console
+$ git commit -m 'Rotate the database login at PostgreSQL' -- safix.toml
+$ safix rotate alice db_password
+```
+
+In a signed project approve the new rules with `safix sign --declarations` before rotating.
+Safix commits a pending value encrypted to the same readers before changing PostgreSQL.
+It tries both logins again after the change and promotes the candidate only when just the new password works.
+Deploy the resulting revision, reload the application and test a fresh connection.
+A second `safix rotate alice db_password` after success requests another change.
+
+### Keep both credentials until deployment
+
+For two accounts, store the login and password together in one entry.
+Use a `command` generator to read the old login from `"$old"`, choose the other login and print the new credential on standard output.
+Declare `retire` beside `change` and `verify`.
+Have `change` enable the other login without disabling the first and have `retire` invalidate only the old credential.
+Guard both writes against delayed repeats at the service, not just in the script.
+`verify` must test both logins and print exactly `old`, `new` or `both` with success status.
+If neither works or the answer is uncertain, exit unsuccessfully.
+
+Run `safix rotate alice db_login` and wait for `both` to be confirmed.
+Deploy the promoted revision with `safix deploy` or rebuild each machine as usual, including any vault lock update.
+Restart or reload every client, including scheduled jobs, and confirm fresh connections use the new login.
+Only then run `safix rotate --retire alice db_login`.
+Safix records that decision before running `retire` and removes the previous value from the live tree only after verifying `new`.
+Git history and backups still hold encrypted copies.
+Neither deployment nor a timer authorizes retirement.
+
+If the server issues tokens itself, give the `command` generator its own `network = true`, omit `change` and declare `retire`.
+Issuing a token must leave the old one valid.
+Name each issuance so you can list tokens at the service by project and creation time.
+An interruption between issue and commit can leave an unused token: compare the list with the active and saved token identifiers before revoking unused ones.
+
+### Recover after an interruption
+
+Retry the same command in the same checkout after fixing connectivity, disk space or the failed commit.
+Do not discard the checkout, change readers or scripts, resolve a merge over pending work or check out an older revision.
+The next run checks the saved files against Git and asks the service which credential works before deciding whether to repeat a change.
+It refuses unrelated edits instead of overwriting them.
+If Git reports a lock, establish that its owner is gone before resolving it.
+`safix rotate --due --yes` resumes a pending change or an authorized retirement even when the deadline has not passed.
+While a previous credential awaits retirement, it reports that fact instead of issuing another one.
+
+Only the current value goes to consumers.
+For manual recovery, pipe `safix get --pending alice db_login` or `safix get --previous alice db_login` directly to a trusted client.
+Both have the same access log and reason requirements as `get`.
+Service scripts receive read-once paths `"$old"` and `"$new"`; never pass their contents as arguments or log them.
+Safix masks both values and common encodings in diagnostic output, but not arbitrary transformations or parts such as the password alone in a combined login.
+Review scripts as trusted code before granting network access.
+
 ## The workstation timer
 
 The home-manager profile installs a systemd user timer on Linux or a launchd agent on macOS to run `safix rotate --due --yes`:

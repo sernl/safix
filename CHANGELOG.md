@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- `safix rotate` can change a generated credential at its service, verify it and resume interrupted changes.
+  With two valid credentials, deploy first and run `safix rotate --retire` when every client has switched.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added
