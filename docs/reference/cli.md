@@ -53,6 +53,9 @@ The table follows the order `safix -h` lists them in.
 | [`rotate`](cli/generating-and-rotating.md#rotate) | Re-mints a value whose rotation deadline has passed | Only for the cascade confirmation, which `--yes` answers |
 | [`rotation`](cli/generating-and-rotating.md#rotation) | Edits the rotation policy an entry names | No |
 | [`upload`](cli/people-and-identities.md#upload) | Seeds a machine's own host identity | No |
+| [`bundle`](cli/hosts.md#bundle) | Prepares a machine's encrypted files for offline delivery | No |
+| [`deploy`](cli/hosts.md#deploy) | Installs a bundle over SSH | Only if SSH prompts |
+| [`host`](cli/hosts.md#host) | Manages boot and login installation | Setup and removal ask unless `--yes` |
 | [`completions`](cli/tooling.md#completions) | Prints a shell's completion script | No |
 | [`schema`](cli/tooling.md#schema) | Prints a published JSON Schema | No |
 | [`provider`](cli/tooling.md#provider) | Serves secretspec's `safix://` provider, and registers it | Refuses one on standard input when bare |
