@@ -316,6 +316,39 @@ impl Resolution<'_> {
         }))
     }
 
+    fn companion(&self, path: &str, side: Side, present: bool, files: &mut Files) -> Result<()> {
+        let record = if present {
+            self.repo.record(&self.index, path, side, &self.operation)?
+        } else {
+            None
+        };
+        if !self.index.contains_key(path) {
+            let staged = self.repo.staged(path)?;
+            if staged == record {
+                return Ok(());
+            }
+            self.repo.require_unchanged(path, staged.as_deref())?;
+        }
+        files.insert(path.to_owned(), record);
+        Ok(())
+    }
+
+    fn compatible(&self, group: &[Entry<'_>], side: Side) -> Result<bool> {
+        for entry in group {
+            let p = entry.placement;
+            if p.public.is_none()
+                && !self.docs.contains_key(&p.file)
+                && self.repo.staged(&p.file)?
+                    != self
+                        .repo
+                        .record(&self.index, &p.file, side, &self.operation)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn resolve(
         &mut self,
         placements: &Placements,
@@ -343,10 +376,26 @@ impl Resolution<'_> {
                     )));
                 }
             }
-            let Some(side) = self.choose(&group, choices, ask)? else {
+            let selected = if group.iter().any(|e| e.version(&self.docs).is_some()) {
+                self.choose(&group, choices, ask)?
+            } else if self.compatible(&group, Side::Ours)? {
+                Some(Side::Ours)
+            } else {
+                Some(Side::Theirs)
+            };
+            let Some(side) = selected else {
                 unresolved.extend(group.iter().map(|e| e.name));
                 continue;
             };
+            if !self.compatible(&group, side)? {
+                return Err(fail(
+                    "Cannot match the staged generator outputs to one side. Resolve the group together.",
+                ));
+            }
+            let changed = group
+                .iter()
+                .filter_map(|e| e.version(&self.docs))
+                .any(|v| !equal(v.ours.as_ref(), v.theirs.as_ref()));
             for entry in group {
                 let p = entry.placement;
                 let mut present = true;
@@ -364,13 +413,8 @@ impl Resolution<'_> {
                     .into_iter()
                     .chain(&p.public)
                 {
-                    if self.index.contains_key(path) {
-                        let record = if present {
-                            self.repo.record(&self.index, path, side, &self.operation)?
-                        } else {
-                            None
-                        };
-                        files.insert(path.clone(), record);
+                    if changed || self.index.contains_key(path) {
+                        self.companion(path, side, present, &mut files)?;
                     }
                 }
             }

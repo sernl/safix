@@ -120,11 +120,38 @@ impl<'a> Repo<'a> {
             Side::Ours => "HEAD",
             Side::Theirs => operation.incoming,
         };
-        if self.run(&["ls-tree", "-z", rev, "--", path])?.is_empty() {
+        let entry = self.run(&["ls-tree", "-z", rev, "--", path])?;
+        if entry.is_empty() {
             return Ok(None);
+        }
+        if !entry.starts_with(b"100644 blob ") && !entry.starts_with(b"100755 blob ") {
+            return Err(fail("A companion must be a regular file."));
         }
         self.run(&["cat-file", "blob", &format!("{rev}:{path}")])
             .map(Some)
+    }
+
+    pub fn staged(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let entry = self.run(&["ls-files", "-s", "-z", "--", path])?;
+        if entry.is_empty() {
+            return Ok(None);
+        }
+        if !entry.starts_with(b"100644 ") && !entry.starts_with(b"100755 ") {
+            return Err(fail("Expected a regular file in the index."));
+        }
+        self.run(&["cat-file", "blob", &format!(":0:{path}")])
+            .map(Some)
+    }
+
+    pub fn require_unchanged(&self, path: &str, staged: Option<&[u8]>) -> Result<()> {
+        let file = crate::workspace::beneath(self.root, path, false)?;
+        match fs::read(file) {
+            Ok(bytes) if Some(bytes.as_slice()) == staged => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && staged.is_none() => Ok(()),
+            _ => Err(fail(format!(
+                "Unstaged changes to {path}. Preserve them before merging."
+            ))),
+        }
     }
 
     pub fn operation(&self) -> Result<Operation> {
