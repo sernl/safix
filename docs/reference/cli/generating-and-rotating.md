@@ -137,9 +137,9 @@ safix rotation set <user> <name> <policy>
 safix rotation unset <user> <name>
 ```
 
-Edits the rotation policy one entry's declaration names: one `rotation = "<policy>";` line inserted, replaced or removed in `safix/users/<user>.nix`, parsed before anything is staged.
+Inserts, replaces or removes `rotation` on the profile entry in TOML or in `safix/users/<user>.nix`.
 
-A policy is declared once as `flake.safix.rotation.<policy>.every`, a positive whole number of hours, days or weeks written `<n>h`, `<n>d` or `<n>w`.
+A policy is declared once as `every` under `[rotation.<policy>]` or as `flake.safix.rotation.<policy>.every`, a positive whole number of hours, days or weeks written `<n>h`, `<n>d` or `<n>w`.
 An entry naming it is due that interval after its last recorded write, and an entry with a policy and no recorded write is due at once.
 
 It writes no value, encrypts nothing and re-wraps nothing; a deadline places no key in any audience.
@@ -149,7 +149,7 @@ A declaration that lives elsewhere, or is computed rather than written, is edite
 Where an organization manages the person, only that organization's managers may run it, judged against the identity the resulting commit will carry.
 That check binds the cooperative path and is not authorization: anyone who can commit can edit the declaration by hand.
 
-Under a declaration file it refuses with `safix::needs_nix`; write `rotation = "<policy>"` on the declaration in `safix.toml` instead.
+Select the profile that declares the entry with `--profile`; for an inherited entry, edit the declaring profile or add an explicit override.
 
 ### Options
 
@@ -157,7 +157,7 @@ None.
 
 ### What it writes
 
-`safix/users/<user>.nix`, in one commit.
+The TOML file declaring the entry and any resulting change to `.sops.yaml`, or `safix/users/<user>.nix`, in one commit.
 
 ### Exit status
 

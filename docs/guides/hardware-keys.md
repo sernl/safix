@@ -22,8 +22,9 @@ So before the first run:
 - On a Mac, pass `--allow-disk-staging`: safix finds no memory-backed mount there, and the run refuses before the card without the flag; see [nix-darwin](nix-darwin.md#commands-on-a-mac).
 - Keep `--no-store-pin` for cards whose PIN and PUK are already set: on a card that reports its factory PIN it is refused with `safix::card_custody_declined`.
 
-A flake that leaves `enrollHook` out runs no hook; [`flake.safix.enrollHook`](../reference/declarations.md#flakesafixenrollhook) says what one receives.
-`enroll` writes nix declarations, so under a `safix.toml` it refuses with `safix::needs_nix` and tells you to record the card's recipient by hand under `[users.<name>.recovery_recipients.<anchor>]`; see [Declaration file](../reference/declaration-file.md#usersname).
+The same `safix enroll alice` command works with either declaration.
+It adds the card's public recipient to `[users.alice.recovery_recipients.<anchor>]` in `safix.toml` or to `flake.safix.users.alice.recoveryRecipients.<anchor>` in `safix/users/alice.nix`.
+The optional hook is `enroll_hook` at the top of `safix.toml` or [`flake.safix.enrollHook`](../reference/declarations.md#flakesafixenrollhook) in nix.
 
 ## Steps
 
@@ -110,7 +111,8 @@ That is covered in [Unattended hosts](unattended-hosts.md).
 ## Other age plugins
 
 A key held by any other age plugin is enrolled with `safix enroll <user> --plugin <name>`, once the plugin is declared.
-The plugin's own tool makes the identity; safix appends its identity line to the identity file `safix keygen` uses, adds its recipient to the person's `recoveryRecipients`, re-wraps, commits, runs clan and the hook, and proves the key by opening one of the person's files with that identity line alone.
+The plugin's own tool makes the identity.
+Safix appends its identity line to the identity file `safix keygen` uses, adds the recipient to `recovery_recipients` or `recoveryRecipients`, re-wraps, commits, runs any configured clan registration and hook, and proves the key by opening one of the person's files with that identity line alone.
 Nothing in this path needs a terminal of safix's own: a plugin that asks for a touch or a PIN asks on yours.
 
 Declare each plugin a repository encrypts to, by the name its recipients carry (`age1<name>1…`), and whether decrypting with it needs a person present:

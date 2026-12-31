@@ -113,6 +113,21 @@ If `.env` was ever committed, deleting it removes nothing from history or from a
 The deletion of a tracked file is left in the working tree for you to commit; safix rewrites no history.
 It also warns when the file is staged, or neither tracked nor ignored.
 
+## Adding a teammate
+
+Ask Bob to run `safix keygen` on his own machine and send you only the public recipient.
+Check it with him over a second channel, then run `safix adduser bob <recipient>` with that recipient.
+Review the path in the plan before confirming.
+
+| Project | Where the command adds Bob | Optional hook after the commit |
+| --- | --- | --- |
+| `safix.toml` | `[users.bob]` with `recipient` | `onboarding_hook` at the top of the file |
+| nix | `flake.safix.users.bob.recipient` in `safix/users/bob.nix` | `flake.safix.onboardingHook` |
+
+Bob holds no values yet.
+To share `DB_PASSWORD`, add `"bob"` to its `shared_with` list in `safix.toml` or grant it through `sharedWith.bob` in nix, commit the grant and run `safix fix`.
+For a flake that also declares people in nix, see [how safix chooses the file](../reference/declarations.md#flakesafixdeclarationfile).
+
 ## Pointing a flake at the file
 
 `init` edits no nix file.

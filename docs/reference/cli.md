@@ -76,7 +76,7 @@ These are read before the subcommand.
 
 An `--entry` ending in `.toml` is a [declaration file](declaration-file.md), resolved by the resolver built into `safix` without nix.
 Without `--entry`, a `safix.toml` at the repository root is one, unless its `[project] resolver` is `"nix"`.
-Under a declaration file, `adduser`, `enroll`, `group`, `rotation set`, `rotation unset` and `upload` refuse with `safix::needs_nix`, because they edit nix declarations; where `safix.toml` can declare the same thing, the refusal prints the text to write.
+`adduser`, `enroll`, `group` and `rotation` [choose the declaration to edit](declarations.md#flakesafixdeclarationfile) and commit a TOML edit with its policy; `upload` reads a machine from either form.
 `generate` and `rotate` refuse with `safix::needs_nix` when what they would run under a declaration file resolved without nix includes a `command` or `x509_identity` generator, naming those entries; any other entry can still be minted by naming it.
 With `--profile`, `list` and `check` report that profile alone.
 

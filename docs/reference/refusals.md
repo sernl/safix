@@ -46,7 +46,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::declaration_not_at_root` | A `safix.toml` was found below the repository root | Move it to the root, or name it with `--entry` |
 | `safix::declaration_extends_unresolvable` | An `extends` target is missing, unreadable, outside the repository, or part of a cycle | It names the target and which of these it is |
 | `safix::unknown_profile` | `--profile` or `SAFIX_PROFILE` selects a profile the declarations do not declare | It lists every declared profile |
-| `safix::needs_nix` | `adduser`, `enroll`, `group`, `rotation` or `upload`, or a run that includes a `command` or `x509_identity` generator, under a declaration file resolved without nix | `adduser` and `rotation` print the `safix.toml` text that declares the same thing, `enroll` names the table to record the card's recipient in, and `generate` names the entries that need nix |
+| `safix::needs_nix` | The clan bridge needs a nix project | Configure the bridge in the flake and run against that flake |
 
 ## Naming and resolution
 

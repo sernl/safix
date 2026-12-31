@@ -18,6 +18,12 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- `adduser`, `enroll`, `group add|remove` and `rotation set|unset` edit `safix.toml` and commit it with the regenerated policy.
+  `upload` reads the machine's recipient from either form of declaration.
+- Flakes and `mkVault` projects that set `declarationFile` expose `safix.lib.declarationSources` so the editing commands can distinguish a file declaration from a nix definition.
+
 ### Fixed
 
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
