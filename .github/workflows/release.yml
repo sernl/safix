@@ -506,11 +506,17 @@ jobs:
       - name: create the release, or add to the one that exists
         run: |
           set -euo pipefail
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          elif ! gh release create "$TAG" dist/* --verify-tag --title "$TAG" \
+          if ! gh release view "$TAG" > /dev/null 2>&1 && gh release create "$TAG" dist/* --verify-tag --title "$TAG" \
               --notes "The release notes for $TAG are written by hand and have not been added yet."; then
-            # Created by hand between the two commands above.
+            echo "Created release $TAG"
+          else
+            # A rerun without credentials must not strand an earlier ZIP outside SHA256SUMS.
+            zip="safix-${TAG#v}-aarch64-apple-darwin-notarised.zip"
+            listed=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            if [[ ! -f dist/$zip ]] && grep -Fxq "$zip" <<< "$listed"; then
+              echo "::error::Restore Apple credentials before replacing a notarised release."
+              exit 1
+            fi
             gh release upload "$TAG" dist/* --clobber
           fi
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'

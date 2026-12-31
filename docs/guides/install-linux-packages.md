@@ -21,6 +21,7 @@ APT installs `age`, `git`, `bubblewrap` and `openssh-client`.
 [Debian 13](https://packages.debian.org/trixie/age) and [Ubuntu 26.04](https://packages.ubuntu.com/resolute/age) ship age 1.2.1, and [Ubuntu 24.04](https://packages.ubuntu.com/noble/age) ships 1.1.1.
 For hybrid recipients install both `age` and `age-keygen` from a verified [age release](https://github.com/FiloSottile/age/releases) at least 1.3 in `/usr/local/bin` before host setup.
 Check `command -v age age-keygen` and `age --version` under the account that will run setup.
+With the distribution version, use `safix init --classic` to create a classic identity.
 
 ## Fedora 45
 
@@ -38,8 +39,9 @@ Keep SELinux enforcing and follow the [server guide](servers-without-nix.md) for
 ## SOPS and first use
 
 None of these distributions supplies `sops` in its standard repositories.
-For SOPS files, follow the [SOPS release verification instructions](https://github.com/getsops/sops/releases/tag/v3.13.3) and install its `sops_3.13.3_amd64.deb` or `sops_3.13.3_arm64.deb` with `sudo apt install ./<file>`.
-On Fedora install the verified `sops-v3.13.3.linux.amd64` or `sops-v3.13.3.linux.arm64` with `sudo install -o root -g root -m 755 <file> /usr/local/bin/sops`.
+For SOPS files, follow the [SOPS release verification instructions](https://github.com/getsops/sops/releases/tag/v3.13.3) for the download matching your architecture.
+On Debian or Ubuntu install it with `sudo apt install "./sops_3.13.3_$(dpkg --print-architecture).deb"`.
+On Fedora use `sudo install -o root -g root -m 755 sops-v3.13.3.linux.amd64 /usr/local/bin/sops`, replacing `amd64` with `arm64` on ARM.
 Raw age files do not need SOPS.
 
 Check `safix --version` and `man safix`, then [write your first secret](../tutorials/first-secret-without-nix.md) or [set up a service](servers-without-nix.md).

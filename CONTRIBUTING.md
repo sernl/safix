@@ -225,21 +225,23 @@ On Linux `nix build .#safix-release-packages` builds the `.deb` and `.rpm` from 
 Both packages go through the same two-build comparison and attestation as the archive.
 
 1. Land the release commit on `main`. It changes the version in `[workspace.package]` and in the `safix-core` entry of `[workspace.dependencies]`, `Cargo.lock`, `CHANGELOG.md`, and the tag the README's install section names.
-2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built every archive twice, found each pair equal, and published nothing.
+2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built every archive and package twice, found each pair equal, and published nothing.
 3. Create an annotated tag `v<version>` on that commit, signed with the release SSH key, and push it to GitHub; `git verify-tag v<version>` checks the signature first.
-4. The tag's run refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, and builds every archive twice again. It publishes the archives with `REPRODUCIBILITY`, `SHA256SUMS` and a provenance attestation for each, but only if both builds of every target agree.
+4. The tag's run refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, and builds every archive and package twice again.
+   It publishes them with `REPRODUCIBILITY`, `SHA256SUMS` and a provenance attestation for each, but only if both builds of every target agree.
 5. Write the release notes with `gh release create v<version> --verify-tag --notes-file <notes>` before the run publishes, or `gh release edit v<version> --notes-file <notes>` after it.
 
 Step 5 is safe in either order.
 The run creates the release with a placeholder note when none exists, and otherwise uploads to the existing one with `--clobber`, so the release ends with the same assets either way.
 Re-running a tag's run replaces every asset and the checksums file together, and attests the new digests.
+If the published release has a notarised ZIP, a rerun must also notarise the command.
 
 Each target is built by two jobs, on runners of different images, and the job `two builds of each target agree` compares their SHA-256.
 Each build job reads only cache.nixos.org, writes no cache, and fails unless its store records that it compiled the dependency build, the command and the archive itself.
 A pair that differs fails the run, so a dry run goes red and a tag publishes nothing.
-The job summary then marks the target `DIFFERS`, and the `mismatch` artefact holds both archives under `<target>/<runner>/`.
-`diffoscope` on the two archives shows where they differ: download the artefact with `gh run download <run> -n mismatch`, then run `nix run nixpkgs#diffoscope -- <first> <second>`.
-Each build's own archive is also kept as the artefact `build-<target>-<runner>`.
+The job summary then marks the target `DIFFERS`, and the `mismatch` artefact holds both files under `<target>/<runner>/`.
+`diffoscope` on the two files shows where they differ: download the artefact with `gh run download <run> -n mismatch`, then run `nix run nixpkgs#diffoscope -- <first> <second>`.
+Each build's own files are also kept as the artefact `build-<target>-<runner>`.
 
 Check what was published as a user would, following `docs/guides/verifying-a-release.md`: `sha256sum --check` against `SHA256SUMS`, `gh attestation verify <archive> --repo sernl/safix`, and the `REPRODUCED` line of each target in `REPRODUCIBILITY`.
 
