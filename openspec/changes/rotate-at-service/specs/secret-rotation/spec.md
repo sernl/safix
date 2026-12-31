@@ -1,0 +1,89 @@
+## ADDED Requirements
+
+### Requirement: An existing generated credential can name a service
+
+Both declaration forms SHALL accept `service` on a single secret generator using local randomness or an offline `command`.
+It SHALL require `change` and `verify`, allow `retire`, tools and a separate network grant, and affect the generator definition and signed rules only where present.
+Rotation SHALL refuse a missing current credential or an identical candidate before mutation.
+
+#### Scenario: Rules change
+
+- **WHEN** only the service network grant changes in a signed project
+- **THEN** rotation refuses before running a script until the changed rules are signed
+
+#### Scenario: Ambiguous credential
+
+- **WHEN** a generator with another output declares a service
+- **THEN** both resolvers refuse the declaration
+
+### Requirement: Scripts receive private files
+
+On Linux and macOS, with and without Nix, scripts SHALL run in the generator sandbox with network denied unless granted, including loopback.
+The command generator MAY read `$old`.
+Service scripts SHALL receive `$old` and `$new` as read-once files.
+Safix SHALL NOT put the values in arguments, environment variables, disk files or diagnostics, or relay script output.
+
+#### Scenario: A script prints its input
+
+- **WHEN** a service script copies either input to both output streams and exits unsuccessfully
+- **THEN** neither value appears on either safix stream
+
+### Requirement: Service changes survive interruptions
+
+Before changing a service, rotation SHALL commit a recoverable candidate encrypted for the same readers as the current value.
+Named rotation, regeneration and due rotation SHALL resume incomplete work without minting another candidate.
+They SHALL refuse conflicting writers, altered rules or recipients and unrelated edits without losing either value.
+Only a verified promotion SHALL move the timestamp and definition and make the candidate available to consumers.
+
+#### Scenario: The service accepted the change and the response was lost
+
+- **WHEN** the next run finds that only the pending credential works at a single-credential service
+- **THEN** it promotes that same credential without sending a second change
+
+#### Scenario: A commit is refused
+
+- **WHEN** Git refuses the pending commit
+- **THEN** the service still accepts the current credential and no change was attempted
+
+#### Scenario: An interrupted promotion in a vault
+
+- **WHEN** the vault commit landed but the declaration repository did not record it
+- **THEN** a retry finishes the portable vault pointer without a second service change
+
+### Requirement: Verification decides whether to promote or retire
+
+`verify` SHALL report old only with 10, both with 11 and new only with 12.
+Any other result SHALL refuse advancement.
+Rotation SHALL change only from old only, and promote only from new only without `retire`, or both with `retire`.
+Only `rotate --retire USER NAME` SHALL authorize retirement after promotion.
+Only new only after authorization SHALL permit removal of the retained credential.
+
+#### Scenario: An uncertain answer
+
+- **WHEN** verification times out after a change
+- **THEN** neither value is removed and the refusal names the retry command
+
+#### Scenario: The workstation timer runs during rollout
+
+- **WHEN** a previous credential is retained and the timer runs after the next deadline
+- **THEN** it reports the outstanding retirement, neither replacing nor revoking either credential
+
+#### Scenario: A retirement was interrupted
+
+- **WHEN** retirement was authorized and the service now accepts only the new credential
+- **THEN** a resumed rotation removes the previous ciphertext from live storage without advancing the stamp or revoking again
+
+### Requirement: Holders can recover the other credential
+
+`get --pending` and `get --previous` SHALL select only the requested phase's encrypted credential, using `get` access logging and reason checks.
+Service rotation SHALL verify the companion with the current entry, use opaque vault paths and respect the existing machine-facing logging exclusion.
+
+#### Scenario: A signed candidate was replaced
+
+- **WHEN** a holder requests a pending credential whose bytes differ from the signed record
+- **THEN** the command refuses without decrypting it
+
+#### Scenario: Ordinary reads during recovery
+
+- **WHEN** a pending credential exists and a holder runs `get` without a selector
+- **THEN** the request returns only the current credential
