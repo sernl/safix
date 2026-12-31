@@ -125,7 +125,7 @@ impl Image {
         // Dracut sources these hooks. Failure must not exit its init or trip errexit.
         let start = r#"#!/bin/sh
 if [ "${1:-}" != prereqs ]; then
-    if /usr/bin/safix host early >/dev/null 2>&1; then
+    if TMPDIR=/run /usr/bin/safix host early >/dev/null 2>&1; then
         echo 'safix: initrd installation succeeded' >/dev/kmsg || :
     else
         echo 'safix: initrd installation failed; continuing without early values' >/dev/kmsg ||
