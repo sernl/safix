@@ -46,6 +46,11 @@
         safix-retirement-vm = pkgs.testers.runNixOSTest {
           name = "safix-retirement-vm";
           nodes.machine = {
+            virtualisation.additionalPaths = map profile [
+              "first"
+              "second"
+              null
+            ];
             imports = [ config.flake.nixosModules.safix ];
             virtualisation.writableStore = true;
             nix.settings.substituters = lib.mkForce [ ];
