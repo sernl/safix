@@ -17,6 +17,7 @@ pub(crate) struct Stages {
     pub ours: Option<String>,
     pub theirs: Option<String>,
     regular: bool,
+    pub(super) gitlink: bool,
 }
 
 pub(crate) type Index = BTreeMap<String, Stages>;
@@ -80,9 +81,11 @@ impl<'a> Repo<'a> {
             let hash = fields.next().ok_or_else(malformed)?;
             let stage = index.entry(path.to_owned()).or_insert_with(|| Stages {
                 regular: true,
+                gitlink: true,
                 ..Stages::default()
             });
             stage.regular &= matches!(mode, "100644" | "100755");
+            stage.gitlink &= mode == "160000";
             let slot = match fields.next() {
                 Some("1") => &mut stage.base,
                 Some("2") => &mut stage.ours,
