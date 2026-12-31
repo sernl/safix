@@ -504,14 +504,14 @@ fn sharing_with_an_existing_reader_needs_explicit_approval() {
     fs::write(
         path,
         toml.replace(
-            "description = \"token\"",
-            "description = \"token\", shared_with = [\"bob\"]",
+            "[profiles.default]",
+            "[profiles.default]\nSHARED_TOKEN = { held_by = \"alice\", shared_with = [\"bob\"] }",
         ),
     )
     .unwrap();
     p.fixture.git(&["commit", "-qam", "share with bob"]);
     let head = p.fixture.git(&["rev-parse", "HEAD"]);
-    let denied = p.set("replacement");
+    let denied = p.run(&["set", "alice", "shared_token"], Some("replacement"));
     assert!(
         !denied.succeeded()
             && denied.stderr.contains("bob")
@@ -521,12 +521,12 @@ fn sharing_with_an_existing_reader_needs_explicit_approval() {
     );
     assert_eq!(head, p.fixture.git(&["rev-parse", "HEAD"]));
     p.run(
-        &["--accept-recipients", "set", "alice", "api_token"],
+        &["--accept-recipients", "set", "alice", "shared_token"],
         Some("replacement"),
     )
     .expect_success("approved gain");
     assert_eq!(
-        p.run(&["get", "alice", "api_token"], None).stdout,
+        p.run(&["get", "alice", "shared_token"], None).stdout,
         b"replacement"
     );
 }
