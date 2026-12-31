@@ -313,6 +313,7 @@ fn eval(arguments: &[String]) -> ! {
                 }
             );
         }
+        Source::Fixture("SAFIX_FIXTURE_DELEGATION") => print!("{}", delegation(Path::new(root))),
         Source::Fixture(variable) => print!("{}", read(Path::new(&environment(variable)))),
         Source::Contract => match std::env::var("SAFIX_FIXTURE_CONTRACT") {
             Ok(file) => print!("{}", read(Path::new(&file))),
@@ -326,6 +327,46 @@ fn eval(arguments: &[String]) -> ! {
         ),
     }
     std::process::exit(0)
+}
+
+/// The fixture supplies coverage and subjects, but editing a literal list
+/// changes the membership the next evaluation sees.
+fn delegation(root: &Path) -> serde_json::Value {
+    let text = read(Path::new(&environment("SAFIX_FIXTURE_DELEGATION")));
+    let mut value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| refuse(&e.to_string()));
+    if let Some(groups) = value
+        .get_mut("groups")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        for (group, record) in groups {
+            let file = root.join(format!("safix/groups/{group}.nix"));
+            if !file.exists() {
+                continue;
+            }
+            let source = read(&file);
+            let Some((_, list)) = source.split_once("members = [") else {
+                continue;
+            };
+            let (list, _) = list
+                .split_once(']')
+                .unwrap_or_else(|| refuse("unclosed list"));
+            let members: Vec<_> = list
+                .lines()
+                .flat_map(|line| {
+                    line.split('#')
+                        .next()
+                        .unwrap_or_default()
+                        .split_whitespace()
+                })
+                .map(|item| item.trim_matches('"'))
+                .collect();
+            *record
+                .get_mut("members")
+                .unwrap_or_else(|| refuse("group has no members")) = serde_json::json!(members);
+        }
+    }
+    value
 }
 
 /// The policy the tracked declarations imply.

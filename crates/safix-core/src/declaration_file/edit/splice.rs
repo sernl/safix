@@ -233,18 +233,46 @@ fn remove_separated(
 pub(crate) fn remove_member(text: &str, group: &str, subject: &str) -> Result<Removal> {
     let doc = parsed(text)?;
     let group = table(&doc, &["groups", group]).ok_or_else(invalid)?;
-    if let Some(members) = group.get("members").and_then(Item::as_array) {
-        let mut previous = None;
-        for value in members {
-            let span = value.span().ok_or_else(invalid)?;
-            if value.as_str() == Some(subject) {
-                let end = members.span().ok_or_else(invalid)?.end;
-                return remove_separated(text, span, previous, end).map(Removal::Removed);
+    let Some(members) = group.get("members").and_then(Item::as_array) else {
+        return Ok(Removal::NotPresent);
+    };
+    let mut edited = String::new();
+    let mut copied = 0;
+    let mut previous = 0;
+    let mut kept = false;
+    for value in members {
+        let span = value.span().ok_or_else(invalid)?;
+        if value.as_str() != Some(subject) {
+            kept = true;
+        } else if kept {
+            // A retained element to the left owns the separator before this one.
+            let gap = slice(text, previous..span.start)?;
+            let pos = previous
+                .checked_add(comma(gap).ok_or_else(invalid)?)
+                .ok_or_else(invalid)?;
+            edited.push_str(slice(text, copied..pos)?);
+            if gap != ", " {
+                edited.push_str(slice(text, next(pos)?..span.start)?);
             }
-            previous = Some(span.end);
+            copied = span.end;
+        } else {
+            // Leading removals consume the following separator, if any.
+            edited.push_str(slice(text, copied..span.start)?);
+            copied = span.end;
+            let end = members.span().ok_or_else(invalid)?.end;
+            if let Some(offset) = comma(slice(text, copied..end)?) {
+                let pos = copied.checked_add(offset).ok_or_else(invalid)?;
+                edited.push_str(slice(text, copied..pos)?);
+                copied = next(pos)?;
+            }
         }
+        previous = span.end;
     }
-    Ok(Removal::NotPresent)
+    if copied == 0 {
+        return Ok(Removal::NotPresent);
+    }
+    edited.push_str(slice(text, copied..text.len())?);
+    Ok(Removal::Removed(edited))
 }
 
 pub(crate) fn rotation(
@@ -285,6 +313,22 @@ pub(crate) fn rotation(
         .and_then(toml_edit::Key::span)
         .ok_or_else(invalid)?
         .start;
+    // The dotted assignment itself may be the only declaration of the entry.
+    if entry.len() == 1
+        && (declaration
+            .as_table()
+            .is_some_and(toml_edit::Table::is_dotted)
+            || declaration
+                .as_inline_table()
+                .is_some_and(toml_edit::InlineTable::is_dotted))
+    {
+        let prefix = slice(text, 0..start)?
+            .trim_end()
+            .strip_suffix('.')
+            .ok_or_else(invalid)?
+            .trim_end();
+        return replace(text, prefix.len()..span.end, " = {}").map(Some);
+    }
     let mut container = None;
     let mut at = doc.as_item();
     for name in path {

@@ -408,11 +408,11 @@ pub fn scaffold(
                 file: relative.clone(),
             })?;
 
+    let policy = match act {
+        Act::Set(policy) => Some(policy.as_str()),
+        Act::Unset => None,
+    };
     let edited = if let Some((profile, key)) = entry {
-        let policy = match act {
-            Act::Set(policy) => Some(policy.as_str()),
-            Act::Unset => None,
-        };
         let edited = edit::rotation(&original, &profile, &key, policy)?;
         if edited.is_none() {
             note(
@@ -440,7 +440,12 @@ pub fn scaffold(
             Act::Unset => format!("safix: removing {name}'s rotation policy from {relative}"),
         },
     );
-    target.write(workspace, &original, &edited)?;
+    target.write(
+        workspace,
+        &original,
+        &edited,
+        edit::Change::Rotation(&placement, policy),
+    )?;
 
     workspace
         .git()

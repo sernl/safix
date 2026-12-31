@@ -51,6 +51,9 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Fixed
 
+- `safix group remove` removes repeated names and refuses to delete another member on the same line of a multiline Nix list.
+- `safix rotation unset` keeps the entry when the rotation setting was its only field in `safix.toml`.
+- Without Nix, `safix set` warns when a pending machine cannot yet read the value, and `safix check` names its TOML declaration.
 - A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.

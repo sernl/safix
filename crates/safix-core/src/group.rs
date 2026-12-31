@@ -104,14 +104,22 @@ pub fn run(
         file: relative.clone(),
     };
     let original = workspace.read_relative(&relative)?.ok_or_else(missing)?;
+    let present = workspace
+        .delegation()?
+        .group(group)
+        .is_some_and(|g| g.members.iter().any(|name| name == subject));
     let edited = match act {
         Act::Add => match if target.toml() {
             edit::add_member(&original, group, subject)?
         } else {
             declaration::add_group_member(&original, group, subject)
         } {
+            declaration::Edit::Inserted(_) if present => return Err(missing()),
             declaration::Edit::Inserted(edited) => Some(edited),
             declaration::Edit::AlreadyPresent => {
+                if !present {
+                    return Err(missing());
+                }
                 note(
                     progress,
                     &format!("{subject} is already a member of {group}; nothing was written."),
@@ -127,13 +135,18 @@ pub fn run(
         } {
             declaration::Removal::Removed(edited) => Some(edited),
             declaration::Removal::NotPresent => {
+                if present {
+                    return Err(manual_removal(&original, &relative, group, subject));
+                }
                 note(
                     progress,
                     &format!("{subject} is not a member of {group}; nothing was removed."),
                 );
                 None
             }
-            declaration::Removal::NoAnchor => return Err(missing()),
+            declaration::Removal::NoAnchor => {
+                return Err(manual_removal(&original, &relative, group, subject));
+            }
         },
     };
 
@@ -151,10 +164,28 @@ pub fn run(
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
     }
-    target.write(workspace, &original, &edited)?;
+    target.write(
+        workspace,
+        &original,
+        &edited,
+        edit::Change::Membership(act, group, subject),
+    )?;
 
     let paths = stage_membership(workspace, &relative, Some(&original))?;
+    commit(workspace, progress, &scope, act, group, subject, &paths)?;
+    progress.write(&report(act, group, subject, &relative));
+    Ok(())
+}
 
+fn commit(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    scope: &delegation::Scope,
+    act: Act,
+    group: &str,
+    subject: &str,
+    paths: &[String],
+) -> Result<()> {
     let mut message = format!(
         "feat(safix): {} {subject} {} the {group} group",
         act.as_str(),
@@ -176,12 +207,27 @@ pub fn run(
         "",
         &message,
         &[],
-        &paths,
+        paths,
         &identity,
-    )?;
+    )
+}
 
-    progress.write(&report(act, group, subject, &relative));
-    Ok(())
+fn manual_removal(text: &str, file: &str, group: &str, subject: &str) -> Error {
+    let quoted = format!("\"{subject}\"");
+    let locations: Vec<_> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(&quoted))
+        .map(|(index, _)| format!("{file}:{}", index.saturating_add(1)))
+        .collect();
+    Error::NoGroupDeclaration {
+        group: group.to_owned(),
+        file: if locations.is_empty() {
+            file.to_owned()
+        } else {
+            locations.join(", ")
+        },
+    }
 }
 
 pub(crate) fn stage_membership(
@@ -272,7 +318,7 @@ fn report(act: Act, group: &str, subject: &str, relative: &str) -> String {
             "\nsafix: {subject} is a member of {group}.\n\
             \n\
             What was done:\n\
-            \x20 - {relative}, one inserted line\n\
+            \x20 - {relative}, added {subject} to members\n\
             \x20 - .sops.yaml regenerated from the declarations that edit implies\n\
             \x20 - both committed together\n\
             \n\
@@ -286,7 +332,7 @@ fn report(act: Act, group: &str, subject: &str, relative: &str) -> String {
             "\nsafix: {subject} is no longer a member of {group}.\n\
             \n\
             What was done:\n\
-            \x20 - {relative}, one removed line\n\
+            \x20 - {relative}, removed every occurrence of {subject} from members\n\
             \x20 - .sops.yaml regenerated from the declarations that edit implies\n\
             \x20 - both committed together\n\
             \n\

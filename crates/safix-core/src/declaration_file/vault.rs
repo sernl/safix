@@ -123,7 +123,13 @@ impl Resolved<'_> {
                             .audience
                             .iter()
                             .flat_map(|element| registry.fleet.leaves(element))
-                            .filter(|name| registry.fleet.machines.get(*name).is_some_and(|m| m.pending))
+                            .filter(|name| {
+                                registry
+                                    .fleet
+                                    .machines
+                                    .get(*name)
+                                    .is_some_and(|m| m.pending)
+                            })
                             .collect();
                         if !pending.is_empty() {
                             doc["pending"] = json!(pending);

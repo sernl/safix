@@ -147,7 +147,12 @@ pub fn run(
                     file: relative.clone(),
                 })?;
         let edited = edit::add_user(&original, &request.name, &request.recipient)?;
-        target.write(workspace, &original, &edited)?;
+        target.write(
+            workspace,
+            &original,
+            &edited,
+            edit::Change::User(&request.name, &request.recipient),
+        )?;
         Some(original)
     } else {
         write_scaffold(workspace, request, &relative)?;

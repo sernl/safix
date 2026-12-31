@@ -7,9 +7,11 @@
 //! loaded by the same reader every run uses, so an insertion cannot leave a
 //! file the resolver refuses.
 
+mod change;
 mod splice;
 mod target;
 
+pub(crate) use change::Change;
 pub(crate) use splice::{
     add_member, add_recipient, add_user, custody, recovery_key, remove_member, rotation,
 };
