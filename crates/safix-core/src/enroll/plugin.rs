@@ -102,6 +102,7 @@ pub(super) fn run(
     let before = recipients_before(workspace, options.trust_declared_recipients)?;
 
     let target = Target::user(workspace, user)?;
+    let hook = super::checked_hook(workspace, &target, name)?;
     let obtained = checked_identity(name, &plugin, &plugins, request)?;
     let anchor = match &request.anchor {
         Some(anchor) => anchor.clone(),
@@ -117,16 +118,8 @@ pub(super) fn run(
         options,
         scope,
         before,
-        hook: String::new(),
+        hook,
     };
-    let root = ceremony.workspace.root().display().to_string();
-    ceremony.hook = ceremony
-        .workspace
-        .enroll_hook()
-        .map_err(|refusal| match refusal {
-            Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable { root },
-            other => other,
-        })?;
     let relative = ceremony.target.relative.clone();
     let declaration = ceremony.declaration(&relative)?;
     if !crate::declaration_file::names::is_name(&anchor) {

@@ -70,6 +70,29 @@ use crate::secret::Secret;
 use crate::workspace::Workspace;
 use crate::{declaration, delegation, fix, git, keygen, scratch, set, sops, staging};
 
+fn checked_hook(workspace: &Workspace, target: &Target, plugin: &str) -> Result<String> {
+    let hook = workspace.enroll_hook().map_err(|refusal| match refusal {
+        Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable {
+            root: workspace.root().display().to_string(),
+        },
+        other => other,
+    })?;
+    if target.toml() {
+        if !hook.is_empty() {
+            edit::require_program(Path::new("bash"))?;
+        }
+        edit::require_program(Path::new(&crate::ciphertext::executable(
+            "SAFIX_SOPS",
+            "sops",
+        )))?;
+        edit::require_program(Path::new(&format!("age-plugin-{plugin}")))?;
+        if plugin == crate::recipient::BUILT_IN_PLUGIN {
+            edit::require_program(&identity::program())?;
+        }
+    }
+    Ok(hook)
+}
+
 /// What an invocation asked for beyond the person.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -341,14 +364,7 @@ impl Ceremony<'_> {
     fn preflight(&mut self, ykman: &card::Ykman) -> Result<Plan> {
         identity::generate_arguments(&self.request())?;
 
-        let root = self.workspace.root().display().to_string();
-        self.hook = self
-            .workspace
-            .enroll_hook()
-            .map_err(|refusal| match refusal {
-                Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable { root },
-                other => other,
-            })?;
+        self.hook = checked_hook(&self.workspace, &self.target, "yubikey")?;
 
         let relative = self.target.relative.clone();
         self.declaration(&relative)?;

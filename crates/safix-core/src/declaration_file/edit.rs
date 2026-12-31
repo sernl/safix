@@ -22,6 +22,28 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 use super::{FILE_NAME, load};
 use crate::{Error, Result};
 
+/// Missing tools must be discovered before a declaration, identity or card changes.
+pub(crate) fn require_program(program: &Path) -> Result<()> {
+    let runnable = |path: &Path| {
+        path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+    };
+    let found = if program.as_os_str().as_encoded_bytes().contains(&b'/') {
+        runnable(program)
+    } else {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|directory| runnable(&directory.join(program)))
+        })
+    };
+    if found {
+        return Ok(());
+    }
+    Err(Error::CommandUnavailable {
+        command: program.display().to_string(),
+        reason: "not found or not executable".to_owned(),
+        status: 127,
+    })
+}
+
 /// Parse a declaration file's text for editing.
 ///
 /// # Errors

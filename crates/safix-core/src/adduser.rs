@@ -123,6 +123,9 @@ pub fn run(
     )?;
 
     let hook = workspace.onboarding_hook()?;
+    if target.toml() && !hook.is_empty() {
+        edit::require_program(std::path::Path::new("bash"))?;
+    }
     if !request.hosts.is_empty() && hook.is_empty() {
         return Err(Error::HostWithoutHook);
     }
