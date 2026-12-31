@@ -177,18 +177,345 @@
     },
     "providers": false,
     "defaults": false,
-    "machines": false,
-    "services": false,
-    "groups": false,
-    "organizations": false,
-    "silos": false,
-    "vault": false,
+    "machines": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/machine"
+      }
+    },
+    "services": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "machines": {
+            "$ref": "#/$defs/strings"
+          },
+          "user": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "members": {
+            "$ref": "#/$defs/strings"
+          }
+        }
+      }
+    },
+    "organizations": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "managers": {
+            "$ref": "#/$defs/strings"
+          },
+          "custody": {
+            "$ref": "#/$defs/user/properties/recovery_recipients"
+          }
+        }
+      }
+    },
+    "silos": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "$ref": "#/$defs/strings"
+          }
+        }
+      }
+    },
+    "vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "naming_key"
+      ],
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/storageRoot"
+        },
+        "naming_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64,}$"
+        }
+      }
+    },
     "bridge": false,
-    "onboarding_hook": false,
-    "enroll_hook": false,
-    "extra_governed_files": false
+    "onboarding_hook": {
+      "type": "string"
+    },
+    "enroll_hook": {
+      "type": "string"
+    },
+    "extra_governed_files": {
+      "$ref": "#/$defs/strings"
+    }
   },
   "$defs": {
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recipient": {
+          "type": "string"
+        },
+        "recipient_note": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "tags": {
+          "$ref": "#/$defs/strings"
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key_file": {
+              "type": "string"
+            },
+            "ssh_key_paths": {
+              "$ref": "#/$defs/strings"
+            },
+            "ssh_key_command": {
+              "$ref": "#/$defs/strings"
+            },
+            "gnupg_home": {
+              "type": "string"
+            }
+          }
+        },
+        "installer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "keep_generations": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "use_tmpfs": {
+              "type": "boolean"
+            },
+            "accept_hibernation": {
+              "type": "boolean"
+            },
+            "accept_unencrypted_identity": {
+              "type": "boolean"
+            },
+            "log": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "secret_changes",
+                  "key_import"
+                ]
+              }
+            }
+          }
+        },
+        "templates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "content"
+            ],
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "gid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delivery": {
+                "enum": [
+                  "link",
+                  "copy"
+                ]
+              },
+              "restart_units": {
+                "$ref": "#/$defs/strings"
+              },
+              "reload_units": {
+                "$ref": "#/$defs/strings"
+              }
+            }
+          }
+        },
+        "converted_secrets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "type"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "x509_certificate",
+                  "x509_certificate_chain",
+                  "x509_issuer_chain",
+                  "pkcs8_private_key"
+                ]
+              },
+              "format": {
+                "enum": [
+                  "pem",
+                  "der"
+                ]
+              },
+              "needed_for": {
+                "enum": [
+                  "services",
+                  "users",
+                  "activation",
+                  "initrd",
+                  "bootloader"
+                ]
+              },
+              "accept_unencrypted_boot": {
+                "type": "boolean"
+              },
+              "path": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "gid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delivery": {
+                "enum": [
+                  "link",
+                  "copy"
+                ]
+              },
+              "restart_units": {
+                "$ref": "#/$defs/strings"
+              },
+              "reload_units": {
+                "$ref": "#/$defs/strings"
+              }
+            }
+          }
+        }
+      }
+    },
+    "override": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "rotation": {
+          "type": "string"
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/override"
+            }
+          },
+          "omit": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/override"
+            }
+          },
+          "force": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/override"
+            }
+          }
+        }
+      }
+    },
     "name": {
       "description": "A user, recovery anchor, profile, scope or presence group name.",
       "type": "string",
@@ -316,13 +643,21 @@
             }
           }
         },
-        "escrowed_to": false,
-        "managed_by": false,
+        "escrowed_to": {
+          "$ref": "#/$defs/strings"
+        },
+        "managed_by": {
+          "type": "string"
+        },
         "carries": false,
         "private": false,
         "shared_with": false,
-        "per_host": false,
-        "per_tag": false
+        "per_host": {
+          "$ref": "#/$defs/selection"
+        },
+        "per_tag": {
+          "$ref": "#/$defs/selection"
+        }
       }
     },
     "storage": {
@@ -668,7 +1003,9 @@
         "ref": false,
         "refs": false,
         "credentials": false,
-        "path": false,
+        "path": {
+          "type": "string"
+        },
         "generator": false,
         "needed_for_users": false
       }
@@ -696,7 +1033,30 @@
           }
         },
         "runtime_inputs": {
-          "$ref": "#/$defs/strings"
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "command",
+                  "package"
+                ],
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "package": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
         },
         "network": {
           "type": "boolean"
@@ -708,10 +1068,38 @@
             "pattern": "^[a-z0-9][a-z0-9_-]*$"
           }
         },
-        "script": false,
-        "prompts": false,
-        "dependencies": false,
-        "validation": false
+        "script": {
+          "type": "string"
+        },
+        "prompts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "hidden",
+                  "line",
+                  "multiline",
+                  "multiline-hidden"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "persist": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "$ref": "#/$defs/strings"
+        },
+        "validation": {
+          "type": "string"
+        }
       },
       "additionalProperties": {
         "anyOf": [
@@ -3534,10 +3922,22 @@
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "users"
+      "anyOf": [
+        {
+          "required": [
+            "group"
+          ]
+        },
+        {
+          "required": [
+            "users"
+          ]
+        }
       ],
       "properties": {
+        "group": {
+          "$ref": "#/$defs/name"
+        },
         "users": {
           "type": "array",
           "items": {

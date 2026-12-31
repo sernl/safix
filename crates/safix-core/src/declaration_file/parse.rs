@@ -41,7 +41,8 @@ pub(crate) struct Project {
 }
 
 /// One recovery identity of a user.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Recovery {
     pub(crate) key: String,
     pub(crate) note: Option<String>,
@@ -53,6 +54,10 @@ pub(crate) struct User {
     pub(crate) recipient: Option<String>,
     pub(crate) recipient_note: Option<String>,
     pub(crate) recovery: BTreeMap<String, Recovery>,
+    pub(crate) escrowed_to: Vec<String>,
+    pub(crate) managed_by: Option<String>,
+    pub(crate) per_host: BTreeMap<String, super::fleet::Scope>,
+    pub(crate) per_tag: BTreeMap<String, super::fleet::Scope>,
 }
 
 /// `[storage]`, each field absent until written.
@@ -104,6 +109,10 @@ pub(crate) struct Generate {
     /// Entry name to the further output it receives.
     pub(crate) files: BTreeMap<String, GenerateFile>,
     pub(crate) runtime_inputs: Option<Vec<String>>,
+    pub(crate) script: String,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) prompts: BTreeMap<String, super::expand::Prompt>,
+    pub(crate) validation: Option<String>,
     pub(crate) network: Option<bool>,
     pub(crate) tags: Option<Vec<String>>,
 }
@@ -159,6 +168,7 @@ pub(crate) struct Declaration {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) mode: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: Option<String>,
@@ -202,6 +212,7 @@ pub struct DeclarationFile {
     pub(crate) file: String,
     pub(crate) project: Project,
     pub(crate) users: BTreeMap<String, User>,
+    pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
@@ -232,14 +243,8 @@ impl DeclarationFile {
 const PROVIDERS: &str = "safix is the store, so a declaration names no provider; the value is \
     set with safix set and kept encrypted in the repository, and fallback names the mapped stores \
     a value safix does not hold is read from";
-const NIX_SUBJECTS: &str = "machines, services, groups, organizations and silos are declared in \
-    nix, beside the hosts that consume them";
-const NIX_ONLY: &str = "this is declared in nix only, under flake.safix";
 const NIX_CUSTODY: &str = "custody is declared on each secret, with held_by, shared_with and \
     carried_by";
-const NIX_HOSTS: &str = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
-const NIX_ESCROW: &str = "escrow and delegation reach organizations, which are declared in nix \
-    only";
 pub(crate) const NO_CONVERSION: &str = "without `extract` it is read only where `type` is \
     x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` \
     names the entry converted";
@@ -247,8 +252,7 @@ const NO_PKCS12: &str = "safix imports no PKCS#12 archive, because decoding cont
     wrote has a poor security record; extract the certificate and the key as PEM and store those";
 const NO_CREDENTIALS: &str = "safix opens no password-protected key or archive, so a declaration \
     binds no password to one";
-const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
-const NO_SCRIPT: &str = "a script generator is declared in nix only";
+const NO_SCRIPT: &str = "use generate.script for a script generator";
 const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
 const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
 
@@ -267,9 +271,7 @@ const ENCODINGS: [&str; 3] = ["base64", "base64url", "hex"];
 fn refused_top_level(key: &str) -> Option<&'static str> {
     Some(match key {
         "providers" | "defaults" => PROVIDERS,
-        "machines" | "services" | "groups" | "organizations" | "silos" => NIX_SUBJECTS,
         "bridge" => NIX_BRIDGE,
-        "vault" | "onboarding_hook" | "enroll_hook" | "extra_governed_files" => NIX_ONLY,
         _ => return None,
     })
 }
@@ -309,7 +311,24 @@ struct Reader<'a> {
     file: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum RuntimeInput {
+    Name(String),
+    Pair { command: String, package: String },
+}
+
 impl Reader<'_> {
+    fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        item: &Item,
+        at: &str,
+        key: &str,
+    ) -> Result<T> {
+        serde_json::from_value(self.json(item, at)?)
+            .map_err(|_| self.invalid(at, format!("invalid fields or types in {key}")))
+    }
+
     fn refused(&self, table: &str, field: &str, reason: &str) -> Error {
         Error::DeclarationFieldRefused {
             file: self.file.to_owned(),
@@ -395,6 +414,7 @@ impl Reader<'_> {
     fn file(&self, root: &toml_edit::Table) -> Result<DeclarationFile> {
         let mut project = None;
         let mut users = BTreeMap::new();
+        let mut fleet = super::fleet::Fleet::default();
         let mut storage = Storage::default();
         let mut rotation = BTreeMap::new();
         let mut age_plugins = BTreeMap::new();
@@ -407,6 +427,21 @@ impl Reader<'_> {
             match key {
                 "project" => project = Some(self.project(item)?),
                 "users" => users = self.users(item)?,
+                "machines" => fleet.machines = self.decode(item, key, key)?,
+                "services" => fleet.services = self.decode(item, key, key)?,
+                "groups" => fleet.groups = self.decode(item, key, key)?,
+                "organizations" => fleet.organizations = self.decode(item, key, key)?,
+                "silos" => fleet.silos = self.decode(item, key, key)?,
+                "onboarding_hook" => {
+                    fleet.onboarding_hook = Some(self.string(item, "the top level", key)?)
+                }
+                "enroll_hook" => {
+                    fleet.enroll_hook = Some(self.string(item, "the top level", key)?)
+                }
+                "extra_governed_files" => {
+                    fleet.extra_governed_files = Some(self.decode(item, key, key)?)
+                }
+                "vault" => fleet.vault = Some(self.decode(item, key, key)?),
                 "storage" => storage = self.storage(item)?,
                 "rotation" => rotation = self.rotation(item)?,
                 "age_plugins" => age_plugins = self.age_plugins(item)?,
@@ -434,6 +469,7 @@ impl Reader<'_> {
             file: self.file.to_owned(),
             project,
             users,
+            fleet,
             storage,
             rotation,
             age_plugins,
@@ -560,11 +596,13 @@ impl Reader<'_> {
                     "recipient" => user.recipient = Some(self.string(item, &at, key)?),
                     "recipient_note" => user.recipient_note = Some(self.note(item, &at, key)?),
                     "recovery_recipients" => user.recovery = self.recovery(item, &at)?,
-                    "escrowed_to" | "managed_by" => return Err(self.refused(&at, key, NIX_ESCROW)),
+                    "escrowed_to" => user.escrowed_to = self.strings(item, &at, key)?,
+                    "managed_by" => user.managed_by = Some(self.string(item, &at, key)?),
                     "carries" | "private" | "shared_with" => {
                         return Err(self.refused(&at, key, NIX_CUSTODY));
                     }
-                    "per_host" | "per_tag" => return Err(self.refused(&at, key, NIX_HOSTS)),
+                    "per_host" => user.per_host = self.decode(item, &at, key)?,
+                    "per_tag" => user.per_tag = self.decode(item, &at, key)?,
                     other => return Err(self.unknown(&at, other)),
                 }
             }
@@ -910,6 +948,7 @@ impl Reader<'_> {
             "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
             "mode" => declaration.mode = Some(self.string(item, at, key)?),
+            "path" => declaration.path = Some(self.string(item, at, key)?),
             "owner" => declaration.owner = Some(self.string(item, at, key)?),
             "group" => declaration.group = Some(self.string(item, at, key)?),
             "needed_for" => {
@@ -1000,7 +1039,6 @@ impl Reader<'_> {
                 }
                 "providers" | "ref" | "refs" => return Err(self.refused(at, key, PROVIDERS)),
                 "credentials" => return Err(self.refused(at, key, NO_CREDENTIALS)),
-                "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
                 "needed_for_users" => return Err(self.refused(at, key, NEEDED_FOR_USERS)),
                 other => return Err(self.unknown(at, other)),
@@ -1064,13 +1102,61 @@ impl Reader<'_> {
             match key {
                 "files" => generate.files = self.generate_files(item, at)?,
                 "runtime_inputs" => {
-                    generate.runtime_inputs =
-                        Some(self.strings(item, at, "generate.runtime_inputs")?);
+                    let inputs: Vec<RuntimeInput> =
+                        self.decode(item, at, "generate.runtime_inputs")?;
+                    generate.runtime_inputs = Some(
+                        inputs
+                            .into_iter()
+                            .map(|input| match input {
+                                RuntimeInput::Name(name) => name,
+                                RuntimeInput::Pair { command, package } => {
+                                    if package.is_empty() {
+                                        String::new()
+                                    } else {
+                                        command
+                                    }
+                                }
+                            })
+                            .collect(),
+                    );
+                    if generate
+                        .runtime_inputs
+                        .iter()
+                        .flatten()
+                        .any(String::is_empty)
+                    {
+                        return Err(
+                            self.invalid(at, "generate.runtime_inputs requires nonempty names")
+                        );
+                    }
                 }
                 "network" => generate.network = Some(self.flag(item, at, "generate.network")?),
                 "tags" => generate.tags = Some(self.strings(item, at, "generate.tags")?),
-                "script" | "prompts" | "dependencies" | "validation" => {
-                    return Err(self.refused(at, &format!("generate.{key}"), NO_SCRIPT));
+                "script" => generate.script = self.string(item, at, key)?,
+                "validation" => generate.validation = Some(self.string(item, at, key)?),
+                "dependencies" => {
+                    generate.dependencies = self
+                        .strings(item, at, key)?
+                        .iter()
+                        .map(|name| {
+                            names::entry_of(name).ok_or_else(|| {
+                                self.invalid(at, "generate.dependencies expects declaration keys")
+                            })
+                        })
+                        .collect::<Result<_>>()?
+                }
+                "prompts" => {
+                    generate.prompts = self.decode(item, at, key)?;
+                    for (name, prompt) in &mut generate.prompts {
+                        self.name(name, at, "the prompt name")?;
+                        if !PromptKind::TABLE
+                            .iter()
+                            .any(|(_, kind)| *kind == prompt.kind)
+                        {
+                            return Err(self.invalid(at, "invalid generate.prompts type"));
+                        }
+                        prompt.description.get_or_insert_with(|| name.clone());
+                    }
                 }
                 option => {
                     let value = option_value(item).ok_or_else(|| {
@@ -1293,49 +1379,21 @@ mod tests {
     }
 
     /// Fields a `safix.toml` leaves to the nix declaration.
-    fn nix_rows() -> [Row; 11] {
+    fn nix_rows() -> [Row; 3] {
         let user = "[users.alice]\nrecipient = \"age1x\"\n";
         [
-            ("[machines.web]\n".into(), "machines", NIX_SUBJECTS),
-            (
-                "[organizations.acme]\n".into(),
-                "organizations",
-                NIX_SUBJECTS,
-            ),
-            ("[vault]\n".into(), "vault", NIX_ONLY),
             ("[bridge]\n".into(), "bridge", NIX_BRIDGE),
-            (
-                format!("onboarding_hook = \"x\"\n{user}"),
-                "onboarding_hook",
-                NIX_ONLY,
-            ),
-            (
-                format!("extra_governed_files = []\n{user}"),
-                "extra_governed_files",
-                NIX_ONLY,
-            ),
-            (
-                format!("{user}escrowed_to = [\"acme\"]\n"),
-                "escrowed_to",
-                NIX_ESCROW,
-            ),
-            (
-                format!("{user}managed_by = [\"acme\"]\n"),
-                "managed_by",
-                NIX_ESCROW,
-            ),
             (format!("{user}carries = [\"a\"]\n"), "carries", NIX_CUSTODY),
             (
                 format!("{user}shared_with = {{}}\n"),
                 "shared_with",
                 NIX_CUSTODY,
             ),
-            (format!("{user}per_host = {{}}\n"), "per_host", NIX_HOSTS),
         ]
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 6] {
+    fn entry_rows() -> [Row; 4] {
         [
             (
                 "[profiles.default]\nA = { needed_for_users = true }\n".into(),
@@ -1348,19 +1406,8 @@ mod tests {
                 NO_CREDENTIALS,
             ),
             (
-                "[profiles.default]\nA = { path = \"/run/a\" }\n".into(),
-                "path",
-                NO_PATH,
-            ),
-            (
                 "[profiles.default]\nA = { generator = \"x\" }\n".into(),
                 "generator",
-                NO_SCRIPT,
-            ),
-            (
-                "[profiles.default]\nA = { type = \"password\", generate = { script = \"x\" } }\n"
-                    .into(),
-                "generate.script",
                 NO_SCRIPT,
             ),
             (
