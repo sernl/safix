@@ -125,7 +125,8 @@ Expected: `safix 0.5.2` or later; a plugin path containing `age-plugin-yubikey-0
 Stop if the plugin is 0.6 or later.
 
 `STAGING` is `--allow-disk-staging` on a Mac and empty on Linux.
-On a Mac, safix finds no memory-backed mount, so the proof's identity source goes on disk only with that flag; without it the run refuses with `safix::staging_not_memory_backed` before the card changes.
+On a Mac, if you have a [private tmpfs for your account](../macs-without-nix.md#install-for-one-account) and safix 0.9 or later, leave `STAGING` empty too.
+Otherwise the flag permits temporary plaintext on disk; without it the run refuses before the card changes.
 
 Open a second terminal, terminal B, and run the same seven lines there.
 
