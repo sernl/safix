@@ -321,6 +321,104 @@ fn fido2_recipient(text: &str) -> String {
 }
 
 #[test]
+fn toml_plugin_enrollment_edits_the_file_declaring_the_person_and_proves_the_key() {
+    let fixture = Fixture::new();
+    let people = format!(
+        "[project]\nname = 'people'\nrevision = '1.0'\n[users.alice]\nrecipient = '{}' # primary\n",
+        fixture.alice
+    );
+    let root = "enroll_hook = 'git show HEAD:people.toml | grep -q \"$2\" && echo ran-after-commit'\n\
+        [project]\nname = 'demo'\nrevision = '1.0'\nextends = ['people.toml']\n\
+        [age_plugins.fido2-hmac]\ngenerate = ['-g']\n\
+        [profiles.default]\nTOKEN = { held_by = 'alice' }\n";
+    std::fs::write(fixture.repo.join("people.toml"), &people).unwrap();
+    std::fs::write(fixture.repo.join("safix.toml"), root).unwrap();
+    fixture.git(&["add", "safix.toml", "people.toml"]);
+    fixture.git(&["commit", "-qm", "declare alice and the plugin"]);
+    let no_nix = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
+    fixture
+        .run_env(
+            &["set", "alice", "token"],
+            Some("before-the-key"),
+            &[no_nix],
+        )
+        .expect_success("write under the primary recipient");
+    let path = path_with_stub(&fixture, "fido2-hmac");
+    let run = enroll(
+        &fixture,
+        &[
+            "enroll",
+            "alice",
+            "--plugin",
+            "fido2-hmac",
+            "--anchor",
+            "desk-key",
+        ],
+        &[("PATH", &path), no_nix],
+    );
+    run.expect_success("enroll through the plugin")
+        .says("The proof passed")
+        .says("ran-after-commit");
+    let edited = fixture.git(&["show", "HEAD:people.toml"]);
+    assert!(edited.starts_with(&people));
+    assert!(edited.contains("[users.alice.recovery_recipients.desk-key]"));
+    assert!(
+        fixture
+            .git(&["show", "HEAD:.sops.yaml"])
+            .contains("age1fido2-hmac1")
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.repo.join("safix.toml")).unwrap(),
+        root
+    );
+}
+
+#[test]
+fn toml_card_enrollment_declares_secret_custody_before_wiring_the_recipient() {
+    let fixture = Fixture::new();
+    let text = format!(
+        "[project]\nname = 'demo'\nrevision = '1.0'\n[users.alice]\nrecipient = '{}' # primary\n",
+        fixture.alice
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), &text).unwrap();
+    fixture.git(&["add", "safix.toml"]);
+    fixture.git(&["commit", "-qm", "declare alice"]);
+    let path = path_with_stub(&fixture, "yubikey");
+    let output = harness::confined("age-plugin-yubikey")
+        .env("PATH", &path)
+        .arg("-g")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let recipient = fido2_recipient(&String::from_utf8(output.stdout).unwrap());
+    let card = fixture.card_env();
+    let mut env: Vec<_> = card
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    env.extend([
+        ("SAFIX_NIX", "/nonexistent/safix-test/nix"),
+        ("SAFIX_CARD_STUB_SERIALS", "12345678"),
+        ("SAFIX_CARD_STUB_RECIPIENT", &recipient),
+        ("PATH", &path),
+    ]);
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &env);
+    // The card simulator and the wrapping plugin have independent identities.
+    run.expect_refusal("the simulated card cannot prove possession")
+        .says("INCOMPLETE");
+    let edited = fixture.git(&["show", "HEAD:safix.toml"]);
+    assert!(edited.starts_with(&text));
+    assert!(edited.contains("[profiles.default.card-12345678-piv-access]"));
+    assert!(edited.contains("[users.alice.recovery_recipients.yubikey-12345678]"));
+    assert!(
+        fixture
+            .git(&["show", "HEAD:.sops.yaml"])
+            .contains(&recipient)
+    );
+    assert!(fixture.card_identity().contains(&recipient));
+}
+
+#[test]
 fn a_fido2_identity_file_enrolls_and_opens_the_file_through_the_plugin_protocol() {
     let mut fixture = Fixture::new();
     fixture.seed_declarations();

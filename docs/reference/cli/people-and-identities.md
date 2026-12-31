@@ -5,8 +5,8 @@ title: "Commands: people and identities"
 This page describes `keygen`, `identity`, `adduser`, `enroll`, `group` and `upload`, the subcommands that create identities and change who is declared.
 What every subcommand shares is in [Command reference](../cli.md), and the model behind them in [Custody](../../concepts/custody.md).
 
-`adduser`, `enroll`, `group` and `upload` edit or read nix declarations, and under a declaration file they refuse with `safix::needs_nix`.
-`adduser` prints the `[users.<name>]` table that declares the same person in `safix.toml`, and `enroll` names the `recovery_recipients` table to record the card's recipient in; groups and machines exist only in nix, so `group` and `upload` print no alternative.
+The commands work with either nix or `safix.toml`.
+With `extends` or a flake that reads a declaration file, [the source of each declaration](../declarations.md#flakesafixdeclarationfile) determines which file is edited.
 
 ## Delegation
 
@@ -142,7 +142,8 @@ The access-log refusals of the revealing verbs apply to `backup`; see [Revealing
 safix adduser <name> <recipient> [--host <hostname>]... [--yes]
 ```
 
-Declares a person who holds nothing yet: writes `safix/users/<name>.nix`, regenerates `.sops.yaml` from the policy that declaration implies, commits the two, and then runs [`flake.safix.onboardingHook`](../declarations.md#flakesafixonboardinghook) with the name, the recipient and every `--host` as its arguments.
+Declares a person who holds nothing yet, regenerates `.sops.yaml` and commits the two files together.
+Then the optional hook (`onboarding_hook` in TOML or [`flake.safix.onboardingHook`](../declarations.md#flakesafixonboardinghook) in nix) receives the name, the recipient and every `--host` as its arguments.
 The plan is confirmed on standard input before anything is written.
 
 `<recipient>` is theirs: an age recipient (X25519 or hybrid post-quantum), an SSH public key, or `pgp:FULL_UPPERCASE_FINGERPRINT`.
@@ -152,7 +153,7 @@ A recipient that needs a physical touch is refused for this field, because activ
 
 `adduser` mints nothing: key creation is `keygen`, run by the person on their own machine.
 It gives the person nothing to hold either.
-Their first secret is a name under `private` or `carries`, then `safix fix` to write the creation rule, then `safix set`.
+Their first secret is a name with `held_by` or `carried_by` in TOML or under `private` or `carries` in nix, then `safix fix` to write the creation rule, then `safix set`.
 
 ### Options
 
@@ -163,7 +164,7 @@ Their first secret is a name under `private` or `carries`, then `safix fix` to w
 
 ### What it writes
 
-`safix/users/<name>.nix` and `.sops.yaml`, in one commit.
+`[users.<name>]` in `safix.toml` or `safix/users/<name>.nix`, and `.sops.yaml`, in one commit.
 The hook runs after the commit, and whatever it writes is its own to stage.
 
 ### Exit status
@@ -221,6 +222,7 @@ A run that stops in between leaves the note, and the next run reads that slot's 
 A run stopped before the card wrote the key's certificate leaves a key the plugin cannot read; the next run generates into the noted slot again, replacing a key nothing was encrypted to.
 A slot without a certificate is otherwise used only when `ykman piv keys info` reports no key in it, which needs firmware 5.3 or later; on older cards such a key cannot be seen without the PIN.
 It appends the identity's stub to the identity file `keygen` appends to, adds the card's recipient to the person's `recoveryRecipients`, regenerates `.sops.yaml`, re-wraps every governed file, and commits.
+In TOML the recipient goes in `[users.<user>.recovery_recipients.<anchor>]` as `key`, and the optional hook is `enroll_hook`.
 It registers the recipient with clan when `flake.safix.bridge.clanFlake` is set, runs the hook, and proves the result by opening one governed file in the person's audience with the card's stub as the only identity reachable.
 
 Everything is additive: a recipient is appended, an identity block is appended, a name is declared.
@@ -305,7 +307,7 @@ See [Hardware keys](../../guides/hardware-keys.md).
 safix group add|remove <group> <subject>
 ```
 
-Edits one group's declared membership: one name inserted into or removed from the `members` list in `safix/groups/<group>.nix`, parsed before anything is staged, with `.sops.yaml` regenerated and the two committed together.
+Adds or removes one name in `members` under `[groups.<group>]` in TOML or in `safix/groups/<group>.nix`, then regenerates `.sops.yaml` and commits both files together.
 
 It writes no value, encrypts nothing and re-wraps nothing.
 A membership change is a reason to run `safix fix`, which re-wraps every file the group's audience names, and the report says so.
@@ -320,7 +322,7 @@ None.
 
 ### What it writes
 
-`safix/groups/<group>.nix` and `.sops.yaml`, in one commit.
+The TOML file declaring the group or `safix/groups/<group>.nix`, and `.sops.yaml`, in one commit.
 
 ### Exit status
 
@@ -343,6 +345,7 @@ safix upload <machine> --to ADDRESS [--identity PATH] [--force] [--allow-disk-st
 ```
 
 Seeds a machine's own ed25519 host key before its first activation, so the files already wrapped to its declared recipient can be decrypted from its first boot.
+The recipient is `recipient` under `[machines.<machine>]` in TOML or `flake.safix.machines.<machine>.recipient` in nix.
 safix mints no machine identity: `--identity` names a private key the operator already holds, and the run refuses before writing anything when the recipient it derives is not the machine's declared one.
 
 `--directory` writes `DIR/etc/ssh/ssh_host_ed25519_key` at mode `0600` and `DIR/etc/ssh/ssh_host_ed25519_key.pub` at `0644`, for `nixos-anywhere --extra-files` or installer media, and makes no connection.

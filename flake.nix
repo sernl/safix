@@ -162,6 +162,7 @@
         ./modules/flake/checks/custody.nix
         ./modules/flake/checks/darwin.nix
         ./modules/flake/checks/declaration-file.nix
+        ./modules/flake/checks/declaration-sources.nix
         ./modules/flake/checks/docs-snippets.nix
         ./modules/flake/checks/entrypoints.nix
         ./modules/flake/checks/envelope.nix

@@ -48,6 +48,21 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    }
    ```
 
+   Or declare both in `safix.toml`:
+
+   ```toml
+   [machines.web]
+   recipient = "age1..."
+   recipient_note = "web — the age form of its ed25519 host key"
+   owner = "alice"
+
+   [services.grafana]
+   machines = ["web"]
+   owner = "alice"
+   user = "grafana"
+   group = "grafana"
+   ```
+
    See [`flake.safix.machines.<name>.recipient`](../reference/declarations.md#flakesafixmachinesnamerecipient) and [`flake.safix.services.<name>.machines`](../reference/declarations.md#flakesafixservicesnamemachines).
 
 3. Grant the host only what it needs.
@@ -58,6 +73,8 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
      flake.safix.users.alice.sharedWith.grafana.grafana-admin-password = { };
    }
    ```
+
+   In `safix.toml`, set `held_by = "alice"` and `shared_with = ["grafana"]` on `[profiles.default.grafana-admin-password]`.
 
    Grant to the machine itself only for a value no single service owns, with [`flake.safix.users.<name>.sharedWith`](../reference/declarations.md#flakesafixusersnamesharedwith) naming `web` in place of `grafana`.
 
@@ -89,6 +106,7 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    The recipient you declare in step 2 is then the age recipient of that file rather than of the ssh key.
 
 6. Put the private half on the machine before its first activation.
+   `safix upload web` checks the key against `machines.web.recipient` in `safix.toml` or `flake.safix.machines.web.recipient` in nix.
    Declaring a recipient mints nothing and copies nothing:
 
    ```console

@@ -33,6 +33,16 @@ Who holds what: safix's own custody record, deliberately not a consumer's user r
 A `safix.toml` this flake reads, translated into `users`, `catalogue`, `storage` and `rotation` beside whatever the flake declares in nix.
 The same file serves a project with no nix through the resolver built into `safix`, and a flake check holds the two resolvers to one answer; see [Declaration file](declaration-file.md).
 
+When a flake or `mkVault` sets `declarationFile`, the editing commands read `safix.lib.declarationSources` (`declarationSources` on the result of `mkVault`).
+It gives the source root and file path, then the defining files and field names for each user, group and catalogue entry, not their values.
+It is absent when no file is set.
+If the command cannot tell where a record came from, update the safix input or edit the declaration by hand.
+
+`enroll`, `group` and `rotation` follow `extends` to the file that declares the person, group or profile entry in force.
+They refuse an edit outside the repository or a record defined in both nix and the file.
+`adduser` writes a new person in the selected TOML file unless the project also declares people in nix.
+In that case it announces that it will use `safix/users/<name>.nix`, as it does for nix alone.
+
 #### `flake.safix.requireReason`
 
 *Type:* one of `"never"`, `"agents"`, `"always"`. *Default:* `"never"`.

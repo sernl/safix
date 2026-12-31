@@ -228,7 +228,11 @@ impl Declarations {
 
 /// Read a declaration file and every file it extends.
 pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
-    merge(read_files(path, repository_root, &|_| Ok(()))?)
+    merge(files(path, repository_root)?)
+}
+
+pub(super) fn files(path: &Path, repository_root: &Path) -> Result<Vec<DeclarationFile>> {
+    read_files(path, repository_root, &|_| Ok(()))
 }
 
 pub(crate) fn read_files(
@@ -296,7 +300,7 @@ fn visit(
 }
 
 /// Merge files given ancestors first; the last is the file the run named.
-fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
+pub(super) fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
     let mut fleet = super::fleet::Fleet::default();
     let mut storage = parse::Storage::default();
