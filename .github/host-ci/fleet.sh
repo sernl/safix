@@ -16,6 +16,14 @@ cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
 if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
+if test -p "$work/overlap"; then
+    for arg do
+        case \$arg in
+            root@db) timeout 45 sh -c ': > "\$1"' sh "$work/overlap" || exit 1 ;;
+            root@worker) timeout 45 cat "$work/overlap" >/dev/null || exit 1 ;;
+        esac
+    done
+fi
 exec /usr/bin/ssh -F "$work/config" "\$@"
 EOF
 chmod 700 "$work/bin/ssh"
@@ -107,6 +115,11 @@ if [[ $(uname) == Linux ]]; then
         jq -e '.summary.installed == 1 and .machines[1].status == "failed" and .machines[2].status == "notStarted"' "$work/report"
         refused web db worker --jobs 1 --keep-going
         jq -e '.summary.installed == 2 and .summary.failed == 1' "$work/report"
+        # Neither wrapper can start SSH until both have a slot. A refusal must not cancel its peer.
+        mkfifo "$work/overlap"
+        refused web db worker --jobs 2
+        jq -e '.summary.installed == 2 and any(.machines[]; .name == "db" and .status == "failed")' "$work/report"
+        rm "$work/overlap"
         cp "$work/base" "$work/config"
         touch "$work/interrupt"
         rc=0
