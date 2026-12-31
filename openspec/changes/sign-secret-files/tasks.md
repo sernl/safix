@@ -34,12 +34,12 @@
 
 ## 6. Builds
 
-- [ ] 6.1 The manifest's build verifies each document, in every phase and on every platform.
+- [x] 6.1 The manifest's build verifies each document, in every phase and on every platform.
 - [x] 6.2 Evaluation refuses validation turned off.
 - [x] 6.3 A VM test: a replaced file in a vault stops the switch and leaves the running values.
-- [ ] 6.4 A machine without Nix verifies a bundle at installation and at boot against its own record of signers.
-- [ ] 6.6 The plan of a machine without Nix: its statement, the difference shown before signing, and the refusal on the machine.
-- [ ] 6.5 Every case above in a `safix.toml` project with no `nix` command, on Linux and macOS.
+- [x] 6.4 A machine without Nix verifies a bundle at installation and at boot against its own record of signers.
+- [x] 6.6 The plan of a machine without Nix: its statement, the difference shown before signing, and the refusal on the machine.
+- [x] 6.5 Every case above in a `safix.toml` project with no `nix` command, on Linux and macOS.
 
 ## 7. Proof
 
