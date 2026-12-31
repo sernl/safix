@@ -150,12 +150,43 @@ runtime_inputs = ["safix-nonexistent-command"]"#,
         assert_eq!(head, fixture.head());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn programs_can_look_up_only_a_synthetic_account() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+runtime_inputs = ["awk", "ssh-keygen"]
+script = '''
+awk -F: -v uid="$UID" 'NR != 1 || $1 != "safix" || $3 != uid {exit 1}' /etc/passwd
+awk -F: 'NR != 1 || $1 != "safix" {exit 1}' /etc/group
+ssh-keygen -q -t ed25519 -N "" -f "$PWD/key"
+[[ -s key && -s key.pub ]]
+printf done > "$out/probe"
+'''"#,
+        );
+        fixture
+            .run_env(&["generate", "alice"], None, &[NO_NIX])
+            .expect_success("resolve awk and generate a key without the host account database");
+        assert_eq!(fixture.value(ALICE_FILE, "probe"), "done");
+    }
+
     #[test]
     fn a_script_cannot_reach_the_host_or_the_callers_terminal() {
         if !harness::envelope_or_skip() {
             return;
         }
         let fixture = Fixture::new();
+        let other = safix_core::staging::Staging::establish(
+            std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some(),
+        )
+        .unwrap();
+        let output = other.directory(std::path::Path::new("out")).unwrap();
+        fs::write(output.join("other"), "private").unwrap();
         let home = fixture.scratch_dir("private-home");
         fs::write(home.join("notes"), "private").unwrap();
         let (_, identity) = fixture.new_identity("outside");
@@ -176,7 +207,9 @@ if {{ : < /proc/{parent}/status; }} 2>/dev/null; then exit 34; fi
 if {{ : > "{home}/leak"; }} 2>/dev/null; then exit 35; fi
 if {{ : <> /dev/tty; }} 2>/dev/null; then exit 36; fi
 if {{ : > /dev/tcp/127.0.0.1/{port}; }} 2>/dev/null; then exit 37; fi
-if {{ : < /etc/passwd; }} 2>/dev/null; then exit 38; fi
+if {{ : < /etc/hosts; }} 2>/dev/null; then exit 38; fi
+if {{ : < "{other}/out/other"; }} 2>/dev/null; then exit 40; fi
+if {{ : > "{other}/out/unwanted"; }} 2>/dev/null; then exit 41; fi
 if {{ : > /dev/shm/leak-$$; }} 2>/dev/null; then exit 39; fi
 printf confined > "$out/probe"
 '''
@@ -188,6 +221,7 @@ printf connected > "$out/connect"
 '''"#,
                 home = home.display(),
                 identity = identity.display(),
+                other = other.root().display(),
             ),
         );
         fixture

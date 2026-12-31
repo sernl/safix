@@ -316,7 +316,7 @@ fn walk(
     }
     workspace.refuse_unwalkable_storage()?;
 
-    let fragments = prepare_fragments(workspace, user, order)?;
+    let fragments = prepare_fragments(workspace, user, order, options.allow_disk_staging)?;
 
     // The same question for the conversions, which run OpenSSL in the envelope
     // without nix: asked once, and before anything is committed.
@@ -1113,15 +1113,20 @@ fn convert(
 
 enum Fragments<'a> {
     Nix(Envelope),
-    Native(std::collections::BTreeMap<&'a str, NativeShell>),
+    Native {
+        shells: std::collections::BTreeMap<&'a str, NativeShell>,
+        accounts: Option<crate::staging::Staging>,
+    },
 }
 
 fn prepare_fragments<'a>(
     workspace: &Workspace,
     user: &str,
     order: &'a [String],
+    allow_disk_staging: bool,
 ) -> Result<Option<Fragments<'a>>> {
     let mut shells = std::collections::BTreeMap::new();
+    let mut accounts = None;
     for name in order {
         let Some(record) = workspace
             .resolve(user, name)?
@@ -1138,9 +1143,15 @@ fn prepare_fragments<'a>(
             }
             return Envelope::probe(nix, workspace.root()).map(|e| Some(Fragments::Nix(e)));
         }
-        shells.insert(name.as_str(), NativeShell::probe(name, record)?);
+        if cfg!(target_os = "linux") && accounts.is_none() {
+            accounts = Some(NativeShell::accounts(allow_disk_staging)?);
+        }
+        shells.insert(
+            name.as_str(),
+            NativeShell::probe(name, record, accounts.as_ref())?,
+        );
     }
-    Ok((!shells.is_empty()).then_some(Fragments::Native(shells)))
+    Ok((!shells.is_empty()).then_some(Fragments::Native { shells, accounts }))
 }
 
 impl Fragments<'_> {
@@ -1159,7 +1170,9 @@ impl Fragments<'_> {
                 script,
                 &envelope.confine(staging, record.network),
             )),
-            Self::Native(shells) => Ok(confined(shells.get(name))?.command(staging, script)),
+            Self::Native { shells, accounts } => {
+                Ok(confined(shells.get(name))?.command(staging, accounts.as_ref(), script))
+            }
         }
     }
 }
