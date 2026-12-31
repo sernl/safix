@@ -18,8 +18,17 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Both readers refuse a symbolic link in `safix.toml` or any component of an `extends` path below the repository root.
+  Use a regular declaration file and write the real path in `extends`.
+
 ### Added
 
+- `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
+  Use `shared_with` to grant an entry to any subject.
+  Both resolvers read these tables, which older releases refused.
+- `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
 

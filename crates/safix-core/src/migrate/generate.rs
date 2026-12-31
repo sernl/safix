@@ -15,7 +15,7 @@
 //!
 //! The result is a plan whose destinations are declared entries, a Nix module
 //! declaring those entries, their holders and the machines and groups they are
-//! granted to, and, when every audience is people alone, the same declarations
+//! granted to, and the same declarations
 //! as a `safix.toml`. Every public key becomes a subject named by the subjects
 //! file or by the host whose key it is; a key nothing names is refused by name
 //! rather than given one.
@@ -166,7 +166,16 @@ let
       inherit (s) name key format path mode owner group uid gid restartUnits reloadUnits neededForUsers;
       sopsFile = str s.sopsFile;
     }) c.sops.secrets;
-    templates = builtins.attrNames (c.sops.templates or { });
+    placeholders = c.sops.placeholder or { };
+    templates = builtins.mapAttrs (_: t:
+      (builtins.intersectAttrs {
+        path = null; mode = null; owner = null; group = null; uid = null; gid = null;
+        restartUnits = null; reloadUnits = null;
+      } t) // {
+        content = if (t.content or "") != "" then t.content
+          else if (t.file or null) != null && builtins.isPath t.file then builtins.readFile t.file
+          else null;
+      }) (c.sops.templates or { });
   };
 in builtins.mapAttrs (_: host: { agenix = agenixOf host.config; sops = sopsOf host.config; }) hosts
 "#;
@@ -232,7 +241,24 @@ struct MasterView {
 #[derive(Debug, Deserialize)]
 struct SopsView {
     secrets: BTreeMap<String, SopsSecretView>,
-    templates: Vec<String>,
+    placeholders: BTreeMap<String, String>,
+    templates: BTreeMap<String, SopsTemplate>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SopsTemplate {
+    content: Option<String>,
+    path: Option<String>,
+    mode: Option<String>,
+    owner: Option<String>,
+    group: Option<String>,
+    uid: Option<u32>,
+    gid: Option<u32>,
+    #[serde(default)]
+    restart_units: Vec<String>,
+    #[serde(default)]
+    reload_units: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1351,17 +1377,10 @@ fn sops_format(format: &str, label: &str) -> Result<Format> {
 )]
 fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let mut items: BTreeMap<String, Item> = BTreeMap::new();
-    let mut notes = Vec::new();
     for (host, view) in hosts {
         let Some(sops) = &view.sops else {
             continue;
         };
-        if !sops.templates.is_empty() {
-            notes.push(format!(
-                "{host}: sops.templates ({}) are not carried; declare them under safix.templates on the host",
-                sops.templates.join(", ")
-            ));
-        }
         for (attribute, secret) in &sops.secrets {
             let Some(file) = &secret.sops_file else {
                 return Err(refused(format!(
@@ -1474,7 +1493,7 @@ fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<
     Ok(Gathered {
         items: items.into_values().collect(),
         claims: Vec::new(),
-        notes,
+        notes: Vec::new(),
         hints,
         source_identities,
     })
@@ -1953,6 +1972,109 @@ fn toml_value(value: &Value) -> String {
     }
 }
 
+fn template_text(
+    template: &SopsTemplate,
+    sops: &SopsView,
+    names: &BTreeMap<(String, String), String>,
+    machine: &str,
+    entries: &[Entry],
+    subjects: &Subjects,
+) -> std::result::Result<String, String> {
+    let mut text = template
+        .content
+        .clone()
+        .ok_or("no public template content was available")?;
+    if text.contains("<safix:") {
+        return Err("literal safix placeholder in source text".to_owned());
+    }
+    for (attribute, marker) in &sops.placeholders {
+        if marker.is_empty() || !text.contains(marker) {
+            continue;
+        }
+        let name = names
+            .get(&(machine.to_owned(), attribute.clone()))
+            .ok_or_else(|| format!("unmapped placeholder for {attribute}"))?;
+        if !entries.iter().any(|entry| {
+            entry.item.name == *name
+                && !entry.item.placement.needed_for_users
+                && entry.recipients.iter().any(|k| {
+                    subjects.subject(k).is_some_and(|index| {
+                        subjects
+                            .list
+                            .get(index)
+                            .is_some_and(|s| s.kind == Kind::Machine && s.name == machine)
+                    })
+                })
+        }) {
+            return Err(format!("{name} is not installed for services on {machine}"));
+        }
+        text = text.replace(marker, &format!("<safix:{name}>"));
+    }
+    if text.contains("<SOPS:") {
+        return Err("unmapped sops placeholder".to_owned());
+    }
+    Ok(text)
+}
+
+fn toml_templates(
+    hosts: &BTreeMap<String, HostView>,
+    names: &BTreeMap<(String, String), String>,
+    entries: &[Entry],
+    subjects: &Subjects,
+    report: &mut Vec<String>,
+) -> String {
+    let mut output = String::new();
+    let used = subjects_in_use(entries, subjects);
+    for (host, view) in hosts {
+        let Some(sops) = &view.sops else { continue };
+        for (name, template) in &sops.templates {
+            let content = if used
+                .iter()
+                .any(|s| s.name == *host && s.kind == Kind::Machine)
+            {
+                template_text(template, sops, names, host, entries, subjects)
+            } else {
+                Err("host is not a declared machine in these audiences".to_owned())
+            };
+            match content {
+                Ok(content) => {
+                    let _ = writeln!(output, "\n[machines.{host}.templates.{}]", toml_quote(name));
+                    let _ = writeln!(output, "content = {}", toml_quote(&content));
+                    for (field, value) in [
+                        ("path", &template.path),
+                        ("mode", &template.mode),
+                        ("owner", &template.owner),
+                        ("group", &template.group),
+                    ] {
+                        if let Some(value) = value {
+                            let _ = writeln!(output, "{field} = {}", toml_quote(value));
+                        }
+                    }
+                    for (field, id) in [("uid", template.uid), ("gid", template.gid)] {
+                        if let Some(id) = id {
+                            let _ = writeln!(output, "{field} = {id}");
+                        }
+                    }
+                    for (field, units) in [
+                        ("restart_units", &template.restart_units),
+                        ("reload_units", &template.reload_units),
+                    ] {
+                        if !units.is_empty() {
+                            let _ = writeln!(output, "{field} = {}", json!(units));
+                        }
+                    }
+                }
+                Err(reason) => {
+                    let message = format!("{host}: template {name} omitted: {reason}");
+                    let _ = writeln!(output, "# Partial: {}", message.replace(['\r', '\n'], " "));
+                    report.push(message);
+                }
+            }
+        }
+    }
+    output
+}
+
 /// The same declarations as a `safix.toml`, or why they cannot be one.
 #[expect(
     clippy::too_many_lines,
@@ -1963,33 +2085,8 @@ fn toml_declarations(
     entries: &[Entry],
     subjects: &Subjects,
     project: &str,
+    templates: &str,
 ) -> std::result::Result<String, String> {
-    let mut reasons = Vec::new();
-    for entry in entries {
-        if entry.grants.iter().any(|index| {
-            subjects
-                .list
-                .get(*index)
-                .is_some_and(|subject| subject.kind == Kind::Machine)
-        }) {
-            reasons.push(format!("{} is granted to a machine", entry.item.name));
-        }
-        if !entry.groups.is_empty() {
-            reasons.push(format!("{} is granted to a group", entry.item.name));
-        }
-        if entry.item.placement.path.is_some() {
-            reasons.push(format!(
-                "{} names its path, which in safix.toml is the host's choice",
-                entry.item.name
-            ));
-        }
-    }
-    if !reasons.is_empty() {
-        return Err(format!(
-            "machines, groups and paths are declared in nix: {}",
-            reasons.join("; ")
-        ));
-    }
     let mut text = format!(
         "# Generated by `safix migrate plan --from {}`. Review it, then make it the\n# repository's safix.toml or merge it into the one there.\n[project]\nname = {}\nrevision = \"1.0\"\n",
         tool.as_str(),
@@ -2003,6 +2100,19 @@ fn toml_declarations(
         );
     }
     for subject in subjects_in_use(entries, subjects) {
+        if subject.kind == Kind::Machine {
+            let key = subject
+                .keys
+                .first()
+                .ok_or_else(|| format!("machine {} lacks its recipient", subject.name))?;
+            let _ = write!(
+                text,
+                "\n[machines.{}]\nrecipient = {}\n",
+                subject.name,
+                toml_quote(key)
+            );
+            continue;
+        }
         let (primary, others) = split_keys(subject);
         let _ = write!(
             text,
@@ -2019,6 +2129,17 @@ fn toml_declarations(
                 toml_quote(key)
             );
         }
+    }
+    for group in entries
+        .iter()
+        .flat_map(|entry| &entry.groups)
+        .collect::<BTreeSet<_>>()
+    {
+        let members = subjects
+            .groups
+            .get(group)
+            .ok_or_else(|| format!("unknown group {group}"))?;
+        let _ = write!(text, "\n[groups.{group}]\nmembers = {}\n", json!(members));
     }
     text.push_str("\n[profiles.default]\n");
     for entry in entries {
@@ -2038,12 +2159,14 @@ fn toml_declarations(
             .iter()
             .filter_map(|index| subjects.list.get(*index))
             .map(|subject| toml_quote(&subject.name))
+            .chain(entry.groups.iter().map(|group| toml_quote(group)))
             .collect();
         if !shared.is_empty() {
             fields.push(format!("shared_with = [{}]", shared.join(", ")));
         }
         let placement = &entry.item.placement;
         for (field, value) in [
+            ("path", &placement.path),
             ("mode", &placement.mode),
             ("owner", &placement.owner),
             ("group", &placement.group),
@@ -2086,6 +2209,11 @@ fn toml_declarations(
         }
         let _ = writeln!(text, "{} = {{ {} }}", entry.item.name, fields.join(", "));
     }
+    text.push_str(templates);
+    crate::declaration_file::parse(&text)
+        .and_then(crate::declaration_file::Declarations::from_file)
+        .and_then(|declared| crate::declaration_file::resolve(&declared))
+        .map_err(|reason| format!("{}: {reason}", reason.code()))?;
     Ok(text)
 }
 
@@ -2198,8 +2326,7 @@ fn summary(tool: Tool, entries: &[Entry], subjects: &Subjects) -> String {
 }
 
 /// Read the source tool's configuration and write `plan.json`,
-/// `declarations.nix` and, when every audience is people alone,
-/// `declarations.toml` into the request's directory.
+/// `declarations.nix` and the corresponding `declarations.toml` into the request’s directory.
 ///
 /// # Errors
 ///
@@ -2301,7 +2428,25 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
             }
         }
     }
+    let names: Vec<_> = if request.tool == Tool::SopsNix {
+        gathered
+            .items
+            .iter()
+            .map(|item| item.name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     name_items(&mut gathered.items, &request.renames)?;
+    let renamed = names
+        .into_iter()
+        .zip(&gathered.items)
+        .flat_map(|(old, item)| {
+            item.hosts
+                .iter()
+                .map(move |host| ((host.clone(), old.clone()), item.name.clone()))
+        })
+        .collect();
     let mut report = Vec::new();
     let entries = resolve_entries(
         std::mem::take(&mut gathered.items),
@@ -2364,7 +2509,12 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "migrated".to_owned());
-    let toml_text = toml_declarations(request.tool, &entries, &subjects, &project);
+    let templates = if request.tool == Tool::SopsNix {
+        toml_templates(&hosts, &renamed, &entries, &subjects, &mut report)
+    } else {
+        String::new()
+    };
+    let toml_text = toml_declarations(request.tool, &entries, &subjects, &project, &templates);
 
     let [plan_path, nix_path, toml_path] = &outputs;
     write_new(plan_path, &plan_bytes)?;

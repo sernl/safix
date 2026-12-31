@@ -26,6 +26,7 @@ pub(crate) mod names;
 mod parse;
 mod policy;
 mod resolve;
+mod source;
 mod stores;
 mod vault;
 
@@ -62,8 +63,8 @@ pub fn parse(text: &str) -> Result<DeclarationFile> {
 
 /// Read a declaration file from disk, follow its `extends`, and merge.
 ///
-/// `repository_root` bounds every `extends` target: one resolving outside it
-/// after symlinks is refused.
+/// Every declaration must be a regular file reached without following
+/// symbolic links below `repository_root`.
 ///
 /// # Errors
 ///
@@ -80,9 +81,7 @@ pub fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
 ///
 /// Refuses one found below the repository root: a declaration file sits where
 /// the policy and every declared path are resolved. Refuses one at the root
-/// that is a symbolic link, with [`Error::StoragePathUnwalkable`]: a
-/// repository's own declarations are read from inside it, as everything its
-/// `extends` names already is.
+/// that is a symbolic link, with [`Error::DeclarationExtendsUnresolvable`].
 pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
     let canonical =
         |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -94,9 +93,11 @@ pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
     }
     for directory in start.ancestors() {
         let candidate = directory.join(FILE_NAME);
+        if candidate.is_symlink() {
+            return Err(source::linked(FILE_NAME));
+        }
         if candidate.is_file() {
             if directory == repository_root {
-                crate::workspace::beneath(repository_root, FILE_NAME, false)?;
                 return Ok(Some(candidate));
             }
             return Err(Error::DeclarationNotAtRoot {

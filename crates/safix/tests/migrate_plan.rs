@@ -623,7 +623,7 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
             "let {AGE_SECRET} in {{\n  system1.config.age = {{\n    secretsDir = \"/run/agenix\";\n    secrets = {{\n      \
              disabled = {{ name = \"disabled\"; enable = false; }};\n      \
              passwordfile-user1 = secret \"passwordfile-user1\" {{ file = ./passwordfile-user1.age; symlink = false; }};\n      \
-             named-owner = secret \"named-owner\" {{ file = ./secret1.age; owner = \"getpsyched\"; group = \"users\"; }};\n    \
+         named-owner = secret \"named-owner\" {{ file = ./secret1.age; path = \"/srv/token\"; owner = \"getpsyched\"; group = \"users\"; }};\n    \
              }};\n  }};\n}}\n"
         ),
     )
@@ -656,12 +656,25 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         ],
     )
     .expect_success("the hosts and the rules generate a plan");
-    assert!(
-        generated.combined().contains("no safix.toml form"),
-        "a machine grant keeps the declarations in nix: {}",
-        generated.combined()
+    assert!(generated.combined().contains("declarations.toml"));
+    let declared =
+        safix_core::declaration_file::load(&out.join("declarations.toml"), &out).unwrap();
+    let view = safix_core::declaration_file::resolve(&declared).unwrap();
+    let placements = view.json(safix_core::nix::Attribute::Placements);
+    let file = placements["user1"]["named-owner"]["file"].as_str().unwrap();
+    assert_eq!(
+        view.json(safix_core::nix::Attribute::Audiences)[file]["recipients"],
+        serde_json::json!([system1, public1])
     );
-    assert!(!out.join("declarations.toml").exists());
+    std::fs::copy(out.join("declarations.toml"), out.join("safix.toml")).unwrap();
+    let installed = safix_core::declaration_file::resolve_machine(&out, "system1", None).unwrap();
+    let named = installed
+        .secrets
+        .iter()
+        .find(|s| s.name == "named-owner")
+        .unwrap();
+    assert_eq!(named.owner.as_deref(), Some("getpsyched"));
+    assert_eq!(named.path, "/srv/token");
     let nix = std::fs::read_to_string(out.join("declarations.nix")).unwrap();
     for expected in [
         "flake.safix.users.user1 = {",
@@ -683,8 +696,8 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         "a disabled secret is not migrated:\n{nix}"
     );
     assert!(
-        !nix.contains("path ="),
-        "a default path is not carried:\n{nix}"
+        nix.contains("path = _: \"/srv/token\";") && !nix.contains("/run/agenix"),
+        "only the explicit path is carried:\n{nix}"
     );
     let plan: Value =
         serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
@@ -1358,6 +1371,19 @@ fn the_committed_declarations_are_what_the_generator_writes() {
             std::fs::read_to_string(directory.join("declarations.nix")).unwrap(),
             "{tool}: the committed declarations.nix is the generator's output; regenerate it with the command above"
         );
+        let path = out.join("declarations.toml");
+        let declarations = safix_core::declaration_file::load(&path, &out).unwrap();
+        safix_core::declaration_file::resolve(&declarations).unwrap();
+        if tool == "sops-nix" {
+            std::fs::copy(&path, out.join("safix.toml")).unwrap();
+            let installed =
+                safix_core::declaration_file::resolve_machine(&out, "nosaxa", None).unwrap();
+            let template = &installed.templates[0];
+            assert_eq!(template.content, "PASSWORD=<safix:my-secret>");
+            assert_eq!(template.path, "/run/demo.env");
+            assert_eq!(template.owner.as_deref(), Some("admin"));
+            assert_eq!(template.reload_units, ["demo.service"]);
+        }
     }
 }
 

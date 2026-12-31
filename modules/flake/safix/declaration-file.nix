@@ -10,10 +10,7 @@
 # holds the Rust half to them. Every refusal below has a Rust counterpart, and
 # every refusal names a table and a key and never repeats a value.
 #
-# Two judgments the Rust half makes cannot be made here and are recorded so:
-# a file that is not TOML fails `builtins.fromTOML` with nix's own error, and
-# an `extends` target is confined to the repository lexically, because an
-# evaluation sees no symlink to resolve.
+# A file that is not TOML fails builtins.fromTOML with Nix's own error.
 { lib }:
 let
   typed = import ./typed.nix { inherit lib; };
@@ -1523,6 +1520,38 @@ let
     let
       rootText = toString root;
       labelOf = p: lib.removePrefix "${rootText}/" (toString p);
+      walk =
+        file: target: base: relative:
+        let
+          step =
+            directory: part:
+            if part == "" || part == "." then
+              directory
+            else if part == ".." then
+              if directory == rootText then
+                unresolvable file target "resolves outside the repository"
+              else
+                builtins.dirOf directory
+            else
+              let
+                next = "${directory}/${part}";
+                kind = (builtins.readDir directory).${part} or null;
+                component = labelOf next;
+              in
+              if kind == "symlink" then
+                unresolvable component component
+                  "is a symbolic link; use a regular declaration file or write the real path in extends"
+              else if kind == null then
+                unresolvable file target "does not exist"
+              else
+                next;
+          written = lib.foldl' step base (lib.splitString "/" relative);
+          candidate = if builtins.readFileType written == "directory" then step written fileName else written;
+        in
+        if lib.hasPrefix "/" relative then
+          unresolvable file target "resolves outside the repository"
+        else
+          /. + candidate;
       visit =
         stack: order: path:
         let
@@ -1537,26 +1566,17 @@ let
             follow =
               acc: target:
               let
-                written = /. + "${directory}/${target}";
-                candidate =
-                  if builtins.pathExists written && builtins.readFileType written == "directory" then
-                    written + "/${fileName}"
-                  else
-                    written;
+                candidate = walk file.file target directory target;
                 resolved = toString candidate;
               in
-              if !(builtins.pathExists candidate) then
-                unresolvable file.file target "does not exist"
-              else if !(lib.hasPrefix "${rootText}/" resolved) then
-                unresolvable file.file target "resolves outside the repository"
-              else if builtins.elem resolved (stack ++ [ key ]) then
+              if builtins.elem resolved (stack ++ [ key ]) then
                 unresolvable file.file target "extends this file again, which is a cycle"
               else
                 visit (stack ++ [ key ]) acc candidate;
           in
           lib.foldl' follow order file.project.extends ++ [ (file // { inherit key; }) ];
     in
-    visit [ ] [ ] path;
+    visit [ ] [ ] (walk fileName fileName rootText (labelOf path));
 
   overlayDefaults = own: base: {
     inherits = if own.inherits != null then own.inherits else base.inherits;

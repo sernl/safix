@@ -24,7 +24,13 @@ let
 in
 {
   nosaxa.config.sops = {
-    templates = { };
+    placeholder."myservice/my_subdir/my_secret" = "<SOPS:fixture:PLACEHOLDER>";
+    templates.demo = {
+      content = "PASSWORD=<SOPS:fixture:PLACEHOLDER>";
+      path = "/run/demo.env";
+      owner = "admin";
+      reloadUnits = [ "demo.service" ];
+    };
     secrets = {
       example-key = secret "example-key" {
         neededForUsers = true;

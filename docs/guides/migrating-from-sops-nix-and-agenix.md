@@ -79,7 +79,7 @@ $ safix migrate plan --from agenix --rules legacy/secrets.nix --subjects keys/su
 ```
 
 The run prints each subject, each entry with who holds it and who it is shared with, and what is not carried, here agenix's `armor`.
-`migration/` now holds `plan.json`, `declarations.nix` and, because every audience is people, `declarations.toml`:
+`migration/` now holds `plan.json`, `declarations.nix` and `declarations.toml`:
 
 ```toml
 [users.user1]
@@ -130,7 +130,7 @@ A host's key in a rules file is a machine, which you name in the subjects file:
 key = "ssh-ed25519 AAAA…"
 ```
 
-An entry encrypted to a machine, or to every member of a group the subjects file declares, is granted to it in `declarations.nix`; `safix.toml` declares neither, so no `declarations.toml` is written and the report says which entry kept it from being written.
+An entry encrypted to a machine, or to every member of a group the subjects file declares, is granted to that machine or group in both declaration files.
 
 ```console
 $ safix migrate plan --from agenix --rules secrets.nix --flake . \
@@ -167,7 +167,10 @@ $ safix migrate plan --from sops-nix --flake . --sops-config .sops.yaml \
 Each `sops.secrets` entry's audience is read from the metadata of the SOPS file it names, and a key nothing names is refused with the anchor `.sops.yaml` gives it, such as `&admin_bob`.
 A file with several key groups, a Shamir threshold or a cloud KMS key is refused, because a safix audience cannot express it.
 A key such as `myservice/my_subdir/my_secret` is not a safix name; the refusal gives the `--rename` to pass, `example.yaml#myservice/my_subdir/my_secret=<name>`.
-`restartUnits` and `reloadUnits` carry over, and `neededForUsers = true` becomes `neededFor = "users"`; `uid` and `gid` are reported, and so are `sops.templates`, which are declared again under `safix.templates`.
+`restartUnits` and `reloadUnits` carry over, and `neededForUsers = true` becomes `needed_for = "users"` in TOML or `neededFor = "users"` in Nix.
+Numeric secret owners and groups are reported for you to translate to names.
+Check `machines.<host>.templates` for public sops-nix templates and the report for any template marked as omitted.
+If you use the Nix scaffold instead, declare these under `safix.templates` on the host.
 
 ## What the run verifies before it publishes
 

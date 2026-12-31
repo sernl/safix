@@ -240,12 +240,27 @@ impl Registry {
     }
     pub fn validate_subjects(&self, refuse: &Refuse<'_>) -> Result<()> {
         let f = &self.fleet;
-        let mut names = BTreeSet::new();
-        for name in self.subjects().chain(self.recovery_keys.keys()) {
-            if !is_name(name) || !names.insert(name) {
+        let mut names = BTreeMap::new();
+        let subjects = self
+            .users
+            .keys()
+            .map(|n| (n, "users"))
+            .chain(f.machines.keys().map(|n| (n, "machines")))
+            .chain(f.services.keys().map(|n| (n, "services")))
+            .chain(f.groups.keys().map(|n| (n, "groups")))
+            .chain(f.organizations.keys().map(|n| (n, "organizations")))
+            .chain(self.recovery_keys.keys().map(|n| (n, "recovery_keys")));
+        for (name, table) in subjects {
+            if !is_name(name) {
                 return Err(refuse.at(
-                    "[users]",
-                    format!("unsafe or repeated subject name '{name}'"),
+                    format!("[{table}]"),
+                    format!("unsafe subject name '{name}'"),
+                ));
+            }
+            if let Some(other) = names.insert(name, table) {
+                return Err(refuse.at(
+                    format!("[{table}.{name}]"),
+                    format!("also declared in [{other}.{name}]"),
                 ));
             }
         }
@@ -256,8 +271,8 @@ impl Registry {
             if m.pending && m.recipient.is_some() {
                 return Err(refuse.at(&at, "pending and recipient are mutually exclusive"));
             }
-            if m.owner.as_ref().is_some_and(|n| !owner(n)) {
-                return Err(refuse.at(&at, "owner must name a user or organization"));
+            if let Some(name) = m.owner.as_ref().filter(|name| !owner(name)) {
+                return Err(refuse.at(&at, format!("unknown owner '{name}'")));
             }
             if m.recipient_note
                 .as_deref()
@@ -268,50 +283,80 @@ impl Registry {
             m.validate(refuse, &at)?;
         }
         for (n, s) in &f.services {
-            if s.owner.as_ref().is_some_and(|n| !owner(n))
-                || s.machines.iter().any(|m| !f.machines.contains_key(m))
-            {
-                return Err(refuse.at(format!("[services.{n}]"), "unknown machine or owner"));
+            let at = format!("[services.{n}]");
+            if let Some(name) = s.owner.as_ref().filter(|u| !owner(u)) {
+                return Err(refuse.at(&at, format!("unknown owner '{name}'")));
+            }
+            if let Some(m) = s.machines.iter().find(|m| !f.machines.contains_key(*m)) {
+                return Err(refuse.at(&at, format!("unknown machine '{m}'")));
             }
         }
+        self.validate_organizations(refuse)?;
+        self.validate_groups(refuse, &names)?;
+        self.validate_grants(refuse)?;
+        self.validate_silos(refuse)
+    }
+
+    fn validate_organizations(&self, refuse: &Refuse<'_>) -> Result<()> {
+        let f = &self.fleet;
         for (n, o) in &f.organizations {
-            if o.managers.iter().any(|u| !self.users.contains_key(u))
-                || o.custody.iter().any(|(a, c)| {
-                    !is_name(a)
-                        || c.note
-                            .as_deref()
-                            .is_some_and(super::policy::leaves_a_comment)
-                })
-            {
-                return Err(refuse.at(
-                    format!("[organizations.{n}]"),
-                    "invalid manager, custody anchor or note",
-                ));
+            let at = format!("[organizations.{n}]");
+            if let Some(m) = o.managers.iter().find(|m| !self.users.contains_key(*m)) {
+                return Err(refuse.at(&at, format!("unknown manager '{m}'")));
+            }
+            for (a, c) in &o.custody {
+                if !is_name(a) {
+                    return Err(refuse.at(&at, format!("unsafe custody anchor '{a}'")));
+                }
+                if c.note
+                    .as_deref()
+                    .is_some_and(super::policy::leaves_a_comment)
+                {
+                    return Err(refuse.at(&at, format!("unsafe note for custody anchor '{a}'")));
+                }
             }
         }
         for (n, u) in &self.users {
-            if u.managed_by
+            let at = format!("[users.{n}]");
+            if let Some(o) = u
+                .managed_by
                 .as_ref()
-                .is_some_and(|o| !f.organizations.contains_key(o))
-                || u.escrowed_to.iter().any(|o| f.custody(o).next().is_none())
+                .filter(|o| !f.organizations.contains_key(*o))
             {
-                return Err(refuse.at(
-                    format!("[users.{n}]"),
-                    "unknown manager or missing escrow custody",
-                ));
+                return Err(refuse.at(&at, format!("managed_by names unknown organization '{o}'")));
+            }
+            for o in &u.escrowed_to {
+                let Some(org) = f.organizations.get(o) else {
+                    return Err(
+                        refuse.at(&at, format!("escrowed_to names unknown organization '{o}'"))
+                    );
+                };
+                if org.custody.is_empty() {
+                    return Err(refuse.at(
+                        &at,
+                        format!("escrowed_to names '{o}', which has no custody keys"),
+                    ));
+                }
             }
         }
+        Ok(())
+    }
+
+    fn validate_groups(&self, refuse: &Refuse<'_>, names: &BTreeMap<&String, &str>) -> Result<()> {
+        let f = &self.fleet;
         let mut open: BTreeSet<_> = f.groups.keys().collect();
         for (n, g) in &f.groups {
-            if g.members.iter().any(|m| {
-                !names.contains(m)
-                    || f.organizations.contains_key(m)
-                    || self.recovery_keys.contains_key(m)
-            }) {
-                return Err(refuse.at(
-                    format!("[groups.{n}]"),
-                    "unknown member or custody principal",
-                ));
+            for m in &g.members {
+                let at = || format!("[groups.{n}]");
+                match names.get(m).copied() {
+                    None => return Err(refuse.at(at(), format!("unknown member '{m}'"))),
+                    Some(table @ ("organizations" | "recovery_keys")) => {
+                        return Err(
+                            refuse.at(at(), format!("[{table}.{m}] cannot be a group member"))
+                        );
+                    }
+                    _ => (),
+                }
             }
         }
         while !open.is_empty() {
@@ -320,21 +365,42 @@ impl Registry {
                     .get(**g)
                     .is_some_and(|group| group.members.iter().all(|m| !open.contains(m)))
             }) else {
-                return Err(refuse.at("[groups]", "membership cycle"));
+                let mut cycle = Vec::new();
+                let mut next = open.first().copied();
+                while let Some(name) = next {
+                    if let Some(start) = cycle.iter().position(|n| *n == name.as_str()) {
+                        cycle.drain(..start);
+                        cycle.push(name.as_str());
+                        break;
+                    }
+                    cycle.push(name.as_str());
+                    next = f
+                        .groups
+                        .get(name)
+                        .and_then(|g| g.members.iter().find(|m| open.contains(m)));
+                }
+                return Err(refuse.at(
+                    "[groups]",
+                    format!("membership cycle: {}", cycle.join(" -> ")),
+                ));
             };
             open.remove(ready);
         }
-        let mut silo_groups = BTreeSet::new();
+        let mut silo_groups = BTreeMap::new();
         for (n, s) in &f.silos {
-            if s.groups
-                .iter()
-                .any(|g| !f.groups.contains_key(g) || !silo_groups.insert(g))
-            {
-                return Err(refuse.at(format!("[silos.{n}]"), "unknown or repeated silo group"));
+            for g in &s.groups {
+                if !f.groups.contains_key(g) {
+                    return Err(refuse.at(format!("[silos.{n}]"), format!("unknown group '{g}'")));
+                }
+                if let Some(previous) = silo_groups.insert(g, n) {
+                    return Err(refuse.at(
+                        format!("[silos.{n}]"),
+                        format!("group '{g}' already belongs to [silos.{previous}]"),
+                    ));
+                }
             }
         }
-        self.validate_grants(refuse)?;
-        self.validate_silos(refuse)
+        Ok(())
     }
     fn validate_grants(&self, refuse: &Refuse<'_>) -> Result<()> {
         let f = &self.fleet;
@@ -350,7 +416,10 @@ impl Registry {
                 }
                 let routes = f.routes(reference);
                 if routes.iter().all(|(leaf, _)| *leaf == owner) {
-                    return Err(refuse.at(&at, "shared_with reaches nobody beyond the holder"));
+                    return Err(refuse.at(
+                        &at,
+                        format!("shared_with '{reference}' reaches nobody beyond the holder"),
+                    ));
                 }
                 for (leaf, service) in routes {
                     if leaf == owner {
@@ -383,31 +452,33 @@ impl Registry {
     fn validate_silos(&self, refuse: &Refuse<'_>) -> Result<()> {
         for (n, s) in &self.fleet.silos {
             let mut keys = BTreeMap::new();
-            let groups: Vec<_> = s.groups.iter().map(|g| self.fleet.leaves(g)).collect();
+            let groups: Vec<_> = s.groups.iter().map(|g| (g, self.fleet.leaves(g))).collect();
             for (owner, name) in self.owned() {
                 let audience = self.audience_of(owner, name);
                 let leaves: BTreeSet<_> =
                     audience.iter().flat_map(|a| self.fleet.leaves(a)).collect();
-                let mut reached = groups
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, g)| !g.is_disjoint(&leaves));
-                let Some((group, _)) = reached.next() else {
+                let mut reached = groups.iter().filter_map(|(group, members)| {
+                    members
+                        .intersection(&leaves)
+                        .next()
+                        .map(|leaf| (*group, *leaf))
+                });
+                let Some((group, subject)) = reached.next() else {
                     continue;
                 };
-                if reached.next().is_some()
-                    || audience
-                        .iter()
-                        .filter(|k| self.recovery_keys.contains_key(*k))
-                        .any(|key| {
-                            keys.insert(key.clone(), group)
-                                .is_some_and(|previous| previous != group)
-                        })
+                if let Some((other, second)) = reached.next() {
+                    return Err(refuse.at(format!("[silos.{n}]"), format!("'{owner}/{name}' reaches '{subject}' in '{group}' and '{second}' in '{other}'")));
+                }
+                for key in audience
+                    .iter()
+                    .filter(|k| self.recovery_keys.contains_key(*k))
                 {
-                    return Err(refuse.at(
-                        format!("[silos.{n}]"),
-                        format!("'{name}' or its recovery key spans silo groups"),
-                    ));
+                    if let Some((previous, leaf, held, entry)) =
+                        keys.insert(key.clone(), (group, subject.to_owned(), owner, name))
+                        && previous != group
+                    {
+                        return Err(refuse.at(format!("[silos.{n}]"), format!("recovery key '{key}' reaches '{leaf}' in '{previous}' via '{held}/{entry}' and '{subject}' in '{group}' via '{owner}/{name}'")));
+                    }
                 }
             }
         }
