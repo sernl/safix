@@ -76,6 +76,38 @@ pub fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
     merge::load(path, repository_root)
 }
 
+/// The writable checkout for this project's ciphertext, or the project itself.
+///
+/// # Errors
+/// Refuses a malformed declaration, a linked path or an unfetched vault.
+pub fn vault_root(root: &Path) -> Result<PathBuf> {
+    vault_root_for(root, &load(&root.join(FILE_NAME), root)?)
+}
+
+/// Resolve storage from declarations whose sources the caller has already checked.
+///
+/// # Errors
+/// Refuses an absent root, a linked path or an unfetched vault.
+pub fn vault_root_for(root: &Path, declarations: &Declarations) -> Result<PathBuf> {
+    let Some(vault) = &declarations.fleet.vault else {
+        return Ok(root.to_path_buf());
+    };
+    let relative = vault
+        .root
+        .as_deref()
+        .ok_or_else(|| Error::DeclarationInvalid {
+            file: declarations.file.clone(),
+            table: "[vault]".to_owned(),
+            rule: "root must name a checkout below the declaration repository".to_owned(),
+        })?;
+    crate::workspace::portable_vault::checkout(&crate::git::Git::from_environment(), root, relative)
+}
+
+pub(crate) fn root_resolver(root: &Path) -> Result<Resolver> {
+    let mut source = source::Source::open(root, Path::new(FILE_NAME), FILE_NAME, FILE_NAME)?;
+    Ok(parse(&source.read(FILE_NAME)?)?.resolver())
+}
+
 /// The `safix.toml` governing `start`: the nearest one in `start` or a parent,
 /// up to and including `repository_root`.
 ///

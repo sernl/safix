@@ -117,6 +117,7 @@ fn audience_fields(finding: &Finding) -> Option<Value> {
         }
         Finding::UngovernableExtra { file }
         | Finding::RecipientRosterUnverifiable { file }
+        | Finding::VaultCommitDiffers { file }
         | Finding::VaultRelocationPending { file } => json!({ "file": file }),
         Finding::RecipientTagDrift {
             file,
@@ -504,6 +505,9 @@ mod tests {
                 generator: false,
             },
             Finding::VaultGitignoreMissing,
+            Finding::VaultCommitDiffers {
+                file: text("vault"),
+            },
             Finding::VaultRelocationPending {
                 file: text("secrets/safix/users/alice/secrets.yaml"),
             },
