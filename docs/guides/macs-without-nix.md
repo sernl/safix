@@ -70,6 +70,26 @@ Launchd does not guarantee ordering between independent daemons: consumers must 
 Use launchd labels in `restart_units`; launchd has no generic reload operation.
 The Linux early boot phases are not available.
 
+## Deploy from a flake
+
+If your project already declares Alice in Nix, use the following instead of the TOML above.
+In the module that declares `flake.safix`, set the recipient to the public key from setup.
+
+```nix
+{
+  flake.safix.machines.studio = {
+    recipient = "age1…";
+  };
+  flake.safix.users.alice.private.token = { };
+  flake.safix.users.alice.sharedWith.studio.token = { };
+}
+```
+
+Run the same commands from the flake on the operator's machine.
+Only that machine needs Nix; send a bundle, not a flake checkout.
+Use [machine settings](../reference/declarations.md#machine-installation) for the target, not local profile options.
+Do not run the host installer and a Nix module against the same system store.
+
 ## Install for one account
 
 Ask an administrator to mount a separate private tmpfs for the local account `alice`.

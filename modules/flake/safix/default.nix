@@ -73,6 +73,20 @@ let
         directories = sortNames (lib.unique signer.directories);
       }
     ) (named // people);
+  machineSettings = lib.filterAttrs (_: m: m != { }) (
+    lib.mapAttrs (
+      _: machine:
+      let
+        defined = lib.filterAttrs (_: value: value != null);
+      in
+      lib.filterAttrs (_: value: value != { }) {
+        identity = defined machine.identity;
+        installer = defined machine.installer;
+        templates = lib.mapAttrs (_: defined) machine.templates;
+        convertedSecrets = lib.mapAttrs (_: defined) machine.convertedSecrets;
+      }
+    ) cfg.machines
+  );
   withMachineSettings =
     projection:
     projection
@@ -86,8 +100,8 @@ let
           registry = config.flake.safix.lib;
         }).publicCheck;
     }
-    // lib.optionalAttrs (declared && declarationFile.machineSettings != { }) {
-      inherit (declarationFile) machineSettings;
+    // lib.optionalAttrs (machineSettings != { }) {
+      inherit machineSettings;
     };
 
   # Tag the definition, not its pathname. A consumer can declare a record in
@@ -229,6 +243,10 @@ let
     # The scoped view materialized into the shape the provisioner's option tree
     # takes, for `scope = "system"` or `scope = "user"`.
     inherit materialize;
+    installation = import ./installation.nix {
+      inherit lib registry resolve;
+      inherit (projection) violations;
+    };
 
     # Every custody and generator rule the declarations break, as messages. The
     # resolvers throw on this list; a check asserts it empty, which covers the
@@ -666,7 +684,7 @@ in
         recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
         groups = fromDeclaration declarationFile.fleet.groups;
         services = lib.mkIf declared declarationFile.fleet.services;
-        machines = lib.mkIf declared declarationFile.machines;
+        machines = lib.mkIf declared declarationFile.fleet.machines;
         organizations = lib.mkIf declared declarationFile.fleet.organizations;
         silos = lib.mkIf declared declarationFile.fleet.silos;
         onboardingHook = lib.mkIf (

@@ -27,6 +27,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Added
 
+- `safix bundle` and `safix deploy` now take [machine settings](docs/reference/declarations.md#machine-installation) from a flake as well as `safix.toml`.
+  Evaluate the flake on your workstation and send a machine or user bundle to Linux or macOS without Nix.
 - [Require signatures on secret files](docs/guides/signing.md) with `signing.required` in Nix or `safix.toml`.
   `safix sign --adopt` signs existing files, `safix trust` records who can sign and `safix check` verifies without a decryption identity.
   Signed projects ask before giving another reader a new entry and commit `safix fix` changes with the policy.

@@ -143,11 +143,8 @@ pub(crate) fn policy(
     target: &crate::signing::MachineTarget,
 ) -> Result<Policy> {
     let user = target.scope == crate::signing::MachineScope::User;
-    let install = crate::declaration_file::resolve_machine(
-        workspace.root(),
-        &target.machine,
-        user.then_some(target.subject.as_str()),
-    )?;
+    let install =
+        workspace.machine_install(&target.machine, user.then_some(target.subject.as_str()))?;
     let bundle = Bundle::resolve(install, &target.subject, Some(&target.machine), user)?;
     proof::project(workspace, &bundle)
 }
@@ -194,11 +191,7 @@ pub fn deliver(
     destination: Destination<'_>,
     progress: &dyn Progress,
 ) -> Result<()> {
-    let install = crate::declaration_file::resolve_machine(
-        workspace.root(),
-        machine.unwrap_or(subject),
-        user.then_some(subject),
-    )?;
+    let install = workspace.machine_install(machine.unwrap_or(subject), user.then_some(subject))?;
     let bundle = Bundle::resolve(install, subject, machine, user)?;
     let proof = workspace
         .signed

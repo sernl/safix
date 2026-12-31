@@ -609,6 +609,33 @@ impl Nix {
             .map(|text| text.trim().to_owned())
     }
 
+    pub(crate) fn machine_install(
+        &self,
+        root: &Path,
+        machine: &str,
+        user: Option<&str>,
+    ) -> Result<crate::declaration_file::MachineInstall> {
+        const ATTRIBUTE: &str = "flake.safix.lib.installation";
+        // Only the declaration name alphabet can enter the Nix expression.
+        if !crate::declaration_file::names::is_name(machine)
+            || user.is_some_and(|name| !crate::declaration_file::names::is_name(name))
+        {
+            return Err(Error::DeclarationInvalid {
+                file: ATTRIBUTE.to_owned(),
+                table: "installation target".to_owned(),
+                rule: "expected a machine or user name".to_owned(),
+            });
+        }
+        let user = user.map_or_else(|| "null".to_owned(), |name| format!("\"{name}\""));
+        let apply = format!(r#"lib: lib.installation {{ machine = "{machine}"; user = {user}; }}"#);
+        let target = self.expression(root, "safix.lib", Some(apply));
+        let output = self.evaluate(root, ATTRIBUTE, "--json", target)?;
+        serde_json::from_slice(&output).map_err(|cause| Error::NixSchemaMismatch {
+            attribute: ATTRIBUTE,
+            cause: cause.to_string(),
+        })
+    }
+
     /// Read edit provenance only when a command is about to change a declaration.
     pub(crate) fn declaration_file<T: DeserializeOwned>(&self, root: &Path) -> Result<Option<T>> {
         let apply = "s: if s ? lib.declarationSources then s.lib.declarationSources else if (s.declarationFile or null) == null then null else {}";

@@ -72,6 +72,27 @@ A consumer opening multiple files should open the generation directory once and 
 A generation switch is atomic, but two independent opens can straddle a switch.
 The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
 
+## Deploy from a flake
+
+If your project already declares Alice in Nix, use the following instead of the TOML above.
+In the module that declares `flake.safix`, set the recipient to the public key from setup.
+
+```nix
+{
+  flake.safix.machines.web = {
+    recipient = "ssh-ed25519…";
+    templates.env.content = "TOKEN=<safix:token>";
+  };
+  flake.safix.users.alice.private.token = { };
+  flake.safix.users.alice.sharedWith.web.token = { };
+}
+```
+
+Run the same commands from the flake on the operator's machine.
+Only that machine needs Nix; send a bundle, not a flake checkout.
+Use [machine settings](../reference/declarations.md#machine-installation) for the target, not local profile options.
+Do not run the host installer and a Nix module against the same system store.
+
 ## Service access on Fedora and Alpine
 
 On Fedora, keep SELinux enforcing.
@@ -107,7 +128,7 @@ Alpine's usual `mkinitfs` is not an initrd builder that safix supports.
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.
 Transport the whole directory over an authenticated channel.
 On the server run `sudo safix host update --from /root/web-bundle`.
-To pull from a local clone instead, run `sudo safix host update web --from /srv/declarations`.
+Only projects using the built-in `safix.toml` resolver can pull from a local clone with `sudo safix host update web --from /srv/declarations`.
 Root must own the clone, its ancestors, any nested vault and every file read, with no group or other write access or symbolic links.
 Safix reads the checkout without running git, filters, hooks or Nix.
 Use `sudo safix host status` to inspect the selection, and `sudo safix host rollback` to reinstall the previous bundle.

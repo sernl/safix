@@ -136,9 +136,6 @@ fn scene<'a>(ws: &'a Workspace, session: &'a Session) -> Scene<'a> {
 }
 
 pub(crate) fn check(ws: &Workspace, session: &Session) -> Result<()> {
-    if !ws.resolved_without_nix() {
-        return Ok(());
-    }
     let scene = scene(ws, session);
     let lineage = Lineage::at(PLANS, trust::head(ws, ws.root())?);
     let _lock = trust::lock(ws)?;

@@ -7,7 +7,8 @@ use crate::install::{ManifestLogging, ManifestSecret, ManifestTemplate};
 /// Everything installed for one system or one person on it.
 /// Ciphertext paths are relative to the repository; an empty output path
 /// requests the store default for that phase.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "the independent installer switches are not states of one another"

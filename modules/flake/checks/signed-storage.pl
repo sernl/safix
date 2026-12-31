@@ -63,12 +63,10 @@ my %reviewed = (
     'declaration_file/edit/target.rs:write' => 3,
     # Restore only the declaration text an unsuccessful approval changed.
     'declaration_file/edit/target.rs:restore' => 2,
-    # The policy resolves installation declarations, not document bytes.
-    'host/mod.rs:policy' => 1,
     # Proof reads signed roster, plan and statement records; Bundle verifies
     # their signatures and binds them to the actual document bytes.
     'host/proof.rs:prepare' => 2,
-    'host/mod.rs:deliver' => 1, 'init.rs:run' => 3, 'import.rs:declare' => 5,
+    'init.rs:run' => 3, 'import.rs:declare' => 5,
     'adduser.rs:refuse_existing' => 1, 'adduser.rs:run' => 6,
     'adduser.rs:write_scaffold' => 1, 'rotate.rs:scaffold' => 6,
     'group.rs:regenerate_policy' => 3, 'group.rs:run' => 3,

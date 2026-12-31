@@ -25,7 +25,9 @@ The plan identifies stored paths rather than current ciphertext digests.
 safix bundle <name> --output DIR [--user [--machine NAME]]
 ```
 
-Resolve the named machine from `safix.toml`, check the manifest and encrypted documents and prepare a directory without decrypting any values.
+Resolve the named machine from the project's declarations, check the manifest and encrypted documents and prepare a directory without decrypting any values.
+For a flake, the operator evaluates `safix.lib.installation` with Nix; the target needs neither Nix nor a checkout.
+Only [machine declarations](../declarations.md#machine-installation) apply, not host-local profile settings.
 
 ### Options
 
@@ -101,6 +103,7 @@ For an existing setup, `trust --from` compares the repository, roster and finger
 Forgetting trust requires local confirmation and allows unsigned updates again.
 `update` installs from a bundle directory or a trusted checkout with `safix.toml`.
 For a checkout, safix reads declarations and ciphertext directly, without running git, filters or Nix.
+A flake or a project selecting the Nix resolver needs a bundle from a trusted workstation instead.
 The installing account must own the checkout, any nested vault and all files read, with no group or other write access and no links.
 Ancestors may also belong to root.
 For a machine, use `sudo install -d -m 700 /root/safix-source` and `sudo git clone --recurse-submodules <trusted-url> /root/safix-source`.
