@@ -49,11 +49,16 @@ A change to it is a breaking change whether or not any rust changed.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
   On SELinux systems, the machine installer applies the local file-context policy before making a new generation available.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
+- Home-manager schedules rotation on macOS with a launchd agent.
+  Generators and file delivery can use the account's private tmpfs on a Mac without accepting disk staging.
+  Both home-manager and `safix host setup --rotate` check scheduled generators before enabling the job.
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
 ### Fixed
 
+- Switching off safix on NixOS or home-manager removes recorded copies, links and generations without deleting the original identity.
+  Disable the module and switch before removing its import.
 - A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.

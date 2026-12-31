@@ -216,7 +216,8 @@ What remains exposed is stated in [Generators](../guides/generators.md#the-sandb
 - a run killed with `SIGKILL` leaves its root until the next run on that mount, a logout that clears the runtime directory, or a reboot;
 - an editor or a script that copies the value elsewhere has put plaintext where safix does not look.
 
-safix recognises tmpfs and ramfs by the Linux kernel's type numbers, so on macOS every staging root needs `--allow-disk-staging` and is written to disk, where the overwritten file's blocks can outlive it.
+On Linux safix checks for tmpfs or ramfs; on macOS it checks for the [private tmpfs mounted for your account](../guides/macs-without-nix.md#install-for-one-account).
+Without one, `--allow-disk-staging` permits a file on disk, where the blocks can outlive it.
 
 ## Generator scripts and the terminal
 

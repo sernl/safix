@@ -72,13 +72,14 @@ The access log records it as the acting user.
 #### `SAFIX_STAGING_DIR`
 
 The mount to stage plaintext on.
-It replaces the conventional candidates, `/dev/shm` and then `XDG_RUNTIME_DIR`, rather than being tried ahead of them, so a mount you named and safix rejected is a refusal rather than a fall back to somewhere else.
+It replaces the conventional candidates rather than being tried ahead of them.
+On Linux these are `/dev/shm` and then `XDG_RUNTIME_DIR`; on macOS safix first looks for the [private tmpfs](../guides/macs-without-nix.md#install-for-one-account) mounted for this account.
 It is verified as a conventional candidate is: a disk-backed filesystem is refused with `safix::staging_not_memory_backed` unless the verb was given `--allow-disk-staging`.
 
 #### `TMPDIR`
 
 Under `--allow-disk-staging`, where no memory-backed mount is found, the staging root goes on the first conventional candidate that exists, and where none does, in `TMPDIR`.
-That is where it goes on macOS, which has no `/dev/shm`.
+On macOS this can happen when the private tmpfs is absent.
 Plaintext staged there is on a disk until the run removes it, and blocks freed from a disk filesystem are not overwritten by the removal.
 
 A root is mode `0700`, and a file `safix run` stages for an entry delivered as a file is `0400` inside it.

@@ -238,9 +238,10 @@ A copy never replaces a file the record does not list, and an installation that 
 When an entry stops being a copy, or is removed, its copy is deleted after the new generation is published; a path some entry now links is left to the link.
 A copy that cannot be deleted stays in the record, the installation reports it after publishing, and the next installation deletes it.
 On linux and at system scope on darwin every filesystem a copy is accepted on is held in memory, so a copy never survives a reboot, wherever its path is: no persistent filesystem meets the rule, and a disk filesystem such as ext4, btrfs, xfs or zfs is refused.
-At home scope on darwin the store is the per-user temporary directory, on the APFS volume, so a copy there is on disk exactly as the store's own files are, and lasts as long as they do.
-When the NixOS or home-manager module is disabled, or the configuration that installed a copy is replaced by one without safix, no installation runs to delete it: the copy stays readable at its path, by its owner and root, until the machine reboots, or at home scope on linux until the runtime directory is removed at the user's last logout.
-The store itself stays for the same time, so this adds no new place a value outlives its declaration, only a second path to it; on such a host, delete the paths listed in `<secretsMountPoint>/copies.json` to end it sooner.
+At home scope on macOS the default store is on disk in the user's temporary directory; set [`safix.installer.darwinUserStore`](#safixinstallerdarwinuserstore) to require the private tmpfs.
+On NixOS and home-manager, switch with `safix.enable = false` before removing the import.
+Safix removes the links, copies and generations it recorded, not a file someone replaced or the original identity.
+Stop consumers before the switch: an open file can stay readable after removal.
 The nix-darwin module's removal deletes every copy the record lists before it empties the store.
 
 ## Templates
@@ -445,15 +446,15 @@ The endpoint still serves only repositories whose root is on the user's provider
 
 ## Scheduled rotation
 
-These four are the workstation timer that re-mints aged values.
-They are **home only**, they take effect on Linux alone, and they are independent of `safix.enable`: a machine that consumes secrets need not rotate any.
+These options schedule rotation under a person's identity on Linux or macOS.
+They are **home only** and independent of `safix.enable`.
 See [Rotating secrets](../guides/rotating-secrets.md).
 
 #### `safix.rotation.enable`
 
 *Type:* boolean. *Default:* `false`. **Home only.**
 
-Install a systemd user timer running `safix rotate --due --yes` against `safix.rotation.repository`.
+Install a systemd user timer on Linux or a launchd agent on macOS running `safix rotate --due --yes` against `safix.rotation.repository`.
 The identity it runs under must decrypt without a prompt and without a card, since a unit has no terminal and no pinentry.
 The timer commits locally and pushes nothing; machines receive the rotated values on their next rebuild.
 
@@ -469,8 +470,18 @@ Enabling the timer without one is an assertion failure.
 
 *Type:* string. *Default:* `"daily"`. **Home only.**
 
-When the timer fires, as `OnCalendar` takes it.
-The unit is persistent, so a machine that was asleep at the hour catches up on its next boot rather than skipping the interval.
+Linux takes a systemd `OnCalendar` expression and uses a persistent timer.
+On macOS use `hourly`, `daily`, `weekly` (Monday), `monthly`, `yearly`, `HH:MM` or a weekday and time such as `Mon *-*-* 03:00:00`.
+The day, month and year schedules start at midnight; launchd has no seconds field, so seconds must be zero.
+Evaluation refuses a schedule the agent cannot express.
+
+#### `safix.rotation.allowDiskStaging`
+
+*Type:* boolean. *Default:* `false`. **Home only.**
+
+Permit temporary plaintext on disk if rotation needs staging and no suitable memory filesystem is available.
+On macOS prefer the [private tmpfs for this account](../guides/macs-without-nix.md#install-for-one-account).
+This option does not change the store where installed secrets live.
 
 #### `safix.rotation.environment`
 

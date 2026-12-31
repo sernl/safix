@@ -56,7 +56,8 @@ In a coding agent's session the flag is the only way to give one, and `SAFIX_REA
 
 An entry declared with `as_path = true`, and an `age` or `binary` entry, reaches the command as a path to a file of mode `0400` in a staging root of mode `0700`, removed when the command exits.
 On Linux the root goes on `/dev/shm` or `$XDG_RUNTIME_DIR`, after safix has asked the kernel that the mount is tmpfs or ramfs.
-macOS has no mount safix can establish is memory-backed, so there such a run refuses unless you pass `--allow-disk-staging`, and the file is then written to disk, under `$TMPDIR` unless `SAFIX_STAGING_DIR` or `XDG_RUNTIME_DIR` names a directory.
+On macOS safix uses the [private tmpfs for this account](macs-without-nix.md#install-for-one-account).
+Without one, file delivery refuses unless `--allow-disk-staging` permits a temporary file on disk.
 A tmpfs page can still be written to swap; a ramfs page cannot, except by hibernation, which writes both to the resume device.
 
 To use a variable in the command line itself, let a shell inside the run expand it:
@@ -173,7 +174,7 @@ Later runs find the first two stored and ask for `OTP` alone.
 
 `prompt = true` asks as `safix set` does: hidden and twice.
 The table form chooses how: `hidden`, `line`, `multiline` or `multiline-hidden`, with a `description` to show, and `safix generate` then asks for a missing value too.
-Storing an answer to the table form stages it as a generator's output, so on macOS the run needs `--allow-disk-staging`, as `safix generate` does there; `prompt = true` stages nothing.
+Storing an answer to the table form needs the same staging directory as a generator's output; `prompt = true` stages nothing.
 An answer left empty stores nothing, and the run is refused because the entry holds no value.
 
 An entry declared `stored = false` has no file, no holder and no recipients.
@@ -360,7 +361,7 @@ These protocols are implemented from the tools' documentation and source and tes
 | Channel | What is exposed | Who can read it | For how long |
 | --- | --- | --- | --- |
 | `run`, a variable | The value in the command's environment | The command and every process it starts; any process of the same user and root, through `/proc/<pid>/environ` | The command's lifetime, and each descendant's |
-| `run`, a file | The value in a file of mode `0400` in a staging root of mode `0700`, on tmpfs or ramfs on Linux and on disk on macOS under `--allow-disk-staging` | The same user and root | The command's lifetime; after safix is killed with `SIGKILL`, until the next run on the same mount, logout or reboot; on a disk, also in free blocks afterwards |
+| `run`, a file | A file of mode `0400` in a directory of mode `0700`, on tmpfs or ramfs unless `--allow-disk-staging` permits disk | The same user and root | The command's lifetime; after safix is killed with `SIGKILL`, until the next run on the same mount, logout or reboot; on a disk, also in free blocks afterwards |
 | `env --format shell`, `dotenv`, `json` | Every selected value, on standard output | Whatever reads standard output: the next program in a pipe, a file you redirect into, your shell after `eval` | As long as that reader keeps it |
 | `env --format gha` | Every selected value, in mask commands and in the `GITHUB_ENV` file | The runner, and every later step of the job, including third-party actions | The job's lifetime on the runner |
 | `credential` | The credential the tool asked for, on standard output | The tool that started the helper | As long as the tool keeps it; Cargo keeps a token for its session |

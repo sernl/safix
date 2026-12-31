@@ -72,7 +72,7 @@ The same as `bundle` and `host update`, plus SSH failures.
 ```text
 safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
-                 [--rotate DIR] [--allow-disk-store]
+                 [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
 safix host update [name] --from DIR [--user [--machine NAME]]
 safix host status|rollback [--user]
@@ -102,6 +102,9 @@ Alternatively, build a bundle as an ordinary user and review it before `sudo saf
 - `--user` selects a user service on systemd or a login agent on macOS.
   `--machine` on a pull selects overrides as for `bundle`.
 - `--rotate DIR` schedules daily `safix rotate --due --yes` in a user's clone.
+  Setup checks generator tools, interactive prompts and staging before scheduling.
+- `--allow-disk-staging` permits temporary plaintext on disk for the scheduled job, independently of the installed store.
+  Setup and status report this choice.
 - `--user-store NAME` on macOS administers only the named local user's tmpfs.
   `--allow-disk-store` on a Mac user's setup explicitly permits a disk-backed store instead.
 - `--initrd-identity PATH` and `--accept-unencrypted-identity` authorize embedding a separate age identity in Linux boot images.
