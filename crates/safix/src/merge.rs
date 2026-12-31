@@ -85,7 +85,7 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             workspace.vault_root().display()
         );
     } else {
-        let next = merge::run(&workspace, &choices, ask)?;
+        let next = merge::run(&workspace, &choices, &crate::Terminal, ask)?;
         output::err!(
             "Review staged files in {}. Next: {next}\n",
             workspace.vault_root().display()

@@ -87,6 +87,7 @@ The driver ignores working declarations and creation rules, even if Git has alre
 It uses only the current file's recipients, and only if the incoming set matches exactly.
 A disputed edit, changed audience, missing identity, declined PIN or unverifiable result leaves a Git conflict for `safix merge`.
 The driver also leaves multi-output generators and raw age files to the explicit command.
+An age header need not identify its recipients, and an `.audience` record contains digests, not the list needed to encrypt the result.
 Git can take one side without calling any driver when only that side changed.
 Review recipient changes even after a successful merge.
 
@@ -94,7 +95,10 @@ Review recipient changes even after a successful merge.
 
 The command follows declared keys, including nested paths, in SOPS YAML, JSON, dotenv and INI files.
 Whole-file values, including SOPS binary and raw age, are indivisible.
-Raw age does not identify every recipient, so review removals in the declarations themselves.
+For raw age, `safix merge` names the declared recipients and compares each side's audience record with that side's ciphertext and the current declarations.
+It reports the same audience, a different audience or no usable record, but a digest cannot tell you which recipient changed.
+Review removals in the declarations themselves: only those declarations decide who can read the new file.
+Safix regenerates the record if either side had one and leaves it absent otherwise.
 Safix refuses unsupported recipient groups, undeclared values and document shapes it cannot round-trip safely.
 
 `safix check` can see unmerged index stages and public metadata, but it does not decrypt or verify a SOPS message authentication code (MAC).

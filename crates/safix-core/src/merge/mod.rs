@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::ciphertext::{Format, Identities};
 use crate::git::Git;
 use crate::model::{Placement, Placements};
+use crate::progress::{Progress, note};
 use crate::secret::Secret;
 use crate::workspace::beneath;
 use crate::{Error, Result, Workspace, age_audience, stamps};
@@ -269,47 +270,43 @@ impl Resolution<'_> {
         Ok(format!("{rev} {commit}, {when}"))
     }
 
-    fn verify_age(
+    fn review_age(
         &self,
         record: &str,
         sides: &[Option<PathBuf>; 3],
         recipients: &[String],
-    ) -> Result<()> {
+        progress: &dyn Progress,
+    ) -> Result<bool> {
         let digest = age_audience::audience_digest(recipients);
-        let invalid = || {
-            fail(
-                "Cannot verify the raw age audience record. Resolve recipient changes before merging.",
-            )
-        };
-        let base = if let Some(stages) = self.index.get(record) {
-            self.repo.stage_blob(stages, stages.base.as_deref())?
-        } else {
-            None
-        };
-        let parse = |bytes: &[u8]| {
-            std::str::from_utf8(bytes)
-                .ok()
-                .and_then(age_audience::recorded)
-                .map(|(audience, ciphertext)| (audience.to_owned(), ciphertext.to_owned()))
-                .ok_or_else(invalid)
-        };
-        let prior = base.as_deref().map(parse).transpose()?;
+        let mut existed = false;
         let [_, ours, theirs] = sides;
-        for (side, path) in [(Side::Ours, ours), (Side::Theirs, theirs)] {
-            let Some(path) = path else { continue };
+        for (label, side, path) in [("ours", Side::Ours, ours), ("theirs", Side::Theirs, theirs)] {
             let bytes = self
                 .repo
-                .record(&self.index, record, side, &self.operation)?
-                .ok_or_else(invalid)?;
-            let (audience, ciphertext) = parse(&bytes)?;
-            if ciphertext
-                != age_audience::ciphertext_digest(&fs::read(path).map_err(|_| invalid())?)
-                || (audience != digest && prior.as_ref().is_none_or(|(old, _)| *old != audience))
-            {
-                return Err(invalid());
+                .record(&self.index, record, side, &self.operation)?;
+            existed |= bytes.is_some();
+            let recorded = bytes
+                .as_deref()
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .and_then(age_audience::recorded);
+            let mut status = "no usable record";
+            if let (Some((audience, ciphertext)), Some(path)) = (recorded, path) {
+                let data = fs::read(path).map_err(|_| fail("Cannot read raw age ciphertext."))?;
+                if ciphertext == age_audience::ciphertext_digest(&data) {
+                    status = if audience == digest {
+                        "same audience"
+                    } else {
+                        "a different audience"
+                    };
+                }
             }
+            note(progress, &format!("{record} ({label}): {status}."));
         }
-        Ok(())
+        note(
+            progress,
+            &format!("Declared raw age recipients: {}", recipients.join(", ")),
+        );
+        Ok(existed)
     }
 
     fn choose(
@@ -551,6 +548,7 @@ pub fn preflight() -> Result<()> {
 pub fn run(
     workspace: &Workspace,
     choices: &Choices,
+    progress: &dyn Progress,
     mut ask: impl FnMut(&Conflict<'_>) -> Option<Side>,
 ) -> Result<&'static str> {
     let placements = workspace.placements().map_err(|_| declarations())?;
@@ -567,12 +565,15 @@ pub fn run(
         docs: Documents::new(),
     };
     let ids = Identities::from_environment()?;
+    let mut age_records = BTreeSet::new();
     for (n, (path, layout)) in layouts.iter().enumerate() {
         if let Some(stages) = resolution.index.get(path) {
             let paths = load(&resolution.repo, &scratch, stages, n)?;
             if layout.format == Format::Age {
                 let record = age_audience::record_for(placements, path).ok_or_else(declarations)?;
-                resolution.verify_age(record, &paths, audience(workspace, path)?)?;
+                if resolution.review_age(record, &paths, audience(workspace, path)?, progress)? {
+                    age_records.insert(record);
+                }
             }
             let values = compare(
                 layout,
@@ -596,6 +597,7 @@ pub fn run(
         };
         if layout.format == Format::Age
             && let Some(record) = age_audience::record_for(placements, &path)
+            && age_records.contains(record)
         {
             files.insert(
                 record.to_owned(),
