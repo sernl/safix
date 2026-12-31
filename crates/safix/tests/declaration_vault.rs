@@ -271,13 +271,16 @@ fn merge_fixture(submodule: bool) -> Fixture {
     f.git(&["-C", "vault", "config", "user.name", "fixture"]);
     f.git(&["-C", "vault", "config", "user.email", "test@example.com"]);
     let path = f.repo.join("safix.toml");
-    let mut declarations = fs::read_to_string(&path).unwrap();
-    declarations.push_str("SECOND_LABEL = {}\n");
+    let declarations = fs::read_to_string(&path).unwrap().replace(
+        "MINTED_LABEL = { type = \"password\", generate = true }",
+        "SECOND_LABEL = {}",
+    );
     fs::write(path, declarations).unwrap();
     run(&f, &["fix", "--yes"], None).expect_success("create policy");
     f.git(&["add", ".sops.yaml", "safix.toml"]);
     f.git(&["commit", "-qm", "record policy"]);
     run(&f, &["set", "alice", "hidden_label"], Some("initial")).expect_success("base");
+    run(&f, &["set", "alice", "second_label"], Some("other")).expect_success("second base entry");
     f
 }
 
