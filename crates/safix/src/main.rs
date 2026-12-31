@@ -2542,7 +2542,7 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     {
         let user = match rest {
             [] => false,
-            [flag] if flag == "--user" => true,
+            [flag] if flag == grammar::USER_SCOPE.spelling => true,
             _ => return Err(Refusal::Usage { form: FORM }),
         };
         if !install::dry_activation_requested() {

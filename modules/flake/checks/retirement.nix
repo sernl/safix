@@ -115,7 +115,7 @@
             machine.start()
             machine.wait_for_unit("multi-user.target")
             machine.succeed("systemctl is-active safix-cleanup.service reader.service")
-            machine.power_off()
+            machine.shutdown()
             machine.start()
             machine.wait_for_unit("multi-user.target")
             journal = machine.succeed("journalctl -b -1 --no-pager -o cat _PID=1")
@@ -161,7 +161,7 @@
 
             activate("first")
             active()
-            machine.power_off()
+            machine.shutdown()
             machine.start()
             machine.wait_for_unit("multi-user.target")
             machine.wait_for_unit(f"user@{uid}.service")

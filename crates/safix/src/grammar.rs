@@ -876,7 +876,7 @@ pub(crate) const UPLOAD: Grammar = Grammar {
     ],
 };
 
-const USER_SCOPE: Flag = Flag::switch("--user");
+pub(crate) const USER_SCOPE: Flag = Flag::switch("--user");
 const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
