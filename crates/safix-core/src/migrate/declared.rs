@@ -596,7 +596,7 @@ pub(super) fn run(
     restore.commit();
     scratch::keep_dirs();
     if workspace.vault_root() != workspace.root() && !written.is_empty() {
-        progress.write(&workspace.disclose_lock_bump());
+        workspace.record_vault_commit(progress)?;
     }
     progress.write(&format!(
         "Migration complete: {} entr{} written into their declared placements, {} already held; the receipt is {}, and every source was retained.\n",

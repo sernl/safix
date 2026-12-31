@@ -98,7 +98,9 @@ A name no declaration covers is refused with `safix::unknown_name` rather than g
 ## Where writes land with a vault declared
 
 With `flake.safix.vault` declared, `SAFIX_VAULT_ROOT` names the vault's working tree, and every ciphertext write, public output and per-value record lands there instead of in the declaration root.
-A subcommand that commits commits the vault first and then the declaration root, with a `Safix-Vault: <short-id>` trailer naming the vault commit.
+With the Rust resolver, `[vault].root` names a submodule or a plain clone below the declaration root.
+Safix commits the vault first and records a submodule's new commit separately without taking other staged paths.
+A plain clone has no such record.
 See [The vault](../guides/vault.md).
 
 ## Exit status
@@ -151,6 +153,7 @@ A key typed before the command started was echoed by the terminal under your she
 | `safix::unknown_profile` | `--profile` or `SAFIX_PROFILE` names an undeclared profile |
 | `safix::unknown_user`, `safix::no_default_user`, `safix::unknown_name` | The person or the name cannot be resolved |
 | `safix::vault_declared_without_root`, `safix::vault_root_without_declaration`, `safix::vault_not_a_repository`, `safix::vault_root_not_top_level` | The vault declaration and `SAFIX_VAULT_ROOT` disagree |
+| `safix::vault_unfetched`, `safix::vault_record_failed` | A nested checkout is missing, or the declaration repository could not record its commit |
 | `safix::file_unreadable`, `safix::file_unwritable`, `safix::document_operation` | A file or a cryptographic subprocess failed |
 | `safix::sops_unavailable`, `safix::git_unavailable`, `safix::git_command_failed`, `safix::git_output_not_text` | A tool could not be run, or refused |
 

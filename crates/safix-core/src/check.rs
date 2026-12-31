@@ -379,6 +379,12 @@ pub enum Finding {
     /// moment `git add`/`git commit` runs.
     VaultGitignoreMissing,
 
+    /// The checked-out submodule differs from the declaration commit.
+    VaultCommitDiffers {
+        /// The vault's repository-relative path.
+        file: String,
+    },
+
     /// A vault is declared, and this readable-layout path — a ciphertext
     /// document, a public output, or a definition record — still sits at
     /// the declaration root rather than at its opaque vault destination.
@@ -770,6 +776,9 @@ fn vault_gitignore(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result
     }
     if !workspace.vault_gitignore_covers_rules()? {
         findings.push(Finding::VaultGitignoreMissing);
+    }
+    if let Some(file) = workspace.changed_gitlink()? {
+        findings.push(Finding::VaultCommitDiffers { file });
     }
     Ok(())
 }

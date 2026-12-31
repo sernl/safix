@@ -1525,7 +1525,7 @@ fn write(
     workspace.commit_documents(progress, workspace.vault_message(message), &committed)?;
     crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {
-        progress.write(&workspace.disclose_lock_bump());
+        workspace.record_vault_commit(progress)?;
     }
     Ok(Outcome::Ran)
 }

@@ -87,17 +87,25 @@ pub fn run(
     }
     if !tracked.is_empty() {
         let identity = git.author_identity(workspace.root())?;
+        let message = format!(
+            "chore(safix): prune {} generated file(s) no declaration names",
+            tracked.len()
+        );
         crate::git::commit_written_files(
             git,
             root,
             progress,
-            &format!(
-                "chore(safix): prune {} generated file(s) no declaration names",
-                tracked.len()
-            ),
+            if workspace.resolved_without_nix() {
+                workspace.vault_message(&message)
+            } else {
+                &message
+            },
             &tracked,
             Some(&identity),
         )?;
+        if workspace.resolved_without_nix() {
+            workspace.record_vault_commit(progress)?;
+        }
     }
     Ok(count)
 }

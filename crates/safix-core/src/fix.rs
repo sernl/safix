@@ -162,7 +162,11 @@ pub fn run(
         RelocateOutcome::Nothing => false,
     };
     if noted {
-        progress.write(RELOCATION_NOTE);
+        if workspace.resolved_without_nix() {
+            progress.write("Commit changes in the vault first, then record its commit in the declaration repository if it is a submodule.\n");
+        } else {
+            progress.write(RELOCATION_NOTE);
+        }
     }
     if !rollback {
         let status = rewrap(workspace, progress, &managed, assume_yes)?;

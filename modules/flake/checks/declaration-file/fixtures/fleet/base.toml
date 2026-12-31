@@ -1,0 +1,13 @@
+[project]
+name = "parent"
+revision = "1.0"
+
+[machines.web]
+recipient = "age1replaced"
+templates.earlier.content = "must not survive"
+
+[groups.ops]
+members = ["spare"]
+
+[services.api]
+machines = ["spare"]

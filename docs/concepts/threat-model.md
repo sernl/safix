@@ -34,7 +34,8 @@ A repository is input, and a clone carries whatever links and declarations its a
 Before reading or writing under the repository root or the vault root, safix walks each component of the path without following links, and refuses with `safix::storage_path_unwalkable` when one is a symbolic link, is named `.git`, or is empty, `.` or `..`; `check` reports the same paths as `safix::check::storage_root_unwalkable` instead.
 So a link planted in a clone cannot make `set`, `generate`, `edit`, `fix`, `import` or `enroll` write ciphertext, a record or a policy outside the repository, and cannot make `get`, `view`, `run`, `env`, `list`, `audit`, `sync` or the secretspec provider read a stored file outside it.
 A writer walks every path the declarations name before any subprocess runs and before any staging root exists, so a refused run has minted, encrypted and written nothing.
-A `safix.toml` at the repository root that is a symbolic link is refused the same way, and everything its `extends` names must resolve inside the repository.
+A declaration path below the repository root cannot pass through a symbolic link, including `safix.toml` itself and all the files its `extends` names.
+Both readers refuse the link with `safix::declaration_extends_unresolvable`.
 
 What a clone can still do:
 
