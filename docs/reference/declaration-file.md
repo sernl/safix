@@ -2,7 +2,7 @@
 
 ## What this page is for
 
-This page describes `safix.toml`, the file a project with no nix declares its users and secrets in.
+This page describes `safix.toml`, the declarations both resolvers read for users, machines and their secrets.
 It lists every table and field, what each refuses, and where it differs from secretspec's `secretspec.toml`, whose declaration vocabulary it accepts.
 A project that uses one on a machine without nix is indexed in [examples](../../examples/README.md).
 
@@ -34,6 +34,122 @@ One person.
 Every note may span lines, and one holding a carriage return, another Unicode line break or a control character is refused, because sops would read what follows it as policy.
 `[users.<name>.recovery_recipients.<anchor>]` adds a recovery identity, with `key` (string, required) and `note` (string).
 A user name and an anchor match `[a-z0-9][a-z0-9_-]*`.
+
+#### Subjects and grants
+
+A holder can grant an entry to a person, a machine, a service, a group, an organization or the current owner of a machine.
+Give each subject a different name.
+Use the name itself in `shared_with`, or `ownerOf.web` for the owner of `web`.
+A service grant installs the entry on each machine of the service, under the service name.
+For example, the template below reads `api/token`, not `token`.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1…"
+escrowed_to = ["office"]
+managed_by = "office"
+per_host.web.omit.token = {}
+per_tag.production.force.token = { mode = "0600" }
+
+[users.bob]
+recipient = "age1…"
+
+[organizations.office]
+managers = ["bob"]
+custody.recovery = { key = "age1…", note = "Office safe" }
+
+[machines.web]
+owner = "alice"
+recipient = "age1…"
+recipient_note = "Production server"
+tags = ["production"]
+identity.key_file = "/var/lib/safix/key"
+installer.keep_generations = 2
+
+[services.api]
+machines = ["web"]
+owner = "office"
+user = "backend"
+group = "backend"
+
+[groups.operators]
+members = ["bob", "api"]
+
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["operators"] }
+CERT = { held_by = "alice", shared_with = ["web"] }
+
+[machines.web.templates.env]
+content = "TOKEN=<safix:api/token>"
+owner = "backend"
+restart_units = ["api.service"]
+
+[machines.web.converted_secrets.leaf]
+from = "cert"
+type = "x509_certificate"
+```
+
+Replace each `age1…` with a different public recipient.
+A machine that has no key yet can declare `pending = true` instead of a recipient.
+A machine or service's `owner` names a user or an organization, not a Unix account.
+A service's `user` and `group` name the Unix accounts that own its installed entries.
+
+`[groups.<name>]` lists people, machines, services or other groups in `members`, without cycles.
+`[silos.<name>]` lists groups that must stay separate, as in `groups = ["payroll", "audit"]`.
+One group belongs to at most one silo set.
+An audience must not reach both groups, even through nested membership, and a recovery key must not cross that boundary.
+
+An organization's `managers` are people.
+A user's `managed_by` delegates administration, not decryption.
+`escrowed_to` consents to the named organizations' custody keys opening the user's files.
+Each `[organizations.<name>.custody.<anchor>]` holds a public `key` and an optional `note`.
+
+The user's `per_host.<hostname>` and `per_tag.<tag>` select entries for that person, not for the system.
+Each has `add`, `omit` and `force` tables keyed by entry name, applied in that order across matching scopes.
+Within each step a host override applies first and tags follow in the machine’s declared order.
+The last matching override replaces the whole earlier override for that entry.
+An override can set `path`, `mode` or `rotation`.
+Here `force` restores the entry the host omitted.
+These selections do not grant a recipient access.
+
+#### Machine settings
+
+`[machines.<name>.identity]` takes `key_file`, `ssh_key_paths` (an array), `gnupg_home` and `ssh_key_command` (an argument vector starting with an absolute program path).
+Identity paths must be absolute and outside the Nix store.
+Declare paths, never key material.
+
+`[machines.<name>.installer]` takes `keep_generations` (one by default, zero keeps all), `use_tmpfs` (default false) and `log` (an array of `key_import` and `secret_changes`, empty by default).
+`accept_unencrypted_identity` and `accept_hibernation` acknowledge exposure of the early boot identity or installed values on this machine alone, and default to false.
+Do not set them on a machine whose installer lacks the corresponding check.
+
+A template's `content` is public text with `<safix:entry>` placeholders for the installer to fill in memory.
+A conversion takes `from`, a resolved entry name, and a conversion `type` and `format` as in [Certificates and keys](#certificates-and-keys).
+Both take `path`, `mode`, `owner`, `group`, `uid`, `gid`, `delivery`, `restart_units` and `reload_units`.
+A conversion can set `needed_for` and must give its own `accept_unencrypted_boot` for the boot loader.
+
+With Nix, setting `safix.machine = "web"` selects these settings as defaults for that machine.
+The host's own options win, including a template or conversion with the same name.
+Without Nix there is no second set of options to merge.
+
+#### Hooks and extra files
+
+Write these at the top of the file, before any table.
+`onboarding_hook` and `enroll_hook` are shell fragments run at the repository root after the respective commit.
+The first receives a name, a recipient and any host names; the second receives a name, a card serial and a recipient.
+`extra_governed_files` lists repository-relative files that an existing audience rule covers but that no entry requires, such as another YAML file beside a keyed YAML document.
+It creates no recipient rule.
+
+#### `[vault]`
+
+`naming_key` is at least 64 lowercase hexadecimal characters, visible to anyone who can read the declaration.
+It determines opaque file names, not who can decrypt the files.
+Set `SAFIX_VAULT_ROOT` to the second working tree as described in [Vault](../guides/vault.md).
+For a Nix build, `root` can name a directory relative to the flake source; a separate locked input can instead supply `flake.safix.vault.root`.
+
 
 #### `[age_plugins.<name>]`
 
@@ -88,7 +204,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `required` | boolean or table | `true` by default, `false` when a `default` is given; the table form `{ at_least_one = …, exactly_one = … }` makes the declaration a member of presence groups. |
 | `default` | string | The value delivered when none is stored. It is committed plaintext. |
 | `type` | string | One of the seventeen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type instead delivers part of another declaration's value; see [Certificates and keys](#certificates-and-keys). Any other string is refused with `safix::declaration_invalid`. |
-| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs`, `network` and `tags`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused, and a tag that is not a name is refused with `safix::declaration_invalid`. |
+| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type’s options or a [script generator](#script-generators), plus `files`, `runtime_inputs`, `network`, `validation` and `tags`. |
 | `prompt` | boolean or table | `true` has `safix run` ask for the value when it is selected and none is stored, and store the answer as `safix set` does. The table `{ type = …, description = … }` chooses between `hidden` (default), `line`, `multiline` and `multiline-hidden`, and has `safix generate` ask as well. `false` turns off a prompt the declaration inherits. |
 | `stored` | boolean | `true` by default. `false` stores nothing: `safix run` asks for the value each time it is delivered, hands it to the command alone and forgets it. |
 | `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
@@ -99,7 +215,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `from` | string | With `extract` or a conversion `type`, the declaration whose value is read. |
 | `variable` | string | The environment variable the value is delivered as, overriding the one the key yields. |
 | `held_by` | string | The one user who holds the value. |
-| `shared_with` | array | Users the holder grants a copy to. |
+| `shared_with` | array | Subjects the holder grants a copy to; see [Subjects and grants](#subjects-and-grants). |
 | `carried_by` | array | Users who each carry the entry. |
 | `shared` | boolean | With `carried_by`, whether the carriers hold one value between them rather than one each. |
 | `recoverable_by` | array | Recovery keys, by name in `[recovery_keys]`, that open the value besides those who hold it. |
@@ -107,6 +223,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
+| `path` | string | Where to install the value instead of its name under the store’s current generation. |
 | `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation`, `initrd` or `bootloader`. |
 | `accept_unencrypted_boot` | boolean | Accepts that the boot loader writes the value to the boot partition, which on most machines is not encrypted. `needed_for = "bootloader"` is refused without it, and any other phase with it, with `safix::declaration_invalid`. |
 | `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
@@ -233,6 +350,39 @@ The two sets of names do not overlap, `pem` and `der` were refused everywhere be
 A stored declaration's ciphertext format stays on the stored declaration, and `pem` or `der` on one is refused with `safix::declaration_field_refused`.
 A host installs a converted value through [`safix.convertedSecrets`](profile-options.md#safixconvertedsecrets); see [Certificates and keys](../guides/certificates-and-keys.md).
 
+## Script generators
+
+Use a `generate` table with no `type` for a script.
+A script writes the entry it belongs to and each further output in `files` under `$out`.
+Declare those entries for the same holder.
+
+```toml
+[profiles.default]
+SEED = { type = "hex", generate = true }
+LABEL = {}
+
+[profiles.default.TOKEN.generate]
+script = 'cat "$in/seed/seed" > "$out/token"; cat "$prompts/label" > "$out/label"'
+runtime_inputs = [{ command = "cat", package = "coreutils" }]
+network = false
+dependencies = ["SEED"]
+prompts.label = { type = "line", description = "Public label" }
+files.LABEL = { secret = false }
+validation = "test -s /dev/stdin"
+```
+
+A string in `runtime_inputs` is a command on `PATH` without Nix and a package name with Nix.
+Use a pair when they differ: the example needs the command `cat`, which Nix supplies in `coreutils`.
+The definition record captures names, not the versions installed on the host.
+Network access is off unless granted.
+
+`dependencies` names generators whose outputs the script reads under `$in`.
+Each prompt takes a `type`, optional `description` and `persist` (default false).
+A persisted prompt names its output; a hidden answer cannot become a public file.
+`validation` receives a candidate on standard input and its name in `$out_name`.
+See [Generators](../guides/generators.md).
+
+
 ## Custody
 
 `held_by` names the user whose file holds the value, and `shared_with` grants copies.
@@ -327,7 +477,8 @@ A mode a store cannot serve, such as `backup` into `dashlane` or `two-way` with 
 
 One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default), `scopes` (array of `[scopes]` names narrowing the selection, absent for no narrowing) and one table per target.
 Every target above can have one, named as its own table is, holding `mode` and the far side with `{user}` and `{name}` in its strings.
-`group` is not read here, because groups are declared in nix.
+`group` adds the people in a declared group to `users`, including those in nested groups but not machines or services.
+Set `users`, `group` or both.
 
 ```toml
 [project]
@@ -349,7 +500,10 @@ In nix the same rules are flake checks; a declaration file has no flake check un
 
 `extends` merges the named files in order, a later one winning and a shared ancestor applied once.
 A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, a store target's fields and mappings replace per name, a mirror is replaced whole, `[storage]` merges per field, and `[project]` is never inherited.
-A target that is missing, resolves outside the repository after symbolic links are followed, or forms a cycle is refused with `safix::declaration_extends_unresolvable`.
+A later machine, service, group, organization or silo set replaces the earlier record of that name in full, including its recipients or members.
+Check the resulting recipient policy with `safix check` before sharing any values.
+A missing target, a cycle, a path leaving the repository or a symbolic link below the repository root (including the initial declaration file) is refused with `safix::declaration_extends_unresolvable`.
+Use a regular declaration file and write the real path in `extends`.
 
 ## What is refused
 
@@ -358,14 +512,9 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 | Field | Why |
 | --- | --- |
 | `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider; [`fallback`](#fallback) names the mapped stores a value safix does not hold is read from |
-| `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
-| `[vault]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
 | `[bridge]` | the clan bridge reads a clan flake, which only a nix evaluation can open |
-| a user's `escrowed_to`, `managed_by` | reach organizations, declared in nix only |
 | a user's `carries`, `private`, `shared_with` | custody is declared on each secret |
-| a user's `per_host`, `per_tag` | reach hosts, declared in nix only |
-| `path` | where a value lands is a host's choice |
-| `generator`, and `script`, `prompts`, `dependencies` or `validation` inside `generate` | a script generator is declared in nix only |
+| `generator` | use `generate.script` |
 | `type = "pkcs12"` | safix imports no PKCS#12 archive, because decoding containers other tools wrote has a poor security record; extract the certificate and the key as PEM and store those |
 | `credentials` | safix opens no password-protected key or archive, so a declaration binds no password to one |
 | `from` with neither `extract` nor a conversion `type` | nothing says what to read from the other declaration |
@@ -416,7 +565,7 @@ API_TOKEN = { description = "The API token" }
 ```
 
 The schema describes shape only: the tables, the fields each takes, their types, the enumerated values of `type`, `format`, `encoding`, `extract.format` and `resolver`, the name patterns, the shape of a storage root and of `every`, and the fields refused by name above.
-A document it accepts can still be refused, because rules that relate one field to another are not expressible in it: custody naming declared users, and a declaration naming no holder when more than one user is declared; `from` only with `extract` or a conversion `type`, and `format` as that type takes it; a JSON or INI pointer that fits `extract.format`; `generate` only with `type`; `composed` references; `rotation` naming a declared policy; scope `secrets` naming declared keys; two keys reaching one entry name or variable; overlapping storage roots; and `extends` targets.
+A document it accepts can still be refused, because rules that relate one field to another are not expressible in it: custody naming declared subjects, and a declaration naming no holder when more than one user is declared; `from` only with `extract` or a conversion `type`, and `format` as that type takes it; a JSON or INI pointer that fits `extract.format`; the choice between typed and script generators; `composed` references; `rotation` naming a declared policy; scope `secrets` naming declared keys; two keys reaching one entry name or variable; overlapping storage roots; and `extends` targets.
 Rules on a single value beyond its pattern are not expressible either: the form of a recipient, and which options a type takes and their bounds.
 `safix check` remains the authority on whether a file is accepted.
 

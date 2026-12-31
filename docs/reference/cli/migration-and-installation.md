@@ -55,7 +55,8 @@ An entry that already holds the source's value is reported and left; one that ho
 ### Writing a plan
 
 `safix migrate plan` reads agenix's rules file and, where given, the hosts' `age.secrets`; or the hosts' `age.rekey` and `age.secrets`; or the hosts' `sops.secrets` and the metadata of the files they name.
-It writes `plan.json`, with `declared` as its target, `declarations.nix`, and `declarations.toml` when every audience is people alone, into the `--out` directory, which has to exist.
+It writes `plan.json`, with `declared` as its target, `declarations.nix` and `declarations.toml` into the existing `--out` directory.
+It reports any omitted templates or reason for withholding the TOML file.
 It decrypts nothing, commits nothing and replaces no file.
 Review the declarations, add them to the repository and commit them, run `safix fix` for the policy, then execute the plan.
 [Generating a plan](../migration-plan.md#generating-a-plan) says what each tool contributes, how each public key becomes a subject and what is not carried.

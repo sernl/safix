@@ -1581,9 +1581,9 @@ the unlocked identity stays in memory for the run and is written to no file.
 \u{2500}\u{2500} generating a plan \u{2500}\u{2500}
 migrate plan reads agenix's rules file and the hosts' age.secrets, the
 hosts' age.rekey and age.secrets, or the hosts' sops.secrets and the files
-they name, and writes plan.json, declarations.nix, and declarations.toml when
-every audience is people alone, into an existing directory. It replaces no
-file. Every public key must be named by the subjects file or be a host's own
+they name, and writes plan.json, declarations.nix and declarations.toml into
+an existing directory. It reports any omitted templates or reason for withholding
+the TOML file. Every public key must be named by the subjects file or be a host's own
 key; one named twice becomes one subject, one named by nothing is refused.
 The rules file is evaluated with restrict-eval under its repository; a hosts
 file with nix's defaults; a flake in pure flake mode. Nothing is decrypted.

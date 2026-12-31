@@ -10,6 +10,7 @@ use super::parse::{
     self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Prompt,
     RecoveryKey, Required, User,
 };
+use super::source::Source;
 use super::{DEFAULT_PROFILE, FILE_NAME};
 use crate::key_format::{KeyEncoding, KeyType};
 use crate::model::{OptionValue, PromptKind, TypedKind};
@@ -234,12 +235,12 @@ pub(super) fn files(path: &Path, repository_root: &Path) -> Result<Vec<Declarati
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
-    let start = fs::canonicalize(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
-        file: path.display().to_string(),
-        target: path.display().to_string(),
-        reason: "does not exist",
-    })?;
-    visit(&start, &root, &mut stack, &mut order)?;
+    let relative = path
+        .strip_prefix(repository_root)
+        .or_else(|_| path.strip_prefix(&root))
+        .unwrap_or(path);
+    let start = Source::open(&root, relative, FILE_NAME, FILE_NAME)?;
+    visit(start, &root, &mut stack, &mut order)?;
     Ok(order)
 }
 
@@ -251,43 +252,35 @@ fn label(path: &Path, root: &Path) -> String {
 }
 
 fn visit(
-    path: &Path,
+    mut source: Source,
     root: &Path,
     stack: &mut Vec<PathBuf>,
     order: &mut Vec<DeclarationFile>,
 ) -> Result<()> {
+    let path = &source.path;
     let name = label(path, root);
     if order.iter().any(|file| file.file == name) {
         return Ok(());
     }
-    let text = fs::read_to_string(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
-        file: name.clone(),
-        target: name.clone(),
-        reason: "cannot be read",
-    })?;
+    let text = source.read(&name)?;
+    let path = &source.path;
     let file = parse::parse_named(&text, &name)?;
     stack.push(path.to_path_buf());
-    let directory = path.parent().unwrap_or(root);
+    let directory = path
+        .parent()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .unwrap_or_else(|| Path::new(""));
     for target in &file.project.extends {
         let refuse = |reason| Error::DeclarationExtendsUnresolvable {
             file: name.clone(),
             target: target.clone(),
             reason,
         };
-        let written = directory.join(target);
-        let candidate = if written.is_dir() {
-            written.join(FILE_NAME)
-        } else {
-            written
-        };
-        let resolved = fs::canonicalize(&candidate).map_err(|_| refuse("does not exist"))?;
-        if !resolved.starts_with(root) {
-            return Err(refuse("resolves outside the repository"));
-        }
-        if stack.contains(&resolved) {
+        let resolved = Source::open(root, &directory.join(target), &name, target)?;
+        if stack.contains(&resolved.path) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
-        visit(&resolved, root, stack, order)?;
+        visit(resolved, root, stack, order)?;
     }
     stack.pop();
     order.push(file);
@@ -352,6 +345,20 @@ pub(super) fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
+    for (name, user) in &users {
+        for scope in user.per_host.values().chain(user.per_tag.values()) {
+            for update in scope.add.values().chain(scope.force.values()) {
+                if let Some(policy) = &update.rotation
+                    && !rotation.contains_key(policy)
+                {
+                    return Err(judge.invalid(
+                        &format!("[users.{name}]"),
+                        format!("override names undeclared rotation policy '{policy}'"),
+                    ));
+                }
+            }
+        }
+    }
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
         let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
@@ -848,6 +855,9 @@ impl Judge<'_> {
         let mut shared_with = written.shared_with.clone().unwrap_or_default();
         self.distinct(at, "shared_with", &shared_with)?;
         for grantee in &shared_with {
+            if self.recovery_keys.contains_key(grantee) {
+                self.user(at, "shared_with", grantee)?;
+            }
             if *grantee == holder {
                 return Err(self.invalid(
                     at,
@@ -1393,6 +1403,26 @@ mod tests {
     }
 
     #[test]
+    fn personal_installations_refuse_ownership_and_early_phases() {
+        let root = repository("personal");
+        for field in [
+            "owner = \"root\"",
+            "group = \"wheel\"",
+            "needed_for = \"users\"",
+        ] {
+            write(
+                &root,
+                "",
+                &format!("{}[profiles.default]\nTOKEN = {{ {field} }}\n", head(&[])),
+            );
+            let error = crate::declaration_file::resolve_machine(&root, "alice", Some("alice"))
+                .unwrap_err();
+            assert!(error.to_string().contains("home installation"), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_diamond_applies_its_shared_ancestor_once() {
         let root = repository("diamond");
         write(
@@ -1503,7 +1533,11 @@ mod tests {
             error.code().as_str(),
             "safix::declaration_extends_unresolvable"
         );
-        assert!(error.to_string().contains("outside"), "{error}");
+        assert!(error.to_string().contains("inside"), "{error}");
+        assert!(
+            error.to_string().contains("real path in extends"),
+            "{error}"
+        );
     }
 
     #[test]

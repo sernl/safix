@@ -191,6 +191,33 @@ impl Machine {
         {
             return Err(refuse.at(at, "ssh_key_command needs an absolute program path"));
         }
+        for (n, mode, path) in self
+            .templates
+            .iter()
+            .map(|(n, t)| (n, &t.mode, &t.path))
+            .chain(
+                self.converted_secrets
+                    .iter()
+                    .map(|(n, c)| (n, &c.mode, &c.path)),
+            )
+        {
+            if mode.as_ref().is_some_and(|s| {
+                !(3..=4).contains(&s.len()) || !s.bytes().all(|b| matches!(b, b'0'..=b'7'))
+            }) {
+                return Err(refuse.at(at, format!("'{n}' needs a three- or four-digit octal mode")));
+            }
+            if path.as_ref().is_some_and(|s| {
+                !s.starts_with('/')
+                    || s.split('/')
+                        .skip(1)
+                        .any(|part| matches!(part, "" | "." | ".."))
+            }) {
+                return Err(refuse.at(
+                    at,
+                    format!("'{n}' needs an absolute path without traversal"),
+                ));
+            }
+        }
         for c in self.converted_secrets.values() {
             if c.format == KeyEncoding::Der
                 && matches!(c.kind, KeyType::IssuerChain | KeyType::CertificateChain)
@@ -355,11 +382,23 @@ impl Selection<'_> {
             selected.extend(s.force.iter().map(|(k, v)| (k, Some(v))));
         }
         for (n, adjust) in selected {
+            if r.is_shared(name, n) && r.own_entry(name, n).is_none() {
+                return Err(self.refuse.at(
+                    n,
+                    "a shared entry needs carried_by, not a host-scoped grant",
+                ));
+            }
             let owner = sources.get(n).map_or(name, |(_, owner)| owner.as_str());
             let entry = r
                 .own_entry(owner, n)
                 .or_else(|| r.catalogue.get(n))
                 .ok_or_else(|| self.refuse.at(n, "scope names no catalogue entry"))?;
+            if entry.owner.is_some() || entry.group.is_some() || entry.needed_for != "services" {
+                return Err(self.refuse.at(
+                    n,
+                    "a home installation cannot request ownership or a phase before services",
+                ));
+            }
             self.place(owner, n, entry, None, adjust)?;
         }
         Ok(())

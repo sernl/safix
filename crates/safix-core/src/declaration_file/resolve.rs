@@ -1,9 +1,6 @@
 //! The registry resolved into the projection: placements, audiences, governed
 //! files, recipients, rotation and the generator plan, computed by the rules of
-//! `modules/flake/safix/resolve.nix` restricted to what a declaration file can
-//! declare — people, their entries and their grants, typed generators and
-//! generators that ask for their value, and no machine, service, group,
-//! organization, vault or script.
+//! `modules/flake/safix/resolve.nix` for a declaration file.
 //!
 //! The reference stays the nix resolver. Every function here names the
 //! function of `resolve.nix` it follows, and the agreement check compares the
@@ -12,10 +9,8 @@
 //!
 //! # The reference rules a declaration file can reach
 //!
-//! `violationsIn` (`modules/flake/safix/resolve.nix:1774-2462`) and
-//! `storageViolations` (`:305-340`), rule by rule, against a registry that
-//! holds people, their private entries, their grants and a catalogue of
-//! carried entries, and nothing else. Line ranges are of `resolve.nix`; each
+//! The refused fixtures cover the reference rules for entries, subjects,
+//! grants and storage. Each
 //! reachable rule names the refused fixture under
 //! `modules/flake/checks/declaration-file/fixtures/refused/` that holds it.
 //!
@@ -69,19 +64,7 @@
 //!   `declaration_invalid-recovery-key-names-a-user`,
 //!   `declaration_invalid-recovery-key-named-twice`.
 //!
-//! Unreachable, because each needs a machine, service, group, organization or
-//! silo, none of which a declaration file declares:
-//! `unsafeSubjectName` (`:1933-1940`) and `subjectNameCollision`
-//! (`:1970-1986`) for any subject but a recovery key,
-//! `machineOwner` (`:2159-2168`), `serviceOwner` (`:2169-2181`),
-//! `undeclaredEscrow` (`:2182-2189`), `escrowToEmptyCustody` (`:2193-2203`),
-//! `emptyCustodyReach` (`:2204-2213`), `undeclaredManager` (`:2214-2221`),
-//! `undeclaredManagedBy` (`:2222-2233`), `organizationInGroup` (`:2234-2244`),
-//! `serviceMachine` (`:2245-2252`), `unknownGroupMember` (`:2253-2264`),
-//! `groupCycle` (`:2265-2275`), `unknownSiloGroup` (`:2276-2283`),
-//! `groupInTwoSilos` (`:2291-2301`), `emptyServiceGrant` (`:2320-2335`),
-//! `emptyReach` (`:2336-2350`), `crossSiloAudience` (`:2393-2421`) and
-//! `crossSiloRecoveryKey`.
+//! Subject, grant and silo violations are checked together in `fleet`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1249,7 +1232,6 @@ impl Resolved<'_> {
         )
     }
 
-    /// No organization, so no manager and no group: every user is a subject.
     pub(crate) fn delegation(&self) -> Value {
         self.registry.delegation()
     }
