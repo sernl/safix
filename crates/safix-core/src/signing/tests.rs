@@ -17,37 +17,56 @@ fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
         "alice".into(),
         Signer {
             key: public.trim().into(),
-            directories: BTreeSet::new(),
+            directories: None,
         },
     )]);
     let author = Author::probe(&key, &signers)?;
     let repository = repository_id()?;
-    let path = "encrypted/users/alice/data.yaml";
+    let path = "secrets/002544ae.yaml";
+    let directory = "encrypted/users/private";
     let bytes = b"ciphertext";
     let mut record = Statement::new(&repository, path, &author, &[])?;
     record.cover(path, Some(bytes));
     record.cover("records/stamp", None);
-    let signed = record.sign(&author, &signers)?;
-    let checked = verify_file(&signed, &repository, &signers, path, bytes)?;
+    let signed = record.sign(&author, &signers, directory)?;
+    assert!(!String::from_utf8_lossy(&signed).contains("private"));
+    let checked = verify_file(&signed, &repository, &signers, path, bytes, directory)?;
+    checked.verify_members([path, "records/stamp"])?;
+    assert!(checked.verify_members([path]).is_err());
+    assert!(
+        checked
+            .verify_members([path, "records/stamp", "unrelated"])
+            .is_err()
+    );
     assert_eq!(checked.serial, 1);
     assert!(
         checked
             .verify_bytes("records/stamp", Some(b"added"))
             .is_err()
     );
-    assert!(verify_file(&signed, &repository, &signers, path, b"changed").is_err());
-    assert!(verify_file(&signed, &repository, &signers, "elsewhere", bytes).is_err());
-    assert!(verify_file(&signed, &repository_id()?, &signers, path, bytes).is_err());
+    assert!(verify_file(&signed, &repository, &signers, path, b"changed", directory).is_err());
+    assert!(
+        verify_file(
+            &signed,
+            &repository,
+            &signers,
+            "elsewhere",
+            bytes,
+            directory
+        )
+        .is_err()
+    );
+    assert!(verify_file(&signed, &repository_id()?, &signers, path, bytes, directory).is_err());
     let mut changed = signed.clone();
     changed.insert(1, b' ');
     assert!(Statement::parse(&changed).is_err());
-    signers
-        .get_mut("alice")
-        .unwrap()
-        .directories
-        .insert("encrypted/users/ali".into());
-    assert!(verify_file(&signed, &repository, &signers, path, bytes).is_err());
-    assert!(record.sign(&author, &signers).is_err());
+    signers.get_mut("alice").unwrap().directories = Some(BTreeSet::from([directory.into()]));
+    verify_file(&signed, &repository, &signers, path, bytes, directory)?;
+    let other = "encrypted/users/private2";
+    assert!(verify_file(&signed, &repository, &signers, path, bytes, other).is_err());
+    assert!(record.sign(&author, &signers, other).is_err());
+    signers.get_mut("alice").unwrap().directories = Some(BTreeSet::new());
+    assert!(record.sign(&author, &signers, directory).is_err());
     Ok(())
 }
 

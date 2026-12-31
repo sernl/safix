@@ -8,9 +8,9 @@
 
 ## 2. Declarations
 
-- [ ] 2.1 `signing` and `signingKey` in both resolvers, held to one answer by the parity checks.
-- [ ] 2.2 The statement's path in every placement, opaque in a vault.
-- [ ] 2.3 Projections unchanged where signing is not declared.
+- [x] 2.1 `signing` and `signingKey` in both resolvers, held to one answer by the parity checks.
+- [x] 2.2 The statement's path in every placement, opaque in a vault.
+- [x] 2.3 Projections unchanged where signing is not declared.
 
 ## 3. Reading
 

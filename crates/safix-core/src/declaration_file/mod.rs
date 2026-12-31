@@ -160,12 +160,27 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
     let mut placements = resolved.placements();
+    if declarations.signing.required {
+        if let Some(users) = placements.as_object_mut() {
+            for named in users.values_mut().filter_map(Value::as_object_mut) {
+                for entry in named.values_mut() {
+                    if let Some(path) = entry["file"].as_str() {
+                        entry["statement"] = Value::String(crate::signing::statement_path(path));
+                    }
+                }
+            }
+        }
+    }
     let mut stores = stores::project(declarations, &placements)?;
     fallback::annotate(declarations, &mut placements, &stores)?;
     let mut values = Vec::new();
     for attribute in Attribute::ALL {
         let value = match attribute {
             Attribute::Placements => placements.clone(),
+            Attribute::Signing if declarations.signing.required => {
+                serde_json::json!({"signers":declarations.signing.signers})
+            }
+            Attribute::Signing => continue,
             Attribute::Audiences => resolved.audiences(),
             Attribute::GovernedFiles => resolved.governed_files(),
             Attribute::Recipients => resolved.recipients(),

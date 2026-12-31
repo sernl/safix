@@ -1169,6 +1169,16 @@ let
 
   profile = lib.types.submodule {
     options = {
+      signingKey = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "SSH public key that may sign secret files for this person.";
+      };
+      signingDirectories = lib.mkOption {
+        type = lib.types.nullOr (lib.types.nonEmptyListOf lib.types.str);
+        default = null;
+        description = "Logical audience directories this person may sign under. Omit for unrestricted access.";
+      };
       recipient = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

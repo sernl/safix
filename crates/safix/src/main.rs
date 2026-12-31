@@ -2455,6 +2455,7 @@ mod tests {
             shared: false,
             generator: None,
             public: None,
+            statement: None,
             definition_record: "records/alice/one".to_owned(),
             stamp_record: "records/alice/one.stamps".to_owned(),
             logical_file: None,

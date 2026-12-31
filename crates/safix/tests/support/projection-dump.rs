@@ -38,6 +38,9 @@ fn resolve(file: &Path, root: &Path, out: &Path) -> ExitCode {
         Err(error) => return fail(&format!("{} {error}", error.code())),
     };
     for attribute in Attribute::ALL {
+        if attribute == Attribute::Signing && projection.json(attribute).is_null() {
+            continue;
+        }
         let written = if attribute == Attribute::PolicyText {
             fs::write(out.join("policyText"), projection.policy_text())
         } else {

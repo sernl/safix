@@ -549,6 +549,54 @@ let
         )
     ) (table file at value);
 
+  signingDirectories =
+    file: at: field: value:
+    let
+      dirs = strings file at field value;
+    in
+    if dirs == [ ] then invalid file at "`${field}` cannot be empty" else dirs;
+
+  readSigning =
+    file: value:
+    let
+      at = "[signing]";
+      cfg = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "required"
+          "signers"
+        ];
+      };
+      readSigner =
+        name: entry:
+        let
+          here = "[signing.signers.${name}]";
+          s = readFields {
+            inherit file;
+            table = here;
+            attrs = table file here entry;
+            known = [
+              "key"
+              "directories"
+            ];
+          };
+        in
+        {
+          key = if s ? key then string file here "key" s.key else invalid file here "`key` is missing";
+          directories = optional s "directories" (signingDirectories file here "directories");
+        };
+    in
+    {
+      required =
+        if cfg ? required then
+          flag file at "required" cfg.required
+        else
+          invalid file at "`required` is missing";
+      signers = lib.mapAttrs readSigner (table file "[signing.signers]" (cfg.signers or { }));
+    };
+
   readUser =
     file: name: value:
     let
@@ -559,6 +607,8 @@ let
         attrs = table file at value;
         known = [
           "recipient"
+          "signing_key"
+          "signing_directories"
           "recipient_note"
           "recovery_recipients"
           "escrowed_to"
@@ -590,6 +640,10 @@ let
     in
     {
       recipient = optional u "recipient" (string file at "recipient");
+      signingKey = optional u "signing_key" (string file at "signing_key");
+      signingDirectories = optional u "signing_directories" (
+        signingDirectories file at "signing_directories"
+      );
       recipientNote = optional u "recipient_note" (noteString file at "recipient_note");
       escrowedTo = strings file at "escrowed_to" (u.escrowed_to or [ ]);
       managedBy = optional u "managed_by" (string file at "managed_by");
@@ -1468,6 +1522,7 @@ let
         attrs = doc;
         known = [
           "project"
+          "signing"
           "users"
           "storage"
           "rotation"
@@ -1488,6 +1543,14 @@ let
     {
       file = label;
       fleet = fleetOf label top;
+      signing =
+        if top ? signing then
+          readSigning label top.signing
+        else
+          {
+            required = false;
+            signers = { };
+          };
       project =
         if top ? project then
           readProject label top.project
@@ -1675,6 +1738,10 @@ let
     in
     {
       inherit (last) file project;
+      signing = {
+        required = lib.any (f: f.signing.required) files;
+        signers = lib.foldl' (acc: f: acc // f.signing.signers) { } files;
+      };
       inherit
         users
         fleet
@@ -2246,10 +2313,19 @@ let
             ) acc s.storing.custody.sharedWith
           ) { } (lib.filter (s: s.storing.custody.holder == user) held);
         }
+        // lib.optionalAttrs (u.signingKey != null) { inherit (u) signingKey; }
+        // lib.optionalAttrs (u.signingDirectories != null) {
+          signingDirectories =
+            if u.signingKey == null then
+              invalid judged.file "[users.${user}]" "signing_directories requires signing_key"
+            else
+              u.signingDirectories;
+        }
         // lib.optionalAttrs (u.recipientNote != null) { inherit (u) recipientNote; };
     in
     {
       users = lib.mapAttrs userRecord judged.users;
+      inherit (judged) signing;
       catalogue = lib.listToAttrs (
         map (s: lib.nameValuePair s.name (entryOf s.storing s.storing.custody.shared s.generator)) carried
       );

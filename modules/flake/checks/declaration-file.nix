@@ -52,6 +52,7 @@
       # The fixture whose file is resolved, for each accepted fixture.
       accepted = {
         minimal = "minimal";
+        signed = "signed";
         custody = "custody";
         recipients = "recipients";
         formats = "formats";
@@ -257,7 +258,7 @@
           map (attribute: {
             name = "${attribute}.json";
             path = pkgs.writeText "${name}-${attribute}.json" (builtins.toJSON projection.${attribute});
-          }) attributes
+          }) (attributes ++ lib.optional (projection ? signing) "signing")
           ++ [
             {
               name = "policyText";
