@@ -62,7 +62,7 @@ fn daemon(name: &str, label: &str) -> Result<String> {
 
 pub(super) fn manage(
     name: &str,
-    action: UserStore,
+    action: &UserStore,
     progress: &dyn Progress,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {

@@ -510,7 +510,7 @@ pub fn execute(
     if let Action::UserStore(name, operation) = action {
         #[cfg(target_os = "macos")]
         if !user {
-            return darwin::manage(&name, operation, progress, confirm);
+            return darwin::manage(&name, &operation, progress, confirm);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (name, operation);
