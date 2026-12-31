@@ -188,7 +188,12 @@ impl Host<'_> {
         sync(&self.root)
     }
 
-    pub(super) fn establish(&self, bundle: &Bundle, pin: Option<&str>) -> Result<Option<Trust>> {
+    pub(super) fn establish(
+        &self,
+        bundle: &Bundle,
+        pin: Option<&str>,
+        migration: &str,
+    ) -> Result<Option<Trust>> {
         let env = std::env::var_os("SAFIX_TRUSTED_ROSTER")
             .map(|value| {
                 value
@@ -213,7 +218,10 @@ impl Host<'_> {
             return Ok(None);
         };
         super::require("ssh-keygen")?;
-        let shown = crate::signing::describe(&verified.roster, Some(&verified.versions.roster))?;
+        let shown = format!(
+            "{}{migration}",
+            crate::signing::describe(&verified.roster, Some(&verified.versions.roster))?
+        );
         if pin.is_some() {
             log(self.progress, &shown);
         }
@@ -239,7 +247,7 @@ impl Host<'_> {
         Ok(Some(verified.versions.clone()))
     }
 
-    pub(super) fn pin(&self, trust: Trust) -> Result<()> {
+    pub(super) fn pin(&self, trust: Trust, live: Option<&Bundle>) -> Result<()> {
         let mut index = self.index()?;
         if index.trust.is_some() {
             return Err(refuse(
@@ -251,9 +259,8 @@ impl Host<'_> {
                 "run safix host boot to recover the interrupted deployment first",
             ));
         }
-        if let Some(slot) = index.current {
-            index.accepted = Some(Bundle::open(&self.slot(slot))?.fingerprint()?);
-        }
+        index.accepted = live.map(Bundle::fingerprint).transpose()?;
+        index.retained = None;
         let marker = self.root.join("trusted");
         write_new(&marker, trust.repository.as_bytes(), 0o600)?;
         index.trust = Some(trust);
@@ -263,10 +270,30 @@ impl Host<'_> {
     pub(super) fn trust(&self, config: &Config, from: &Path, pin: Option<&str>) -> Result<()> {
         let bundle = self.pull(from, &config.subject, config.machine())?;
         config.check_target(&bundle, self.user)?;
+        let index = self.index()?;
+        let live = index
+            .current
+            .map(|slot| Bundle::open(&self.slot(slot)))
+            .transpose()?;
+        let mut migration = String::new();
+        if let Some(current) = &live {
+            config.check_target(current, self.user)?;
+            index.selected(current, false)?;
+            if current.verified.is_none() {
+                migration = format!(
+                    "Bundle {}: currently installed, unsigned, stays in force until the first signed update.\n",
+                    current.fingerprint()?
+                );
+            }
+        }
         let trust = self
-            .establish(&bundle, pin)?
+            .establish(&bundle, pin, &migration)?
             .ok_or_else(|| refuse("No roster. Use a signed bundle or checkout."))?;
-        self.pin(trust)
+        self.pin(trust, live.as_ref())?;
+        if crate::terminal::ask("", "Install this signed bundle now? [y/N] ") == Some(true) {
+            self.stage(config, &self.index()?, live.as_ref(), &bundle)?;
+        }
+        Ok(())
     }
 
     pub(super) fn forget(&self) -> Result<()> {
@@ -370,8 +397,7 @@ impl Host<'_> {
                 return Ok(());
             }
         }
-        let staging = index.staging()?;
-        let (slot, incoming) = match action {
+        let incoming = match action {
             Action::Boot => {
                 runtime::prepare(self, config)?;
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
@@ -380,13 +406,13 @@ impl Host<'_> {
                 unlink(&self.root.join("next.json"))?;
                 return Ok(());
             }
-            Action::Rollback => (
-                index
+            Action::Rollback => {
+                let slot = index
                     .previous
-                    .ok_or_else(|| fail("no previous deployment"))?,
-                None,
-            ),
-            Action::Receive => (staging, Some(Bundle::receive(std::io::stdin().lock())?)),
+                    .ok_or_else(|| fail("no previous deployment"))?;
+                return self.commit(config, &index, slot, live.as_ref());
+            }
+            Action::Receive => Bundle::receive(std::io::stdin().lock())?,
             Action::Update {
                 from,
                 subject,
@@ -399,27 +425,35 @@ impl Host<'_> {
                         "requested machine or subject differs from local setup",
                     ));
                 }
-                (
-                    staging,
-                    Some(self.pull(&from, &config.subject, config.machine())?),
-                )
+                self.pull(&from, &config.subject, config.machine())?
             }
             _ => return Err(fail("invalid host operation")),
         };
-        if let Some(bundle) = incoming {
-            config.check_target(&bundle, self.user)?;
-            index.next(slot, &bundle)?;
-            bundle.preview(self.progress);
-            let path = self.slot(slot);
+        self.stage(config, &index, live.as_ref(), &incoming)
+    }
+
+    fn stage(
+        &self,
+        config: &Config,
+        index: &Index,
+        live: Option<&Bundle>,
+        bundle: &Bundle,
+    ) -> Result<()> {
+        config.check_target(bundle, self.user)?;
+        let slot = index.staging()?;
+        index.next(slot, bundle)?;
+        bundle.preview(self.progress);
+        let path = self.slot(slot);
+        clear_slot(&path)?;
+        bundle.save(&path)?;
+        let result = self.commit(config, index, slot, live);
+        if result.is_err()
+            && self.index()?.current != Some(slot)
+            && !self.root.join("next.json").exists()
+        {
             clear_slot(&path)?;
-            bundle.save(&path)?;
-            let result = self.commit(config, &index, slot, live.as_ref());
-            if result.is_err() && self.index()?.current != Some(slot) && !pending.exists() {
-                clear_slot(&path)?;
-            }
-            return result;
         }
-        self.commit(config, &index, slot, live.as_ref())
+        result
     }
 
     fn commit(

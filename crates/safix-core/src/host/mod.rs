@@ -395,7 +395,7 @@ impl Host<'_> {
         {
             return Err(fail("bundle subject or user scope differs from setup"));
         }
-        let trust = self.establish(&bundle, options.trusted_roster.as_deref())?;
+        let trust = self.establish(&bundle, options.trusted_roster.as_deref(), "")?;
         bundle.preview(self.progress);
         if !options.generate_key || self.key().exists() {
             runtime::identity(self, options.generate_key, &bundle)?;
@@ -516,7 +516,7 @@ impl Host<'_> {
         unlink(&pending)?;
         write_new(&pending, &json(&config)?, 0o600)?;
         if let Some(trust) = trust {
-            self.pin(trust)?;
+            self.pin(trust, None)?;
         }
         fs::rename(&pending, &record).map_err(io(&record))?;
         sync(&self.root)?;
