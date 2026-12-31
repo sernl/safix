@@ -65,6 +65,9 @@ pub fn setup(workspace: &Workspace) -> Result<()> {
         }
     }
     layout.retain(|_, l| l.format != Format::Age);
+    if workspace.signed.is_some() {
+        layout.clear();
+    }
     let encoded =
         serde_json::to_string(&layout).map_err(|_| fail("Cannot encode driver layout."))?;
     let scratch = Scratch::new(repo.root)?;
@@ -89,6 +92,12 @@ pub fn drive(base: &Path, ours: &Path, theirs: &Path, path: &str) -> Result<()> 
         root: Path::new("."),
     };
     let decline = || fail("Resolve this conflict with safix merge.");
+    if Path::new(".safix/roster").exists()
+        || Path::new(".safix/statements").exists()
+        || Path::new(".git/safix-trust").exists()
+    {
+        return Err(decline());
+    }
     let layouts: BTreeMap<String, Layout> =
         serde_json::from_slice(&repo.run(&["config", "--local", "--get", LAYOUT])?)
             .map_err(|_| decline())?;

@@ -40,6 +40,20 @@ pub(super) fn subjects(ws: &Workspace) -> Result<BTreeMap<String, BTreeSet<Strin
     Ok(subjects)
 }
 
+pub(super) fn require_known(roster: &Roster, file: &str, recipients: &[String]) -> Result<()> {
+    if recipients.iter().any(|recipient| {
+        !roster
+            .recipients
+            .iter()
+            .any(|(name, keys)| !name.starts_with("group:") && keys.contains(recipient))
+    }) {
+        return Err(fail(format!(
+            "{file} would grant access to a recipient absent from the trusted roster. Review with safix sign --roster."
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn differences(ws: &Workspace, roster: &Roster, declared: &Signers) -> Result<String> {
     use std::fmt::Write as _;
     let mut report = String::new();
@@ -217,6 +231,7 @@ impl Session {
                 file: file.to_owned(),
             }
         })?;
+        require_known(&self.roster, file, &audience.recipients)?;
         let bytes = read(self.root(), file)?;
         let before = if let Some(data) = &bytes {
             if audience.format == crate::ciphertext::Format::Age {
@@ -258,18 +273,6 @@ impl Session {
             return Ok(());
         }
         let holders = ws.recipients()?.holders_of(&gains);
-        let known: BTreeSet<_> = self
-            .roster
-            .recipients
-            .iter()
-            .filter(|(k, _)| !k.starts_with("group:"))
-            .flat_map(|(_, v)| v)
-            .collect();
-        if !gains.iter().all(|key| known.contains(key)) {
-            return Err(fail(format!(
-                "{file} would grant access to a recipient absent from the trusted roster. Review with safix sign --roster."
-            )));
-        }
         eprintln!(
             "safix: {file}: gains access: {:?} {:?}",
             holders.named, holders.orphaned

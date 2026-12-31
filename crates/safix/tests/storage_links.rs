@@ -346,6 +346,16 @@ fn a_declaration_file_that_is_a_link_is_refused_before_it_is_read() {
         &[("SAFIX_ERROR_FORMAT", "graphical")],
     );
     assert!(!run.succeeded(), "{}", run.combined());
-    assert_eq!(run.refusal_code(), CODE, "{}", run.combined());
+    assert_eq!(
+        run.refusal_code(),
+        "declaration_extends_unresolvable",
+        "{}",
+        run.combined()
+    );
+    assert!(
+        run.combined().contains("symbolic link"),
+        "{}",
+        run.combined()
+    );
     assert!(!run.combined().contains("CANARY"), "{}", run.combined());
 }

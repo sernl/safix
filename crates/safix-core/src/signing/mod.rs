@@ -3,6 +3,8 @@
 
 mod commands;
 mod inventory;
+mod merging;
+pub(crate) use merging::Merging;
 mod session;
 mod trust;
 use crate::Workspace;

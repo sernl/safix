@@ -26,6 +26,7 @@ pub(crate) mod names;
 mod parse;
 mod policy;
 mod resolve;
+mod source;
 mod stores;
 mod vault;
 
@@ -63,8 +64,8 @@ pub fn parse(text: &str) -> Result<DeclarationFile> {
 
 /// Read a declaration file from disk, follow its `extends`, and merge.
 ///
-/// `repository_root` bounds every `extends` target: one resolving outside it
-/// after symlinks is refused.
+/// Every declaration must be a regular file reached without following
+/// symbolic links below `repository_root`.
 ///
 /// # Errors
 ///
@@ -74,6 +75,38 @@ pub fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
     merge::load(path, repository_root)
 }
 
+/// The writable checkout for this project's ciphertext, or the project itself.
+///
+/// # Errors
+/// Refuses a malformed declaration, a linked path or an unfetched vault.
+pub fn vault_root(root: &Path) -> Result<PathBuf> {
+    vault_root_for(root, &load(&root.join(FILE_NAME), root)?)
+}
+
+/// Resolve storage from declarations whose sources the caller has already checked.
+///
+/// # Errors
+/// Refuses an absent root, a linked path or an unfetched vault.
+pub fn vault_root_for(root: &Path, declarations: &Declarations) -> Result<PathBuf> {
+    let Some(vault) = &declarations.fleet.vault else {
+        return Ok(root.to_path_buf());
+    };
+    let relative = vault
+        .root
+        .as_deref()
+        .ok_or_else(|| Error::DeclarationInvalid {
+            file: declarations.file.clone(),
+            table: "[vault]".to_owned(),
+            rule: "root must name a checkout below the declaration repository".to_owned(),
+        })?;
+    crate::workspace::portable_vault::checkout(&crate::git::Git::from_environment(), root, relative)
+}
+
+pub(crate) fn root_resolver(root: &Path) -> Result<Resolver> {
+    let mut source = source::Source::open(root, Path::new(FILE_NAME), FILE_NAME, FILE_NAME)?;
+    Ok(parse(&source.read(FILE_NAME)?)?.resolver())
+}
+
 /// The `safix.toml` governing `start`: the nearest one in `start` or a parent,
 /// up to and including `repository_root`.
 ///
@@ -81,9 +114,7 @@ pub fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
 ///
 /// Refuses one found below the repository root: a declaration file sits where
 /// the policy and every declared path are resolved. Refuses one at the root
-/// that is a symbolic link, with [`Error::StoragePathUnwalkable`]: a
-/// repository's own declarations are read from inside it, as everything its
-/// `extends` names already is.
+/// that is a symbolic link, with [`Error::DeclarationExtendsUnresolvable`].
 pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
     let canonical =
         |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -95,9 +126,11 @@ pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
     }
     for directory in start.ancestors() {
         let candidate = directory.join(FILE_NAME);
+        if candidate.is_symlink() {
+            return Err(source::linked(FILE_NAME));
+        }
         if candidate.is_file() {
             if directory == repository_root {
-                crate::workspace::beneath(repository_root, FILE_NAME, false)?;
                 return Ok(Some(candidate));
             }
             return Err(Error::DeclarationNotAtRoot {
@@ -160,13 +193,13 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
     let mut placements = resolved.placements();
-    if declarations.signing.required {
-        if let Some(users) = placements.as_object_mut() {
-            for named in users.values_mut().filter_map(Value::as_object_mut) {
-                for entry in named.values_mut() {
-                    if let Some(path) = entry["file"].as_str() {
-                        entry["statement"] = Value::String(crate::signing::statement_path(path));
-                    }
+    if declarations.signing.required
+        && let Some(users) = placements.as_object_mut()
+    {
+        for named in users.values_mut().filter_map(Value::as_object_mut) {
+            for entry in named.values_mut() {
+                if let Some(path) = entry["file"].as_str() {
+                    entry["statement"] = Value::String(crate::signing::statement_path(path));
                 }
             }
         }
@@ -180,7 +213,6 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::Signing if declarations.signing.required => {
                 serde_json::json!({"signers":declarations.signing.signers})
             }
-            Attribute::Signing => continue,
             Attribute::Audiences => resolved.audiences(),
             Attribute::GovernedFiles => resolved.governed_files(),
             Attribute::Recipients => resolved.recipients(),
@@ -197,7 +229,7 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::VaultCreationRulesText => policy::vault_rules(&resolved),
             Attribute::OnboardingHook => serde_json::json!(registry.fleet.onboarding_hook),
             Attribute::EnrollHook => serde_json::json!(registry.fleet.enroll_hook),
-            Attribute::PolicyText => continue,
+            Attribute::Signing | Attribute::PolicyText => continue,
             Attribute::Keepassxc
             | Attribute::Pass
             | Attribute::Bitwarden

@@ -88,7 +88,7 @@ fn public(key: &str) -> Result<String> {
         return Err(bad());
     }
     let blob = words.next().ok_or_else(bad)?;
-    if !base64::decode(blob).is_some_and(|b| base64::encode(&b) == blob) {
+    if base64::decode(blob).is_none_or(|b| base64::encode(&b) != blob) {
         return Err(bad());
     }
     Ok(format!("{kind} {blob}"))
@@ -199,22 +199,21 @@ impl Author {
     /// # Errors
     /// Refuses paths inside either repository, relative paths and unknown keys.
     pub fn local(root: &Path, vault: &Path, signers: &Signers) -> Result<Self> {
-        let path = match std::env::var_os("SAFIX_SIGNING_KEY") {
-            Some(path) => PathBuf::from(path),
-            None => {
-                let config = crate::access::config::load(Some(root))?;
-                if config
-                    .location
-                    .as_ref()
-                    .and_then(|p| p.canonicalize().ok())
-                    .is_some_and(|p| p.starts_with(vault))
-                {
-                    return Err(fail("Move your signing configuration outside the vault."));
-                }
-                config.signing_key.ok_or_else(|| {
-                    fail("Set SAFIX_SIGNING_KEY or [signing] key in your personal config.toml.")
-                })?
+        let path = if let Some(path) = std::env::var_os("SAFIX_SIGNING_KEY") {
+            PathBuf::from(path)
+        } else {
+            let config = crate::access::config::load(Some(root))?;
+            if config
+                .location
+                .as_ref()
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p.starts_with(vault))
+            {
+                return Err(fail("Move your signing configuration outside the vault."));
             }
+            config.signing_key.ok_or_else(|| {
+                fail("Set SAFIX_SIGNING_KEY or [signing] key in your personal config.toml.")
+            })?
         };
         if !path.is_absolute()
             || !path

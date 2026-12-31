@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[machines.web]
+recipient = "age1web"
+[groups.staff]
+members = ["web"]
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web", "staff"] }

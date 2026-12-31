@@ -544,7 +544,8 @@ static UNATTENDED: OnceLock<bool> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
-    Ok(Workspace::discover_for(
+    static NOTICE: std::sync::Once = std::sync::Once::new();
+    let workspace = Workspace::discover_for(
         NIX.get().cloned().unwrap_or_default(),
         safix_core::signing::Options {
             allow_older: ALLOW_OLDER.get().is_some(),
@@ -552,7 +553,11 @@ fn workspace() -> Result<Workspace, Refusal> {
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
         },
     )?
-    .with_profile(PROFILE.get().cloned().flatten()))
+    .with_profile(PROFILE.get().cloned().flatten());
+    if workspace.unpinned_vault()? {
+        NOTICE.call_once(|| Terminal.write("safix: this nested clone has no gitlink; the declaration repository does not record the vault commit.\n"));
+    }
+    Ok(workspace)
 }
 
 fn manage(action: safix_core::signing::Action<'_>) -> Result<ExitCode, Refusal> {
