@@ -40,7 +40,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::declaration_file_unparsable` | The declaration file is not a TOML document | It names the line and column the parser stopped at and what it objected to, never the text of the line |
-| `safix::declaration_field_refused` | A field safix does not honour in a declaration file, such as a provider, a nix-only record or a script generator's `generate.script` | It names the table, the field and why safix declines it |
+| `safix::declaration_field_refused` | A field safix does not honour in a declaration file, such as a provider | It names the table, the field and why safix declines it |
 | `safix::declaration_invalid` | A key or value breaks a rule of the declarations, from an unknown field to a holder with no recipient | It names the table and the rule |
 | `safix::declaration_name_collision` | Two keys reach one entry name or one variable | It names both keys; rename one |
 | `safix::declaration_not_at_root` | A `safix.toml` was found below the repository root | Move it to the root, or name it with `--entry` |
@@ -109,8 +109,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
 | `safix::dependency_has_no_value` | A declared dependency has no value yet, so its file cannot be written into `$in` | Give the dependency a value first |
-| `safix::generate_needs_nixpkgs` | A generator's sandbox resolves its tools through a flake-only operation, this run named `--entry`, and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set | Drop `--entry` and run against the declaring flake, or pass `--nixpkgs <flake-ref>` or set `SAFIX_NIXPKGS` |
-| `safix::sandbox_unavailable` | The sandbox backend is not available, so no generator ran | It names the backend and where it is supplied from; no flag runs a generator unsandboxed |
+| `safix::generate_needs_nixpkgs` | A fragment uses a plain Nix `--entry` and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set | Drop `--entry` and run against the declaring flake, or pass `--nixpkgs <flake-ref>` or set `SAFIX_NIXPKGS` |
+| `safix::generator_command_unavailable` | The built-in resolver could not prepare a command for a fragment | Put the named executable on `PATH` in a [system program directory](../guides/generators.md#the-sandbox); for `x509_identity` use OpenSSL 3 |
+| `safix::sandbox_unavailable` | The sandbox backend is missing or cannot apply its restrictions, so no generator ran | Check the named backend and, on Linux, permission to create user namespaces, including the AppArmor profile for `bwrap`; no flag runs a generator unsandboxed |
 | `safix::sandbox_unsupported` | This platform has no sandbox backend | It names the platform and the two backends safix uses |
 | `safix::generator_output_missing` | A generator did not write a file for a declared output | It lists what `$out` did contain; nothing was written |
 | `safix::no_value_for_prompt` | Nothing was read for a declared prompt | Re-run and answer it |

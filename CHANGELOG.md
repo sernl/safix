@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- `safix generate` and `safix rotate` run scripts, validations, `command` and `x509_identity` without Nix.
+  The built-in resolver checks commands on `PATH` before minting and confines them with bubblewrap on Linux or `sandbox-exec` on macOS.
+
 ### Fixed
 
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
