@@ -92,6 +92,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 
 ## Reference
 
+- [Compatibility](reference/compatibility.md): what stays compatible in 1.x and how to upgrade a team or a machine.
 - [What works where](reference/platforms.md): compare repository commands, service installation, user stores and recovery.
 - [CLI](reference/cli.md): one row per subcommand, the global options, and exit status. Each group of subcommands has its own page:
   - [Writing values](reference/cli/writing-values.md)

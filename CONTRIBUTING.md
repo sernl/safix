@@ -245,6 +245,32 @@ The workflow also runs on every push and pull request that touches the crates, t
 Only a `v*` tag publishes.
 Release 0.5.2 is the first with archives; the flake at `v0.5.1` defines none, so that tag cannot be given any.
 
+## Reviewing compatibility
+
+Read the [compatibility policy](docs/reference/compatibility.md) before changing a public interface.
+The Rust test `compatibility::preserves_command_forms_and_codes` compares the compiled grammar and diagnostic codes with the recorded command forms.
+The `safix-compatibility` check compares evaluated Nix option types and defaults and the structure of the published schemas.
+An addition can pass without a new record, so record it before release to protect it next time.
+Changing the records is not permission to break the policy.
+Review the diff for omissions and add a behavioral test for the meaning of each change, including its exit status or refusal.
+
+Run these commands from the repository root to record an approved change:
+
+```sh
+cargo test -p safix --bin safix compatibility::record_contract -- --ignored --exact
+system=$(nix eval --impure --raw --expr builtins.currentSystem)
+options=$(mktemp)
+nix eval --json ".#checks.$system.safix-compatibility.surface" >"$options"
+python3 modules/flake/checks/compatibility/compare.py "$options" schema modules/flake/checks/compatibility/floor.json --record
+rm "$options"
+git diff -- crates/safix/tests/support/compatibility.json modules/flake/checks/compatibility/floor.json
+```
+
+The hosted machine workflow also runs `.github/host-ci/upgrade.sh` on Linux and macOS.
+Never run it on your own machine: it replaces a system executable and registers boot services.
+After verifying a published release, append one `release` line beside the existing ones, with the version and the Linux x86_64 and macOS arm64 archive digests from `SHA256SUMS`.
+Use the first release that can write each format.
+
 ## Commits and changes
 
 Commits are atomic and use conventional-commit subjects; the existing log is the reference.

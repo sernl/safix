@@ -5,18 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Versioning policy
 
-Two surfaces are versioned, and they are not versioned by the same thing.
-
-The `safix-core` library's public interface is what [semantic versioning](https://semver.org/spec/v2.0.0.html) governs.
-While the major version is `0`, a breaking change to that interface moves the minor version.
-
-The `safix` command's subcommands, exit behavior and stable refusal codes are governed by its behavioral tests, not by exact diagnostic wording.
-The retired differential harness established the original behavior; diagnostic prose and rendering may evolve without preserving wording-only snapshots.
-
-The nix half — `flake.safix.*`, the flake module, and the consumption modules — is the option surface consumers write against.
-A change to it is a breaking change whether or not any rust changed.
+Before 1.0, a breaking change to the command, declarations, Nix options or `safix-core` API requires a minor release.
+From 1.0, the [compatibility policy](docs/reference/compatibility.md) covers projects, commands, automation, stored files, migration plans and installations.
+It does not cover the Rust API.
 
 ## [Unreleased]
+
+### Added
+
+- The [compatibility policy](docs/reference/compatibility.md) explains which versions can share a project or exchange bundles and how to upgrade a team.
 
 ## [0.9.1] — 2027-01-01
 
