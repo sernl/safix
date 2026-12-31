@@ -322,7 +322,7 @@ fn invoke(f: &Fixture, args: &[&str], success: bool) -> String {
 fn assert_value(f: &Fixture, name: &str, expected: &str) {
     let value = run(f, &["get", "alice", name], None).expect_success("read selected entry");
     assert!(
-        value.stdout.trim_end().eq(expected),
+        value.stdout.trim_ascii_end().eq(expected.as_bytes()),
         "unexpected vault value"
     );
 }
