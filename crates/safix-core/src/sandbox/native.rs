@@ -307,6 +307,8 @@ impl NativeShell {
             profile.push_str(DARWIN_NETWORK);
         }
         if let Some(root) = staging {
+            // getcwd may require access to parents the profile cannot read.
+            command.env("PWD", root);
             let mut parameter = OsString::from("ROOT=");
             parameter.push(root);
             command.arg("-D").arg(parameter);

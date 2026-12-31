@@ -76,7 +76,7 @@ mod native {
             r#"[profiles.default.PROBE.generate]
 prompts.prefix = { type = "line" }
 script = '''
-[[ $PWD == "$(pwd -P)" && $TMPDIR == "$PWD" ]]
+[[ . -ef "$TMPDIR" && $TMPDIR == "$PWD" ]]
 [[ $out == "$PWD/out" && $in == "$PWD/in" && $prompts == "$PWD/prompts" ]]
 printf physical > "$out/probe"
 '''"#,
@@ -122,6 +122,7 @@ read -r candidate || [[ $candidate == generated ]]
 runtime_inputs = ["sleep"]
 script = '''
 (sleep 2; echo orphan-failure >&2) &
+printf incomplete > "$out/fail"
 exit 8
 '''"#,
         );
@@ -147,6 +148,7 @@ exit 8
             r#"[profiles.default.PROBE.generate]
 script = '''
 [[ $(ulimit -S -c) == 0 ]] || exit 7
+printf incomplete > "$out/probe"
 echo aborting >&2
 kill -ABRT "$$"
 '''"#,
