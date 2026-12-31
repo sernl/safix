@@ -896,26 +896,32 @@ pub(crate) const BUNDLE: Grammar = Grammar {
     summary: "write a ciphertext-only installation bundle",
     forms: &[form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine])],
 };
+const JOBS: Flag = Flag::valued("--jobs", Kind::Free);
+const KEEP_GOING: Flag = Flag::switch("--keep-going");
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--user [--machine NAME]] [--jobs N] [--keep-going] [--dry-run] [--json]",
-    summary: "install a bundle over SSH",
-    forms: &[Form {
-        flags: &[
-            TO,
-            USER_SCOPE,
-            MACHINE,
-            ALL_ENTRIES,
-            Flag::valued("--tag", Kind::Free),
-            Flag::valued("--jobs", Kind::Free),
-            Flag::switch("--keep-going"),
-            DRY_RUN,
-            JSON,
-        ],
-        slots: &[Kind::Machine],
-        repeats_last: true,
-        flags_first: false,
-    }],
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    summary: "install bundles over SSH",
+    forms: &[
+        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
+        Form {
+            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON],
+            slots: &[Kind::Machine],
+            repeats_last: true,
+            flags_first: false,
+        },
+        form(
+            &[
+                ALL_ENTRIES,
+                Flag::valued("--tag", Kind::Free),
+                JOBS,
+                KEEP_GOING,
+                DRY_RUN,
+                JSON,
+            ],
+            &[],
+        ),
+    ],
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",

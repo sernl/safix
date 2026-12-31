@@ -106,13 +106,15 @@ impl Fleet {
             .machines
             .iter()
             .map(|(n, m)| {
-                let mut row = if m.pending {
-                    json!({"owner":m.owner,"tags":m.tags,"pending":true})
-                } else {
-                    json!({"owner":m.owner,"tags":m.tags})
-                };
+                let mut row = serde_json::Map::from_iter([
+                    ("owner".to_owned(), json!(m.owner)),
+                    ("tags".to_owned(), json!(m.tags)),
+                ]);
+                if m.pending {
+                    row.insert("pending".to_owned(), Value::Bool(true));
+                }
                 if let Some(address) = &m.deploy_to {
-                    row["deployTo"] = json!(address);
+                    row.insert("deployTo".to_owned(), json!(address));
                 }
                 (n.clone(), row)
             })

@@ -10,13 +10,14 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
     sync::{Mutex, mpsc},
     thread,
 };
 
 /// Selection of standalone targets, in operator order or machine-name order.
+#[derive(Clone, Copy)]
 pub enum Targets<'a> {
     /// Explicit machines, with an optional override for a single name.
     Named(&'a [&'a str], Option<&'a str>),
@@ -221,7 +222,7 @@ pub fn prepare(
             progress,
         )?
     } else {
-        Default::default()
+        BTreeMap::new()
     };
     let mut ready = Vec::with_capacity(bundles.len());
     let mut policies = plans.into_iter();

@@ -68,6 +68,7 @@ fn spelled(flag: &Flag) -> Vec<String> {
     let once: Vec<String> = match flag.value {
         None => vec![flag.spelling.to_owned()],
         Some(kind) if flag.joined => vec![format!("{}{}", flag.spelling, placeholder(kind))],
+        Some(Kind::Free) if flag.spelling == "--jobs" => vec![flag.spelling.to_owned(), "2".into()],
         Some(kind) => vec![flag.spelling.to_owned(), placeholder(kind)],
     };
     if flag.repeatable {
