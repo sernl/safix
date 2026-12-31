@@ -3,7 +3,10 @@
   pkgs,
   registry,
   validator ?
-    if pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform then pkgs.safix else pkgs.pkgsBuildBuild.safix,
+    if pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform then
+      pkgs.safix
+    else
+      pkgs.pkgsBuildBuild.safix,
 }:
 let
   inherit (registry.signingRoots) declarations documents;

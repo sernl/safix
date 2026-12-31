@@ -160,8 +160,7 @@
           touch "$out"
         '';
       public =
-        revision:
-        (projection revision).verifyPublicOutputs (pkgs // { safix = self'.packages.safix; });
+        revision: (projection revision).verifyPublicOutputs (pkgs // { safix = self'.packages.safix; });
       # Pass the builder and all its inputs to the guest, not the whole .drv
       # graph (which would have to include the inputs for building Rust).
       candidate =
@@ -215,8 +214,8 @@
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (rev: reason: ''
                 with subtest("${rev}"):
-                    status, log = machine.execute("nix-build --no-out-link ${bad.${rev}} 2>&1")
-                    assert status != 0 and "${reason}" in log, log
+                    status, output = machine.execute("nix-build --no-out-link ${bad.${rev}} 2>&1")
+                    assert status != 0 and "${reason}" in output, output
                     machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
                     assert machine.succeed("readlink /run/safix") == previous
               '') refusals
