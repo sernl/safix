@@ -300,6 +300,7 @@
               projection.onepassword
               projection.stores
               projection.governedFiles
+              (projection.machineSettings or { })
             ] (projection.violations == [ ])
           );
         in
