@@ -107,6 +107,8 @@ In a shallow clone, fetch the full history with `git fetch --unshallow` before d
 A command that uses only one rule asks about that rule, not about unrelated edits.
 For example, changing a generator does not stop a reader from getting an existing signed value.
 Adding a plain stored entry or changing a description does not require approval of a rule.
+If a new generator or sync rule also gives someone access, safix shows the new readers and the rule in one question.
+`--accept-recipients` cannot approve the rule.
 A signer limited to a directory can still generate or rotate values there under approved rules.
 
 If both branches changed a rule, resolve and stage the declaration source first.

@@ -62,11 +62,11 @@ pass = {{ path = "alice/api" }}
         project
             .run(&["fix", "--yes"], None)
             .expect_success("policy");
-        assert!(
+        assert_eq!(
             project
                 .fixture
-                .git(&["status", "--porcelain", "--", ".sops.yaml"])
-                .is_empty()
+                .git(&["status", "--porcelain", "--", ".sops.yaml"]),
+            ""
         );
         project.set("original").expect_success("set");
         project
@@ -1195,12 +1195,14 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
     p.run(&["sign", "--roster"], Some("yes\n"))
         .expect_success("remove signer");
     let current = f.git(&["rev-parse", "HEAD"]);
-    let refused = linked();
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    let refused_roster = |run: Run| {
+        assert!(
+            !run.succeeded() && run.stderr.contains("roster"),
+            "{}",
+            run.stderr
+        );
+    };
+    refused_roster(linked());
     f.git(&["switch", "-qc", "stale", previous.trim()]);
     let read = ["get", "alice", "api_token"];
     let refused = p.run(&read, None);
@@ -1231,20 +1233,10 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
     )
     .expect_success("write from the older clone");
     fs::write(record, trust).unwrap();
-    let refused = p.run(&read, None);
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    refused_roster(p.run(&read, None));
     f.git(&["branch", "-f", "main", previous.trim()]);
     f.git(&["switch", "-q", "main"]);
-    let refused = p.run(&read, None);
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    refused_roster(p.run(&read, None));
     f.git(&["switch", "-q", "--detach", current.trim()]);
     assert_eq!(
         p.run(&read, None).expect_success("original main").stdout,

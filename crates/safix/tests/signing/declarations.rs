@@ -166,7 +166,7 @@ fn changed_mapping_stops_before_opening_the_store() {
         "{}",
         run.stderr
     );
-    assert!(p.fixture.pass_recorded("argv").is_empty());
+    assert_eq!(p.fixture.pass_recorded("argv"), Vec::<String>::new());
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn enrollment_requires_review_of_the_hook_before_contacting_a_card() {
         "{}",
         run.stderr
     );
-    assert!(p.fixture.card_recorded("argv").is_empty());
+    assert_eq!(p.fixture.card_recorded("argv"), "");
 }
 
 #[test]
