@@ -195,7 +195,7 @@ fn run(
     let output = output?;
     let errors = errors.map_err(|_| refused())??;
     if !errors.is_empty() {
-        let mask = Redactor::new([("old", old), ("new", new.unwrap_or(&output))])?;
+        let mask = Redactor::credentials(old, new.unwrap_or(&output))?;
         let mut stream = mask.stream();
         let mut message = Vec::new();
         stream.push(errors.expose(), &mut message);

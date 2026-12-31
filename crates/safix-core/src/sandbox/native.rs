@@ -308,6 +308,10 @@ impl NativeShell {
         }
         if self.network {
             profile.push_str(DARWIN_NETWORK);
+            if self.private_proc {
+                // Apple's curl loads LibreSSL's system configuration even for HTTP.
+                profile.push_str("(allow file-read* (literal \"/private/etc/ssl/openssl.cnf\"))\n");
+            }
         }
         if let Some(root) = staging {
             // getcwd may require access to parents the profile cannot read.
