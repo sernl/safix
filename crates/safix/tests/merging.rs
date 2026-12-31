@@ -510,6 +510,78 @@ fn revoked_access_requires_narrow_declarations_and_a_fresh_encryption() {
 }
 
 #[test]
+fn raw_age_records_describe_but_never_grant_access() {
+    for records in [false, true] {
+        let mut f = Fixture::new();
+        f.seed_declarations();
+        f.seed_holder_of_nothing("alice");
+        f.seed_holder_of_nothing("bob");
+        let file = f.place_raw_age("alice", "document");
+        let record = "state/safix/definitions/alice/document.audience";
+        let alice = f.alice.clone();
+        let removed = f.new_recipient();
+        f.set_raw_age_audience(&file, &["alice", "other"], &[&alice, &removed]);
+        f.run(&["merge", "--setup"])
+            .expect_success("install driver");
+        f.git(&["add", ".gitattributes"]);
+        f.git(&["commit", "-m", "configure driver"]);
+        set(&f, "document", "initial");
+        assert!(!f.repo.join(record).exists());
+        let check = f.run(&["check"]);
+        assert_eq!(check.code, Some(1));
+        check.says(&format!("Recipient roster cannot be audited: {file}"));
+        let base = f.head();
+        let stamp = |f: &Fixture| {
+            if records {
+                f.run(&["fix", "--yes"]).expect_success("record audience");
+                f.git(&["add", "-A"]);
+                f.git(&["commit", "-m", "record raw age audience"]);
+            }
+        };
+        f.git(&["switch", "-c", "incoming"]);
+        set(&f, "document", "incoming-edit");
+        stamp(&f);
+        let opens = |f: &Fixture| {
+            harness::confined("age")
+                .args(["--decrypt", "-i"])
+                .arg(f.work.join("stranger-key.txt"))
+                .arg(f.repo.join(&file))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(opens(&f));
+        f.git(&["switch", "-c", "local", &base]);
+        f.set_raw_age_audience(&file, &["alice"], &[&alice]);
+        set(&f, "document", "local-edit");
+        stamp(&f);
+        assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+        assert!(!opens(&f));
+        let resolved = f
+            .run(&["merge", "--theirs-all"])
+            .expect_success("take incoming value");
+        assert!(resolved.stderr.contains(&alice));
+        if records {
+            assert!(resolved.stderr.contains("(ours): same audience"));
+            assert!(resolved.stderr.contains("(theirs): a different audience"));
+        } else {
+            assert_eq!(resolved.stderr.matches("no usable record").count(), 2);
+        }
+        assert!(f.git(&["ls-files", "-u"]).is_empty());
+        assert_eq!(f.repo.join(record).exists(), records);
+        assert!(!opens(&f));
+        assert!(
+            f.run(&["get", "alice", "document"])
+                .expect_success("read merged value")
+                .stdout
+                .starts_with(b"incoming-edit")
+        );
+    }
+}
+
+#[test]
 fn whole_files_and_nested_text_keys_round_trip() {
     for (format, key) in [
         ("age", ""),
