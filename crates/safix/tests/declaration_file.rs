@@ -213,12 +213,18 @@ fn every_command_accepts_a_project_without_nix() {
             .find(|args| args[0] == verb)
             .unwrap_or_else(|| panic!("no invocation for {verb}"));
         let run = fixture.run_graphical_env(args, &env);
-        assert!(
-            !run.stderr.contains("safix::needs_nix"),
-            "{verb}: {}",
-            run.stderr
-        );
-        assert!(run.code.is_some(), "{verb} did not exit normally");
+        let status = run
+            .code
+            .unwrap_or_else(|| panic!("{verb} did not exit normally"));
+        let diagnostic = run
+            .stderr
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("safix::"))
+            .and_then(|line| line.split_whitespace().next())
+            .unwrap_or("no diagnostic");
+        eprintln!("without nix: {verb} exited {status}, {diagnostic}");
+        assert!(!run.stderr.contains("safix::needs_nix"), "{verb} needs nix");
+        assert_ne!(diagnostic, "usage", "invalid invocation for {verb}");
     }
 }
 
@@ -297,6 +303,27 @@ fn toml_missing_hook_shell_refuses_before_adding_a_person() {
         )
         .expect_refusal("missing hook shell")
         .says("bash");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn toml_refuses_a_cycle_without_changing_a_byte() {
+    let fixture = declared();
+    let path = fixture.repo.join("safix.toml");
+    let original = format!(
+        "{}\r\n[groups]\r\nops = {{ members = ['alice'] }} # review\r\nrota.members = ['ops']\r\n",
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace('\n', "\r\n")
+    );
+    std::fs::write(&path, &original).unwrap();
+    commit(&fixture, "declare nested groups");
+    let head = fixture.head();
+    run(&fixture, &["group", "add", "ops", "rota"], None)
+        .expect_refusal("cyclic membership")
+        .says("membership cycle");
+    assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
     assert_eq!(fixture.head(), head);
     assert_eq!(fixture.git(&["status", "--porcelain"]), "");
 }
