@@ -2,8 +2,9 @@
 title: "Syncing with the macOS keychain"
 ---
 
-> This target was written from Apple's manual and source, and tested against a stand-in written from the same.
-> It has not been run against a real keychain, so try it on an item you can afford to lose.
+> **Experimental:** `macos-keychain`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
 
 ## What you will have
 

@@ -2,6 +2,10 @@
 title: "Syncing with GitLab CI/CD variables"
 ---
 
+> **Experimental:** `gitlab`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to copy a declared entry into a GitLab CI/CD variable that is not there yet, and how to take one from GitLab into safix.
@@ -161,7 +165,8 @@ If you are not sure that a group has environment scopes, try the mapping with a 
 
 None of this has been run against GitLab.
 It rests on the API's documentation and on GitLab's own source, on its default branch as read on 2026-12-28: the two API classes, the variable model with its uniqueness rule, and the masking rule.
-The tests run safix against a stand-in that answers as they say, and hold the configuration safix writes to a real `curl` over loopback.
+The target tests use a stand-in for `curl` and the service.
+Separate tests run the shared HTTP transport with real `curl` on loopback.
 
 If the assumption that a taken key is refused were wrong, a create could replace a value.
 If GitLab worded that refusal differently, the run would report the status instead, and nothing would be written.

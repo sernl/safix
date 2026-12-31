@@ -2,6 +2,10 @@
 title: "Copying a value into Fly.io app secrets"
 ---
 
+> **Experimental:** `fly`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to copy a declared entry into a Fly.io app as a secret the app does not have yet, and how to replace it later yourself.

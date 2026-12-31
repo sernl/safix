@@ -26,51 +26,52 @@ safix decrypts its own side in memory, and the other store's command holds the v
 The version is the one the target was written against or is checked with; another may behave differently.
 The memory column says where a two-way mapping keeps [the record of its last agreement](#sync).
 
-The last column says what stands behind the row, strongest first:
+The label links to the guide for each target.
+**Real store** means safix ran against the local tool or server itself.
+**Experimental: real client** means the client ran against an imitation or an alternative server, not the named service.
+**Experimental: imitation** means the current target tests imitate the client or API.
+The last column distinguishes automated checks from manual observations and earlier tests.
 
-- **Real tool**: a check of this repository runs the tool itself, offline, over a store made for the check.
-- **Real client, double**: a check runs the real client, and something other than the service answers it.
-- **Stand-in**: every check runs a program of safix's own, written from the source or documentation it names; what was tried by hand beside it is said.
+Experimental targets may change in a minor release.
+Please report problems without including tokens, keys or secret values.
 
-No check reaches a company's or a cloud provider's own service.
-
-| Target | Tool and version | Modes | How a value travels | Two-way memory | What was observed |
-| --- | --- | --- | --- | --- | --- |
-| `clan` | `clan`; no version recorded | `clan-to-safix`, `safix-to-clan`, `two-way` | Standard input of `clan vars set`, standard output of `clan vars get` | The safix entry `<entry>-safix-bridge-sync-state` | Stand-in; a check ran the real `clan` until 0.3.0 removed it |
-| `keepassxc` | `keepassxc-cli` 2.7.12, checked with 2.8.0 | All four | One line on standard input; declared fields in the argument vector, as literals only | The entry `<path>.safix-sync-state` | Real tool (`safix-store-cli`) |
-| `pass` | `pass` 1.7.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-cli`) |
-| `bitwarden` | `bw` 2026.8.0, checked with 2026.10.1 | All four | The item as base64 JSON on standard input; the session key in the client's environment | A hidden custom field of the item, `safix-sync-state` | Real client against a Vaultwarden 1.37.4 server in a virtual machine (`safix-bitwarden-vaultwarden`); Bitwarden's service was not |
-| `1password` | `op`, from its published reference; no version recorded | All four; with a Connect server, `1password-to-safix` | The item as JSON on standard input | A concealed field of the item, `safix-sync-state` | Stand-in |
-| `secret-service` | `secret-tool` 0.21.7 | All four | Standard input of `secret-tool store` | An item whose one attribute is `safix-sync-state`, valued the address | Real tool with GNOME Keyring 50.0 (`safix-secret-service-cli`); KeePassXC's and oo7's keyrings were not |
-| `lastpass` | `lpass` 1.6.2 | All four | Standard input of one `lpass edit` per field | The account `<name>.safix-sync-state` | Real client built with the mock server of its own test suite (`safix-lastpass-mock`) |
-| `protonpass` | `pass-cli` 2.5.1, with the reference for 2.8.2 | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; never changes an existing item | A template on the standard input of `item create login` | None | Stand-in; the real client's help and signed-out answers were read by hand |
-| `dashlane` | `dcli` 6.2652.0 | `dashlane-to-safix` | Standard output of `dcli password` | None | Stand-in |
-| `bws` | `bws` 2.1.0 | `bws-to-safix` | Standard output of `bws secret list` | None | Stand-in; the real client was run once by hand against a local server |
-| `passbolt` | `passbolt` (`go-passbolt-cli`) 0.5.2 | `passbolt-to-safix` | Standard output of `passbolt get resource` | None | Real client, double: the test answers as the server (`safix-passbolt-client`) |
-| `keeper` | Keeper Commander 18.2.1 | `keeper-to-safix` | Standard output of `keeper get` | None | Stand-in; the real command's signed-out answer and its JSON over records put in its cache were seen once by hand |
-| `sops-file` | `sops` 3.13.3 | All four | Standard input of `sops set --value-stdin` | In the same file, encrypted, under `safix-sync-state` or a key beside the mapped one | Real tool, with age recipients (`safix-sops-file`) |
-| `age-dotenv` | `age` 1.3.2 | All four; writing needs the file's full recipient list | The whole file on standard input and output of `age` | A comment line in the same file | Real tool (`safix-age-dotenv`) |
-| `gopass` | `gopass` 1.17.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool over GnuPG, on Linux (`safix-pass-tree-cli`) |
-| `passage` | `passage` 1.7.4a2 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-tree-cli`) |
-| `ejson` | `ejson` 1.6.0 | `ejson-to-safix` | Standard output of `ejson decrypt`, which holds every value of the file | None | Real tool (`safix-ejson-cli`) |
-| `kubernetes` | `kubectl` 1.37 | All four | A manifest or merge patch on standard input | The Secret `<secret>.safix-sync-state`, under the same key | Real client, double: the test answers as the API server (`safix-kubernetes-cli`); no cluster was run |
-| `macos-keychain` | `/usr/bin/security`, from Apple's Security-61901.120.67 source | All four | A command on the standard input of `security -i`, the value in hexadecimal | The item whose service is `<service>.safix-sync-state` | Stand-in; never run on a Mac |
-| `setec` | `setec`, from its source at commit bc168fdb2362 | All four | Standard input of `setec put` | The secret `<name>.safix-sync-state` | Stand-in; never run against a server |
-| `openbao` | `bao` 2.7.2 | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Real tool: the client and a development server (`safix-openbao-cli`) |
-| `hashicorp-vault` | `vault`, from its documentation for 2.x | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Stand-in |
-| `aws-secrets-manager` | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The secret `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
-| `aws-parameter-store` | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The parameter `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
-| `google-secret-manager` | `gcloud` 591.0.0 | All four | Standard input, as `--data-file=-` | The secret `<name>-safix-sync-state` | Stand-in |
-| `azure-key-vault` | `az` 2.91.0 | All four | Standard input, read by the client as `--file /dev/stdin` | The secret `<name>-safix-sync-state` | Stand-in |
-| `scaleway-secret-manager` | `scw` 2.62.0 | All four | Standard input, read by the client as `data=@/dev/stdin` | The secret `<name>-safix-sync-state` | Stand-in |
-| `doppler` | `doppler` 3.77.1 | All four | Standard input of `doppler secrets set <NAME>` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
-| `infisical` | `infisical` 0.44.2 | All four | Standard input, read by the client through a link to `/dev/stdin` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
-| `fly` | `curl` 8.3.0 or later, with the Machines API document 1.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
-| `cloudflare` | `curl` 8.3.0 or later, with the API reference 4.0.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
-| `cloudflare-worker` | `curl` 8.3.0 or later, with Cloudflare's published API schema | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service |
-| `vercel` | `curl` 8.3.0 or later, with Vercel's OpenAPI document | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
-| `gitlab` | `curl` 8.3.0 or later, with GitLab's source of 2026-12-28 | `backup`, `gitlab-to-safix` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real one over loopback |
-| `heroku` | `curl` 8.3.0 or later, with the Platform API reference, version 3 | All four | The request body, in the configuration `curl` reads on standard input | The config var `<NAME>_SAFIX_SYNC_STATE` | Stand-in for the service; what safix writes to `curl` is held to a real one over loopback |
+| Target | Test coverage and guide | Tool and version | Modes | How a value travels | Two-way memory | What was observed |
+| --- | --- | --- | --- | --- | --- | --- |
+| `clan` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `clan`; no version recorded | `clan-to-safix`, `safix-to-clan`, `two-way` | Standard input of `clan vars set`, standard output of `clan vars get` | The safix entry `<entry>-safix-bridge-sync-state` | Current tests imitate `clan`; the real check was removed in 0.3.0 |
+| `keepassxc` | [Real store](../../guides/syncing-password-managers.md) | `keepassxc-cli` 2.7.12, checked with 2.8.0 | All four | One line on standard input; declared fields in the argument vector, as literals only | The entry `<path>.safix-sync-state` | Real tool (`safix-store-cli`) |
+| `pass` | [Real store](../../guides/syncing-password-managers.md) | `pass` 1.7.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-cli`) |
+| `bitwarden` | [Experimental: real client](../../guides/syncing-password-managers.md) | `bw` 2026.8.0, checked with 2026.10.1 | All four | The item as base64 JSON on standard input; the session key in the client's environment | A hidden custom field of the item, `safix-sync-state` | Real client against a Vaultwarden 1.37.4 server in a virtual machine (`safix-bitwarden-vaultwarden`); Bitwarden's service was not |
+| `1password` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `op`, from its published reference; no version recorded | All four; with a Connect server, `1password-to-safix` | The item as JSON on standard input | A concealed field of the item, `safix-sync-state` | Stand-in |
+| `secret-service` | [Real store](../../guides/secret-service.md) | `secret-tool` 0.21.7 | All four | Standard input of `secret-tool store` | An item whose one attribute is `safix-sync-state`, valued the address | Real tool with GNOME Keyring 50.0 (`safix-secret-service-cli`); KeePassXC's and oo7's keyrings were not |
+| `lastpass` | [Experimental: real client](../../guides/lastpass.md) | `lpass` 1.6.2 | All four | Standard input of one `lpass edit` per field | The account `<name>.safix-sync-state` | Real client built with the mock server of its own test suite (`safix-lastpass-mock`) |
+| `protonpass` | [Experimental: imitation](../../guides/proton-pass.md) | `pass-cli` 2.5.1, with the reference for 2.8.2 | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; never changes an existing item | A template on the standard input of `item create login` | None | Stand-in; the real client's help and signed-out answers were read by hand |
+| `dashlane` | [Experimental: imitation](../../guides/dashlane.md) | `dcli` 6.2652.0 | `dashlane-to-safix` | Standard output of `dcli password` | None | Stand-in |
+| `bws` | [Experimental: real client](../../guides/bitwarden-secrets-manager.md) | `bws` 2.1.0 | `bws-to-safix` | Standard output of `bws secret list` | None | Stand-in; the real client was run once by hand against a local server |
+| `passbolt` | [Experimental: real client](../../guides/passbolt.md) | `passbolt` (`go-passbolt-cli`) 0.5.2 | `passbolt-to-safix` | Standard output of `passbolt get resource` | None | Real client, double: the test answers as the server (`safix-passbolt-client`) |
+| `keeper` | [Experimental: imitation](../../guides/keeper.md) | Keeper Commander 18.2.1 | `keeper-to-safix` | Standard output of `keeper get` | None | Stand-in; the real command's signed-out answer and its JSON over records put in its cache were seen once by hand |
+| `sops-file` | [Real store](../../guides/sops-files.md) | `sops` 3.13.3 | All four | Standard input of `sops set --value-stdin` | In the same file, encrypted, under `safix-sync-state` or a key beside the mapped one | Real tool, with age recipients (`safix-sops-file`) |
+| `age-dotenv` | [Real store](../../guides/age-dotenv.md) | `age` 1.3.2 | All four; writing needs the file's full recipient list | The whole file on standard input and output of `age` | A comment line in the same file | Real tool (`safix-age-dotenv`) |
+| `gopass` | [Real store](../../guides/gopass-and-passage.md) | `gopass` 1.17.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool over GnuPG, on Linux (`safix-pass-tree-cli`) |
+| `passage` | [Real store](../../guides/gopass-and-passage.md) | `passage` 1.7.4a2 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-tree-cli`) |
+| `ejson` | [Real store](../../guides/ejson.md) | `ejson` 1.6.0 | `ejson-to-safix` | Standard output of `ejson decrypt`, which holds every value of the file | None | Real tool (`safix-ejson-cli`) |
+| `kubernetes` | [Experimental: real client](../../guides/kubernetes.md) | `kubectl` 1.37 | All four | A manifest or merge patch on standard input | The Secret `<secret>.safix-sync-state`, under the same key | Real client, double: the test answers as the API server (`safix-kubernetes-cli`); no cluster was run |
+| `macos-keychain` | [Experimental: imitation](../../guides/macos-keychain.md) | `/usr/bin/security`, from Apple's Security-61901.120.67 source | All four | A command on the standard input of `security -i`, the value in hexadecimal | The item whose service is `<service>.safix-sync-state` | Stand-in; never run on a Mac |
+| `setec` | [Experimental: imitation](../../guides/setec.md) | `setec`, from its source at commit bc168fdb2362 | All four | Standard input of `setec put` | The secret `<name>.safix-sync-state` | Stand-in; never run against a server |
+| `openbao` | [Real store](../../guides/secret-servers.md) | `bao` 2.7.2 | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Real tool: the client and a development server (`safix-openbao-cli`) |
+| `hashicorp-vault` | [Experimental: imitation](../../guides/secret-servers.md) | `vault`, from its documentation for 2.x | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Stand-in |
+| `aws-secrets-manager` | [Experimental: real client](../../guides/secret-servers.md) | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The secret `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
+| `aws-parameter-store` | [Experimental: real client](../../guides/secret-servers.md) | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The parameter `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
+| `google-secret-manager` | [Experimental: imitation](../../guides/cloud-secret-stores.md) | `gcloud` 591.0.0 | All four | Standard input, as `--data-file=-` | The secret `<name>-safix-sync-state` | Stand-in |
+| `azure-key-vault` | [Experimental: imitation](../../guides/cloud-secret-stores.md) | `az` 2.91.0 | All four | Standard input, read by the client as `--file /dev/stdin` | The secret `<name>-safix-sync-state` | Stand-in |
+| `scaleway-secret-manager` | [Experimental: imitation](../../guides/cloud-secret-stores.md) | `scw` 2.62.0 | All four | Standard input, read by the client as `data=@/dev/stdin` | The secret `<name>-safix-sync-state` | Stand-in |
+| `doppler` | [Experimental: real client](../../guides/doppler-and-infisical.md) | `doppler` 3.77.1 | All four | Standard input of `doppler secrets set <NAME>` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
+| `infisical` | [Experimental: real client](../../guides/doppler-and-infisical.md) | `infisical` 0.44.2 | All four | Standard input, read by the client through a link to `/dev/stdin` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
+| `fly` | [Experimental: real client](../../guides/fly-secrets.md) | `curl` 8.3.0 or later, with the Machines API document 1.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Real `curl` against a local HTTP server |
+| `cloudflare` | [Experimental: real client](../../guides/cloudflare-secrets-store.md) | `curl` 8.3.0 or later, with the API reference 4.0.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Real `curl` against a local HTTP server |
+| `cloudflare-worker` | [Experimental: imitation](../../guides/cloudflare-worker-secrets.md) | `curl` 8.3.0 or later, with Cloudflare's published API schema | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service |
+| `vercel` | [Experimental: real client](../../guides/vercel-environment-variables.md) | `curl` 8.3.0 or later, with Vercel's OpenAPI document | `backup` | The request body, in the configuration `curl` reads on standard input | None | Real `curl` against a local HTTP server |
+| `gitlab` | [Experimental: imitation](../../guides/gitlab-variables.md) | `curl` 8.3.0 or later, with GitLab's source of 2026-12-28 | `backup`, `gitlab-to-safix` | The request body, in the configuration `curl` reads on standard input | None | Imitated API and client; shared HTTP transport tested separately |
+| `heroku` | [Experimental: imitation](../../guides/heroku-config-vars.md) | `curl` 8.3.0 or later, with the Platform API reference, version 3 | All four | The request body, in the configuration `curl` reads on standard input | The config var `<NAME>_SAFIX_SYNC_STATE` | Imitated API and client; shared HTTP transport tested separately |
 
 A read crosses on the command's standard output on every target that reads a value, except `macos-keychain`, where `security` prints it on standard error.
 Which fields each target carries is in [Declaration options](../declarations.md#the-other-store-targets), and the `safix.toml` table of each is in [Declaration file](../declaration-file.md#target-and-targetmappingsid).

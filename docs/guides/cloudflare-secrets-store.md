@@ -2,6 +2,10 @@
 title: "Copying a value into Cloudflare Secrets Store"
 ---
 
+> **Experimental:** `cloudflare`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to copy a declared entry into Cloudflare Secrets Store as a secret the store does not have yet, and how to replace it later yourself.

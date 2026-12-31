@@ -455,50 +455,53 @@ one spelling for everything.
 instead, with the same exit status. A refusal part-way through reports the
 refusal alone, in both modes.
 
+[experimental] means not tested against the named service or current local
+store. These targets may change in a minor release. Please report problems.
+
 \u{2500}\u{2500} the targets \u{2500}\u{2500}
-  clan             a clan var
+  clan             a clan var [experimental]
   keepassxc        an entry of a KeePassXC database
   pass             an entry of a pass store
-  bitwarden        an item of a Bitwarden vault
-  1password        an item of a 1Password vault
+  bitwarden        an item of a Bitwarden vault [experimental]
+  1password        an item of a 1Password vault [experimental]
   secret-service   an item of the desktop keyring
-  lastpass         an account of a LastPass vault
-  protonpass       a login item of a Proton Pass vault
-  dashlane         a credential of a Dashlane vault, read and never written
-  bws              a Bitwarden Secrets Manager secret, read and never written
-  passbolt         a Passbolt resource, read and never written
-  keeper           a Keeper record, read and never written
+  lastpass         an account of a LastPass vault [experimental]
+  protonpass       a login item of a Proton Pass vault [experimental]
+  dashlane         a credential of a Dashlane vault, read and never written [experimental]
+  bws              a Bitwarden Secrets Manager secret, read and never written [experimental]
+  passbolt         a Passbolt resource, read and never written [experimental]
+  keeper           a Keeper record, read and never written [experimental]
   sops-file        a value in a SOPS file safix does not govern
   age-dotenv       a line of a dotenv file encrypted with age
   gopass           an entry of a gopass store
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
-  kubernetes       a key of a Kubernetes Secret
-  macos-keychain   an item of a macOS keychain
-  setec            a secret on a setec server
+  kubernetes       a key of a Kubernetes Secret [experimental]
+  macos-keychain   an item of a macOS keychain [experimental]
+  setec            a secret on a setec server [experimental]
   openbao          a key of a secret on an OpenBao server
-  hashicorp-vault  a key of a secret on a HashiCorp Vault server
-  aws-secrets-manager
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server [experimental]
+  aws-secrets-manager [experimental]
                    a secret in AWS Secrets Manager
-  aws-parameter-store
+  aws-parameter-store [experimental]
                    a parameter in AWS Systems Manager Parameter Store
-  google-secret-manager
+  google-secret-manager [experimental]
                    a secret in Google Secret Manager
-  azure-key-vault  a secret in an Azure key vault
-  scaleway-secret-manager
+  azure-key-vault  a secret in an Azure key vault [experimental]
+  scaleway-secret-manager [experimental]
                    a secret in Scaleway Secret Manager
-  doppler          a secret of a Doppler config
-  infisical        a secret of an Infisical folder
-  fly              a Fly.io app secret, created where absent and never read
-  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+  doppler          a secret of a Doppler config [experimental]
+  infisical        a secret of an Infisical folder [experimental]
+  fly              a Fly.io app secret, created where absent and never read [experimental]
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and [experimental]
                    never read
-  cloudflare-worker
+  cloudflare-worker [experimental]
                    a secret of one Cloudflare Worker, added to a new version
                    and left undeployed
-  vercel           a sensitive Vercel environment variable, created where
+  vercel           a sensitive Vercel environment variable, created where [experimental]
                    absent and never read
-  gitlab           a GitLab CI/CD variable, created where absent and read
-  heroku           a config var of a Heroku app, restarted by every change
+  gitlab           a GitLab CI/CD variable, created where absent and read [experimental]
+  heroku           a config var of a Heroku app, restarted by every change [experimental]
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a

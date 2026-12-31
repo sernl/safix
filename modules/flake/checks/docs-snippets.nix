@@ -16,7 +16,12 @@
 # `safix.toml` sample rests on and the nix blocks are not.
 {
   perSystem =
-    { lib, pkgs, ... }:
+    {
+      lib,
+      pkgs,
+      self',
+      ...
+    }:
     let
       documents = {
         safix-tutorial-start-snippets = "docs/tutorials/start.md";
@@ -94,6 +99,20 @@
               }
             )
           ) fixtureGuides
-        );
+        )
+        // {
+          safix-sync-evidence =
+            pkgs.runCommand "safix-sync-evidence"
+              {
+                nativeBuildInputs = [
+                  self'.packages.safix
+                  pkgs.perl
+                ];
+              }
+              ''
+                perl ${./sync-evidence.pl} ${../../../docs}
+                touch "$out"
+              '';
+        };
     };
 }

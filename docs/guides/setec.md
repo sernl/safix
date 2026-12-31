@@ -2,8 +2,9 @@
 title: "Syncing with setec"
 ---
 
-> This target was written from the `setec` command's source, and tested against a stand-in written from the same.
-> It has not been run against a real server, so try it on a secret you can afford to lose.
+> **Experimental:** `setec`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
 
 ## What you will have
 

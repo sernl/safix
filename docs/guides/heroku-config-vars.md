@@ -2,6 +2,10 @@
 title: "Syncing with Heroku config vars"
 ---
 
+> **Experimental:** `heroku`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to keep a declared entry and a config var of a Heroku app from drifting apart.
@@ -134,7 +138,8 @@ No mode removes a config var.
 
 None of this has been run against Heroku.
 It rests on the Platform API reference and the page on config vars, both read on 2026-12-28.
-The tests run safix against a stand-in that answers as they say, and hold the configuration safix writes to a real `curl` over loopback.
+The target tests use a stand-in for `curl` and the service.
+Separate tests run the shared HTTP transport with real `curl` on loopback.
 
 What only Heroku can show, and what happens if it is otherwise:
 

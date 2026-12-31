@@ -2,6 +2,10 @@
 title: "Copying a value into Vercel environment variables"
 ---
 
+> **Experimental:** `vercel`.
+> This target may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to copy a declared entry into a Vercel project as a sensitive environment variable the project does not have yet, and how to replace it later yourself.

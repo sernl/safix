@@ -2,6 +2,10 @@
 title: "Syncing to secret servers and cloud secret stores"
 ---
 
+> **Experimental:** `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`.
+> These targets may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to keep a declared entry and a secret in OpenBao, HashiCorp Vault, AWS Secrets Manager or AWS Systems Manager Parameter Store from drifting apart.
