@@ -147,15 +147,7 @@ pub(crate) fn converge(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
-    let audiences = workspace.audiences()?;
-    for relative in &managed {
-        if crate::ciphertext::Format::from_path(Path::new(relative))?
-            == crate::ciphertext::Format::Age
-            && let Some(audience) = file_audience(audiences, relative)
-        {
-            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
-        }
-    }
+    check_raw_recipients(workspace, &managed)?;
 
     let moves = planned_moves(workspace, rollback)?;
     if let Some(session) = &workspace.signed {
@@ -244,6 +236,19 @@ pub(crate) fn converge(
         progress.write(RELOCATION_NOTE);
     }
     Ok(0)
+}
+
+fn check_raw_recipients(workspace: &Workspace, managed: &[String]) -> Result<()> {
+    let audiences = workspace.audiences()?;
+    for relative in managed {
+        if crate::ciphertext::Format::from_path(Path::new(relative))?
+            == crate::ciphertext::Format::Age
+            && let Some(audience) = file_audience(audiences, relative)
+        {
+            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
+        }
+    }
+    Ok(())
 }
 
 /// Each repository a run can commit in, with the commit it is at.

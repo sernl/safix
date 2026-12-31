@@ -691,22 +691,19 @@ fn run_one(
     options: Options,
 ) -> Result<Outcome> {
     let plan = workspace.generator_plan()?;
-    let mine = plan.for_user(user).ok_or_else(|| Error::NoGenerator {
+    let missing_generator = || Error::NoGenerator {
         user: user.to_owned(),
         name: generator.to_owned(),
         minted_by: None,
-    })?;
+    };
+    let mine = plan.for_user(user).ok_or_else(missing_generator)?;
     let outputs = mine.outputs.get(generator).cloned().unwrap_or_default();
 
     let record = workspace
         .resolve(user, generator)?
         .generator
         .as_ref()
-        .ok_or_else(|| Error::NoGenerator {
-            user: user.to_owned(),
-            name: generator.to_owned(),
-            minted_by: None,
-        })?;
+        .ok_or_else(missing_generator)?;
 
     let mut targets = Vec::with_capacity(outputs.len());
     let mut records = Records {

@@ -236,7 +236,7 @@ impl Envelope {
                 let index = confinement.words.iter().position(|word| word == "--bind");
                 if let Some(index) = index {
                     confinement.words.splice(
-                        index..index + 3,
+                        index..index.saturating_add(3),
                         [OsString::from("--proc"), OsString::from("/proc")],
                     );
                 }

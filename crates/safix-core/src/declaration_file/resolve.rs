@@ -1118,8 +1118,8 @@ impl Resolved<'_> {
             "type": generator.kind.map(TypedKind::as_str),
             "validation": generator.validation,
         });
-        if let Some(service) = &generator.service {
-            projected["service"] = json!(service);
+        if let (Some(service), Value::Object(fields)) = (&generator.service, &mut projected) {
+            fields.insert("service".to_owned(), json!(service));
         }
         projected
     }
