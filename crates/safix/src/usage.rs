@@ -1980,8 +1980,8 @@ value staged and one for each preview decryption. See `safix log`.
 pub const BUNDLE: &str = "\
 safix bundle <name> --output DIR [--user [--machine NAME]]
 
-Read safix.toml and write a new directory containing the manifest and
-encrypted documents for one machine or, with --user, one person.
+Resolve safix.toml or a flake here and write a new directory containing the
+manifest and encrypted documents for one machine or, with --user, one person.
 Use --machine with --user for per-host and per-tag overrides.
 ";
 
@@ -2005,7 +2005,7 @@ safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
 Setup checks the identity against a local bundle or clone with --from.
-Update from a bundle directory or a clone with safix.toml.
+Update from a bundle or a built-in safix.toml checkout. Bundle flakes first.
 Rollback exchanges the active and previous bundles.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
