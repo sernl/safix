@@ -80,7 +80,7 @@ DEPLOY_KEY_PUB = {}
 
 Every type works without Nix.
 `command` and `x509_identity` use the same [sandbox](#the-sandbox) as scripts.
-For `x509_identity`, put OpenSSL 3 on `PATH` before any LibreSSL installation, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
+With the standalone binary, put OpenSSL 3 on `PATH` before any LibreSSL installation for `x509_identity`, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
 A key type checks that its two halves belong together before anything is written.
 The key types that call `ssh-keygen` or `gpg` work in a staging root, which on macOS needs `--allow-disk-staging`, as described under [The sandbox](#the-sandbox).
 A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.
@@ -97,7 +97,8 @@ runtime_inputs = ["openssl"]
 script = 'openssl rand -hex 32 > "$out/grafana_token"'
 ```
 
-The built-in resolver uses the machine's tools even if `nix` is installed.
+The built-in resolver uses commands on `PATH` even if `nix` is installed.
+The Nix package puts its own Bash, coreutils, OpenSSL and, on Linux, bubblewrap first on that path.
 The Nix resolver uses packages from nixpkgs:
 
 ```nix
@@ -517,17 +518,22 @@ Only the staging root is writable on the host.
 Without a network grant, native fragments cannot connect even to a listener on the same machine.
 The Nix sandbox reads the Nix store and on macOS permits loopback connections.
 
-With the built-in resolver, install Bash and, on Linux, bubblewrap (`bwrap`).
+With the standalone binary, install Bash, basic Unix utilities and, on Linux, bubblewrap (`bwrap`).
 On macOS safix uses `/usr/bin/sandbox-exec`.
 If Linux refuses the sandbox, check whether the machine permits unprivileged user namespaces for `bwrap`.
 On Ubuntu, ask the administrator to allow `userns` in the AppArmor profile for the exact `bwrap` executable rather than disabling the restriction system-wide.
-A container also has to permit nested namespaces and mounts.
+A container must permit the unprivileged user to create nested namespaces and mounts.
+Default Docker policies can block this, in which case safix refuses before minting anything.
+Run generation on the host instead, or use a typed generator that needs no sandbox, such as `password`.
 
 Native fragments start with a clean environment and a `PATH` restricted to system program directories.
 Install tools in `bin` or `sbin` under `/`, `/usr` or `/usr/local`, or use Homebrew under `/opt/homebrew` or `/usr/local` on macOS.
 An executable installed in your home directory is refused, even if a system copy comes later on `PATH`.
 An absolute profile directory that resolves into the Nix store works without invoking Nix.
 The sandbox can read system programs and libraries, the loader cache and, if a tool comes from the store, the store itself.
+On Linux, `/etc/alternatives` and Perl module directories under `/usr/share` and `/usr/local/share` are read-only.
+Programs such as `ssh-keygen` see a synthetic user and group with your numeric IDs, not the host account databases.
+`/proc` is empty, so use pipelines instead of Bash process substitution through `/dev/fd`.
 `runtime_inputs` is a preflight check, not an execution allowlist.
 `network = true` also exposes resolver configuration and system CA bundles, not the rest of `/etc`.
 The host's home directories, identity files and agent sockets are not mounted.
