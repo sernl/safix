@@ -75,7 +75,14 @@ else
 fi
 safix get alice token | cmp - "$runtime/safix/token"
 if safix host trust --user --forget; then exit 1; fi
+state=${SAFIX_AGE_KEY_FILE%/*}
+printf '{' >"$state/journal.tmp"
+safix host boot --user
+safix get alice token | cmp - "$runtime/safix/token"
+if safix host update --user --from "$work/first"; then exit 1; fi
 approve host trust --user --forget
+safix host boot --user
+safix get alice token | cmp - "$runtime/safix/token"
 safix host update --user --from "$work/first"
 if [[ $(uname) == Linux ]]; then
     mkdir -p "$work/scale/repo"

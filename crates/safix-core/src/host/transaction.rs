@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Index {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     current: Option<u8>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     previous: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trust: Option<Trust>,
@@ -160,23 +162,11 @@ impl Config {
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
         let path = self.root.join("index.json");
-        let index = match fs::read(&path) {
-            Ok(bytes) => Index::decode(&bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Index::default(),
-            Err(error) => return Err(io(&path)(error)),
-        };
-        let marker = self.root.join("trusted");
-        let repository = match fs::read_to_string(&marker) {
-            Ok(id) => Some(id),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(io(&marker)(error)),
-        };
-        if repository.as_ref() != index.trust.as_ref().map(|trust| &trust.repository) {
-            return Err(refuse(
-                "Missing or damaged local signing record. Restore the accepted index and repository identifier.",
-            ));
+        match fs::read(&path) {
+            Ok(bytes) => Index::decode(&bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Index::default()),
+            Err(error) => Err(io(&path)(error)),
         }
-        Ok(index)
     }
 
     fn save_index(&self, mut index: Index) -> Result<()> {
@@ -261,8 +251,6 @@ impl Host<'_> {
         }
         index.accepted = live.map(Bundle::fingerprint).transpose()?;
         index.retained = None;
-        let marker = self.root.join("trusted");
-        write_new(&marker, trust.repository.as_bytes(), 0o600)?;
         index.trust = Some(trust);
         self.save_index(index)
     }
@@ -319,9 +307,7 @@ impl Host<'_> {
                 "Trust retained. Confirm forgetting it at a terminal.",
             ));
         }
-        self.save_index(index)?;
-        unlink(&self.root.join("trusted"))?;
-        sync(&self.root)
+        self.save_index(index)
     }
 
     pub(super) fn image_source(&self, source: &Path, bundle: &Bundle) -> Result<()> {
@@ -648,7 +634,6 @@ impl Host<'_> {
         unlink(&self.root.join("journal.tmp"))?;
         unlink(&self.root.join("next.json"))?;
         unlink(&self.root.join("index.json"))?;
-        unlink(&self.root.join("trusted"))?;
         for slot in 0..3 {
             clear_slot(&self.slot(slot))?;
         }

@@ -239,6 +239,11 @@ verify
 if machine update --from "$work/first"; then exit 1; fi
 if machine remove --yes; then exit 1; fi
 sudo cp "$work/service-backup" "$unit"
+sudo sh -c 'printf "{" >"$1/journal.tmp"' _ "$state"
+machine boot
+verify
+if [[ $(uname) == Linux ]]; then sudo systemctl disable safix.service; fi
+sudo rm "$unit"
 machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]

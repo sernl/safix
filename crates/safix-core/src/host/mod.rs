@@ -531,6 +531,9 @@ impl Host<'_> {
             "Unregister safix and remove its bundles and runtime values. Running consumers are not stopped; they may retain old values.{}",
             self.retained()
         );
+        preview.push_str(
+            "\nAfter unregistration, removal cannot be undone. If interrupted, run host remove again.",
+        );
         if config.initrd.is_some() {
             preview.push_str(
                 "\nRebuild kernel images. Deleted disk blocks can still contain the identity.",

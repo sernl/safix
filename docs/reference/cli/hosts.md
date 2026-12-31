@@ -108,6 +108,8 @@ Alternatively, build a bundle as an ordinary user and review it before `sudo saf
 `status` reports the selected and previous bundle without decrypting values.
 `rollback` reinstalls the previous bundle, exchanging the two selections.
 `remove` unregisters installation and removes the bundles and runtime files, but does not stop consumers or revoke their cached values.
+After unregistration, removal cannot be undone.
+If interrupted, run the same removal command again.
 
 ### Options
 

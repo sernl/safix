@@ -30,6 +30,9 @@ signed_lifecycle() {
     sign_installation --machine web
     safix bundle web --output "$work/signed"
     if machine trust --from "$work/signed" --trusted-roster "$(printf '%064d' 0)"; then exit 1; fi
+    sudo sh -c 'printf "{" >"$1/journal.tmp"' _ "$state"
+    machine boot
+    verify
     machine trust --from "$work/signed" --trusted-roster "${roster:?}"
     machine boot
     verify
@@ -45,7 +48,18 @@ signed_lifecycle() {
     )
     mint
     safix bundle web --output "$work/rotated"
+    sudo cp "$state/index.json" "$work/pre-update"
+    sudo sh -c 'printf "{" >"$1/journal.tmp"' _ "$state"
+    machine boot
+    if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
     machine update --from "$work/rotated"
+    sudo mv "$state/index.json" "$state/next.json"
+    sudo cp "$work/pre-update" "$state/index.json"
+    machine boot
+    sudo test ! -e "$state/next.json"
+    if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
+    machine update --from "$work/rotated"
+    machine boot
     verify
     approve sign --machine standby
     git diff-tree --no-commit-id --name-only -r HEAD -- .safix/plans | xargs -n1 cat >"$work/standby-plan"
@@ -96,6 +110,9 @@ PY
     machine rollback
     verify
     sudo cp "$state/index.json" "$work/selected-signed"
+    sudo sh -c 'printf "{" >"$1/journal.tmp"' _ "$state"
+    machine boot
+    verify
     machine rollback
     sudo mv "$state/index.json" "$state/next.json"
     sudo cp "$work/selected-signed" "$state/index.json"
