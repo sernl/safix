@@ -227,6 +227,22 @@ impl Workspace {
         matches!(self.source, DeclarationSource::DeclarationFile { .. })
     }
 
+    pub(crate) fn machine_install(
+        &self,
+        machine: &str,
+        user: Option<&str>,
+    ) -> Result<declaration_file::MachineInstall> {
+        match &self.source {
+            DeclarationSource::DeclarationFile { path } => {
+                let declarations = declaration_file::load(path, &self.root)?;
+                declaration_file::select_machine(&declarations, machine, user)
+            }
+            DeclarationSource::Flake { .. } | DeclarationSource::NixEntry { .. } => {
+                self.nix.machine_install(&self.root, machine, user)
+            }
+        }
+    }
+
     /// Refuse a verb that edits nix declarations when there are none to edit.
     ///
     /// Called by such a verb before it reads or writes anything, so a refusal

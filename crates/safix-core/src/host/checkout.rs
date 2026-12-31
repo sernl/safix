@@ -54,8 +54,23 @@ fn open(path: &Path, root: &Path) -> Result<File> {
 pub(super) fn build(from: &Path, subject: &str, machine: &str, user: bool) -> Result<Bundle> {
     let root = std::path::absolute(from).map_err(io(from))?;
     open(&root, &root)?;
+    let need_bundle = || {
+        fail(
+            "a host checkout requires safix.toml with the built-in resolver. For a flake, run safix bundle on a trusted workstation and pass its directory to safix host update --from",
+        )
+    };
+    if root
+        .join(declaration_file::FILE_NAME)
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(need_bundle());
+    }
     let declarations =
         declaration_file::load_checked(&root.join(declaration_file::FILE_NAME), &root, check)?;
+    if declarations.resolver() == declaration_file::Resolver::Nix {
+        return Err(need_bundle());
+    }
     let nested = declaration_file::vault_relative(&declarations)?;
     let vault = match nested {
         None => root.clone(),

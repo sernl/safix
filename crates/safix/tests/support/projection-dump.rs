@@ -120,7 +120,7 @@ fn main() -> ExitCode {
         ["refusal", file, root] => refusal(Path::new(file), Path::new(root)),
         ["canonicalize", input, output] => canonicalize(Path::new(input), Path::new(output)),
         _ => fail(
-            "usage: resolve <file> <root> <out> | install <root> <machine> <user> | refusal <file> <root> | canonicalize <in> <out>",
+            "usage: resolve <file> <root> <out> | install <root> <machine> <user> | plan <root> <machine> <user> | refusal <file> <root> | canonicalize <in> <out>",
         ),
     }
 }

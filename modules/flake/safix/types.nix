@@ -852,7 +852,7 @@ let
   # machine is something an audience can name rather than a second authoring
   # surface for custody.
   machine = lib.types.submodule {
-    options = {
+    options = import ./machine-options.nix { inherit lib; } // {
       recipient = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

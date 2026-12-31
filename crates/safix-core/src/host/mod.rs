@@ -148,11 +148,7 @@ pub fn deliver(
     destination: Destination<'_>,
     progress: &dyn Progress,
 ) -> Result<()> {
-    let install = crate::declaration_file::resolve_machine(
-        workspace.root(),
-        machine.unwrap_or(subject),
-        user.then_some(subject),
-    )?;
+    let install = workspace.machine_install(machine.unwrap_or(subject), user.then_some(subject))?;
     let bundle = Bundle::build(install, subject, machine, user, |name| {
         bundle::read_file(&workspace.vault_absolute(name)?)
     })?;

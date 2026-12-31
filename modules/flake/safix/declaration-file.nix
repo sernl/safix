@@ -312,12 +312,6 @@ let
     "organizations"
     "silos"
   ];
-  machineFields = [
-    "templates"
-    "convertedSecrets"
-    "installer"
-    "identity"
-  ];
   fleetOf =
     file: top:
     let
@@ -2382,12 +2376,6 @@ let
       inherit (judged) agePlugins;
       inherit (judged) recoveryKeys;
       inherit (judged) fleet;
-      machines = lib.mapAttrs (_: m: removeAttrs m machineFields) judged.fleet.machines;
-      machineSettings = lib.filterAttrs (_: m: m != { }) (
-        lib.mapAttrs (
-          _: m: lib.getAttrs (lib.intersectLists machineFields (builtins.attrNames m)) m
-        ) judged.fleet.machines
-      );
     };
 
   holdersOf =

@@ -481,7 +481,7 @@ let
       defaults = source: keys: lib.genAttrs keys (value source);
       unsupported = field: key: {
         assertion = !(installer ? ${key});
-        message = "safix: safix.toml [machines.${toString cfg.machine}.installer].${field} has no counterpart on ${platform}.";
+        message = "safix: machine '${toString cfg.machine}' installer setting '${field}' has no counterpart on ${platform}.";
       };
       linux = platform != "nix-darwin";
       nixos = platform == "NixOS";
@@ -1163,6 +1163,9 @@ in
     sopsFileOutsideStoreMessage
     wasSet
     secretEntryType
+    deploymentOptions
+    convertedSecretType
+    convertedEntries
     sharedOptions
     machineDefaults
     resolvedFor
