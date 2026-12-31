@@ -2,7 +2,8 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 [[ $(uname) == Darwin ]]
-export PATH=/private/var/db/safix-tools/bin:$PATH
+nix=$(command -v nix)
+export PATH=/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export SOURCE=$PWD
 work=$(mktemp -d)
 export REPO=$work/repo SAFIX_AGE_KEY_FILE=$work/identity
@@ -65,9 +66,9 @@ let
 in home.config.launchd.agents.safix-rotate.config
 NIX
 )
-if SCHEDULE='*:00:13' nix eval --impure --json --expr "$expr" >/dev/null; then exit 1; fi
+if SCHEDULE='*:00:13' "$nix" eval --impure --json --expr "$expr" >/dev/null; then exit 1; fi
 plist=$work/rotate.plist
-SCHEDULE='Mon *-*-* 03:12:00' nix eval --impure --json --expr "$expr" >"$plist"
+SCHEDULE='Mon *-*-* 03:12:00' "$nix" eval --impure --json --expr "$expr" >"$plist"
 plutil -convert xml1 "$plist"
 [[ $(plutil -extract StartCalendarInterval.Weekday raw "$plist") == 1 ]]
 [[ $(plutil -extract StartCalendarInterval.Hour raw "$plist") == 3 ]]
