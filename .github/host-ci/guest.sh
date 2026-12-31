@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Run inside the disposable Debian guest only.
+set -euo pipefail
+[[ -f /root/safix-ci-guest && $(id -u) == 0 ]]
+export DEBIAN_FRONTEND=noninteractive
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+cd /root
+case $1 in
+    prepare)
+        apt-get update -q
+        apt-get install -y --no-install-recommends age git initramfs-tools grub2-common
+        for key in operator web early; do age-keygen -o "/root/$key.txt"; done
+        export SAFIX_AGE_KEY_FILE=/root/operator.txt
+        mkdir repo
+        cd repo
+        git init -q
+        git config user.name test
+        git config user.email test@example.invalid
+        cat >safix.toml <<EOF
+[project]
+name = "delivery"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y /root/operator.txt)"
+[users.early]
+recipient = "$(age-keygen -y /root/early.txt)"
+[machines.web]
+recipient = "$(age-keygen -y /root/web.txt)"
+identity.key_file = "/root/web.txt"
+installer.accept_unencrypted_identity = true
+[profiles.default]
+SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
+UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }
+LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }
+EOF
+        git add safix.toml
+        git commit -qm declare
+        safix fix --yes
+        git add -A
+        git commit --allow-empty -qm policy
+        for name in session unlock loader; do
+            head -c 24 /dev/urandom | base64 | safix set alice "$name"
+        done
+        safix bundle web --output /root/bundle
+        cat >/etc/grub.d/41_safix_check <<'SH'
+#!/bin/sh
+if [ -s /run/safix-for-bootloader/loader ]; then touch /root/grub-read-value; fi
+SH
+        chmod +x /etc/grub.d/41_safix_check
+        ;;
+    initramfs|dracut)
+        if [[ $1 == dracut ]]; then
+            apt-get install -y --no-install-recommends dracut
+            if command -v mkinitramfs; then exit 1; fi
+        fi
+        safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
+        safix host update --from /root/bundle
+        test -f /root/grub-read-value
+        rm /root/grub-read-value
+        test ! -e /run/safix-for-bootloader
+        test -s /run/safix/session
+        image=/boot/initrd.img-$(uname -r)
+        test "$(stat -c %a "$image")" = 600
+        if [[ $1 == dracut ]]; then
+            lsinitrd "$image" | grep -F 'etc/safix-initrd/identity.txt'
+        else
+            lsinitramfs "$image" | grep -F 'etc/safix-initrd/identity.txt'
+        fi
+        cp /proc/sys/kernel/random/boot_id /root/before-reboot
+        ;;
+    verify)
+        if cmp -s /root/before-reboot /proc/sys/kernel/random/boot_id; then exit 1; fi
+        systemctl is-active safix.service
+        test -s /run/safix/session
+        test ! -e /run/safix-for-initrd
+        findmnt --mountpoint /run/safix.d --types ramfs,tmpfs
+        safix host remove --yes
+        test ! -e /run/safix
+        ;;
+    *) exit 1 ;;
+esac
