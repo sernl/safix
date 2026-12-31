@@ -201,6 +201,7 @@
         ./modules/flake/checks/readme-snippets.nix
         ./modules/flake/checks/recovery-keys.nix
         ./modules/flake/checks/reserved-words.nix
+        ./modules/flake/checks/retirement.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
         ./modules/flake/checks/store-target-modes.nix

@@ -944,13 +944,22 @@ pub(crate) const PROVIDER: Grammar = Grammar {
     ],
 };
 
+pub(crate) const MANAGED: Flag = Flag::switch("--managed");
+pub(crate) const RETIRE: Flag = Flag::switch("--retire");
+
 /// `safix install`.
 pub(crate) const INSTALL: Grammar = Grammar {
     name: "install",
     form: "install <manifest> [--check-mode=off|manifest|document|signed] \
-           [--ignore-passwd] [--dry-run]",
+           [--ignore-passwd] [--dry-run] [--managed] | install --retire [--user]",
     summary: "what an activation runs",
-    forms: &[form(&[CHECK_MODE, IGNORE_PASSWD, DRY_RUN], &[Kind::Path])],
+    forms: &[
+        form(
+            &[CHECK_MODE, IGNORE_PASSWD, DRY_RUN, MANAGED],
+            &[Kind::Path],
+        ),
+        form(&[RETIRE, USER_SCOPE], &[]),
+    ],
 };
 
 /// `safix schema`.

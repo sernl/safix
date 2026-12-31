@@ -50,6 +50,8 @@
 //! is named by an absolute path on the sealed system volume, which is as fixed
 //! as a store path and is not something nixpkgs ships.
 
+mod retirement;
+pub use retirement::retire;
 mod verify;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -470,6 +472,8 @@ pub struct Options {
     pub ignore_passwd: bool,
     /// Perform every step except the atomic symlink swap.
     pub dry_run: bool,
+    /// Record this publication for removal by the owning module.
+    pub managed: bool,
 }
 
 /// Whether the environment says this is a dry activation.
@@ -645,6 +649,12 @@ pub(crate) fn install(
         entries().zip(&resolved),
         &placed,
         !manifest.user_mode,
+        || {
+            if options.managed {
+                retirement::record(&manifest, &directory, entries())?;
+            }
+            Ok(())
+        },
     )?;
     pending.published = true;
     prune(
@@ -654,7 +664,15 @@ pub(crate) fn install(
         generation,
     )?;
     let destinations: BTreeSet<&str> = entries().map(|entry| entry.path.as_str()).collect();
-    let retired = retire_copies(&placed, &copies, &destinations);
+    let retired = if placed.paths.is_subset(&copies) {
+        Ok(())
+    } else {
+        let result = retire_copies(&placed, &copies, &destinations);
+        if options.managed {
+            retirement::record(&manifest, &directory, entries())?;
+        }
+        result
+    };
     hooks(&restart, &reload, manifest.user_mode)?;
     retired
 }
@@ -719,6 +737,7 @@ fn publish_generation<'a>(
     outputs: impl Iterator<Item = (&'a ManifestSecret, &'a Resolved)>,
     placed: &CopyRecord,
     ownership: bool,
+    record: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mut links = Vec::new();
     let mut root_ordinal = 0;
@@ -754,6 +773,9 @@ fn publish_generation<'a>(
         .map_err(|cause| unwritable(directory, cause))?;
     if let Some(current) = &mut current {
         current.publish()?;
+    }
+    record()?;
+    if let Some(current) = &mut current {
         current.committed = true;
     }
     for link in &mut links {
@@ -1549,22 +1571,27 @@ pub fn runtime_directory() -> Result<String> {
         {
             return crate::host::darwin::directory();
         }
-        let named = "getconf DARWIN_USER_TEMP_DIR";
-        let answer = Command::new("getconf")
-            .arg("DARWIN_USER_TEMP_DIR")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| Error::InstallRuntimeDirUnknown {
-                asked: named.to_owned(),
-            })?;
-        let text = String::from_utf8_lossy(&answer.stdout).trim().to_owned();
-        if !answer.status.success() || text.is_empty() {
-            return Err(Error::InstallRuntimeDirUnknown {
-                asked: named.to_owned(),
-            });
-        }
-        Ok(text.trim_end_matches('/').to_owned())
+        session_directory()
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn session_directory() -> Result<String> {
+    let named = "getconf DARWIN_USER_TEMP_DIR";
+    let answer = Command::new("getconf")
+        .arg("DARWIN_USER_TEMP_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| Error::InstallRuntimeDirUnknown {
+            asked: named.to_owned(),
+        })?;
+    let text = String::from_utf8_lossy(&answer.stdout).trim().to_owned();
+    if !answer.status.success() || text.is_empty() {
+        return Err(Error::InstallRuntimeDirUnknown {
+            asked: named.to_owned(),
+        });
+    }
+    Ok(text.trim_end_matches('/').to_owned())
 }
 
 /// Convert one ssh private key to its age form.
@@ -3156,6 +3183,7 @@ mod tests {
                 check_mode: mode,
                 ignore_passwd: true,
                 dry_run: false,
+                managed: false,
             };
             run(&path, &options, &Recorded::default())
                 .expect("a check mode validates the manifest as written");

@@ -75,7 +75,7 @@ let
     )}
     ${common.boundedInstall {
       inherit cfg pkgs;
-    } "${cfg.installer.package}/bin/safix install ${manifest}"}
+    } "${cfg.installer.package}/bin/safix install --managed ${manifest}"}
   '';
 in
 {
@@ -245,6 +245,15 @@ in
   config = lib.mkMerge [
     {
       home.sessionVariables = sessionIdentity;
+      home.activation.safixRetire =
+        lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && !(cfg.enable && hasWork))
+          (
+            lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              if [[ -n ''${oldGenPath:-} && -x $oldGenPath/home-files/.local/share/safix/retire ]]; then
+                run "$oldGenPath/home-files/.local/share/safix/retire"
+              fi
+            ''
+          );
       home.activation.safixVerifyPublic = lib.mkIf (common.signed cfg && !(cfg.enable && hasWork)) (
         lib.hm.dag.entryBefore [ "writeBoundary" ] (common.publicDependency { inherit cfg pkgs; })
       );
@@ -391,6 +400,12 @@ in
         lib.hm.dag.entryBefore [ "checkLinkTargets" ] identityPreflight
       );
 
+      home.file.".local/share/safix/retire" = lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && hasWork) {
+        source = pkgs.writeShellScript "safix-retire" ''
+          exec ${cfg.installer.package}/bin/safix install --retire --user
+        '';
+      };
+
       launchd.agents.safix = lib.mkIf (cfg.installer.darwinUserStore && hasWork) {
         enable = true;
         config = {
@@ -400,6 +415,26 @@ in
       };
 
       systemd.user.services = lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && hasWork) {
+        safix-cleanup = {
+          Unit = {
+            Description = "Retire the safix store when installation is disabled";
+            DefaultDependencies = false;
+            Before = [ "safix.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.coreutils}/bin/true";
+            ExecStop = toString (
+              pkgs.writeShellScript "safix-retire" ''
+                if [[ ! -e ${lib.escapeShellArg "${config.xdg.configHome}/systemd/user/safix-cleanup.service"} ]]; then
+                  exec ${cfg.installer.package}/bin/safix install --retire --user
+                fi
+              ''
+            );
+          };
+          Install.WantedBy = [ "default.target" ];
+        };
         safix = {
           Unit = {
             Description = "Install safix secrets and render public templates";

@@ -2515,6 +2515,19 @@ fn invocation_path() -> Option<std::path::PathBuf> {
 /// runs as whatever the switch runs as and must not change the store.
 fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::INSTALL.form;
+    if let [action, rest @ ..] = arguments
+        && action == grammar::RETIRE.spelling
+    {
+        let user = match rest {
+            [] => false,
+            [flag] if flag == "--user" => true,
+            _ => return Err(Refusal::Usage { form: FORM }),
+        };
+        if !install::dry_activation_requested() {
+            install::retire(user)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
 
     let mut options = install::Options::default();
     let mut manifest: Option<String> = None;
@@ -2523,6 +2536,7 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         match argument.as_str() {
             word if word == grammar::IGNORE_PASSWD.spelling => options.ignore_passwd = true,
             word if word == grammar::DRY_RUN.spelling => options.dry_run = true,
+            word if word == grammar::MANAGED.spelling => options.managed = true,
             other => {
                 if let Some(named) = other.strip_prefix(grammar::CHECK_MODE.spelling) {
                     // The usage form rather than an unknown-option refusal:

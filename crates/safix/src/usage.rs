@@ -2145,11 +2145,14 @@ log, with the reason secretspec passes.
 /// `safix install -h`.
 pub const INSTALL: &str = "\
 safix install <manifest> [--check-mode=off|manifest|document|signed]
-                         [--ignore-passwd] [--dry-run]
+                         [--ignore-passwd] [--dry-run] [--managed]
+safix install --retire [--user]
 
 Install a manifest using raw age or SOPS YAML, JSON, dotenv, INI or binary.
 Decrypt with configured age, SSH or GnuPG identities, render templates in a
 private generation, publish it, then run changed-value service hooks.
+With --managed, record the files placed by the module for removal on disable.
+With --retire, remove only recorded files that have not been replaced.
 
 This is the verb an activation runs, not one an operator types. A NixOS
 activation script and a home-manager activation entry each invoke it against a
