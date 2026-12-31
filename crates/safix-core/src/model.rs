@@ -2022,6 +2022,9 @@ pub struct MachineSubject {
     pub owner: Option<String>,
     /// The tags this machine carries.
     pub tags: Vec<String>,
+    /// Optional SSH destination for a standalone installation.
+    #[serde(rename = "deployTo")]
+    pub deploy_to: Option<String>,
     /// Whether the machine is declared before its recipient is known; absent
     /// from the projection when false.
     #[serde(default)]

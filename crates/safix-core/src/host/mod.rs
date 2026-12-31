@@ -14,6 +14,14 @@ mod units;
 
 pub use tools::secure_cli;
 
+pub(crate) fn valid_address(address: &str) -> bool {
+    static ADDRESS: std::sync::LazyLock<std::result::Result<regex_lite::Regex, regex_lite::Error>> =
+        std::sync::LazyLock::new(|| regex_lite::Regex::new(r"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\[[a-fA-F0-9:.%]+\])$"));
+    ADDRESS
+        .as_ref()
+        .is_ok_and(|pattern| pattern.is_match(address))
+}
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, TryLockError};

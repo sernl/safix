@@ -348,6 +348,10 @@
         "tags": {
           "$ref": "#/$defs/strings"
         },
+        "deploy_to": {
+          "type": "string",
+          "pattern": "^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\\[[a-fA-F0-9:.%]+\\])$"
+        },
         "pending": {
           "type": "boolean"
         },
