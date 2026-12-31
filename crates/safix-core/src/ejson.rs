@@ -156,6 +156,10 @@ impl Ejson {
 }
 
 impl Endpoint for Ejson {
+    fn unauthenticated(&self, address: &str) -> Option<&std::path::Path> {
+        Some(&self.places.get(address)?.1)
+    }
+
     fn target(&self) -> &'static str {
         TARGET
     }

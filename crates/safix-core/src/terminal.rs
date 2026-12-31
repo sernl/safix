@@ -81,11 +81,16 @@ pub(crate) use say;
 /// standard error, and is repeated where that is not a terminal, so nobody
 /// approves what they were not shown. `None` when no terminal opens.
 pub(crate) fn ask(shown: &str, question: &str) -> Option<bool> {
-    let mut tty = std::fs::OpenOptions::new()
+    let tty = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/tty")
         .ok()?;
+    ask_on(tty, shown, question)
+}
+
+fn ask_on(mut tty: std::fs::File, shown: &str, question: &str) -> Option<bool> {
+    rustix::termios::tcflush(&tty, rustix::termios::QueueSelector::IFlush).ok()?;
     if !std::io::stderr().is_terminal() {
         tty.write_all(inert(shown).as_bytes()).ok()?;
     }
@@ -140,6 +145,25 @@ impl Drop for Lent {
 #[cfg(test)]
 mod tests {
     use super::{inert, inline};
+
+    #[test]
+    fn a_queued_yes_cannot_approve_the_next_question() {
+        use rustix::fs::{Mode, OFlags, open};
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        let control = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&control).unwrap();
+        unlockpt(&control).unwrap();
+        let slave = open(
+            ptsname(&control, Vec::new()).unwrap(),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .unwrap();
+        rustix::io::write(&control, b"yes\n").unwrap();
+        let mut echo = [0; 8];
+        rustix::io::read(&control, &mut echo).unwrap();
+        assert_ne!(super::ask_on(slave.into(), "", "Approve? "), Some(true));
+    }
 
     #[test]
     fn what_a_terminal_acts_on_is_spelled_out() {

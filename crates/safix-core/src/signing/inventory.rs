@@ -10,7 +10,8 @@ use std::fs;
 pub(super) struct Document {
     pub directory: String,
     pub paths: BTreeSet<String>,
-    pub entries: BTreeSet<String>,
+    /// By the path of each entry's definition record, as a statement names it.
+    pub entries: BTreeMap<String, Entry>,
     /// The members that hold neither a value nor a public output.
     pub records: BTreeSet<String>,
     /// Records of entries that are leaving for a file not yet written.
@@ -21,7 +22,20 @@ pub(super) struct Document {
     /// replace every version known, not just this one.
     pub admitted: bool,
     pub approved: bool,
+    /// Entries a signer has just let into this file.
+    pub admits: BTreeSet<String>,
 }
+/// One entry a document is declared to hold.
+#[derive(Debug, Default)]
+pub(super) struct Entry {
+    /// `user/name`, once for each holder.
+    pub names: BTreeSet<String>,
+    /// Its key in the document, empty where the whole file is the value.
+    key: String,
+    /// The plaintext output that holds it instead.
+    pub public: Option<String>,
+}
+
 pub(super) type Inventory = BTreeMap<String, Document>;
 
 /// Which document declares each member, and each document's logical directory.
@@ -123,7 +137,13 @@ pub(super) fn inventory(ws: &Workspace) -> Result<Inventory> {
                 )));
             }
             doc.directory = directory(logical)?;
-            doc.entries.insert(format!("{user}/{name}"));
+            let entry = doc
+                .entries
+                .entry(placement.definition_record.clone())
+                .or_default();
+            entry.names.insert(format!("{user}/{name}"));
+            entry.key.clone_from(&placement.key);
+            entry.public.clone_from(&placement.public);
             doc.records.extend(
                 [
                     Some(&placement.definition_record),
@@ -169,7 +189,15 @@ pub(super) fn readable(ws: &Workspace) -> Result<Inventory> {
             };
             let doc = files.entry(file.clone()).or_default();
             doc.directory = directory(file)?;
-            doc.entries.insert(format!("{user}/{name}"));
+            let entry = doc
+                .entries
+                .entry(p.logical_record.clone().unwrap_or_default())
+                .or_default();
+            entry.names.insert(format!("{user}/{name}"));
+            entry
+                .key
+                .clone_from(p.logical_key.as_ref().unwrap_or(&p.key));
+            entry.public.clone_from(&p.logical_public);
             doc.records.extend(
                 [
                     p.logical_record.as_ref(),
@@ -227,6 +255,55 @@ pub(super) fn remove(root: &Path, path: &str) -> Result<()> {
 }
 
 impl Document {
+    pub fn names(&self) -> BTreeSet<String> {
+        self.entries
+            .values()
+            .flat_map(|entry| entry.names.iter().cloned())
+            .collect()
+    }
+
+    /// Whether the current statement says that the file holds this entry.
+    pub fn names_entry(&self, id: &str) -> Result<bool> {
+        self.statement.as_deref().map_or(Ok(false), |bytes| {
+            Ok(Statement::parse(bytes)?.entries.contains(id))
+        })
+    }
+
+    /// The declared entries that have a value in the bytes `fetch` returns.
+    pub fn held(
+        &self,
+        path: &str,
+        fetch: impl Fn(&str) -> Result<Option<Vec<u8>>>,
+    ) -> Result<BTreeSet<String>> {
+        use crate::ciphertext::Format;
+        let bytes = fetch(path)?;
+        let keyed = matches!(
+            Format::from_path(Path::new(path))?,
+            Format::Yaml | Format::Json
+        );
+        let keys = match &bytes {
+            Some(bytes) if keyed && self.entries.values().any(|e| !e.key.is_empty()) => {
+                let text = std::str::from_utf8(bytes).map_err(|_| super::malformed())?;
+                crate::sops::document::keys_of(text)?
+            }
+            _ => BTreeMap::new(),
+        };
+        let mut held = BTreeSet::new();
+        for (id, entry) in &self.entries {
+            let present = match &entry.public {
+                Some(public) => fetch(public)?.is_some(),
+                None if keyed && !entry.key.is_empty() => {
+                    keys.get(&entry.key).is_some_and(|state| !state.empty)
+                }
+                None => bytes.is_some(),
+            };
+            if present {
+                held.insert(id.clone());
+            }
+        }
+        Ok(held)
+    }
+
     pub fn signed(
         &self,
         root: &Path,
@@ -242,6 +319,7 @@ impl Document {
         if !next.files.values().any(Option::is_some) {
             return Ok(None);
         }
+        next.entries = self.held(path, |member| read(root, member))?;
         next.sign(author, &roster.signers, &self.directory)
             .map(Some)
     }
@@ -333,6 +411,23 @@ impl Document {
             record.verify_bytes(member, value.as_deref())?;
             if let Some(value) = value {
                 put(store, member, &value)?;
+            }
+        }
+        // A value left behind by an entry that moved away, or one an edited
+        // declaration points another entry at, is no entry of this file until
+        // a signer says so.
+        for id in self.held(path, |member| read(store, member))? {
+            if !record.entries.contains(&id) {
+                let names = self.entries.get(&id).map(|e| &e.names);
+                return Err(fail(format!(
+                    "{path} holds a value for {}, but its signature does not name that entry. It may be a retired value. Review it with safix sign {path}.",
+                    names
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                )));
             }
         }
         self.statement = Some(bytes);

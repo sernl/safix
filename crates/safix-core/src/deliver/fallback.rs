@@ -132,7 +132,7 @@ pub fn ask(
                     slot.insert((selection, opened))
                 }
             };
-            match read(session, entry.name, &store.mapping)
+            match read(workspace, session, entry.name, &store.mapping)
                 .inspect_err(|_| unanswered(progress, entry.name, &store.target))?
             {
                 (address, Some(value)) => {
@@ -179,6 +179,7 @@ fn unanswered(progress: &dyn Progress, name: &str, store: &str) {
 
 /// The address one mapping names and what the store holds there.
 fn read(
+    workspace: &Workspace,
     session: &mut (Selection<'_>, Opened<'_>),
     name: &str,
     mapping: &str,
@@ -193,6 +194,17 @@ fn read(
             attribute: "flake.safix.lib.placements",
             cause: format!("a fallback names the mapping '{mapping}', which is not declared"),
         })?;
+    if workspace.signed.is_some()
+        && let Some(path) = endpoint.unauthenticated(&link.address)
+        && workspace.shares(path)
+    {
+        return Err(Error::SigningRefused {
+            reason: format!(
+                "{name} would fall back on {}, a file in a repository others can push to, and nothing says who wrote it. Review the value and store it with safix set.",
+                path.display()
+            ),
+        });
+    }
     // No declared field is asked for: a delivery carries the value alone.
     let reading = endpoint.read(&link.address, &ResolvedFields::default())?;
     endpoint.vouch(&link.address, reading.is_some())?;

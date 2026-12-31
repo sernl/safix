@@ -8,6 +8,7 @@ my %reviewed = (
     # Personal config, destination fences and external store exclusions.
     'access/mod.rs:begin' => 2, 'deliver/destination.rs:inside' => 2,
     'foreign.rs:locate' => 1, 'foreign.rs:refuse_governed' => 3,
+    'bridge.rs:clan_directory' => 1,
     # Enumerate names, inspect fences and policy; never parse an unsigned stray.
     'check.rs:fenced' => 2, 'check.rs:findings' => 3,
     'check.rs:orphaned_files' => 1, 'check.rs:policy' => 1,
@@ -35,7 +36,8 @@ my %reviewed = (
     'set.rs:refuse_bad_repository_state' => 1, 'set.rs:run_committing' => 1,
     'set.rs:run_missing_among' => 1, 'set.rs:value_changed' => 1,
     # Relocation takes its source from the session, except in unsigned projects.
-    'fix.rs:named_move' => 1, 'fix.rs:relocate_document' => 1, 'fix.rs:run' => 1,
+    'fix.rs:named_move' => 1, 'fix.rs:relocate_document' => 1,
+    'fix.rs:converge' => 1, 'fix.rs:heads' => 4,
     # Merging authenticates Git stages and both tips, not worktree contents.
     'merge/mod.rs:publish_with_policy' => 1, 'merge/mod.rs:run' => 2,
     'merge/repository.rs:vault' => 1, 'merge/vault.rs:pointer' => 1,

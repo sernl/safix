@@ -18,11 +18,10 @@ An empty value counts as unset for every variable on this page unless its entry 
 The absolute path of a signing key outside the repository and vault, instead of `key` in `[signing]` in your personal `config.toml`.
 Use the public key file for a key held by an SSH agent.
 
-#### `SAFIX_TRUSTED_SIGNERS`
+#### `SAFIX_TRUSTED_ROSTER`
 
-The complete set of SSH `SHA256:` fingerprints for a trusted roster, separated by commas or whitespace.
-An empty list is refused.
-Use a [protected CI setting](../guides/signing.md), never a list supplied by the checkout.
+The SHA-256 digest of a signed roster that the checkout must contain in its roster history or use as its current roster.
+Copy the line from `safix trust --show` in a trusted clone into [protected CI settings](../guides/signing.md), never from the checkout under review.
 
 ## Where a run is rooted
 

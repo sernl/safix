@@ -301,6 +301,37 @@ impl Lineage {
         past.map_or(Ok(None), |past| self.builds_on(scene, &past.node, older))
     }
 
+    /// A missing or fabricated parent must not let a historical signer claim
+    /// an arbitrary serial and prevent the next write. Verify the ancestry
+    /// iteratively: the repository, not the stack, bounds its depth.
+    pub fn ordered(&self, scene: Scene<'_>, node: &Node) -> Result<bool> {
+        let reachable = self.reachable(scene)?;
+        let mut pending = vec![node];
+        let mut seen = BTreeSet::new();
+        while let Some(child) = pending.pop() {
+            let mut highest = 0;
+            for digest in &child.parents {
+                let parent = match reachable.get(&child.path, digest) {
+                    Some(past) => past,
+                    None => {
+                        let Some(past) = self.elsewhere(scene)?.get(&child.path, digest) else {
+                            return Ok(false);
+                        };
+                        past
+                    }
+                };
+                highest = highest.max(parent.node.serial);
+                if seen.insert(digest) {
+                    pending.push(&parent.node);
+                }
+            }
+            if highest.checked_add(1) != Some(child.serial) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The highest version reachable from `head` that `current` neither is nor
     /// builds on. Only a candidate for refusal costs a signature check.
     pub fn passed_over(
@@ -324,7 +355,9 @@ impl Lineage {
             {
                 continue;
             }
-            if (self.kind.vouched)(scene, path, directory, &past.bytes)? {
+            if self.ordered(scene, &past.node)?
+                && (self.kind.vouched)(scene, path, directory, &past.bytes)?
+            {
                 found = Some(version);
             }
         }
@@ -350,7 +383,7 @@ impl Lineage {
                 Some(past),
             ));
         }
-        candidates.sort_by(|(a, _), (b, _)| b.serial.cmp(&a.serial));
+        candidates.sort_by_key(|(version, _)| std::cmp::Reverse(version.serial));
         let mut tips: Vec<Version> = Vec::new();
         'next: for (version, past) in candidates {
             for tip in &tips {
@@ -361,7 +394,8 @@ impl Lineage {
                 }
             }
             if let Some(past) = past
-                && !(self.kind.vouched)(scene, path, directory, &past.bytes)?
+                && (!self.ordered(scene, &past.node)?
+                    || !(self.kind.vouched)(scene, path, directory, &past.bytes)?)
             {
                 continue;
             }
