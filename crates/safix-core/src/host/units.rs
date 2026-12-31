@@ -230,13 +230,10 @@ fn labels(rotation: bool) -> impl Iterator<Item = &'static str> {
 pub(super) fn check(files: &Files, removing: bool) -> Result<()> {
     for (path, hash) in files {
         match path.symlink_metadata() {
-            Err(error) if removing && error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if removing && error.kind() == std::io::ErrorKind::NotFound => {}
             Ok(meta)
                 if meta.is_file()
-                    && crate::digest::sha256_hex(&fs::read(path).map_err(io(path))?) == *hash =>
-            {
-                ()
-            }
+                    && crate::digest::sha256_hex(&fs::read(path).map_err(io(path))?) == *hash => {}
             _ => {
                 return Err(fail(format!(
                     "{} is missing or has been edited; restore it before continuing",

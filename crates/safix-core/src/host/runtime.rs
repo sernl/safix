@@ -199,8 +199,8 @@ pub(super) fn prepare(host: &Host<'_>, config: &Config) -> Result<()> {
     if host.user {
         directory(host, config)?;
     }
-    if let Some(image) = &config.initrd {
-        image.prepare()?;
+    if config.initrd.is_some() {
+        super::boot::Image::prepare()?;
     }
     Ok(())
 }

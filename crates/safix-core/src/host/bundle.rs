@@ -22,6 +22,10 @@ const MANIFEST: &str = "manifest.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent consent flags in the wire format"
+)]
 struct Header {
     version: u32,
     subject: String,
@@ -90,21 +94,24 @@ impl Bundle {
             user.then_some(subject),
         )?;
         let mut documents = BTreeMap::new();
-        let mut names = BTreeMap::new();
+        let mut names = BTreeMap::<String, String>::new();
         for entry in &mut resolved.secrets {
             let path = &mut entry.sops_file;
             let relative = path
                 .to_str()
                 .ok_or_else(|| fail("invalid ciphertext path"))?;
-            if !names.contains_key(relative) {
+            *path = if let Some(hash) = names.get(relative) {
+                PathBuf::from(hash)
+            } else {
                 let file = workspace.vault_absolute(relative)?;
                 let bytes = read_file(&file)?;
                 document(&bytes, entry.format)?;
                 let hash = sha256_hex(&bytes);
                 names.insert(relative.to_owned(), hash.clone());
+                let name = PathBuf::from(&hash);
                 documents.insert(hash, bytes);
-            }
-            *path = PathBuf::from(&names[relative]);
+                name
+            };
             if entry.path.is_empty() {
                 entry.path = destination(&entry.name, entry.delivery, entry.needed_for, user);
             }

@@ -124,7 +124,7 @@ impl Image {
         Ok(())
     }
 
-    pub(super) fn prepare(&self) -> Result<()> {
+    pub(super) fn prepare() -> Result<()> {
         let info = fs::read_to_string("/proc/meminfo").map_err(io(Path::new("/proc/meminfo")))?;
         let capacity = info
             .lines()
@@ -187,7 +187,7 @@ impl Image {
     }
 
     pub(super) fn rebuild(&self, bundle: Option<&Path>) -> Result<()> {
-        self.prepare()?;
+        Self::prepare()?;
         let images = kernels()?;
         for (kernel, path) in images {
             let next = path.with_extension("safix-new");

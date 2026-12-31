@@ -9,6 +9,7 @@ mod transaction;
 mod units;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
@@ -150,6 +151,7 @@ pub fn deliver(
 }
 
 /// Where the ciphertext goes.
+#[derive(Clone, Copy)]
 pub enum Destination<'a> {
     /// A new directory.
     Directory(&'a Path),
@@ -381,13 +383,14 @@ impl Host<'_> {
             self.root.display()
         );
         for path in files.keys() {
-            preview.push_str(&format!("\n  {}", path.display()));
+            let _ = write!(preview, "\n  {}", path.display());
         }
         if options.generate_key {
-            preview.push_str(&format!(
+            let _ = write!(
+                preview,
                 "\nUse age identity {} (retained on removal).",
                 self.key().display()
-            ));
+            );
         }
         if initrd.is_some() {
             preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
@@ -435,7 +438,7 @@ impl Host<'_> {
             );
         }
         for path in config.files.keys() {
-            preview.push_str(&format!("\n  {}", path.display()));
+            let _ = write!(preview, "\n  {}", path.display());
         }
         log(self.progress, &preview);
         if !confirm("Remove safix from this host? [y/N] ")? {

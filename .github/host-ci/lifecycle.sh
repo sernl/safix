@@ -86,7 +86,8 @@ else
     sudo install -d -m 755 /run/sshd
     ssh-keygen -q -t ed25519 -N '' -f "$work/host"
     ssh-keygen -q -t ed25519 -N '' -f "$work/client"
-    sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -o "AuthorizedKeysFile=$work/client.pub" -o ListenAddress=127.0.0.1 -p 2322 -o "PidFile=$work/pid" -o PasswordAuthentication=no
+    sudo install -m 644 "$work/client.pub" /run/sshd/safix-authorized
+    sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -o AuthorizedKeysFile=/run/sshd/safix-authorized -o UsePAM=yes -o KbdInteractiveAuthentication=no -o ListenAddress=127.0.0.1 -p 2322 -o "PidFile=$work/pid" -o PasswordAuthentication=no
     printf 'Host safix-loop\n HostName 127.0.0.1\n User %s\n Port 2322\n IdentityFile %s/client\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$(id -un)" "$work" "$work" > "$work/config"
     printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" > "$work/ssh"
     chmod 700 "$work/ssh"
