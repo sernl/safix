@@ -134,10 +134,12 @@ pub const SIGN: &str = "\
 safix sign <file>
 safix sign --adopt
 safix sign --roster
+safix sign --declarations
 safix sign --new-roster
 
 Review one ciphertext and its records, adopt signing in a clean tree, approve
-a roster change, or replace the repository identity after losing the last key.
+a roster or declaration change, or replace the repository identity after losing
+the last key. --declarations shows the old and new rules before signing them.
 Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
 ";
 pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
@@ -2210,7 +2212,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
-  safix sign     <file> | --adopt | --roster | --new-roster  review and sign files or the roster
+  safix sign     <file> | --adopt | --roster | --declarations | --new-roster  review and sign files, declarations or the roster
   safix trust    [--show | --forget]                compare and remember signer fingerprints
   safix fix      [--yes]                            converge policy and ciphertext
   safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts

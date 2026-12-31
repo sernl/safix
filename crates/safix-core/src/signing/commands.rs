@@ -18,6 +18,8 @@ pub enum Action<'a> {
     NewRoster,
     /// Review and approve changed declarations.
     Roster,
+    /// Review and approve effective operational rules.
+    Declarations,
     /// Review and sign a single stored path.
     File(&'a str),
     /// Compare and pin the roster.
@@ -111,9 +113,10 @@ fn start(
         }
     }
     print_keys(roster, progress)?;
+    let declarations = super::declarations::adopt(ws, roster, author, progress)?;
     confirm(
         prompt,
-        "Sign these files as they are today? Earlier replacements cannot be detected. [y/N] ",
+        "Sign these files and rules as they are today? Earlier replacements cannot be detected. [y/N] ",
     )?;
     let signed = roster.sign(author, &roster.signers)?;
     let mut records = Vec::new();
@@ -131,10 +134,12 @@ fn start(
         paths.push(path);
     }
     put(ws.root(), CURRENT, &signed)?;
+    put(ws.root(), super::declarations::PATH, &declarations)?;
+    let metadata = [CURRENT.to_owned(), super::declarations::PATH.to_owned()];
     let identity = ws.git().author_identity(ws.root())?;
     let message = "feat(safix): adopt secret file signing";
     if ws.root() == ws.vault_root() {
-        paths.push(CURRENT.to_owned());
+        paths.extend(metadata);
         crate::git::commit_written_files(
             ws.git(),
             ws.root(),
@@ -152,7 +157,7 @@ fn start(
             message,
             message,
             &paths,
-            &[CURRENT.to_owned()],
+            &metadata,
             &identity,
         )?;
     }
@@ -402,6 +407,9 @@ pub fn manage(
         return Err(fail(
             "Review the changed declarations with safix sign --roster first.",
         ));
+    }
+    if matches!(action, Action::Declarations) {
+        return super::declarations::approve(&ws, &roster, &author, progress, &mut anchor);
     }
     let Action::File(file) = action else {
         return Err(super::malformed());

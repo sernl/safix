@@ -294,6 +294,7 @@ impl<'a> Selection<'a> {
         target: Option<Target>,
         only: &[String],
     ) -> Result<Self> {
+        workspace.verify_rules(|| crate::signing::declarations::Selection::store(target, only))?;
         let wants = |wanted: Target| target.is_none() || target == Some(wanted);
         let names = |wanted: Target| {
             if target == Some(wanted) { only } else { &[] }

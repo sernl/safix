@@ -137,7 +137,8 @@ pub(crate) struct Session {
     author: OnceLock<Author>,
     pub(crate) options: Options,
     enrollment: Option<(Vec<u8>, Vec<u8>)>,
-    persist: bool,
+    pub(super) persist: bool,
+    pub(super) declarations: Mutex<super::declarations::Snapshot>,
 }
 
 struct Snapshot {
@@ -370,6 +371,9 @@ impl Session {
             Some(Snapshot::new(ws, ws.root(), inventory::readable(ws)?)?)
         };
         let session = Self {
+            declarations: Mutex::new(super::declarations::Snapshot::load(
+                ws, &roster, trust, options.allow_older,
+            )?),
             roster,
             documents,
             readable,

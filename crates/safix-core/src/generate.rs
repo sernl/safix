@@ -314,6 +314,7 @@ fn walk(
     if order.is_empty() {
         return Ok(0);
     }
+    workspace.verify_rules(|| crate::signing::declarations::Selection::generators(user, order))?;
     workspace.refuse_unwalkable_storage()?;
 
     let fragments = prepare_fragments(workspace, user, order, options.allow_disk_staging)?;

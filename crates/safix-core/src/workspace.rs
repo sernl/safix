@@ -60,6 +60,8 @@ pub struct Workspace {
     source: DeclarationSource,
     profile: Option<String>,
     projection: OnceLock<Projection>,
+    // Check and consume the same Nix evaluation, including during a declaration edit.
+    signed_inputs: OnceLock<Box<[OnceLock<serde_json::Value>]>>,
     contract: OnceLock<Contract>,
 }
 
@@ -121,6 +123,7 @@ impl Workspace {
     pub fn discover_for(nix: Nix, options: crate::signing::Options) -> Result<Self> {
         let mut ws = Self::discover_roots(nix)?;
         ws.signed = crate::signing::Session::open(&ws, options)?;
+        ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
         Ok(ws)
     }
 
@@ -136,7 +139,12 @@ impl Workspace {
     }
 
     pub(crate) fn signing_declaration(&self) -> Result<Option<crate::signing::Declaration>> {
-        self.eval(Attribute::Signing)
+        let declaration: Option<crate::signing::Declaration> = self.eval(Attribute::Signing)?;
+        if declaration.is_some() && !self.resolved_without_nix() {
+            self.signed_inputs
+                .get_or_init(|| Attribute::ALL.map(|_| OnceLock::new()).into());
+        }
+        Ok(declaration)
     }
 
     pub(crate) fn discover_roots(nix: Nix) -> Result<Self> {
@@ -307,6 +315,7 @@ impl Workspace {
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`] from nix, or a
     /// declaration-file refusal from the resolver built in.
     pub fn require_reason(&self) -> Result<crate::access::Level> {
+        self.verify_rules(|| crate::signing::declarations::Selection::one("policy/requireReason"))?;
         self.eval(Attribute::RequireReason)
     }
 
@@ -350,7 +359,7 @@ impl Workspace {
     }
 
     /// The projection of the declaration file, resolved once.
-    fn projection(&self) -> Result<&Projection> {
+    pub(crate) fn projection(&self) -> Result<&Projection> {
         cached(&self.projection, || {
             let DeclarationSource::DeclarationFile { path } = &self.source else {
                 return Err(Error::NeedsNix {
@@ -364,9 +373,23 @@ impl Workspace {
     }
 
     /// One attribute, from whichever resolver this run's declarations need.
-    fn eval<T: DeserializeOwned>(&self, attribute: Attribute) -> Result<T> {
+    pub(crate) fn signed_input(&self, attribute: Attribute) -> Result<&serde_json::Value> {
         if self.resolved_without_nix() {
-            serde_json::from_value(self.projection()?.json(attribute)).map_err(|cause| {
+            return Ok(self.projection()?.value(attribute));
+        }
+        let input = self
+            .signed_inputs
+            .get()
+            .and_then(|inputs| inputs.get(attribute as usize))
+            .ok_or_else(|| Error::SigningRefused {
+                reason: "No signed projection. Reload the declarations.".to_owned(),
+            })?;
+        cached(input, || self.nix.eval_json(&self.root, attribute))
+    }
+
+    fn eval<T: DeserializeOwned>(&self, attribute: Attribute) -> Result<T> {
+        if self.resolved_without_nix() || self.signed_inputs.get().is_some() {
+            T::deserialize(self.signed_input(attribute)?).map_err(|cause| {
                 Error::NixSchemaMismatch {
                     attribute: attribute.declared_as(),
                     cause: cause.to_string(),
@@ -429,6 +452,7 @@ impl Workspace {
             vault_creation_rules_text: OnceLock::new(),
             profile: None,
             projection: OnceLock::new(),
+            signed_inputs: OnceLock::new(),
             contract: OnceLock::new(),
         }
     }
@@ -712,6 +736,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn onboarding_hook(&self) -> Result<String> {
+        self.verify_rules(|| crate::signing::declarations::Selection::one("hook/onboarding"))?;
         let hook: Option<String> = self.eval(Attribute::OnboardingHook)?;
         Ok(hook.unwrap_or_default())
     }
@@ -727,6 +752,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn enroll_hook(&self) -> Result<String> {
+        self.verify_rules(|| crate::signing::declarations::Selection::one("hook/enroll"))?;
         let hook: Option<String> = self.eval(Attribute::EnrollHook)?;
         Ok(hook.unwrap_or_default())
     }
@@ -739,6 +765,7 @@ impl Workspace {
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn age_plugins(&self) -> Result<&crate::recipient::Plugins> {
         cached(&self.age_plugins, || {
+            self.verify_rules(|| crate::signing::declarations::Selection::one("policy/agePlugins"))?;
             let declared: Option<crate::recipient::Plugins> = self.eval(Attribute::AgePlugins)?;
             Ok(declared.unwrap_or_default())
         })

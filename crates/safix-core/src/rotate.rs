@@ -74,6 +74,11 @@ impl Due {
 /// Any refusal from evaluating the nix half, and
 /// [`Error::StampRecordUnparsable`] for a record that cannot be read.
 pub fn due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
+    workspace.verify_rules(|| {
+        crate::signing::declarations::Selection::prefix(
+            only.map_or_else(|| "rotation/".to_owned(), |user| format!("rotation/{user}/")),
+        )
+    })?;
     let placements = workspace.placements()?;
     let plan = workspace.generator_plan()?;
     let now = stamps::now();

@@ -462,6 +462,7 @@ pub(crate) fn selected<'a>(
     direction: Option<Direction>,
     only: &[String],
 ) -> Result<Vec<&'a Mapping>> {
+    workspace.verify_rules(|| crate::signing::declarations::Selection::mappings("clan", only))?;
     let bridge = workspace.bridge()?;
     if only.is_empty() {
         return Ok(match direction {
