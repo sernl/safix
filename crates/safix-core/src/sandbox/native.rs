@@ -25,6 +25,8 @@ const LIBRARIES: &[&str] = &[
     "/usr/lib64",
     "/usr/local/lib",
     "/usr/local/lib64",
+];
+const SUPPORT: &[&str] = &[
     "/usr/share/perl",
     "/usr/share/perl5",
     "/usr/local/share/perl",
@@ -79,7 +81,11 @@ fn resolve(generator: &str, name: &str) -> Result<PathBuf> {
         .ok_or_else(missing)?
         .canonicalize()
         .map_err(|_| missing())?;
-    if !system_program(&real) || !system_program(&parent) {
+    // A system command can link into a library directory, as Ubuntu's
+    // coreutils do. Those directories need not become PATH entries.
+    let library_target =
+        cfg!(target_os = "linux") && LIBRARIES.iter().any(|dir| real.starts_with(dir));
+    if !(system_program(&parent) && (system_program(&real) || library_target)) {
         return Err(unavailable(
             generator,
             name,
@@ -262,7 +268,7 @@ impl NativeShell {
         command.args(["--new-session", "--die-with-parent", "--tmpfs", "/"]);
         // Bind each spelling independently: /bin and /lib can be directories or
         // symlinks into /usr. Never bind /usr itself or the parent's procfs.
-        for dir in PROGRAMS.iter().chain(LIBRARIES) {
+        for dir in PROGRAMS.iter().chain(LIBRARIES).chain(SUPPORT) {
             command.args(["--ro-bind-try", dir, dir]);
         }
         if self.store {
