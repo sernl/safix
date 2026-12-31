@@ -81,7 +81,8 @@ sudo semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/token'
 
 The rule names the actual file in each numbered generation, not the `/run/safix` symlink.
 Safix applies the policy before switching generations.
-Restart the consumer after an update or rollback if it reads credentials only on start.
+Set `restart_units = ["nginx.service"]` on the entry so that updates and rollbacks ask systemd to restart nginx.
+The restart is asynchronous; check `systemctl status nginx` before relying on the new value.
 Check the service's own SELinux policy and inspect `sudo ausearch -m avc -i` for denials rather than disabling enforcement.
 
 On Alpine, setup adds `safix` to OpenRC's `boot` runlevel.

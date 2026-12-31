@@ -43,6 +43,7 @@ A change to it is a breaking change whether or not any rust changed.
   `upload` reads the machine's recipient from either form of declaration.
 - Flakes and `mkVault` projects that set `declarationFile` expose `safix.lib.declarationSources` so the editing commands can distinguish a file declaration from a nix definition.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
+  On SELinux systems, the machine installer applies the local file-context policy before making a new generation available.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
