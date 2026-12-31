@@ -118,7 +118,13 @@ rebuild)
     echo "if [ \"\${1:-}\" != prereqs ] && [ -f /etc/safix-initrd/identity.txt ]; then" >>"$hook"
     echo "echo 'safix: testing $3' >/dev/kmsg || :" >>"$hook"
     case $3 in
-    missing) echo 'rm -f /usr/bin/age /usr/local/bin/age /bin/age' >>"$hook" ;;
+    missing)
+        # Omit the tool at build time; dracut need not supply rm in pre-udev.
+        local_module=$(</root/original-module)
+        [[ $local_module == *'age sops'* ]]
+        printf '%s\n' "${local_module/age sops/sops}" >"$module"
+        echo 'if command -v age >/dev/null; then echo "safix: age still present" >/dev/kmsg; fi' >>"$hook"
+        ;;
     identity)
         if [[ $2 == dracut ]]; then
             head -n -1 /root/original-module >"$module"
@@ -148,7 +154,7 @@ verify)
         dmesg | grep -F 'safix: initrd installation succeeded'
     else
         dmesg | grep -F "safix: testing $2"
-        if dmesg | grep -F 'safix: keygen error'; then exit 1; fi
+        if dmesg | grep -E 'safix: (keygen error|age still present)'; then exit 1; fi
         dmesg | grep -F 'safix: initrd installation failed; continuing without early values'
     fi
     test -s /run/safix/session
