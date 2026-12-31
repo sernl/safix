@@ -65,7 +65,8 @@ The transfer names no value, and the remote command line holds none.
 
 ## D4. At every boot
 
-`safix host setup` runs once on the machine as root, shows what it will write, and asks.
+`safix host setup <machine>` runs once on the machine as root, records its name, shows what it will write, and asks.
+Until then no bundle is accepted, and no sender can change the registered name.
 It writes a unit that installs the current bundle early in the boot, before ordinary services: a systemd service, an OpenRC service, or a launchd daemon.
 `safix host remove` takes away what it wrote except a generated identity.
 The preview and the completion message name the file, explain that its holder can decrypt the machine's values and say how to delete it.
@@ -77,7 +78,11 @@ Where a distribution has no `keys` group, the store belongs to root's group, and
 
 With `--user` the same serves one person's own files through a user unit or a launchd agent, as home-manager does.
 On Linux, the kernel must report tmpfs or ramfs under `XDG_RUNTIME_DIR`; warn if pages can reach swap not known to be encrypted.
-On macOS use a private RAM disk if the user can mount one, otherwise refuse without explicit consent to disk storage.
+On macOS, `sudo safix host setup --user-store NAME` provides a separate tmpfs at boot, owned by the local account with mode `0700`.
+Verify the mount, owner and permissions on each installation, including when home-manager opts in.
+Without it, refuse `host setup --user` unless the user explicitly accepts disk storage.
+Do not use an unprivileged RAM disk: raw and block device nodes are readable by other accounts at creation.
+Exclusive opens after restricting both nodes detect earlier readers, but cannot prevent the operating system resetting device permissions after mounting.
 macOS may page memory to encrypted swap.
 
 ## D5. The early phases
@@ -103,7 +108,7 @@ When changing or removing the identity, rebuild every kernel's image and report 
 Setup prints the public `ssh-ed25519` line for the host key.
 For that recipient, age and sops read the SSH private key directly, as they do for `ssh-rsa`.
 An `age1…` recipient derived from an SSH key requires `ssh-to-age`; if absent, install the tool or declare the public SSH line and run `safix fix`.
-`safix host setup --generate-key` makes an age identity instead, and `pending = true` works as it does on NixOS.
+`safix host setup <machine> --generate-key` makes an age identity instead, and `pending = true` works as it does on NixOS.
 
 ## D7. Script generators
 

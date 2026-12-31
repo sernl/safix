@@ -1,0 +1,87 @@
+---
+title: "A Mac without Nix"
+---
+
+## Install for the machine
+
+Install the [release](../../README.md), `age`, `age-keygen` and `sops` in a stable directory under administrator control.
+Do not give a root daemon a PATH containing software another account can replace.
+The examples assume `/usr/local/bin` and its parents are owned by root and not writable by other accounts.
+If you use Homebrew, do not run its user-writable binaries as root.
+
+On the Mac, create a launch daemon and a machine identity.
+
+```sh
+sudo safix host setup studio --generate-key
+```
+
+Back up `/var/db/safix/identity.txt` securely.
+Only its printed public recipient goes into your [project](../tutorials/first-secret-without-nix.md).
+Add the machine and grant it a value, merging the entry into your existing profile.
+
+```toml
+[machines.studio]
+recipient = "age1…"
+
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["studio"] }
+```
+
+Commit the declaration, run `safix fix --yes` and commit any resulting policy changes.
+For a new value use `safix set alice token` and enter it at the prompt.
+Build a bundle on the operator's machine and transfer the directory over an authenticated connection.
+
+```sh
+safix bundle studio --output ./studio-bundle
+```
+
+On the Mac, install only bundles from a trusted administrator.
+The installer can run identity commands and change files and services as root.
+
+```sh
+sudo safix host update --from ./studio-bundle
+sudo safix host status
+sudo launchctl print system/org.safix.install
+```
+
+`/var/run/safix/token` points into the current generation on a 128 MiB tmpfs.
+The store disappears at shutdown and the daemon installs it again at boot.
+macOS may page memory to encrypted swap.
+Launchd does not guarantee ordering between independent daemons: consumers must wait for the path or fail closed and retry.
+Use launchd labels in `restart_units`; launchd has no generic reload operation.
+The Linux early boot phases are not available.
+
+## Install for one account
+
+Ask an administrator to mount a separate private tmpfs for the local account `alice`.
+
+```sh
+sudo safix host setup --user-store alice
+```
+
+The administrator's daemon remounts it at every boot.
+The store is `/private/var/run/safix-user-UID/safix`, where `UID` is the number printed by `id -u` as Alice.
+The parent must be a tmpfs owned by that account with mode `0700`.
+Without it setup refuses unless Alice explicitly chooses `--allow-disk-store`, which writes values under her temporary directory on disk.
+
+In Alice's graphical login session, with her existing identity available without prompts, run:
+
+```sh
+safix host setup alice --user
+```
+
+Use `safix bundle alice --user --output ./alice-bundle` on the operator's machine, then `safix host update --user --from ./alice-bundle` as Alice.
+Pin `--machine studio` on both setup and bundle if using machine overrides.
+The login agent reinstalls the selected bundle at login.
+To check rotation daily, add `--rotate /absolute/path/to/clone` at setup.
+This runs `safix rotate --due --yes` in the checkout and commits locally without pushing.
+
+## Undo a deployment
+
+`sudo safix host rollback` reinstalls the previous machine bundle.
+For Alice, use `safix host rollback --user` instead.
+Stop consumers before removal: an open file can outlive its path, and a process can retain a value in memory.
+Run `safix host remove --user` as Alice before `sudo safix host remove --user-store alice` as the administrator.
+Remove the machine installation separately with `sudo safix host remove`.
+Removal leaves generated identities intact and does not revoke access.
+See the [command reference](../reference/cli/hosts.md) for failure and recovery behaviour.

@@ -211,7 +211,7 @@ pub(super) fn directory(host: &Host<'_>, config: &Config) -> Result<String> {
     }
     #[cfg(target_os = "macos")]
     if !config.disk {
-        return super::darwin::mount(&host.root);
+        return super::darwin::directory();
     }
     #[cfg(target_os = "linux")]
     if config.disk {
@@ -339,15 +339,4 @@ pub(super) fn unmount(path: &Path) -> Result<()> {
         run(Command::new("umount").arg(path))?;
     }
     fs::remove_dir(path).map_err(io(path))
-}
-
-pub(super) fn release(host: &Host<'_>, config: &Config) -> Result<()> {
-    if let Some(image) = &config.initrd {
-        image.release()?;
-    }
-    if host.user && !config.disk {
-        #[cfg(target_os = "macos")]
-        super::darwin::detach(&host.root)?;
-    }
-    Ok(())
 }

@@ -826,6 +826,7 @@ const GENERATE_KEY: Flag = Flag::switch("--generate-key");
 const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
 const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
+const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
@@ -845,9 +846,11 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
     form: "host setup|update|rollback|status|remove [--user] [options]",
     summary: "manage local installation at boot or login",
     forms: &[
+        form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
         form(
             &[
                 USER_SCOPE,
+                MACHINE,
                 YES,
                 FROM,
                 GENERATE_KEY,

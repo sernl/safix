@@ -162,6 +162,12 @@ impl Bundle {
     }
 
     fn validate(&self) -> Result<()> {
+        if self.subject().is_empty()
+            || self.machine().is_empty()
+            || (!self.manifest.user_mode && self.subject() != self.machine())
+        {
+            return Err(fail("invalid bundle subject or machine"));
+        }
         let mut paths = BTreeSet::new();
         for path in self
             .manifest
@@ -327,11 +333,21 @@ impl Bundle {
     }
 
     pub(super) fn open(directory: &Path) -> Result<Self> {
-        Self::decode(|name| read_file(&directory.join(name)))
+        let bundle = Self::decode(|name| read_file(&directory.join(name)))?;
+        for entry in fs::read_dir(directory).map_err(io(directory))? {
+            let name = entry.map_err(io(directory))?.file_name();
+            if !name.to_str().is_some_and(|name| {
+                matches!(name, HEADER | MANIFEST) || bundle.documents.contains_key(name)
+            }) {
+                return Err(fail("unreferenced file in bundle directory"));
+            }
+        }
+        Ok(bundle)
     }
 
     fn decode(mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
-        let header: Header = serde_json::from_slice(&read(HEADER)?)
+        let header_bytes = read(HEADER)?;
+        let header: Header = serde_json::from_slice(&header_bytes)
             .map_err(|_| fail("unrecognized bundle header; check the safix version"))?;
         if header.version != VERSION {
             return Err(fail(format!(
@@ -346,6 +362,9 @@ impl Bundle {
         let manifest: Manifest = serde_json::from_slice(&bytes)
             .map_err(|_| fail("unrecognized bundle manifest; check the safix version"))?;
         manifest.validate_version()?;
+        if json(&header)? != header_bytes || json(&manifest)? != bytes {
+            return Err(fail("noncanonical or duplicate bundle fields"));
+        }
         let mut documents = BTreeMap::new();
         for entry in &manifest.secrets {
             let name = entry

@@ -48,6 +48,24 @@ fn clear_slot(path: &Path) -> Result<()> {
     Ok(())
 }
 
+impl Config {
+    fn machine(&self) -> &str {
+        self.machine.as_deref().unwrap_or(&self.subject)
+    }
+
+    pub(super) fn check_target(&self, bundle: &Bundle, user: bool) -> Result<()> {
+        if bundle.manifest.user_mode != user
+            || bundle.subject() != self.subject
+            || bundle.machine() != self.machine()
+        {
+            return Err(fail(
+                "bundle machine, subject or user scope differs from local setup",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
         let path = self.root.join("index.json");
@@ -68,17 +86,10 @@ impl Host<'_> {
         Ok(self.index()?.current.map(|slot| self.slot(slot)))
     }
 
-    pub(super) fn pull(
-        &self,
-        from: &Path,
-        subject: Option<&str>,
-        machine: Option<&str>,
-    ) -> Result<Bundle> {
+    pub(super) fn pull(&self, from: &Path, subject: &str, machine: &str) -> Result<Bundle> {
         if from.join("bundle.json").is_file() {
             return Bundle::open(from);
         }
-        let subject =
-            subject.ok_or_else(|| fail("name a machine or user for the first host update"))?;
         let directory = from.canonicalize().map_err(io(from))?;
         if !directory.join("safix.toml").is_file() {
             return Err(fail("--from must contain bundle.json or safix.toml"));
@@ -86,7 +97,7 @@ impl Host<'_> {
         let previous = std::env::current_dir().map_err(io(from))?;
         std::env::set_current_dir(&directory).map_err(io(from))?;
         let result = Workspace::discover()
-            .and_then(|workspace| Bundle::build(&workspace, subject, machine, self.user));
+            .and_then(|workspace| Bundle::build(&workspace, subject, Some(machine), self.user));
         std::env::set_current_dir(&previous).map_err(io(&previous))?;
         result
     }
@@ -97,18 +108,15 @@ impl Host<'_> {
             .current()?
             .map(|path| Bundle::open(&path))
             .transpose()?;
-        let bound = live
-            .as_ref()
-            .map(Bundle::subject)
-            .or(config.subject.as_deref());
+        if let Some(bundle) = &live {
+            config.check_target(bundle, self.user)?;
+        }
         if matches!(action, Action::Status) {
             log(
                 self.progress,
                 &format!(
                     "configured for {}; current: {:?}; previous: {:?}",
-                    bound.unwrap_or("first deployment"),
-                    index.current,
-                    index.previous
+                    config.subject, index.current, index.previous
                 ),
             );
             if self.root.join("next.json").exists() {
@@ -123,8 +131,8 @@ impl Host<'_> {
         let (slot, incoming) = match action {
             Action::Boot => {
                 runtime::prepare(self, config)?;
-                if let Some(slot) = index.current {
-                    self.activate(config, slot, false)?;
+                if let (Some(slot), Some(mut bundle)) = (index.current, live) {
+                    self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
                 }
                 unlink(&self.root.join("next.json"))?;
                 return Ok(());
@@ -140,34 +148,23 @@ impl Host<'_> {
                 from,
                 subject,
                 machine,
-            } => (
-                staging,
-                Some(
-                    self.pull(
-                        &from,
-                        subject.as_deref().or(bound),
-                        machine
-                            .as_deref()
-                            .or_else(|| live.as_ref().map(Bundle::machine)),
-                    )?,
-                ),
-            ),
+            } => {
+                if subject.as_deref().is_some_and(|s| s != config.subject)
+                    || machine.as_deref().is_some_and(|m| m != config.machine())
+                {
+                    return Err(fail(
+                        "requested machine or subject differs from local setup",
+                    ));
+                }
+                (
+                    staging,
+                    Some(self.pull(&from, &config.subject, config.machine())?),
+                )
+            }
             _ => return Err(fail("invalid host operation")),
         };
         if let Some(bundle) = incoming {
-            if bundle.manifest.user_mode != self.user
-                || bound.is_some_and(|s| s != bundle.subject())
-            {
-                return Err(fail(
-                    "bundle subject or user scope does not match this host",
-                ));
-            }
-            if live
-                .as_ref()
-                .is_some_and(|prior| prior.machine() != bundle.machine())
-            {
-                return Err(fail("bundle targets another machine"));
-            }
+            config.check_target(&bundle, self.user)?;
             runtime::identity(self, config.generated, &bundle)?;
             let path = self.slot(slot);
             clear_slot(&path)?;
@@ -189,6 +186,8 @@ impl Host<'_> {
         live: Option<&Bundle>,
     ) -> Result<()> {
         let next = self.root.join("next.json");
+        let mut bundle = Bundle::open(&self.slot(slot))?;
+        config.check_target(&bundle, self.user)?;
         let current = self.root.join("index.json");
         unlink(&next)?;
         write_new(
@@ -200,13 +199,12 @@ impl Host<'_> {
             0o600,
         )?;
         sync(&self.root)?;
-        let mut hooks = self.activate(config, slot, true)?;
+        let mut hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, true)?;
         fs::rename(&next, &current).map_err(io(&next))?;
         sync(&self.root)?;
         if let Some(old) = live {
-            let new = Bundle::open(&self.slot(slot))?;
             let runtime = runtime::directory(self, config)?;
-            retire(old, &new, &runtime)?;
+            retire(old, &bundle, &runtime)?;
         }
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
@@ -217,21 +215,17 @@ impl Host<'_> {
             .hooks(&hooks.restart, &hooks.reload, self.user)
     }
 
-    fn activate(&self, config: &Config, slot: u8, updating: bool) -> Result<Hooks> {
-        let path = self.slot(slot);
-        let mut bundle = Bundle::open(&path)?;
-        if bundle.manifest.user_mode != self.user
-            || config
-                .subject
-                .as_deref()
-                .is_some_and(|name| name != bundle.subject())
-        {
-            return Err(fail("bundle scope or subject differs from setup"));
-        }
-        runtime::check(self, &bundle)?;
-        bundle.manifest = runtime::identity(self, config.generated, &bundle)?;
+    fn install_bundle(
+        &self,
+        config: &Config,
+        path: &Path,
+        bundle: &mut Bundle,
+        updating: bool,
+    ) -> Result<Hooks> {
+        runtime::check(self, bundle)?;
+        bundle.manifest = runtime::identity(self, config.generated, bundle)?;
         let runtime = runtime::directory(self, config)?;
-        let mut manifests = bundle.phases(&path);
+        let mut manifests = bundle.phases(path);
         if !updating {
             manifests.retain(|m| !matches!(phase(m), Phase::Bootloader | Phase::Initrd));
         }
@@ -242,7 +236,7 @@ impl Host<'_> {
                     fail("set up --initrd-identity with --accept-unencrypted-identity first")
                 })?;
                 image.verify(manifest)?;
-            } else if manifests_need_preflight(&bundle) {
+            } else if manifests_need_preflight(bundle) {
                 install::install(
                     manifest.clone(),
                     Options {
@@ -264,7 +258,7 @@ impl Host<'_> {
                 bootloader = Some(manifest.clone());
             }
             if phase(&manifest) == Phase::Services && updating {
-                let result = rebuild(config, &path, bootloader.is_some());
+                let result = rebuild(config, path, bootloader.is_some());
                 if let Some(early) = &bootloader {
                     runtime::clean(early)?;
                 }
@@ -287,6 +281,7 @@ impl Host<'_> {
     pub(super) fn clear(&self, config: &Config) -> Result<()> {
         if let Some(path) = self.current()? {
             let bundle = Bundle::open(&path)?;
+            config.check_target(&bundle, self.user)?;
             let runtime = runtime::directory(self, config)?;
             for mut manifest in bundle.phases(&path) {
                 if phase(&manifest) == Phase::Initrd {

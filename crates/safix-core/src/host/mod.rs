@@ -2,6 +2,8 @@
 
 mod boot;
 mod bundle;
+#[cfg(target_os = "macos")]
+pub(crate) mod darwin;
 mod runtime;
 mod transaction;
 mod units;
@@ -158,8 +160,10 @@ pub enum Destination<'a> {
 /// Local installation choices. No identity bytes cross this interface.
 #[derive(Default)]
 pub struct Setup {
-    /// Pin the declaration name, or bind it at first deployment.
-    pub subject: Option<String>,
+    /// Pin the declaration name.
+    pub subject: String,
+    /// Machine for per-host overrides of a person's entries.
+    pub machine: Option<String>,
     /// Check a local bundle or repository before registering services.
     pub from: Option<PathBuf>,
     /// Mint an age identity rather than use the SSH host key.
@@ -172,8 +176,20 @@ pub struct Setup {
     pub allow_disk_store: bool,
 }
 
+/// Operations on an administrator-provided macOS user mount.
+pub enum UserStore {
+    /// Create the mount and its launch daemon.
+    Setup,
+    /// Mount at boot.
+    Boot,
+    /// Remove the daemon and unmount the store.
+    Remove,
+}
+
 /// Operations accepted on the destination. Only a pull needs a repository.
 pub enum Action {
+    /// Manage a local account's macOS runtime without a system deployment.
+    UserStore(String, UserStore),
     /// Register the host with its service manager.
     Setup(Setup),
     /// Install a local bundle or build one from a local clone.
@@ -202,7 +218,8 @@ pub enum Action {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
-    subject: Option<String>,
+    subject: String,
+    machine: Option<String>,
     manager: units::Manager,
     files: BTreeMap<PathBuf, String>,
     rotation: Option<PathBuf>,
@@ -286,12 +303,11 @@ impl Host<'_> {
             );
             return Ok(());
         };
-        let bundle = self.pull(path, options.subject.as_deref(), None)?;
+        let machine = options.machine.as_deref().unwrap_or(&options.subject);
+        let bundle = self.pull(path, &options.subject, machine)?;
         if bundle.manifest.user_mode != self.user
-            || options
-                .subject
-                .as_deref()
-                .is_some_and(|s| s != bundle.subject())
+            || options.subject != bundle.subject()
+            || machine != bundle.machine()
         {
             return Err(fail("bundle subject or user scope differs from setup"));
         }
@@ -306,6 +322,11 @@ impl Host<'_> {
     }
 
     fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+        if options.subject.is_empty() || (!self.user && options.machine.is_some()) {
+            return Err(fail(
+                "run safix host setup <machine> to record the local machine name",
+            ));
+        }
         if options.allow_disk_store && !(self.user && cfg!(target_os = "macos")) {
             return Err(fail(
                 "--allow-disk-store applies only to a macOS user store",
@@ -319,6 +340,10 @@ impl Host<'_> {
             return Err(fail("already configured; use host update or host remove"));
         }
         let manager = units::Manager::detect(self.user)?;
+        #[cfg(target_os = "macos")]
+        if self.user && !options.allow_disk_store {
+            darwin::directory()?;
+        }
         self.check_source(&options)?;
         if options.generate_key {
             require("age-keygen")?;
@@ -373,6 +398,7 @@ impl Host<'_> {
         }
         let config = Config {
             subject: options.subject,
+            machine: options.machine,
             manager,
             rotation,
             initrd,
@@ -425,7 +451,9 @@ impl Host<'_> {
             image.rebuild(None)?;
         }
         self.clear(config)?;
-        runtime::release(self, config)?;
+        if let Some(image) = &config.initrd {
+            image.release()?;
+        }
         unlink(&self.root.join("setup.json"))?;
         if !self.key().exists() {
             fs::remove_dir(&self.root).map_err(io(&self.root))?;
@@ -445,6 +473,17 @@ pub fn execute(
     progress: &dyn Progress,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
+    if let Action::UserStore(name, operation) = action {
+        #[cfg(target_os = "macos")]
+        if !user {
+            return darwin::manage(&name, operation, progress, confirm);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (name, operation);
+        return Err(fail(
+            "--user-store requires macOS and cannot be combined with --user",
+        ));
+    }
     let root = if user {
         home()?.join(".local/state/safix/host")
     } else if cfg!(target_os = "macos") {
@@ -475,7 +514,9 @@ pub fn execute(
             log(progress, "not configured");
             return Ok(());
         }
-        return Err(fail("run safix host setup first"));
+        return Err(fail(
+            "run safix host setup <machine> first to record the local machine name",
+        ));
     }
     private(&host.root)?;
     let lock = File::open(&host.root).map_err(io(&host.root))?;

@@ -68,7 +68,7 @@ The same as `bundle` and `host update`, plus SSH failures.
 ## host
 
 ```text
-safix host setup [name] [--from DIR] [--user] [--generate-key] [--yes]
+safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
@@ -85,9 +85,10 @@ safix host remove [--user] [--yes]
 
 ### Options
 
-- `name` binds setup to one machine, or one person with `--user`; otherwise the first deployment binds it.
+- `name` pins one machine, or one person with `--user`, before any bundle can arrive.
+  Pin `--machine` at setup too when using machine-specific overrides for that person.
+  To change either name, remove the installation and run setup again.
 - `--from` on setup checks a source against the identity before registration; it is not a deployment.
-  Supply the name for a first pull from a checkout.
 - `--generate-key` creates an age identity and displays the recipient.
 - `--yes` confirms setup or removal after the preview.
 - `--user` selects a user service on systemd or a login agent on macOS.

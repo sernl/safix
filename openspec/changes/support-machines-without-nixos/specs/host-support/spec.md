@@ -29,7 +29,7 @@ Both resolvers SHALL give one projection for one file.
 `safix deploy` SHALL install it on another machine over `ssh`, and `safix host update` on the machine itself.
 After `safix host setup`, the current bundle SHALL be installed at every boot before ordinary services, into a machine store that is never written to a disk or, on Linux, to swap.
 At user scope Linux SHALL require tmpfs or ramfs under `XDG_RUNTIME_DIR` and warn about swap not known to be encrypted.
-On macOS a user store SHALL require a private RAM disk or explicit consent to disk storage.
+On macOS a user store SHALL require an administrator-mounted private tmpfs or explicit consent to disk storage.
 An initrd SHALL include only a separate, explicitly accepted age identity, verified against all documents for that phase before inclusion.
 
 #### Scenario: A machine has no ssh-to-age

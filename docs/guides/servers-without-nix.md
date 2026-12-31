@@ -72,7 +72,7 @@ An old bundle still needs its original identity.
 
 With a systemd user manager, run `safix host setup alice --user` as Alice.
 Use `safix deploy alice --user --to alice@web` on the operator's machine.
-Add `--machine web` to the deployment for machine and tag overrides.
+Add `--machine web` to both setup and deployment for machine and tag overrides.
 The store is under `$XDG_RUNTIME_DIR`, which must be private and on ramfs or tmpfs.
 A normal login tmpfs may use swap; encrypt it or disable it.
 For automatic rotation add `--rotate /absolute/path/to/clone` to setup.

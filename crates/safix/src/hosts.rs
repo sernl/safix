@@ -26,14 +26,13 @@ impl<'a> Args<'a> {
         let mut words = input.iter().map(String::as_str);
         while let Some(word) = words.next() {
             let value = match word {
-                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate" => {
-                    words
-                        .next()
-                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                        .ok_or_else(|| Refusal::OptionNeedsValue {
-                            option: word.into(),
-                        })?
-                }
+                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
+                | "--user-store" => words
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                    .ok_or_else(|| Refusal::OptionNeedsValue {
+                        option: word.into(),
+                    })?,
                 "--user"
                 | "--yes"
                 | "--generate-key"
@@ -122,13 +121,24 @@ pub(super) fn host(input: &[String]) -> Outcome {
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
     let action = match args.words.as_slice() {
-        ["setup"] | ["setup", _] => {
+        [verb @ ("setup" | "remove" | "mount")]
+            if !user && args.flags.contains_key("--user-store") =>
+        {
+            let operation = match *verb {
+                "setup" => host::UserStore::Setup,
+                "remove" => host::UserStore::Remove,
+                _ => host::UserStore::Boot,
+            };
+            Action::UserStore(args.required("--user-store")?.to_owned(), operation)
+        }
+        ["setup", name] if !name.is_empty() => {
             let initrd_identity = args.flags.remove("--initrd-identity").map(Into::into);
             if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
                 return Err(args.usage());
             }
             Action::Setup(Setup {
-                subject,
+                subject: (*name).to_owned(),
+                machine: args.machine(user).map(str::to_owned),
                 from: args.flags.remove("--from").map(Into::into),
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),

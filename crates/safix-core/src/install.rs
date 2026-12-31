@@ -1422,6 +1422,11 @@ fn named_identifier(accounts: Accounts, name: &str) -> Option<u32> {
     directory_identifier(&String::from_utf8_lossy(&output.stdout), attribute)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn local_user(name: &str) -> Option<u32> {
+    named_identifier(Accounts::Users, name)
+}
+
 /// The identifier `dscl . -read <record> <attribute>` printed.
 ///
 /// The value follows the attribute's colon on the same line, or, where `dscl`
@@ -1521,6 +1526,11 @@ pub fn runtime_directory() -> Result<String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("SAFIX_DARWIN_USER_STORE").as_deref() == Some(std::ffi::OsStr::new("1"))
+        {
+            return crate::host::darwin::directory();
+        }
         let named = "getconf DARWIN_USER_TEMP_DIR";
         let answer = Command::new("getconf")
             .arg("DARWIN_USER_TEMP_DIR")
@@ -2109,6 +2119,13 @@ fn prepare_memory_store(
         }
     }
     make_directory(mount_point, DIRECTORY_MODE)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn mount_user_store(path: &Path, uid: u32) -> Result<()> {
+    prepare_memory_store(true, path, path, &crate::progress::Silent)?;
+    make_directory(path, 0o700)?;
+    own(path, uid, 0)
 }
 
 /// Whether a tmpfs honouring ownership is mounted at exactly this point, as

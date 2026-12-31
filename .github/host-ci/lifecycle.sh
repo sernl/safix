@@ -11,6 +11,16 @@ if [[ $(uname) == Darwin ]]; then
     state=/var/db/safix
     store=/var/run/safix
     unit=/Library/LaunchDaemons/org.safix.install.plist
+    account=$(id -un)
+    vol=/private/var/run/safix-user-$(id -u)
+    if safix host setup alice --user --yes; then exit 1; fi
+    sudo safix host setup --user-store "$account" --yes
+    [[ $(stat -f '%u:%OLp' "$vol") == "$(id -u):700" ]]
+    safix host setup alice --user --yes
+    launchctl print "gui/$(id -u)/org.safix.install" >/dev/null
+    safix host remove --user --yes
+    sudo safix host remove --user-store "$account" --yes
+    [[ ! -d $vol ]]
 else
     state=/var/lib/safix
     store=/run/safix
@@ -49,6 +59,13 @@ verify() {
 }
 mint
 safix bundle web --output "$work/first"
+touch "$work/first/untracked"
+if sudo safix host update --from "$work/first"; then exit 1; fi
+rm "$work/first/untracked"
+cp "$work/first/bundle.json" "$work/header"
+sed 's/\"web\"/\"another\"/g' "$work/header" >"$work/first/bundle.json"
+if sudo safix host update --from "$work/first"; then exit 1; fi
+cp "$work/header" "$work/first/bundle.json"
 sudo safix host update --from "$work/first"
 verify
 if [[ $(uname) == Darwin ]]; then

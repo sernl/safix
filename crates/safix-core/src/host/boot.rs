@@ -269,6 +269,7 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
     let config = host.config()?;
     let image = config
         .initrd
+        .as_ref()
         .ok_or_else(|| fail("no initrd identity was accepted at setup"))?;
     let tree = tree.canonicalize().map_err(io(tree))?;
     memory(&tree)?;
@@ -284,6 +285,7 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
             .ok_or_else(|| fail("deploy a bundle before building a boot image"))?,
     };
     let bundle = Bundle::open(&source)?;
+    config.check_target(&bundle, false)?;
     let mut manifest = bundle
         .phases(&source)
         .into_iter()
