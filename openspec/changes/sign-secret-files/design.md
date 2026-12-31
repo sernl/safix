@@ -110,6 +110,11 @@ Once a clone has a record, a repository without a signing declaration is refused
 
 The clone records the highest serial for each file on each branch, shared across linked worktrees.
 Detached HEAD uses the default branch of `origin`, or `main` if no default is recorded.
+The clone remembers the roster digest for each branch and the ancestry of the highest roster seen anywhere.
+Each branch must descend from its own record, with every step signed under every parent.
+An earlier branch can still use an ancestor of the highest roster, or a parallel line if every step outside their shared history was signed by a key still authorized to change that highest roster.
+On an unfamiliar branch an older roster requires `--allow-older`, because it could restore a removed signer.
+This exception accepts only a known ancestor for one invocation and never resets a branch record.
 Commands refuse an older statement than that record or any verified statement reachable from HEAD, including when a commit restores an old version.
 Seeing an older file for the first time on another branch prints a note instead of refusing it.
 `--allow-older` accepts an older version for one run and names the file without lowering the record.

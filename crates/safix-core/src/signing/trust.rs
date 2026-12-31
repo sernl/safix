@@ -71,6 +71,12 @@ pub(super) struct Trust {
     pub branches: BTreeMap<String, BTreeMap<String, u64>>,
     pub trusted: Option<Roster>,
     #[serde(default)]
+    tips: BTreeMap<String, String>,
+    #[serde(default)]
+    lineage: BTreeSet<String>,
+    #[serde(default)]
+    active: String,
+    #[serde(default)]
     pub verified: BTreeSet<String>,
     #[serde(default)]
     pub checked: BTreeMap<String, String>,
@@ -98,16 +104,90 @@ impl Trust {
             .and_then(|()| fs::rename(&tmp, dir.join(LOCAL)))
             .map_err(|_| fail("Cannot save the trust record. Check Git directory permissions."))
     }
-    pub fn advance(&mut self, roster: &Roster, bytes: &[u8]) {
+    pub fn accept(
+        &mut self,
+        ws: &Workspace,
+        bytes: &[u8],
+        pins: Option<&BTreeSet<String>>,
+        allow: bool,
+    ) -> Result<Roster> {
+        let name = branch(ws, ws.root())?;
         let digest = sha256_hex(bytes);
-        if self.roster != digest {
+        if pins.is_none()
+            && self.roster == digest
+            && self.tips.get(&name) == Some(&digest)
+            && self.active == digest
+        {
+            return Roster::parse(bytes);
+        }
+        let chain = Chain::load(ws, bytes, pins)?;
+        let tip = chain.tip;
+        let prior = self.tips.get(&name);
+        let mut remember = true;
+        if let Some(newest) = &self.trusted {
+            if newest.repository != tip.repository {
+                return Err(fail(
+                    "This roster names another repository. Compare fingerprints with safix trust.",
+                ));
+            }
+            if !chain.records.contains_key(&self.roster) {
+                self.check_fork(&chain.records, newest)?;
+            }
+            if prior.is_some_and(|hash| !chain.records.contains_key(hash))
+                || (prior.is_none() && tip.serial < self.serial)
+            {
+                if !allow || !self.lineage.contains(&digest) {
+                    return Err(fail(format!(
+                        "Untrusted or older roster on {name}. Restore this branch's roster or use --allow-older for a known ancestor."
+                    )));
+                }
+                eprintln!(
+                    "safix: --allow-older: roster {} on {name} may restore removed signers.",
+                    tip.serial
+                );
+                remember = false;
+            }
+        }
+        if self.active != digest {
             self.verified.clear();
             self.checked.clear();
-            self.trusted = Some(roster.clone());
+            self.active.clone_from(&digest);
         }
-        self.repository.clone_from(&roster.repository);
-        self.serial = roster.serial;
-        self.roster = digest;
+        if remember {
+            self.tips.insert(name, digest.clone());
+            if tip.serial > self.serial {
+                self.repository.clone_from(&tip.repository);
+                self.serial = tip.serial;
+                self.trusted = Some(tip.clone());
+                self.roster = digest;
+                self.lineage = chain.records.into_keys().collect();
+            }
+        }
+        Ok(tip)
+    }
+
+    fn check_fork(&self, records: &BTreeMap<String, Roster>, newest: &Roster) -> Result<()> {
+        if !records.keys().any(|hash| self.lineage.contains(hash)) {
+            return Err(fail(
+                "No shared trusted roster. Restore the roster history or compare fingerprints with safix trust.",
+            ));
+        }
+        for (hash, record) in records {
+            if self.lineage.contains(hash) {
+                continue;
+            }
+            for parent in &record.parents {
+                let prior = records.get(parent).ok_or_else(super::malformed)?;
+                if super::permitted(&newest.signers, &record.signer, None)?
+                    != super::permitted(&prior.signers, &record.signer, None)?
+                {
+                    return Err(fail(
+                        "A parallel roster was signed by a replaced key. Merge from the trusted branch.",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
     pub fn observe(
         &mut self,
@@ -230,79 +310,83 @@ pub(super) fn current(ws: &Workspace) -> Result<Vec<u8>> {
     })
 }
 
-pub(super) fn verify_chain(
-    ws: &Workspace,
-    bytes: &[u8],
-    anchor: Option<&Trust>,
-    pins: Option<&BTreeSet<String>>,
-) -> Result<Roster> {
-    let tip = Roster::parse(bytes)?;
-    if pins.is_none() && anchor.is_some_and(|a| a.roster == sha256_hex(bytes)) {
-        return Ok(tip);
-    }
-    let mut pending = vec![(sha256_hex(bytes), tip.clone())];
-    let mut chain = BTreeMap::new();
-    while let Some((hash, record)) = pending.pop() {
-        if chain.contains_key(&hash) {
-            continue;
-        }
-        for parent in &record.parents {
-            let data = read(ws.root(), &archive(parent))?.ok_or_else(|| {
+pub(crate) struct Chain {
+    pub(crate) tip: Roster,
+    pub(crate) records: BTreeMap<String, Roster>,
+}
+
+impl Chain {
+    pub(super) fn load(
+        ws: &Workspace,
+        bytes: &[u8],
+        pins: Option<&BTreeSet<String>>,
+    ) -> Result<Self> {
+        Self::verify(bytes, pins, |hash| {
+            read(ws.root(), &archive(hash))?.ok_or_else(|| {
                 fail("A previous roster is missing. Restore .safix/rosters from history.")
-            })?;
-            let previous = Roster::parse(&data)?;
-            if sha256_hex(&data) != *parent
-                || previous.repository != tip.repository
-                || previous.serial >= record.serial
+            })
+        })
+    }
+
+    pub(crate) fn verify(
+        bytes: &[u8],
+        pins: Option<&BTreeSet<String>>,
+        mut fetch: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        let tip = Roster::parse(bytes)?;
+        let mut archive = BTreeMap::new();
+        let mut pending = vec![(sha256_hex(bytes), tip.clone())];
+        let mut chain = BTreeMap::new();
+        while let Some((hash, record)) = pending.pop() {
+            if chain.contains_key(&hash) {
+                continue;
+            }
+            for parent in &record.parents {
+                if !archive.contains_key(parent) {
+                    archive.insert(parent.clone(), fetch(parent)?);
+                }
+                let data = archive.get(parent).ok_or_else(super::malformed)?;
+                let previous = Roster::parse(data)?;
+                if sha256_hex(data) != *parent
+                    || previous.repository != tip.repository
+                    || previous.serial >= record.serial
+                {
+                    return Err(super::malformed());
+                }
+                pending.push((parent.clone(), previous));
+            }
+            chain.insert(hash, record);
+        }
+        let mut pinned = false;
+        for (hash, record) in &chain {
+            let raw = archive.get(hash).map_or(bytes, Vec::as_slice);
+            let mut highest = 0;
+            if record.parents.is_empty() {
+                Roster::verify(raw, &record.signers)?;
+            }
+            for parent in &record.parents {
+                let previous = chain.get(parent).ok_or_else(super::malformed)?;
+                highest = highest.max(previous.serial);
+                Roster::verify(raw, &previous.signers)?;
+            }
+            if highest.checked_add(1) != Some(record.serial) {
+                return Err(super::malformed());
+            }
+            if let Some(expected) = pins
+                && fingerprints(&record.signers)? == *expected
+                && Roster::verify(raw, &record.signers).is_ok()
             {
-                return Err(super::malformed());
+                pinned = true;
             }
-            pending.push((parent.clone(), previous));
         }
-        chain.insert(hash, record);
+        if pins.is_some() && !pinned {
+            return Err(fail(
+                "No signed roster matches SAFIX_TRUSTED_SIGNERS. Compare the trusted fingerprints.",
+            ));
+        }
+        Ok(Self {
+            tip,
+            records: chain,
+        })
     }
-    if let Some(trust) = anchor
-        && (tip.repository != trust.repository || !chain.contains_key(&trust.roster))
-    {
-        return Err(fail(
-            "This roster does not descend from the clone's trusted roster. Restore it or compare fingerprints with safix trust.",
-        ));
-    }
-    let mut pinned = false;
-    for (hash, record) in &chain {
-        let data;
-        let raw = if record == &tip {
-            bytes
-        } else {
-            data = read(ws.root(), &archive(hash))?.ok_or_else(super::malformed)?;
-            if sha256_hex(&data) != *hash {
-                return Err(super::malformed());
-            }
-            &data
-        };
-        let mut highest = 0;
-        if record.parents.is_empty() {
-            Roster::verify(raw, &record.signers)?;
-        }
-        for parent in &record.parents {
-            let previous = chain.get(parent).ok_or_else(super::malformed)?;
-            highest = highest.max(previous.serial);
-            Roster::verify(raw, &previous.signers)?;
-        }
-        if highest.checked_add(1) != Some(record.serial) {
-            return Err(super::malformed());
-        }
-        if let Some(expected) = pins
-            && fingerprints(&record.signers)? == *expected
-            && Roster::verify(raw, &record.signers).is_ok()
-        {
-            pinned = true;
-        }
-    }
-    if pins.is_some() && !pinned {
-        return Err(fail(
-            "No signed roster matches SAFIX_TRUSTED_SIGNERS. Compare the trusted fingerprints.",
-        ));
-    }
-    Ok(tip)
 }

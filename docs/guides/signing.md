@@ -83,6 +83,10 @@ To leave signing deliberately, coordinate removal of the declarations and signat
 A clone remembers the highest serial seen for each file on each branch, including across linked worktrees.
 A detached checkout uses the default branch of `origin`, or `main` if unknown.
 Switching back from a newer feature branch works; a first encounter with an older version on a different branch prints a note.
+The roster is stricter because an old one can restore a removed signer.
+Each branch must keep its roster or advance it along a signed chain.
+You can return to a known branch with an earlier roster, or switch between parallel updates signed since their shared roster by keys the newest roster still authorizes.
+On an unfamiliar branch, an older roster needs `--allow-older` even on the first visit and must be a known ancestor.
 Restoring a version older than a signed version reachable from HEAD, or older than this branch's record even after a force push, is refused.
 Use `safix --allow-older get alice api_token` for a deliberate one-off read, not to reset the record.
 Shallow clones warn that they cannot check complete history.

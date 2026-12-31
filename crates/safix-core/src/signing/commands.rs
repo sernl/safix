@@ -157,7 +157,7 @@ fn start(
         )?;
     }
     let mut trust = Trust::default();
-    trust.advance(roster, &signed);
+    trust.accept(ws, &signed, None, false)?;
     trust.save(ws)
 }
 
@@ -212,7 +212,7 @@ fn update(
         None,
     )?;
     let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;
-    local.advance(&next, &bytes);
+    local.accept(ws, &bytes, None, false)?;
     local.save(ws)
 }
 
@@ -373,7 +373,8 @@ pub fn manage(
     }
     let bytes = trust::current(&ws)?;
     if matches!(action, Action::Trust) {
-        let roster = trust::verify_chain(&ws, &bytes, None, None)?;
+        let mut anchor = Trust::default();
+        let roster = anchor.accept(&ws, &bytes, None, false)?;
         if let Some(old) = local.as_ref().and_then(|t| t.trusted.as_ref()) {
             progress.write(&format!(
                 "Previously trusted repository {}, roster {}. Changes:\n{}",
@@ -386,14 +387,13 @@ pub fn manage(
         confirm_trust(
             "Compared these fingerprints and repository identifier with a colleague? Trust them? [y/N] ",
         )?;
-        let mut anchor = local
-            .filter(|a| a.repository == roster.repository)
-            .unwrap_or_default();
-        anchor.advance(&roster, &bytes);
+        if let Some(old) = local.filter(|a| a.repository == roster.repository) {
+            anchor.branches = old.branches;
+        }
         return anchor.save(&ws);
     }
-    let anchor = local.ok_or_else(|| fail("Compare fingerprints with safix trust first."))?;
-    let roster = trust::verify_chain(&ws, &bytes, Some(&anchor), None)?;
+    let mut anchor = local.ok_or_else(|| fail("Compare fingerprints with safix trust first."))?;
+    let roster = anchor.accept(&ws, &bytes, None, false)?;
     let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
     if matches!(action, Action::Roster) {
         return update(&ws, &bytes, &roster, &author, prompt, progress);

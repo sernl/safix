@@ -35,7 +35,7 @@ fn merge_roster(
     ws: &Workspace,
     index: &Index,
     repo: &Repo<'_>,
-    local: &Trust,
+    local: &mut Trust,
     progress: &dyn Progress,
     prompt: &mut dyn Interaction,
 ) -> Result<(Roster, Files)> {
@@ -44,7 +44,7 @@ fn merge_roster(
         .ok_or_else(super::malformed)?
         .signers;
     let Some(stages) = index.get(CURRENT).filter(|_| ws.root() == repo.root) else {
-        let roster = trust::verify_chain(ws, &trust::current(ws)?, Some(local), None)?;
+        let roster = local.accept(ws, &trust::current(ws)?, None, false)?;
         let delta = differences(ws, &roster, &declared)?;
         if !delta.is_empty() {
             return Err(fail(format!(
@@ -60,18 +60,19 @@ fn merge_roster(
     let base = blob(stages.base.as_deref())?;
     let ours = blob(stages.ours.as_deref())?;
     let theirs = blob(stages.theirs.as_deref())?;
-    let ancestor = trust::verify_chain(ws, &base, None, None)?;
-    let mut anchor = Trust::default();
-    anchor.advance(&ancestor, &base);
-    let left = trust::verify_chain(ws, &ours, Some(&anchor), None)?;
-    let right = trust::verify_chain(ws, &theirs, Some(&anchor), None)?;
-    if trust::verify_chain(ws, &ours, Some(local), None).is_err()
-        && trust::verify_chain(ws, &theirs, Some(local), None).is_err()
+    let left = local.accept(ws, &ours, None, false)?;
+    let right = trust::Chain::load(ws, &theirs, None)?;
+    let common = sha256_hex(&base);
+    if !right.records.contains_key(&common)
+        || !trust::Chain::load(ws, &ours, None)?
+            .records
+            .contains_key(&common)
     {
         return Err(fail(
-            "Neither side descends from this clone's trusted roster. Compare the fingerprints with safix trust.",
+            "The two rosters do not share the merge base. Restore their history.",
         ));
     }
+    let right = right.tip;
     let author = Author::local(ws.root(), ws.vault_root(), &left.signers)?;
     for (name, prior) in [("ours", &left), ("theirs", &right)] {
         progress.write(&format!(
@@ -198,7 +199,7 @@ impl Merging {
         }
         let mut local =
             local.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
-        let (roster, changes) = merge_roster(ws, index, repo, &local, progress, prompt)?;
+        let (roster, changes) = merge_roster(ws, index, repo, &mut local, progress, prompt)?;
         let author = match preflighted {
             Some(author) => author,
             None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
