@@ -3,6 +3,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 [[ ${SAFIX_HOST_CI:-} == disposable ]]
 nix build -L --out-link standalone .#safix-standalone
+if [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]]; then exit 0; fi
 bin=/usr/local/bin
 if [[ $(uname) == Darwin ]]; then bin=/private/var/db/safix-tools/bin; fi
 sudo install -d -m 755 "$bin"

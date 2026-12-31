@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
-for image in debian:stable ubuntu:24.04 fedora:latest archlinux:latest alpine:latest; do
+images=(debian:stable ubuntu:24.04 fedora:latest alpine:latest)
+if [[ $(uname -m) == x86_64 ]]; then images+=(archlinux:latest); fi
+for image in "${images[@]}"; do
     echo "::group::$image"
     docker run --rm -i --mount "type=bind,src=$(realpath "$1"),dst=/usr/local/bin/safix,readonly" "$image" sh -eu <<'SH'
 case "$(. /etc/os-release; echo "$ID")" in
