@@ -18,6 +18,18 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.9.1] — 2027-01-01
+
+### Added
+
+- [`SECURITY.md`](SECURITY.md) says how to report a security problem privately and which versions get fixes.
+
+### Fixed
+
+- `safix host` and `safix deploy` wait up to two minutes for another installation on the same machine.
+  In 0.9.0 a command could stop with "cannot lock host state" when the service started at the same moment, as happens on a Mac right after `safix host setup --from`.
+  The values in force were not affected.
+
 ## [0.9.0] — 2027-01-01
 
 Upgrading is one page: [upgrading to 0.9](docs/guides/upgrading-to-0-9.md).

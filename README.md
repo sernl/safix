@@ -25,7 +25,7 @@ Each release attaches the command for Linux on x86_64 and ARM64, as static execu
 [Verifying a release download](docs/guides/verifying-a-release.md) lists the files a release attaches and how to check them before you run anything.
 
 ```console
-$ version=0.9.0 target=x86_64-unknown-linux-musl
+$ version=0.9.1 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
@@ -38,7 +38,7 @@ The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
 Elsewhere, cargo builds it with Rust 1.99 or later:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.9.0 --bin safix safix
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.9.1 --bin safix safix
 ```
 
 Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
@@ -49,7 +49,7 @@ It is tested against sops 3.13.3, git 2.56.0, and age 1.3.2 and 1.4.0; GnuPG ide
 The flake's `safix` package includes the versions of sops and age it is tested against:
 
 ```console
-$ nix profile install github:sernl/safix/v0.9.0#safix
+$ nix profile install github:sernl/safix/v0.9.1#safix
 ```
 
 ## Four ways in
@@ -331,6 +331,7 @@ They do learn the entry names, which files exist, every recipient and the commit
 Outside the repository, plaintext exists only where safix installs or delivers a value, such as the store on a host, the environment of a process started by `safix run`, or a store an entry is synced to.
 Removing someone from an audience falls under the revocation rule in [Custody](docs/concepts/custody.md), and [After removing access](docs/guides/after-removing-access.md) is the procedure.
 [Threat model](docs/concepts/threat-model.md) states each surface in full.
+[`SECURITY.md`](SECURITY.md) says how to report a problem privately.
 
 ## Where to go next
 

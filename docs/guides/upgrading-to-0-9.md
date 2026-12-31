@@ -44,7 +44,7 @@ Check the environment of scheduled jobs separately from your shell.
 Keep `sops`, `age`, `age-keygen` and Git available to the CLI.
 A project that only reads `safix.toml` needs no flake update.
 
-**With a flake**, change its safix input to `github:sernl/safix/v0.9.0` and update the lock file:
+**With a flake**, change its safix input to `github:sernl/safix/v0.9.1` and update the lock file:
 
 ```sh
 nix flake update safix
@@ -63,7 +63,7 @@ safix check
 git status --short
 ```
 
-Expect `safix 0.9.0`, no new drift and no change to tracked files just from checking.
+Expect `safix 0.9.1`, no new drift and no change to tracked files just from checking.
 Test a normal consumer with the original identity, without printing its value.
 If a check fails, keep the old installation serving and resolve the named file or missing tool before switching.
 
