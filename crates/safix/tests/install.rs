@@ -1322,21 +1322,22 @@ fn a_pending_machine_prints_the_recipients_of_its_ssh_host_keys() {
     refused.silent_about("PRIVATE KEY");
     refused.silent_about("AGE-SECRET-KEY");
 
-    let keygen = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("age-keygen"))
-        .find(|path| path.is_file())
-        .unwrap();
+    let public = std::fs::read_to_string(paths[0].with_extension("pub")).unwrap();
+    let public = public
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
     let native = harness::confined(harness::safix())
         .arg("install")
         .arg(path)
         .env("PATH", store.fixture.tmpdir())
         .env_remove("SAFIX_SSH_TO_AGE")
-        .env("SAFIX_AGE_KEYGEN", keygen)
         .output()
         .unwrap();
     assert!(!native.status.success());
     let message = String::from_utf8(native.stderr).unwrap();
-    assert!(message.lines().any(|line| line == ed25519.trim()));
+    assert!(message.lines().any(|line| line == public));
     assert!(message.lines().any(|line| line == rsa.join(" ")));
     assert!(!message.contains("PRIVATE KEY"));
     assert!(!message.contains("AGE-SECRET-KEY"));

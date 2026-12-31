@@ -88,7 +88,7 @@ fn host_recipients(manifest: &Manifest, converter: &Path, progress: &dyn Progres
     found
 }
 
-fn age_key_recipients(path: &Path) -> Result<Vec<String>> {
+pub(crate) fn age_key_recipients(path: &Path) -> Result<Vec<String>> {
     let unreadable = |cause| Error::IdentityKeyFileUnreadable {
         path: path.display().to_string(),
         cause,
@@ -97,8 +97,7 @@ fn age_key_recipients(path: &Path) -> Result<Vec<String>> {
     crate::identity::age_recipients_of(&crate::secret::Secret::read_from(&mut file)?)
 }
 
-/// An RSA key is declared by its `ssh-rsa` line, which its `.pub` file holds;
-/// any other by the age form of the key.
+/// Only an installed converter can add an age recipient to the native SSH line.
 fn ssh_key_recipients(converter: &Path, key: &Path) -> Result<Vec<String>> {
     let unreadable = |path: &Path, cause| Error::FileUnreadable {
         path: path.display().to_string(),
@@ -107,13 +106,26 @@ fn ssh_key_recipients(converter: &Path, key: &Path) -> Result<Vec<String>> {
     let private = std::fs::read(key)
         .map(zeroize::Zeroizing::new)
         .map_err(|cause| unreadable(key, cause))?;
-    if crate::openssh_key::is_rsa_private_key(&private) {
+    if crate::openssh_key::is_rsa_private_key(&private) || !crate::install::available(converter) {
         let mut public = key.as_os_str().to_owned();
         public.push(".pub");
         let public = Path::new(&public);
         let text = std::fs::read_to_string(public).map_err(|cause| unreadable(public, cause))?;
-        let line: Vec<&str> = text.split_whitespace().take(2).collect();
-        return Ok(vec![line.join(" ")]);
+        return match crate::openssh_key::public_line(&text) {
+            Some(
+                crate::openssh_key::PublicKey::Ed25519(_)
+                | crate::openssh_key::PublicKey::Rsa { .. },
+            ) => Ok(vec![
+                text.split_whitespace()
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ]),
+            _ => Err(Error::InstallSshKeyUnconvertible {
+                path: public.display().to_string(),
+                reason: "expected an ssh-ed25519 or ssh-rsa public key".into(),
+            }),
+        };
     }
     crate::identity::age_recipients_of(&crate::install::convert_ssh_key(converter, key)?)
 }

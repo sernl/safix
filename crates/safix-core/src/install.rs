@@ -119,9 +119,6 @@ const IDENTITY_MODE: u32 = 0o600;
 /// The group the store's directories belong to where the host has one.
 const KEYS_GROUP: &str = "keys";
 
-/// The group a host without a `keys` group falls back to.
-const FALLBACK_GROUP: &str = "nogroup";
-
 /// Where darwin's own tools live: the sealed system volume, which no
 /// activation and no `PATH` can change.
 #[cfg(target_os = "macos")]
@@ -1439,17 +1436,12 @@ fn directory_identifier(output: &str, attribute: &str) -> Option<u32> {
 
 /// The gid of the group the store's directories belong to.
 ///
-/// `keys` where the host declares one, `nogroup` where it does not, and `0`
-/// under `--ignore-passwd` — which is what a nix build and the sandboxed
-/// coexistence check run as, neither having any group at all. A darwin host
-/// has neither group with a usable identifier and gets `0`, `wheel`.
+/// The dedicated reader group where one exists; never grant access to `nogroup`.
 fn keys_group(ignore_passwd: bool) -> u32 {
     if ignore_passwd {
         return 0;
     }
-    identifier_of(Accounts::Groups, KEYS_GROUP)
-        .or_else(|| identifier_of(Accounts::Groups, FALLBACK_GROUP))
-        .unwrap_or(0)
+    identifier_of(Accounts::Groups, KEYS_GROUP).unwrap_or(0)
 }
 
 /// Expand `%r` in the two store roots and in every entry's path.
@@ -1554,8 +1546,20 @@ pub fn ssh_to_age(key: &Path) -> Result<Secret> {
 }
 
 /// The binary [`SSH_TO_AGE_VARIABLE`] names, or `ssh-to-age`.
-fn ssh_to_age_binary() -> PathBuf {
+pub(crate) fn ssh_to_age_binary() -> PathBuf {
     std::env::var_os(SSH_TO_AGE_VARIABLE).map_or_else(|| PathBuf::from("ssh-to-age"), PathBuf::from)
+}
+
+pub(crate) fn available(program: &Path) -> bool {
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if program.components().count() > 1 {
+        return executable(program);
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
 }
 
 /// Run the declared command, read the ssh private key it prints, and convert
@@ -1766,6 +1770,9 @@ fn assemble_identity_with(
                     ),
                 );
             }
+            continue;
+        }
+        if !available(converter) {
             continue;
         }
         match convert_ssh_key(converter, key) {

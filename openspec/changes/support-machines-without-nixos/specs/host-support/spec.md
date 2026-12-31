@@ -27,7 +27,16 @@ Both resolvers SHALL give one projection for one file.
 
 `safix bundle` SHALL write a machine's manifest and ciphertext without an identity and without a plaintext value.
 `safix deploy` SHALL install it on another machine over `ssh`, and `safix host update` on the machine itself.
-After `safix host setup`, the current bundle SHALL be installed at every boot before ordinary services, into a store that is never written to a disk or, on Linux, to swap.
+After `safix host setup`, the current bundle SHALL be installed at every boot before ordinary services, into a machine store that is never written to a disk or, on Linux, to swap.
+At user scope Linux SHALL require tmpfs or ramfs under `XDG_RUNTIME_DIR` and warn about swap not known to be encrypted.
+On macOS a user store SHALL require a private RAM disk or explicit consent to disk storage.
+An initrd SHALL include only a separate, explicitly accepted age identity, verified against all documents for that phase before inclusion.
+
+#### Scenario: A machine has no ssh-to-age
+
+- **WHEN** the declared recipient is its `ssh-ed25519` or `ssh-rsa` public host key
+- **THEN** safix offers the private key directly to age and sops
+- **AND** if conversion to an age recipient is required instead, the refusal names `ssh-to-age` and the alternative of declaring the SSH line and running `safix fix`
 
 #### Scenario: A server restarts
 
@@ -42,7 +51,8 @@ After `safix host setup`, the current bundle SHALL be installed at every boot be
 #### Scenario: Setup is undone
 
 - **WHEN** `safix host remove` runs
-- **THEN** every file and unit that setup wrote is gone, the store is unmounted, and nothing else has changed
+- **THEN** every file and unit that setup wrote except the generated identity is gone, the store is unmounted, and nothing else has changed
+- **AND** the preview and successful completion name the retained identity, its power to decrypt the machine's values and how to delete it
 
 ### Requirement: Script generators run without Nix in the same confinement
 
