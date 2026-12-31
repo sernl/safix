@@ -301,7 +301,7 @@ impl Session {
         let mut session = Self::snapshot(
             ws,
             Options {
-                on_demand: false,
+                scope: Scope::All,
                 ..self.options
             },
             roster,
