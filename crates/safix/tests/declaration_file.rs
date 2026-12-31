@@ -141,57 +141,105 @@ fn an_undeclared_profile_is_refused() {
 }
 
 #[test]
-fn nix_editing_verbs_refuse_and_print_the_toml() {
+fn every_command_accepts_a_project_without_nix() {
     let fixture = declared();
-    let head = fixture.git(&["rev-parse", "HEAD"]);
-    let carol = fixture.bob.clone();
-    let verbs: [&[&str]; 6] = [
-        &["adduser", "carol", &carol],
-        &["group", "add", "ops", "alice"],
-        &["rotation", "set", "alice", "api_token", "monthly"],
-        &["rotation", "unset", "alice", "api_token"],
-        &[
-            "upload",
-            "host",
-            "--directory",
-            "/nonexistent",
-            "--identity",
-            "/nonexistent",
-        ],
-        &["enroll", "alice"],
-    ];
+    let bin = fixture.work.join("without-nix");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["git", "age", "age-keygen", "sops"] {
+        let source = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(tool))
+            .find(|file| file.is_file())
+            .unwrap_or_else(|| panic!("missing {tool}"));
+        std::os::unix::fs::symlink(source, bin.join(tool)).unwrap();
+    }
     let card = fixture.card_env();
-    let card: Vec<(&str, &str)> = card
+    let mut env: Vec<_> = card
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    for arguments in verbs {
-        let refused = fixture
-            .run_graphical_env(arguments, &card)
-            .expect_refusal(&arguments.join(" "));
-        assert!(
-            refused.refusal_code().starts_with("needs_nix"),
-            "{}: {}",
-            arguments.join(" "),
-            refused.stderr
-        );
-        assert_eq!(
-            fixture.git(&["rev-parse", "HEAD"]),
-            head,
-            "{}",
-            arguments.join(" ")
-        );
-        assert_eq!(
-            fixture.git(&["status", "--porcelain"]),
-            "",
-            "{}",
-            arguments.join(" ")
-        );
+    env.extend([NO_NIX, ("PATH", bin.to_str().unwrap())]);
+    let commands: &[&[&str]] = &[
+        &["init"],
+        &["set", "alice", "absent"],
+        &["import", "alice", "missing.env"],
+        &["edit", "alice", "absent"],
+        &["get", "alice", "absent"],
+        &["view", "alice", "absent"],
+        &["run", "--only", "absent", "--", "true"],
+        &["env", "--only", "absent", "--format", "shell"],
+        &["credential", "aws", "--only", "absent"],
+        &["list", "alice"],
+        &["log"],
+        &["generate", "alice", "absent"],
+        &["check"],
+        &["fix", "--yes"],
+        &["prune"],
+        &["audit", "keepassxc"],
+        &["sync", "keepassxc"],
+        &["keygen", "--show"],
+        &["migrate", "missing.json"],
+        &["identity", "restore", "missing.age"],
+        &["adduser", "carol", &fixture.bob],
+        &["enroll", "alice"],
+        &["group", "add", "ops", "alice"],
+        &["rotate", "alice", "absent"],
+        &["rotation", "set", "alice", "api_token", "weekly"],
+        &["upload", "missing", "--directory", ".", "--identity", "missing"],
+        &["completions", "bash"],
+        &["schema"],
+        &["provider"],
+        &["install", "missing.json", "--dry-run"],
+        &["bundle", "missing", "--output", "bundle"],
+        &["deploy", "missing", "--to", "unreachable.invalid"],
+        &["host", "status", "--user"],
+        &["merge"],
+    ];
+    let help = fixture.run_graphical_env(&["--help"], &env).combined();
+    let verbs: std::collections::BTreeSet<_> = help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  safix ")?.split_whitespace().next())
+        .collect();
+    assert!(verbs.contains("adduser"));
+    for verb in verbs {
+        let args = commands
+            .iter()
+            .find(|args| args[0] == verb)
+            .unwrap_or_else(|| panic!("no invocation for {verb}"));
+        let run = fixture.run_graphical_env(args, &env);
+        assert!(!run.stderr.contains("safix::needs_nix"), "{verb}: {}", run.stderr);
+        assert!(run.code.is_some(), "{verb} did not exit normally");
     }
-    // The plain reporter, which does not wrap, so the snippet reads as written.
-    let adduser = run(&fixture, &["adduser", "carol", &carol], None).expect_refusal("adduser");
-    adduser.says("[users.carol]");
-    adduser.says(&format!("recipient = \"{carol}\""));
+}
+
+#[test]
+fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
+    let fixture = declared();
+    let key = fixture.work.join("carol.age");
+    harness::mint_identity(&key);
+    let recipient = harness::recipient_of(&key);
+    let path = fixture.repo.join("safix.toml");
+    let base = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("API_TOKEN = { description = \"token\",", "'API_TOKEN' = { description = 'token',")
+        .replace('\n', "\r\n");
+    let base = format!("{base}\r\n[rotation.weekly]\r\nevery = '7d' # keep\r\n");
+    std::fs::write(&path, &base).unwrap();
+    commit(&fixture, "declare a policy");
+    run(&fixture, &["adduser", "carol", &recipient, "--yes"], None).expect_success("adduser");
+    let added = std::fs::read_to_string(&path).unwrap();
+    assert!(added.starts_with(&base));
+    assert!(added.contains(&format!("[users.carol]\r\nrecipient = \"{recipient}\"\r\n")));
+    assert!(fixture.git(&["show", "HEAD:.sops.yaml"]).contains(&recipient));
+    assert_eq!(fixture.paths_in("HEAD"), [".sops.yaml", "safix.toml"]);
+
+    run(&fixture, &["rotation", "set", "alice", "api_token", "weekly"], None)
+        .expect_success("rotation set");
+    let set = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(set, added.replacen("held_by = \"alice\"", "held_by = \"alice\", rotation = \"weekly\"", 1));
+    run(&fixture, &["rotation", "unset", "alice", "api_token"], None)
+        .expect_success("rotation unset");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), added);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
 }
 
 #[test]
