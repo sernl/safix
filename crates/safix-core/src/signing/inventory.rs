@@ -324,6 +324,27 @@ impl Document {
             .map(Some)
     }
 
+    fn verify_entries(&self, path: &str, store: &Path, record: &Statement) -> Result<()> {
+        // A value left behind by an entry that moved away, or one an edited
+        // declaration points another entry at, is no entry of this file until
+        // a signer says so.
+        for id in self.held(path, |member| read(store, member))? {
+            if !record.entries.contains(&id) {
+                let names = self.entries.get(&id).map(|e| &e.names);
+                return Err(fail(format!(
+                    "{path} holds a value for {}, but its signature does not name that entry. It may be a retired value. Review it with safix sign {path}.",
+                    names
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(
         &mut self,
         root: &Path,
@@ -422,23 +443,7 @@ impl Document {
                 put(store, member, &value)?;
             }
         }
-        // A value left behind by an entry that moved away, or one an edited
-        // declaration points another entry at, is no entry of this file until
-        // a signer says so.
-        for id in self.held(path, |member| read(store, member))? {
-            if !record.entries.contains(&id) {
-                let names = self.entries.get(&id).map(|e| &e.names);
-                return Err(fail(format!(
-                    "{path} holds a value for {}, but its signature does not name that entry. It may be a retired value. Review it with safix sign {path}.",
-                    names
-                        .into_iter()
-                        .flatten()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" and ")
-                )));
-            }
-        }
+        self.verify_entries(path, store, &record)?;
         self.statement = Some(bytes);
         Ok(())
     }

@@ -166,20 +166,15 @@ fn unvouched(ws: &Workspace, previous: &Roster, files: &Inventory) -> Result<Vec
     Ok(found)
 }
 
-fn start(
+fn adoption_files(
     ws: &Workspace,
-    roster: &Roster,
-    previous: Option<&Roster>,
-    author: &Author,
-    prompt: &mut dyn Interaction,
+    files: &Inventory,
     progress: &dyn Progress,
-) -> Result<()> {
-    clean(ws)?;
-    let files = inventory(ws)?;
+) -> Result<super::ssh::Directory> {
     let directory = super::ssh::Directory::new()?;
     let holders = Holders::declared(ws)?;
     let mut missing = Vec::new();
-    for (path, doc) in &files {
+    for (path, doc) in files {
         for member in &doc.paths {
             if let Some(bytes) = read(ws.vault_root(), member)? {
                 put(&directory.0, member, &bytes)?;
@@ -200,6 +195,20 @@ fn start(
             missing.join("\n  ")
         )));
     }
+    Ok(directory)
+}
+
+fn start(
+    ws: &Workspace,
+    roster: &Roster,
+    previous: Option<&Roster>,
+    author: &Author,
+    prompt: &mut dyn Interaction,
+    progress: &dyn Progress,
+) -> Result<()> {
+    clean(ws)?;
+    let files = inventory(ws)?;
+    let directory = adoption_files(ws, &files, progress)?;
     progress.write(&describe(roster, None)?);
     if let Some(previous) = previous {
         progress.write(&format!(
