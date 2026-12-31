@@ -60,6 +60,30 @@ A consumer opening multiple files should open the generation directory once and 
 A generation switch is atomic, but two independent opens can straddle a switch.
 The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
 
+## Service access on Fedora and Alpine
+
+On Fedora, keep SELinux enforcing.
+Run `sudo restorecon /usr/local/bin/safix /usr/local/bin/sops` if you installed standalone binaries there.
+Use a systemd drop-in to give a confined service just the token rather than access to the whole store:
+
+```ini
+[Unit]
+Requires=safix.service
+After=safix.service
+
+[Service]
+LoadCredential=token:/run/safix/token
+```
+
+Point the service at `token` in its credentials directory, for example `/run/credentials/nginx.service/token` for the system `nginx.service`.
+Restart the service after an update or rollback: systemd takes a copy on start.
+Check the service's own SELinux policy and inspect `sudo ausearch -m avc -i` for denials rather than disabling enforcement.
+
+On Alpine, setup adds `safix` to OpenRC's `boot` runlevel.
+Put the consumer in `default` and declare `need safix` in its `depend()` function.
+Use the OpenRC service name, without a `.service` suffix, in `restart_units`.
+Alpine's usual `mkinitfs` is not an initrd builder that safix supports.
+
 ## Deliver offline or pull locally
 
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.

@@ -55,6 +55,8 @@ sudo launchctl print system/org.safix.install
 
 `/var/run/safix/token` points into the current generation on a 128 MiB tmpfs.
 The store disappears at shutdown and the daemon installs it again at boot.
+The macOS check unloads and reloads the launchd job, but does not reboot the Mac.
+Before relying on unattended startup, reboot your Mac and verify that the consuming service can open its file before anyone logs in.
 macOS may page memory to encrypted swap.
 Launchd does not guarantee ordering between independent daemons: consumers must wait for the path or fail closed and retry.
 Use launchd labels in `restart_units`; launchd has no generic reload operation.
