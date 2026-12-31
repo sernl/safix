@@ -631,6 +631,11 @@ fn pending_credentials_block_replacement_and_reader_changes() {
     commit(&f);
     f.run(ROTATE).expect_refusal("changed readers");
     f.run(PENDING).expect_refusal("changed readers");
+    let moved = original.replace("type = \"hex\"", "format = \"age\"\ntype = \"hex\"");
+    fs::write(&config, moved).unwrap();
+    commit(&f);
+    f.run(ROTATE).expect_refusal("changed placement");
+    f.run(PENDING).expect_refusal("changed placement");
     assert!(api.socket.accept().is_err());
     fs::write(config, original).unwrap();
     commit(&f);

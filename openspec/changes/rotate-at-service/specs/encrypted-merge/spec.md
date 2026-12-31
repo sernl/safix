@@ -3,7 +3,8 @@
 ### Requirement: An open rotation stays with its entry
 
 A merge SHALL preserve the pending or previous credential and its phase with the matching current entry, audience, definition and stamp.
-A choice that could drop or split an open rotation SHALL refuse, even with a blanket side choice.
+A one-sided change to the unit SHALL be taken whole, regardless of blanket choices.
+Changes to the unit on both branches or an explicit choice that would drop a rotation SHALL refuse.
 The optional driver SHALL leave an ordinary conflict where it cannot establish this.
 
 #### Scenario: Two candidates for one service

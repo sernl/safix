@@ -195,6 +195,9 @@ See [Merging encrypted files](../../guides/merging.md) for the driver, examples 
 During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
 Choices apply to the entire group of outputs of a generator.
 Named choices override independent edits, but blanket choices do not.
+An [open service rotation](../../guides/rotating-secrets.md#recover-after-an-interruption) is an exception: no choice can discard or split it.
+If only one branch changed the credential, its saved alternative, definition or timestamp, `merge` takes all four from that branch.
+If both branches changed that group, reconcile the credentials at the service before merging.
 Without approval, new SOPS recipients prevent staging even if all entries merged automatically.
 
 ### What it writes
@@ -206,7 +209,7 @@ For a conflicted `safix.toml` vault submodule pointer, it starts or resumes a me
 Run safix in the declaration repository, finish the merge in the vault and then [stage the new pointer](../../guides/merging.md#merge-a-vault).
 
 `--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
-For signed files it leaves the conflict for an explicit `safix merge` and review.
+For signed files and files with service rotations it leaves the conflict for an explicit `safix merge` and review.
 `--driver` replaces only the temporary file Git supplies for the current side, and only after verification.
 
 ### Exit status

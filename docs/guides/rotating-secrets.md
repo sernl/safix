@@ -315,9 +315,13 @@ Put a key file's path here, never a value: this attribute set is rendered into t
 
 The timer commits locally and pushes nothing.
 Reviewing the commits and pushing them are yours, and the machines take the rotated values on their next rebuild.
+A timer can still change a password at a service before anyone pushes or deploys the new value.
+Schedule single-password rotations only when someone can deploy the change immediately.
 
 ## What can go wrong
 
+- `safix::service_rotation` — safix could not confirm the service state or safely save a credential.
+  [Recover in the same checkout](#recover-after-an-interruption).
 - `safix::unknown_rotation_policy` — `rotation set` was given a policy the declarations do not define.
   It lists the ones they do, and refuses before reading anything, because an entry naming an undeclared policy is refused at the next evaluation.
 - `safix::unknown_name` and `safix::unknown_user` — the entry or the person named is not declared.

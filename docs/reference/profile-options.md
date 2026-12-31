@@ -459,6 +459,9 @@ See [Rotating secrets](../guides/rotating-secrets.md).
 Install a systemd user timer on Linux or a launchd agent on macOS running `safix rotate --due --yes` against `safix.rotation.repository`.
 The identity it runs under must decrypt without a prompt and without a card, since a unit has no terminal and no pinentry.
 The timer commits locally and pushes nothing; machines receive the rotated values on their next rebuild.
+With [service rotation](../guides/rotating-secrets.md#change-a-password-at-the-service) the timer can change a password at the service before deployment.
+Clients with only one password cannot reconnect until deployed.
+The timer can resume retirement but cannot authorize it.
 
 #### `safix.rotation.repository`
 
