@@ -720,6 +720,21 @@ pub enum Error {
     )]
     GenerateNeedsNixpkgs,
 
+    /// A declaration-file fragment needs a command outside the sandbox's search path.
+    #[error(
+        "generator '{generator}' cannot use '{command}': {reason}.\n\
+        Put the command in a system program directory on PATH before generating.\n\
+        No generator ran."
+    )]
+    GeneratorCommandUnavailable {
+        /// Which generator requested the command.
+        generator: String,
+        /// The command name, never its arguments.
+        command: String,
+        /// Why the command is unavailable.
+        reason: &'static str,
+    },
+
     /// The platform's sandbox backend is the one it should have and does not run.
     ///
     /// Raised by the probe, before the first fragment. There is deliberately no
@@ -731,8 +746,8 @@ pub enum Error {
         "{backend} is not available, so no generator ran.\n\
         \n\
         A generator's script and its validation fragments run inside a sandbox:\n\
-        the staging root is the only writable path, the nix store is read-only,\n\
-        and there is no network.\n\
+        only staging is writable on the host, and generators have no network\n\
+        unless granted in the declaration.\n\
         \n\
         {supplied_by}\n\
         \n\

@@ -20,6 +20,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Breaking changes
 
+- The standalone binary runs `command` and `x509_identity` in `safix.toml` with local tools even if `nix` is installed.
+  Install Bash, basic Unix utilities, bubblewrap on Linux and OpenSSL 3 or 4 for `x509_identity`, or use the Nix package, which includes them.
 - Both readers refuse a symbolic link in `safix.toml` or any component of an `extends` path below the repository root.
   Use a regular declaration file and write the real path in `extends`.
 
@@ -28,10 +30,10 @@ A change to it is a breaking change whether or not any rust changed.
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
   It names new SOPS recipients and asks for approval before granting access.
   `safix merge --setup` installs an optional merge driver for the current clone.
-
 - `systemManagerModules.safix` installs secrets for systemd services and user creation on Debian, Ubuntu and other Linux distributions managed by System Manager.
   See the [System Manager guide](docs/guides/system-manager.md).
-
+- `safix generate` and `safix rotate` run scripts, validations, `command` and `x509_identity` without Nix.
+  The built-in resolver checks commands on `PATH` before minting and confines them with bubblewrap on Linux or `sandbox-exec` on macOS.
 - `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
   Use `shared_with` to grant an entry to any subject.
   Both resolvers read these tables, which older releases refused.

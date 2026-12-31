@@ -27,11 +27,12 @@ With `--tag`, the set is every tagged generator and everything derived from one,
 A generator of another person that reads a replaced value, through a grant or as `<owner>/<name>`, is listed after the run with `safix generate --regenerate <person> <entry>` and is not run, because its writes are its owner's.
 
 A typed generator mints in the `safix` process or through the tool its type names (`age-keygen`, `ssh-keygen`, `gpg`, `openssl`), except `command` and `x509_identity`.
-A script generator, a validation, and a `command` or `x509_identity` generator run inside a sandbox: bubblewrap on Linux and `sandbox-exec` on macOS, with the staging directory the only writable path, the nix store read-only, and no network unless the generator declares `network = true`.
+A script generator, a validation, and a `command` or `x509_identity` generator run inside a [sandbox](../../guides/generators.md#the-sandbox): bubblewrap on Linux and `sandbox-exec` on macOS.
+The built-in resolver uses system tools and denies network access unless the generator declares `network = true`.
 A `pkcs12_keystore` or `reencoded_private_key` generator runs `openssl` inside the same sandbox, started without nix.
 There is no option that runs one outside the sandbox.
 
-A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>`, a declared dependency's plaintext at `$in/<generator>/<name>` and another person's public output at `$in/<owner>/<generator>/<name>`, and has `runtimeInputs` alone on its `PATH`.
+A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>`, a declared dependency's plaintext at `$in/<generator>/<name>` and another person's public output at `$in/<owner>/<generator>/<name>`.
 Every declared output must exist when the script exits; otherwise nothing is written.
 Bytes are stored exactly as written.
 
@@ -68,8 +69,8 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 | `safix::generator_cycle` | The run order holds a cycle |
 | `safix::dependency_has_no_value` | A declared dependency holds no value yet |
 | `safix::cascade_declined` | The cascade confirmation was declined |
-| `safix::needs_nix` | Under a declaration file resolved without nix, the run includes a `command` or `x509_identity` generator |
-| `safix::generate_needs_nixpkgs` | Under `--entry`, neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set |
+| `safix::generator_command_unavailable` | A command needed by a native fragment is missing from `PATH`, outside system program directories or unsuitable for the type |
+| `safix::generate_needs_nixpkgs` | A fragment uses a plain Nix `--entry` with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set |
 | `safix::sandbox_unavailable`, `safix::sandbox_unsupported` | The sandbox backend is missing, or the platform has none |
 | `safix::no_value_for_prompt`, `safix::prompt_unanswered` | A prompt was left unanswered |
 | `safix::generator_failed`, `safix::generator_output_missing`, `safix::generator_produced_nothing`, `safix::validation_rejected` | The script failed, left an output unwritten or empty, or its validation rejected the value; nothing was written |
