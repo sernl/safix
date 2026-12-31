@@ -78,7 +78,8 @@ SH
 initramfs | dracut)
     if [[ $1 == dracut ]]; then
         apt-get install -y --no-install-recommends dracut
-        if command -v mkinitramfs; then exit 1; fi
+        command -v dracut
+        if command -v update-initramfs; then exit 1; fi
     fi
     safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
     image=/boot/initrd.img-$(uname -r)

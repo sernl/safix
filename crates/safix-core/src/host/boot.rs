@@ -106,8 +106,9 @@ impl Image {
             require(program)?;
         }
         check_identity(&identity)?;
-        let builder = if install::available(Path::new("mkinitramfs")) {
-            require("update-initramfs")?;
+        // Debian keeps mkinitramfs in initramfs-tools-core when dracut owns kernel updates.
+        let builder = if install::available(Path::new("update-initramfs")) {
+            require("mkinitramfs")?;
             require("lsinitramfs")?;
             Builder::Initramfs
         } else {
