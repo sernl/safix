@@ -35,6 +35,8 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Using safix in CI](guides/ci.md): a runner identity, a GitHub Actions job reading one scope, and a drift report with no identity.
 - [Reading safix entries from secretspec](guides/secretspec.md): safix as secretspec's `safix://` provider.
 - [Unattended hosts](guides/unattended-hosts.md): machine identities against human ones, derived host keys, and the GnuPG caveats.
+- [A Linux server without Nix](guides/servers-without-nix.md): send a bundle over SSH, order services and install before the root filesystem mounts.
+- [A Mac without Nix](guides/macs-without-nix.md): install a boot daemon or a login agent.
 - [System Manager](guides/system-manager.md): installing system secrets on Linux without NixOS, ordering units and removing the stores.
 - [nix-darwin](guides/nix-darwin.md): the system scope on a Mac, its tmpfs store, launchd at boot, and what holds there that does not on NixOS.
 - [Inspectable recipients](guides/inspectable-recipients.md): choosing SOPS over raw age where the recipient roster has to be auditable, and what `fix --yes` authorizes.

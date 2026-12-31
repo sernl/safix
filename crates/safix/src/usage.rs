@@ -1959,6 +1959,44 @@ found.
 value staged and one for each preview decryption. See `safix log`.
 ";
 
+/// `safix bundle -h`.
+pub const BUNDLE: &str = "\
+safix bundle <name> --output DIR [--user [--machine NAME]]
+
+Read safix.toml and write a new directory containing the manifest and
+encrypted documents for one machine or, with --user, one person.
+Use --machine with --user for per-host and per-tag overrides.
+";
+
+/// `safix deploy -h`.
+pub const DEPLOY: &str = "\
+safix deploy <name> --to ADDRESS [--user [--machine NAME]]
+
+Build a bundle and send it over SSH to a known host after host setup.
+Unless using --user or root@host, the remote account needs sudo -n.
+";
+
+/// `safix host -h`.
+pub const HOST: &str = "\
+safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
+                 [--initrd-identity PATH --accept-unencrypted-identity]
+                 [--rotate DIR] [--allow-disk-store]
+safix host setup|remove --user-store NAME [--yes]
+safix host update [name] --from DIR [--user [--machine NAME]]
+safix host rollback|status [--user]
+safix host remove [--user] [--yes]
+
+Register installation before services start, or at login with --user.
+Setup checks the identity against a local bundle or clone with --from.
+Update from a bundle directory or a clone with safix.toml.
+Rollback exchanges the active and previous bundles.
+Remove leaves a generated identity and does not stop consumers.
+Use --rotate for a daily user rotation from a clone.
+On macOS an administrator sets up the user's tmpfs with --user-store NAME.
+On macOS --allow-disk-store explicitly selects disk for a user store.
+An initrd identity is embedded in the boot images, not encrypted.
+";
+
 /// `safix upload -h`.
 pub const UPLOAD: &str = "\
 safix upload <machine> --directory DIR --identity PATH
@@ -2178,6 +2216,9 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     declare how long a value lives
   safix upload   <machine> --directory DIR | --to ADDRESS
                                                     seed a machine's host identity
+  safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
+  safix deploy   <name> --to ADDRESS                install a bundle over SSH
+  safix host     setup|update|rollback|status|remove manage local installation at boot or login
   safix completions bash|zsh|fish|nushell
                                                     print a shell's completion script
   safix schema   [<name>]                           print a published JSON Schema

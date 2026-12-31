@@ -106,6 +106,28 @@ fn parse_public_document(text: &str) -> Result<Value> {
     Ok(Value::Mapping(document))
 }
 
+/// A bundle ships the whole document, including fields other entries select.
+pub(crate) fn fully_encrypted(text: &str) -> Result<bool> {
+    fn encrypted(value: &Value) -> bool {
+        match value {
+            Value::Mapping(fields) => fields.values().all(encrypted),
+            Value::Sequence(values) => values.iter().all(encrypted),
+            Value::String(s) => {
+                s.is_empty() || (s.starts_with("ENC[AES256_GCM,") && s.ends_with(']'))
+            }
+            Value::Null => true,
+            _ => false,
+        }
+    }
+    let document = parse_public_document(text)?;
+    Ok(document.as_mapping().is_some_and(|fields| {
+        fields.get("sops").is_some_and(Value::is_mapping)
+            && fields
+                .iter()
+                .all(|(key, value)| key.as_str() == Some("sops") || encrypted(value))
+    }) && recipients_of(text)? != [NO_METADATA])
+}
+
 fn collect_recipients(
     metadata: &serde_norway::Mapping,
     recipients: &mut Vec<String>,

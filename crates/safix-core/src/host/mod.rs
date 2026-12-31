@@ -1,0 +1,579 @@
+//! Host-managed installation without a Nix activation.
+
+mod boot;
+mod bundle;
+mod checkout;
+#[cfg(target_os = "macos")]
+pub(crate) mod darwin;
+mod runtime;
+mod tools;
+mod transaction;
+mod units;
+
+pub use tools::secure_cli;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use crate::install;
+use crate::progress::{Progress, log};
+use crate::{Error, Result, Workspace};
+use bundle::Bundle;
+
+fn fail(reason: impl Into<String>) -> Error {
+    Error::DocumentOperation {
+        operation: "manage host",
+        path: "safix".into(),
+        cause: reason.into(),
+    }
+}
+
+fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+    move |cause| fail(format!("{}: {cause}", path.display()))
+}
+
+fn json(value: &impl Serialize) -> Result<Vec<u8>> {
+    serde_json::to_vec_pretty(value).map_err(|_| fail("cannot encode host state"))
+}
+
+fn require(tool: &str) -> Result<()> {
+    if install::available(Path::new(tool)) {
+        Ok(())
+    } else {
+        Err(fail(format!(
+            "{tool} is required but not executable on PATH"
+        )))
+    }
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let program = Path::new(command.get_program());
+    let name = program.display().to_string();
+    let status = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|cause| fail(format!("{name}: {cause}")))?;
+    if !status.success() {
+        return Err(fail(format!("{name} failed ({status})")));
+    }
+    Ok(())
+}
+
+fn sync(path: &Path) -> Result<()> {
+    File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(io(path))
+}
+
+fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(mode)
+        .open(path)
+        .map_err(io(path))?;
+    let result = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(io(path))
+        .and_then(|()| {
+            if crate::digest::sha256(&fs::read(path).map_err(io(path))?)
+                != crate::digest::sha256(bytes)
+            {
+                return Err(fail(format!("{} failed read-back", path.display())));
+            }
+            Ok(())
+        });
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+fn unlink(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(io(path)),
+    }
+}
+
+fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| fail("set HOME to an absolute directory"))
+}
+
+fn private(path: &Path) -> Result<()> {
+    let meta = path.symlink_metadata().map_err(io(path))?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(fail(format!(
+            "{} must be a private directory owned by the caller",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn mkdir(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(io(path))?;
+    private(path)
+}
+
+/// Write an offline bundle, or send it directly over a verified SSH connection.
+///
+/// # Errors
+/// Refuses undeclared subjects, incomplete documents, existing destinations and transfer failures.
+pub fn deliver(
+    workspace: &Workspace,
+    subject: &str,
+    machine: Option<&str>,
+    user: bool,
+    destination: Destination<'_>,
+    progress: &dyn Progress,
+) -> Result<()> {
+    let install = crate::declaration_file::resolve_machine(
+        workspace.root(),
+        machine.unwrap_or(subject),
+        user.then_some(subject),
+    )?;
+    let bundle = Bundle::build(install, subject, machine, user, |name| {
+        bundle::read_file(&workspace.vault_absolute(name)?)
+    })?;
+    match destination {
+        Destination::Directory(directory) => bundle.save(directory),
+        Destination::Remote(address) => {
+            bundle.preview(progress);
+            bundle.send(address)
+        }
+    }
+}
+
+/// Where the ciphertext goes.
+#[derive(Clone, Copy)]
+pub enum Destination<'a> {
+    /// A new directory.
+    Directory(&'a Path),
+    /// A host known to SSH.
+    Remote(&'a str),
+}
+
+/// Local installation choices. No identity bytes cross this interface.
+#[derive(Default)]
+pub struct Setup {
+    /// Pin the declaration name.
+    pub subject: String,
+    /// Machine for per-host overrides of a person's entries.
+    pub machine: Option<String>,
+    /// Check a local bundle or repository before registering services.
+    pub from: Option<PathBuf>,
+    /// Mint an age identity rather than use the SSH host key.
+    pub generate_key: bool,
+    /// Separate identity explicitly accepted for inclusion in boot images.
+    pub initrd_identity: Option<PathBuf>,
+    /// Repository for the user rotation schedule.
+    pub rotation: Option<PathBuf>,
+    /// Explicitly choose a disk-backed user store on macOS.
+    pub allow_disk_store: bool,
+}
+
+/// Operations on an administrator-provided macOS user mount.
+pub enum UserStore {
+    /// Create the mount and its launch daemon.
+    Setup,
+    /// Mount at boot.
+    Boot,
+    /// Remove the daemon and unmount the store.
+    Remove,
+}
+
+/// Operations accepted on the destination. Only a pull needs a repository.
+pub enum Action {
+    /// Manage a local account's macOS runtime without a system deployment.
+    UserStore(String, UserStore),
+    /// Register the host with its service manager.
+    Setup(Setup),
+    /// Install a local bundle or build one from a local clone.
+    Update {
+        /// Directory containing a bundle or safix.toml.
+        from: PathBuf,
+        /// Declaration name if not pinned yet.
+        subject: Option<String>,
+        /// Select machine-specific user overrides.
+        machine: Option<String>,
+    },
+    /// Read a deployment from standard input.
+    Receive,
+    /// Reinstall the selected generation at boot.
+    Boot,
+    /// Exchange the active and previous deployments.
+    Rollback,
+    /// Report the selected generation without decrypting it.
+    Status,
+    /// Unregister the service and clear the store.
+    Remove,
+    /// Populate a kernel image's memory-only build tree.
+    Image(PathBuf),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    subject: String,
+    machine: Option<String>,
+    manager: units::Manager,
+    programs: tools::Programs,
+    files: BTreeMap<PathBuf, String>,
+    rotation: Option<PathBuf>,
+    initrd: Option<boot::Image>,
+    generated: bool,
+    disk: bool,
+}
+
+struct Host<'a> {
+    root: PathBuf,
+    user: bool,
+    progress: &'a dyn Progress,
+}
+
+impl Host<'_> {
+    fn key(&self) -> PathBuf {
+        self.root.join("identity.txt")
+    }
+    fn config(&self) -> Result<Config> {
+        let path = self.root.join("setup.json");
+        let bytes = fs::read(&path).map_err(io(&path))?;
+        let config: Config = serde_json::from_slice(&bytes)
+            .map_err(|_| fail("invalid host setup record; check the safix version"))?;
+        tools::verify(&config.programs, self.user)?;
+        Ok(config)
+    }
+
+    fn retained(&self) -> String {
+        let key = self.key();
+        if key.exists() {
+            format!(
+                "\nKeep {}. Anyone holding it can decrypt this machine's values. After backing it up, delete it with rm -- '{}'.",
+                key.display(),
+                key.display().to_string().replace('\'', "'\\''")
+            )
+        } else {
+            String::new()
+        }
+    }
+
+    fn generate(&self) -> Result<()> {
+        let path = self.key();
+        if !path.exists() {
+            let output = Command::new(crate::keygen::keygen_binary())
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .map_err(io(&path))?;
+            let bytes = zeroize::Zeroizing::new(output.stdout);
+            if !output.status.success() || bytes.is_empty() {
+                return Err(fail("age-keygen failed"));
+            }
+            let recipient = crate::identity::age_recipients_of(&crate::secret::Secret::read_from(
+                &mut bytes.as_slice(),
+            )?)?;
+            if recipient.len() != 1 {
+                return Err(fail("age-keygen returned no unique recipient"));
+            }
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .mode(0o600)
+                .write(true)
+                .open(&path)
+                .map_err(io(&path))?;
+            file.write_all(&bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(io(&path))?;
+            if crate::pending::age_key_recipients(&path)? != recipient {
+                return Err(fail("generated identity failed read-back"));
+            }
+        }
+        for key in crate::pending::age_key_recipients(&path)? {
+            log(self.progress, &key);
+        }
+        Ok(())
+    }
+
+    fn check_source(&self, options: &Setup) -> Result<()> {
+        let Some(path) = &options.from else {
+            log(
+                self.progress,
+                "No declarations checked; pass --from DIR to check a bundle or repository.",
+            );
+            return Ok(());
+        };
+        let machine = options.machine.as_deref().unwrap_or(&options.subject);
+        let bundle = self.pull(path, &options.subject, machine)?;
+        if bundle.manifest.user_mode != self.user
+            || options.subject != bundle.subject()
+            || machine != bundle.machine()
+        {
+            return Err(fail("bundle subject or user scope differs from setup"));
+        }
+        if !options.generate_key || self.key().exists() {
+            runtime::identity(self, options.generate_key, &bundle)?;
+        } else if bundle.manifest.pending_machine.is_none() {
+            return Err(fail(
+                "a new identity cannot open an existing bundle; run setup without --from, declare its recipient, then run safix fix",
+            ));
+        }
+        Ok(())
+    }
+
+    fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
+        for path in files.keys().flat_map(|p| [p.clone(), units::pending(p)]) {
+            if path.symlink_metadata().is_ok() {
+                return Err(fail(format!(
+                    "{} already exists; refusing to overwrite it",
+                    path.display()
+                )));
+            }
+        }
+        let mut preview = format!(
+            "Create {} and register installation at boot or login:",
+            self.root.display()
+        );
+        for path in files.keys() {
+            let _ = write!(preview, "\n  {}", path.display());
+        }
+        if generate {
+            let _ = write!(
+                preview,
+                "\nUse age identity {} (retained on removal).",
+                self.key().display()
+            );
+        }
+        if early {
+            preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
+        }
+        log(self.progress, &preview);
+        Ok(())
+    }
+
+    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+        if options.subject.is_empty() || (!self.user && options.machine.is_some()) {
+            return Err(fail(
+                "run safix host setup <machine> to record the local machine name",
+            ));
+        }
+        if options.allow_disk_store && !(self.user && cfg!(target_os = "macos")) {
+            return Err(fail(
+                "--allow-disk-store applies only to a macOS user store",
+            ));
+        }
+        if Path::new("/sys/fs/selinux/enforce").exists() {
+            require("restorecon")?;
+        }
+        let record = self.root.join("setup.json");
+        if record.exists() {
+            return Err(fail(
+                "already configured; use host update, or host remove before retrying an interrupted setup",
+            ));
+        }
+        let manager = units::Manager::detect(self.user)?;
+        let programs = tools::capture(self.user)?;
+        #[cfg(target_os = "macos")]
+        if self.user && !options.allow_disk_store {
+            darwin::directory()?;
+        }
+        self.check_source(&options)?;
+        if options.generate_key {
+            require("age-keygen")?;
+        }
+        if options.rotation.is_some() && !self.user {
+            return Err(fail(
+                "rotation needs a user timer or LaunchAgent; pass --user",
+            ));
+        }
+        if self.user && options.initrd_identity.is_some() {
+            return Err(fail("a user service cannot build an initrd"));
+        }
+        let initrd = options
+            .initrd_identity
+            .map(boot::Image::detect)
+            .transpose()?;
+        let rotation = options
+            .rotation
+            .map(|dir| dir.canonicalize().map_err(io(&dir)))
+            .transpose()?;
+        let mut files = manager.files(self.user, rotation.as_deref())?;
+        if let Some(image) = &initrd {
+            image.files(&mut files)?;
+        }
+        self.preview_setup(&files, options.generate_key, initrd.is_some())?;
+        if !confirm("Proceed with host setup? [y/N] ")? {
+            return Err(fail("setup cancelled"));
+        }
+        let config = Config {
+            subject: options.subject,
+            machine: options.machine,
+            manager,
+            programs,
+            rotation,
+            initrd,
+            generated: options.generate_key,
+            disk: options.allow_disk_store,
+            files: files
+                .iter()
+                .map(|(path, contents)| {
+                    (path.clone(), crate::digest::sha256_hex(contents.as_bytes()))
+                })
+                .collect(),
+        };
+        if options.generate_key {
+            self.generate()?;
+        } else if !self.user {
+            runtime::show_ssh(self.progress)?;
+        }
+        let pending = self.root.join("setup.pending");
+        unlink(&pending)?;
+        write_new(&pending, &json(&config)?, 0o600)?;
+        fs::rename(&pending, &record).map_err(io(&record))?;
+        sync(&self.root)?;
+        runtime::prepare(self, &config)?;
+        units::place(&files)?;
+        manager.register(self.user, config.rotation.is_some())?;
+        Ok(())
+    }
+
+    fn remove(&self, config: &Config, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+        let mut preview = format!(
+            "Unregister safix and remove its bundles and runtime values. Running consumers are not stopped; they may retain old values.{}",
+            self.retained()
+        );
+        if config.initrd.is_some() {
+            preview.push_str(
+                "\nRebuild kernel images. Deleted disk blocks can still contain the identity.",
+            );
+        }
+        for path in config.files.keys() {
+            let _ = write!(preview, "\n  {}", path.display());
+        }
+        log(self.progress, &preview);
+        if !confirm("Remove safix from this host? [y/N] ")? {
+            return Err(fail("removal cancelled"));
+        }
+        config
+            .manager
+            .unregister(self.user, config.rotation.is_some())?;
+        for path in config.files.keys() {
+            unlink(path)?;
+            unlink(&units::pending(path))?;
+        }
+        if let Some(image) = &config.initrd {
+            image.rebuild(None)?;
+        }
+        self.clear(config)?;
+        if let Some(image) = &config.initrd {
+            image.release()?;
+        }
+        unlink(&self.root.join("setup.json"))?;
+        if !self.key().exists() {
+            fs::remove_dir(&self.root).map_err(io(&self.root))?;
+        }
+        log(self.progress, &format!("Removed safix.{}", self.retained()));
+        Ok(())
+    }
+}
+
+/// Execute one host operation under an exclusive lock on the state directory.
+///
+/// # Errors
+/// Refuses concurrent changes, edited units, unavailable tools and failed installation steps.
+pub fn execute(
+    user: bool,
+    action: Action,
+    progress: &dyn Progress,
+    confirm: impl FnOnce(&str) -> Result<bool>,
+) -> Result<()> {
+    if let Action::UserStore(name, operation) = action {
+        #[cfg(target_os = "macos")]
+        if !user {
+            return darwin::manage(&name, operation, progress, confirm);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (name, operation);
+        return Err(fail(
+            "--user-store requires macOS and cannot be combined with --user",
+        ));
+    }
+    let root = if user {
+        home()?.join(".local/state/safix/host")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/var/db/safix")
+    } else {
+        PathBuf::from("/var/lib/safix")
+    };
+    if !user && !rustix::process::geteuid().is_root() && !matches!(action, Action::Status) {
+        return Err(fail("machine setup needs root; for one person use --user"));
+    }
+    let host = Host {
+        root,
+        user,
+        progress,
+    };
+    if let Action::Image(tree) = action {
+        return boot::populate(&host, &tree);
+    }
+    if matches!(action, Action::Setup(_)) {
+        mkdir(&host.root)?;
+    } else if !host
+        .root
+        .join("setup.json")
+        .try_exists()
+        .map_err(io(&host.root))?
+    {
+        if matches!(action, Action::Status) {
+            log(progress, "not configured");
+            return Ok(());
+        }
+        return Err(fail(
+            "run safix host setup <machine> first to record the local machine name",
+        ));
+    }
+    private(&host.root)?;
+    let lock = File::open(&host.root).map_err(io(&host.root))?;
+    lock.try_lock().map_err(|cause| {
+        fail(format!(
+            "cannot lock host state; another deployment may be running: {cause}"
+        ))
+    })?;
+    if let Action::Setup(options) = action {
+        return host.setup(options, confirm);
+    }
+    let config = host.config()?;
+    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
+        if !matches!(action, Action::Boot) {
+            return Err(error);
+        }
+        log(
+            progress,
+            &format!("safix: warning: {error}; continuing at boot"),
+        );
+    }
+    if matches!(action, Action::Remove) {
+        return host.remove(&config, confirm);
+    }
+    host.apply(&config, action)
+}

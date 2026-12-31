@@ -413,11 +413,19 @@ impl Selection<'_> {
 pub fn resolve_machine(root: &Path, machine: &str, user: Option<&str>) -> Result<MachineInstall> {
     let path = super::find(root, root)?.unwrap_or_else(|| root.join(super::FILE_NAME));
     let declarations = super::load(&path, root)?;
-    let registry = super::expand::registry(&declarations);
+    select_machine(&declarations, machine, user)
+}
+
+pub(crate) fn select_machine(
+    declarations: &super::Declarations,
+    machine: &str,
+    user: Option<&str>,
+) -> Result<MachineInstall> {
+    let registry = super::expand::registry(declarations);
     let resolved = super::resolve::resolve(&declarations.file, &registry)?;
     let mut placements = resolved.placements();
-    let stores = super::stores::project(&declarations, &placements)?;
-    super::fallback::annotate(&declarations, &mut placements, &stores)?;
+    let stores = super::stores::project(declarations, &placements)?;
+    super::fallback::annotate(declarations, &mut placements, &stores)?;
     let mut selection = Selection {
         registry: &registry,
         refuse: Refuse {

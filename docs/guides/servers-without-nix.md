@@ -1,0 +1,119 @@
+---
+title: "A Linux server without Nix"
+---
+
+Install `safix` from the [release](../../README.md) at a stable, root-owned path on both machines.
+Install `sops` for SOPS files, `age` for raw age files and `age-keygen` for age identities on the server.
+Prefer the distribution's packages in `/usr/bin` and `/usr/sbin`.
+For standalone binaries, verify the download and use `sudo install -o root -g root -m 755 safix sops /usr/local/bin/`.
+Each executable and every directory above it must belong to root and deny other accounts write access.
+Setup records the absolute tool paths; remove and set up again to change them.
+Use the distribution's service manager (systemd or OpenRC), mount utilities and, on SELinux systems, `restorecon`.
+The server does not need a checkout, git or Nix to receive a deployment.
+
+## Give the server one value
+
+On the server, register the service and note the public recipient.
+
+```sh
+sudo safix host setup web
+```
+
+With no `--from`, setup cannot check your declarations yet.
+Use the printed Ed25519 public line directly, not a fingerprint.
+Both Ed25519 and sufficiently large RSA keys work as SSH recipients without conversion.
+If your declarations use an age recipient derived from SSH instead, install `ssh-to-age` or change the declaration to the SSH public line and run `safix fix`.
+On a server without a host key use `--generate-key` at setup instead.
+It creates `/var/lib/safix/identity.txt` and prints only the public recipient.
+
+In the operator's [project](../tutorials/first-secret-without-nix.md), add the machine and grant it the value.
+Replace the example recipient with the complete public line you verified on the server.
+Merge `TOKEN` into your existing default profile rather than repeating the table.
+
+```toml
+[machines.web]
+recipient = "ssh-ed25519 …"
+templates.env = { content = "TOKEN=<safix:token>" }
+
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web"] }
+```
+
+Commit the declaration, run `safix fix --yes` and commit any resulting policy changes.
+If the value is new, run `safix set alice token` and enter it at the prompt.
+If a machine has `pending = true`, declare the recipient and remove `pending` before deploying.
+
+Verify the server's SSH host key independently and add it to your known hosts before deploying.
+Use a trusted administrative account with noninteractive sudo, or `root@web`.
+Treat permission to send a system bundle as root access: it controls file destinations, service actions and identity commands.
+Never install a bundle from an untrusted source.
+
+```sh
+safix deploy web --to admin@web
+```
+
+On the server the token is `/run/safix/token` and the rendered template is `/run/safix/env`.
+Check file permissions and service health without printing either file.
+For systemd consumers that must never run without the store, set `Requires=safix.service` and `After=safix.service` in `[Unit]`.
+On OpenRC add `need safix` to `depend()`.
+A consumer opening multiple files should open the generation directory once and read relative to that descriptor.
+A generation switch is atomic, but two independent opens can straddle a switch.
+The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
+
+## Deliver offline or pull locally
+
+On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.
+Transport the whole directory over an authenticated channel.
+On the server run `sudo safix host update --from /root/web-bundle`.
+To pull from a local clone instead, run `sudo safix host update web --from /srv/declarations`.
+Root must own the clone, its ancestors, any nested vault and every file read, with no group or other write access or symbolic links.
+Safix reads the checkout without running git, filters, hooks or Nix.
+Use `sudo safix host status` to inspect the selection, and `sudo safix host rollback` to reinstall the previous bundle.
+After an interrupted switch restart the safix service to reinstall the selected bundle before starting consumers.
+If a host key changed, verify the new public key, update the declaration and run `safix fix` before redeploying.
+An old bundle still needs its original identity.
+
+## One person
+
+With a systemd user manager, run `safix host setup alice --user` as Alice.
+Use `safix deploy alice --user --to alice@web` on the operator's machine.
+Add `--machine web` to both setup and deployment for machine and tag overrides.
+The store is under `$XDG_RUNTIME_DIR`, which must be private and on ramfs or tmpfs.
+A normal login tmpfs may use swap; encrypt it or disable it.
+For automatic rotation add `--rotate /absolute/path/to/clone` to setup.
+The daily timer runs `safix rotate --due --yes` in that checkout and never pushes the commits.
+Ensure the service can access the identity and tools without a prompt.
+
+## Early boot
+
+Use `needed_for = "users"` or `"activation"` for root-only entries installed ahead of services.
+For a bootloader entry, set `accept_unencrypted_boot = true` on that entry and install `update-grub`.
+Keep `/boot` protected: generated configuration and images can survive a later removal.
+
+An `initrd` entry requires an additional, dedicated age identity that can open the document by itself.
+Declare its public recipient in the document's audience and set `installer.accept_unencrypted_identity = true` on the machine.
+Never choose the SSH host key or an operator's key.
+Keep the identity file root-only.
+Set up with `sudo safix host setup web --initrd-identity /root/initrd.txt --accept-unencrypted-identity` before the first deployment.
+This authorizes a **plaintext identity in each boot image**; anyone who can read the image can decrypt everything granted to that identity.
+
+Use a conventional `/boot` with initramfs-tools or dracut, a static safix binary, `age` and `sops`.
+Allow at least 1 GiB of available memory for the private build mount and room for both a replacement and a recovery image on `/boot`.
+Use a filesystem with hard links and Unix permissions.
+Setup refuses `--initrd-identity` on FAT, including an EFI system partition mounted at `/boot`, even with a restrictive mount mask.
+Safix saves the original image for each supported kernel under `/boot/.safix-previous/` until removal.
+If the new image fails, boot recovery media, mount `/boot` and copy the matching original image back under its original name before rebooting.
+The original image cannot supply values installed later.
+An early decryption failure logs a warning and continues without the affected values.
+Safix skips and names rescue and backup images, and checks them for the identity on removal.
+Do not keep debug trees, unified images or backup copies of the identity.
+Keep independent recovery media, inspect every kernel's image permissions after kernel changes and test a reboot before relying on the installation.
+
+## Retire the server
+
+Stop the consuming services first if they must forget cached values.
+Run `sudo safix host remove` and review its list before confirming.
+A modified service definition must be restored first.
+Removal leaves the generated identity; back it up or delete it using the path in the message.
+Inspect old boot images and backups, and rotate any exposed credentials: deletion does not erase old blocks.
+See the [command reference](../reference/cli/hosts.md) for flags and failure handling.

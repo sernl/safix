@@ -42,11 +42,14 @@ A change to it is a breaking change whether or not any rust changed.
 - `adduser`, `enroll`, `group add|remove` and `rotation set|unset` edit `safix.toml` and commit it with the regenerated policy.
   `upload` reads the machine's recipient from either form of declaration.
 - Flakes and `mkVault` projects that set `declarationFile` expose `safix.lib.declarationSources` so the editing commands can distinguish a file declaration from a nix definition.
+- `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
+  See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
 ### Fixed
 
+- A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
   The declarations are resolved once for each profile, and what a profile installs is unchanged.
