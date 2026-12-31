@@ -185,6 +185,7 @@
       };
 
       checks = {
+        safix-nixpkgs = pkgs.callPackage ./package.nix { };
         safix-release-archive = archiveCheck;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
