@@ -38,12 +38,13 @@ fn public(key: &str) -> Result<String> {
             path.display()
         )));
     }
-    check_ssh(&text)?;
-    Ok(text
+    let recipient = text
         .split_whitespace()
         .take(2)
         .collect::<Vec<_>>()
-        .join(" "))
+        .join(" ");
+    check_ssh(&recipient)?;
+    Ok(recipient)
 }
 
 pub(super) fn show_ssh(progress: &dyn Progress) -> Result<()> {
