@@ -41,7 +41,7 @@ fn changed_generator_stops_before_minting() {
     let p =
         Project::with_entries("EXTRA = { type = 'password', generate = true, held_by = 'alice' }");
     edit(&p, |s| {
-        s.replace("generate = true", "generate = { length = 32 }")
+        s.replace("generate = true", "generate = { length = 48 }")
     });
     refuses(&p, &["generate", "alice", "extra"], "generator");
 }
