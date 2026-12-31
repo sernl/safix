@@ -608,33 +608,14 @@ pub(crate) fn install(
         path: &directory,
         published: false,
     };
-    make_directory(&directory, 0o700)?;
-    if !manifest.user_mode {
-        own(&directory, 0, keys_gid)?;
-    }
-    let mut changed = Vec::new();
-    for (entry, resolved) in entries().zip(&resolved) {
-        let value = values
-            .get(entry.name.as_str())
-            .ok_or_else(|| missing_key(entry))?;
-        let destination = directory.join(&entry.name);
-        if let Some(parent) = destination.parent().filter(|parent| *parent != directory) {
-            make_directory(parent, DIRECTORY_MODE)?;
-            if !manifest.user_mode {
-                own(parent, 0, keys_gid)?;
-            }
-        }
-        write_entry(&destination, value, resolved.mode)?;
-        if !manifest.user_mode {
-            own(&destination, resolved.uid, resolved.gid)?;
-        }
-        if differs(&symlink_path.join(&entry.name), value) {
-            changed.push(entry);
-            if manifest.logging.secret_changes {
-                log(progress, &format!("safix: {} changed", entry.name));
-            }
-        }
-    }
+    let changed = write_generation(
+        &manifest,
+        &directory,
+        entries().zip(&resolved),
+        &values,
+        keys_gid,
+        progress,
+    )?;
     if let Some(label) = label_store {
         label(&directory, true)?;
     }
@@ -675,6 +656,45 @@ pub(crate) fn install(
     };
     hooks(&restart, &reload, manifest.user_mode)?;
     retired
+}
+
+fn write_generation<'a>(
+    manifest: &Manifest,
+    directory: &Path,
+    entries: impl Iterator<Item = (&'a ManifestSecret, &'a Resolved)>,
+    values: &BTreeMap<&str, Secret>,
+    keys_gid: u32,
+    progress: &dyn Progress,
+) -> Result<Vec<&'a ManifestSecret>> {
+    make_directory(directory, 0o700)?;
+    if !manifest.user_mode {
+        own(directory, 0, keys_gid)?;
+    }
+    let symlink_path = Path::new(&manifest.symlink_path);
+    let mut changed = Vec::new();
+    for (entry, resolved) in entries {
+        let value = values
+            .get(entry.name.as_str())
+            .ok_or_else(|| missing_key(entry))?;
+        let destination = directory.join(&entry.name);
+        if let Some(parent) = destination.parent().filter(|parent| *parent != directory) {
+            make_directory(parent, DIRECTORY_MODE)?;
+            if !manifest.user_mode {
+                own(parent, 0, keys_gid)?;
+            }
+        }
+        write_entry(&destination, value, resolved.mode)?;
+        if !manifest.user_mode {
+            own(&destination, resolved.uid, resolved.gid)?;
+        }
+        if differs(&symlink_path.join(&entry.name), value) {
+            changed.push(entry);
+            if manifest.logging.secret_changes {
+                log(progress, &format!("safix: {} changed", entry.name));
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// Every entry's value and every rendered template, by name.

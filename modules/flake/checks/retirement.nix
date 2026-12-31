@@ -47,6 +47,8 @@
           name = "safix-retirement-vm";
           nodes.machine = {
             imports = [ config.flake.nixosModules.safix ];
+            virtualisation.writableStore = true;
+            nix.settings.substituters = lib.mkForce [ ];
             users.users.alice.isNormalUser = true;
             safix = {
               templates = templates "/run/keys" "first";
@@ -102,7 +104,7 @@
             runtime = f"/run/user/{uid}"
             machine.succeed("loginctl enable-linger alice")
             machine.wait_for_unit(f"user@{uid}.service")
-            user = f"runuser -u alice -- env HOME=/home/alice USER=alice XDG_RUNTIME_DIR={runtime} DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus"
+            user = f"runuser -u alice -- env HOME=/home/alice USER=alice XDG_RUNTIME_DIR={runtime} DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus VERBOSE=1"
             machine.succeed(user + " ${profile "first"}/activate >&2")
             machine.wait_until_succeeds(user + " systemctl --user is-active safix-cleanup.service")
             machine.succeed(user + " ${profile "second"}/activate >&2")
