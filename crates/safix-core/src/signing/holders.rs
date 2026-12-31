@@ -59,7 +59,7 @@ impl Holders {
     pub fn name(&self, key: &str) -> String {
         match self.0.get(key) {
             Some(name) => format!("{name} ({})", short(key)),
-            None => format!("a key no declaration names ({})", short(key)),
+            None => format!("undeclared key ({})", short(key)),
         }
     }
 }
@@ -227,8 +227,13 @@ impl Access {
     /// alike are read once.
     pub fn show(&self, holders: &Holders) -> String {
         let mut shown = String::new();
+        let gains = if self.hidden.is_empty() {
+            "Who gains access:"
+        } else {
+            "Who gains access or will still have access to raw age files:"
+        };
         for (heading, changes) in [
-            ("Who gains access:", &self.gains),
+            (gains, &self.gains),
             ("Who loses access from now on:", &self.losses),
         ] {
             if changes.is_empty() {

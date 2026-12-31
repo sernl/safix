@@ -1314,11 +1314,13 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
         "{}",
         refused.stderr
     );
+    let deliberate = p
+        .run(&["--allow-older", "get", "alice", "api_token"], None)
+        .expect_success("deliberate read");
+    assert_eq!(deliberate.stdout, b"original");
     assert_eq!(
-        p.run(&["--allow-older", "get", "alice", "api_token"], None)
-            .expect_success("deliberate read")
-            .stdout,
-        b"original"
+        deliberate.stderr.matches("--allow-older: roster").count(),
+        1
     );
     // Another clone, unaware of the removal, signs a new value on this old line.
     let record = f.repo.join(".git/safix-trust");

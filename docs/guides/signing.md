@@ -109,9 +109,12 @@ Commit those too before sharing the change.
 For these commands, `--accept-recipients` approves the recipient changes in that edit, not a change of signing authority.
 For a lost key or a departure, have another unrestricted signer who will remain on the roster approve the replacement or removal.
 Review each file listed under the former key and run `safix sign <file>` for each before running `safix fix`.
+If you keep a private SSH key in a file, replace its matching `.pub` file at the same time.
 Run `safix fix` and review who gains access to which files.
-In a signed project it commits the files, statements and `.sops.yaml` together.
-Review the commits it names with `git show` in the indicated repository and check `git status` for anything left to commit.
+Raw age files do not reveal their previous readers, so the prompt lists everyone who will be able to read them, including anyone who already could.
+In a signed project `safix fix` commits the files, statements and `.sops.yaml` together.
+For a vault submodule it commits the files and statements in the vault first, then the policy and vault pointer in the declaration repository.
+Review the commits with the `git log` commands it prints and check `git status` for anything left to commit.
 `--yes` does not approve those grants.
 Use `safix --accept-recipients fix` only when you have already reviewed the exact changes.
 A removed reader may have kept a previous copy: [rotate exposed values](../concepts/threat-model.md#taking-access-away).
