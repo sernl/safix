@@ -1735,3 +1735,12 @@ The finding SHALL name its stores in order and the `safix sync` command that sto
 
 - **WHEN** a required entry declaring `fallback = ["openbao"]` holds no value
 - **THEN** `check` lists it as resting on openbao, starts no store client, and exits zero for that finding
+
+### Requirement: Identify unmerged storage
+
+`check` and commands reading a governed document SHALL identify its unmerged index state and point to `safix merge` before attempting to interpret the working file.
+
+#### Scenario: No visible conflict markers
+
+- **WHEN** a failed driver leaves the current ciphertext intact but Git records conflicting stages
+- **THEN** checking or reading the file reports an unresolved merge and names the path
