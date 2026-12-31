@@ -1,8 +1,13 @@
-{ options, lib, ... }:
+{ self, lib, ... }:
 {
   perSystem =
     { pkgs, ... }:
     let
+      options =
+        (lib.evalModules {
+          modules = [ self.flakeModules.default ];
+          specialArgs = { inherit self; };
+        }).options;
       consumer =
         module:
         (lib.evalModules {
