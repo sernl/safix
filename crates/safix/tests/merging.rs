@@ -240,6 +240,37 @@ fn an_unconfigured_driver_name_still_allows_a_text_merge() {
 }
 
 #[test]
+fn a_text_merge_can_leave_readable_metadata_but_an_invalid_mac() {
+    let f = Fixture::new();
+    set(&f, API, "initial");
+    let file = f.repo.join(ALICE_FILE);
+    let initial = std::fs::read_to_string(&file).unwrap();
+    let mac = |doc: &str| {
+        doc.lines()
+            .find(|line| line.trim_start().starts_with("mac:"))
+            .unwrap()
+            .to_owned()
+    };
+    set(&f, API, "changed");
+    let changed = std::fs::read_to_string(&file).unwrap();
+    f.git(&["switch", "-c", "incoming"]);
+    std::fs::write(&file, changed.replace(&mac(&changed), &mac(&initial))).unwrap();
+    f.git(&["add", ALICE_FILE]);
+    f.git(&["commit", "-m", "retain an earlier MAC"]);
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    std::fs::write(&file, format!("# updated\n{changed}")).unwrap();
+    f.git(&["add", ALICE_FILE]);
+    f.git(&["commit", "-m", "annotate ciphertext"]);
+    assert!(git(&f, &f.repo, &["merge", "incoming"]));
+    assert!(f.git(&["ls-files", "-u"]).is_empty());
+    let read = f.run(&["get", "alice", API]);
+    assert!(!read.succeeded());
+    assert!(read.stdout.is_empty());
+    let refused = f.run(&["merge"]).expect_refusal("no stages left");
+    assert!(refused.stderr.contains("No unmerged governed files"));
+}
+
+#[test]
 fn rebase_prompt_labels_both_commits_without_revealing_either_value() {
     let f = Fixture::new();
     diverge(&f, API, true);
