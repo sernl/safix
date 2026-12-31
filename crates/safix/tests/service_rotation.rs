@@ -167,6 +167,12 @@ impl Api {
     // Hold a real HTTP response until safix has died. The restart gets no
     // success indication from the old script, only the server's actual state.
     fn run(&mut self, f: &Fixture, args: &[&str], kill_at: Option<usize>) {
+        self.drive(f, args, kill_at, true);
+    }
+    fn run_refused(&mut self, f: &Fixture, args: &[&str]) {
+        self.drive(f, args, None, false);
+    }
+    fn drive(&mut self, f: &Fixture, args: &[&str], kill_at: Option<usize>, success: bool) {
         let mut child = f
             .command(args)
             .stdin(Stdio::null())
@@ -200,7 +206,7 @@ impl Api {
         }
         let output = child.wait_with_output().unwrap();
         assert!(
-            output.status.success(),
+            output.status.success() == success,
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -273,4 +279,78 @@ fn denied_network_leaves_a_recoverable_pending_value() {
     assert!(!bytes.contains(&candidate));
     fs::write(path, bytes.replace("pending", "previous")).unwrap();
     f.run(ROTATE).expect_refusal("uncommitted rotation record");
+}
+
+#[test]
+fn diagnostics_mask_both_credentials_and_reads_require_a_reason() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let f = project(
+        r#"type = "hex"
+[profiles.default.TOKEN.generate.service]
+verify = 'echo unavailable >&2; cat "$old" "$new" >&2; exit 1'
+change = "exit 1"
+"#,
+        "short",
+        r#"format = "age""#,
+    );
+    let denied = f.run(ROTATE).expect_refusal("unknown service state");
+    denied.says("unavailable");
+    let refused = f.run_env(PENDING, None, &[("CLAUDECODE", "1")]);
+    assert!(!refused.succeeded() && refused.stdout.is_empty());
+    let allowed = f
+        .run_env(
+            &[
+                "get",
+                "--pending",
+                "--reason",
+                "restore access",
+                "alice",
+                "token",
+            ],
+            None,
+            &[("CLAUDECODE", "1")],
+        )
+        .expect_success("read pending")
+        .output();
+    let log = fs::read_to_string(f.work.join(".local/state/safix/access.jsonl")).unwrap();
+    assert!(log.contains("restore access") && log.contains("reason_required"));
+    for secret in ["short", &allowed] {
+        assert!(!denied.combined().contains(secret) && !log.contains(secret));
+    }
+    let config = f.repo.join("safix.toml");
+    let edit = fs::read_to_string(&config)
+        .unwrap()
+        .replace("unavailable", "offline");
+    fs::write(config, edit).unwrap();
+    commit(&f);
+    f.run(ROTATE)
+        .expect_refusal("changed scripts")
+        .says("Cannot verify the rotation record");
+}
+
+#[test]
+fn failed_commit_keeps_local_edits_and_retries_only_the_pending_value() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(false);
+    let f = api.project("");
+    api.run(&f, ROTATE, Some(2));
+    let pending = token(&f, PENDING);
+    let lock = f.repo.join(".git/index.lock");
+    fs::write(&lock, "held").unwrap();
+    api.run_refused(&f, TIMER);
+    assert!(f.repo.join(".git/safix-rotation.json").exists());
+    fs::remove_file(lock).unwrap();
+    let stamp = f.repo.join(STAMP);
+    let partial = fs::read(&stamp).unwrap();
+    fs::write(&stamp, "unrelated edit").unwrap();
+    f.run(TIMER).expect_refusal("unrelated edit");
+    assert_eq!(fs::read(&stamp).unwrap(), b"unrelated edit");
+    fs::write(stamp, partial).unwrap();
+    api.run(&f, TIMER, None);
+    assert!(token(&f, GET) == pending && api.active == [pending]);
+    assert_eq!(api.changes, 1);
 }

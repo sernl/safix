@@ -820,6 +820,42 @@ fn raw_age_and_its_recipient_record_must_both_match() {
 }
 
 #[test]
+fn service_rotation_authenticates_scripts_and_saved_values() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let p = Project::new();
+    let file = p.fixture.repo.join("safix.toml");
+    let edit = fs::read_to_string(&file).unwrap().replace(
+        "description = \"token\"",
+        r#"type = "hex", generate.service = { verify = "exit 1", change = "exit 1" }"#,
+    );
+    fs::write(&file, edit).unwrap();
+    p.fixture
+        .git(&["commit", "-qam", "enable service rotation"]);
+    let rotate = &["rotate", "alice", "api_token"];
+    let read = &["get", "--pending", "alice", "api_token"];
+    p.run(rotate, None).expect_refusal("unapproved scripts");
+    let path = p
+        .fixture
+        .repo
+        .join("state/safix/definitions/alice/api_token.safix-rotation");
+    assert!(!path.exists());
+    p.approve_rules();
+    p.run(rotate, None)
+        .expect_refusal("unknown service state")
+        .says("Unknown service state");
+    let pending = p
+        .run(read, None)
+        .expect_success("authenticated pending value");
+    assert!(!pending.stdout.is_empty() && pending.stdout != b"original");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{original} ")).unwrap();
+    let refused = p.run(read, None);
+    assert!(!refused.succeeded() && refused.stdout.is_empty());
+}
+
+#[test]
 fn pinned_ci_detects_a_replaced_ciphertext_without_an_identity() {
     let p = Project::new();
     let fingerprint = pin(&p);
