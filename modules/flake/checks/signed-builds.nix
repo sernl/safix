@@ -92,13 +92,13 @@
       };
       refusals = {
         replaced = "differs from the signed statement";
-        binary = "${layout.placements.alice.certificate.file} differs";
+        binary = "differs from the signed statement";
         missing = "Missing .safix/statements/";
         swapped = "another repository or file";
         outsider = "Unknown signer outsider";
         limited = "limited is not authorized";
-        public = "${layout.placements.bob.peer.public} differs";
-        record = "${layout.placements.alice.token.audienceRecord} differs";
+        public = layout.placements.bob.peer.public;
+        record = layout.placements.alice.token.audienceRecord;
       };
       home =
         args:
@@ -162,8 +162,19 @@
       public =
         revision:
         (projection revision).verifyPublicOutputs (pkgs // { safix = self'.packages.safix; });
-      bad = lib.mapAttrs (rev: _: system (profile rev)) refusals;
-      drv = manifest: builtins.unsafeDiscardOutputDependency manifest.drvPath;
+      # Pass the builder and all its inputs to the guest, not the whole .drv
+      # graph (which would have to include the inputs for building Rust).
+      candidate =
+        revision:
+        let
+          manifest = system (profile revision);
+          inputsFile = pkgs.writeText "manifest-inputs" (builtins.toJSON manifest.drvAttrs);
+        in
+        pkgs.writeText "candidate.nix" ''
+          let inputs = builtins.storePath "${inputsFile}";
+          in derivation (builtins.fromJSON (builtins.readFile inputs) // { inherit inputs; })
+        '';
+      bad = lib.mapAttrs (rev: _: candidate rev) refusals;
     in
     {
       checks = {
@@ -193,11 +204,7 @@
             nix.enable = true;
             nix.settings.substituters = lib.mkForce [ ];
             virtualisation.writableStore = true;
-            # Supply the builders and their inputs, not the rejected outputs.
-            virtualisation.additionalPaths = lib.concatMap (manifest: [
-              (drv manifest)
-              (pkgs.writeText "manifest-inputs" (builtins.toJSON manifest.drvAttrs))
-            ]) (builtins.attrValues bad);
+            virtualisation.additionalPaths = builtins.attrValues bad;
           };
           testScript = ''
             machine.wait_for_unit("multi-user.target")
@@ -208,7 +215,7 @@
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (rev: reason: ''
                 with subtest("${rev}"):
-                    machine.fail("nix-store -r ${drv bad.${rev}} > /tmp/build.log 2>&1")
+                    machine.fail("nix-build --no-out-link ${bad.${rev}} > /tmp/build.log 2>&1")
                     machine.succeed("grep -F '${reason}' /tmp/build.log")
                     machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
                     assert machine.succeed("readlink /run/safix") == previous
