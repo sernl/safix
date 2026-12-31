@@ -27,6 +27,13 @@ Both resolvers compute the same placements, audiences and recipient policy from 
 `resolver` is `"rust"`, the default, or `"nix"`.
 `require_reason` is `true`, `false` or `"agents"`; see [Differences from secretspec](#differences-from-secretspec).
 
+#### `[signing]`
+
+`required = true` turns on [file signing](../guides/signing.md).
+Give each signer a public SSH key in `users.<name>.signing_key` or `signing.signers.<name>.key`.
+The optional lists `users.<name>.signing_directories` and `signing.signers.<name>.directories` limit a signer to logical directories.
+Only unrestricted signers can approve a roster.
+
 #### `[users.<name>]`
 
 One person.

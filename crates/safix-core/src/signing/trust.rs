@@ -78,7 +78,13 @@ pub(super) struct Trust {
 
 impl Trust {
     pub fn load(ws: &Workspace) -> Result<Option<Self>> {
-        read(&directory(ws)?,LOCAL)?.map(|data|serde_json::from_slice(&data).map_err(|_|fail("The clone's trust record is damaged. Compare fingerprints with safix trust before replacing it."))).transpose()
+        read(&directory(ws)?, LOCAL)?
+            .map(|data| {
+                serde_json::from_slice(&data).map_err(|_| {
+                    fail("The clone's trust record is damaged. Compare fingerprints with safix trust before replacing it.")
+                })
+            })
+            .transpose()
     }
     pub fn forget(ws: &Workspace) -> Result<()> {
         fs::remove_file(directory(ws)?.join(LOCAL)).map_err(|_| {

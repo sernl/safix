@@ -532,7 +532,19 @@ impl Session {
         paths: &[String],
     ) -> Result<()> {
         let mut vault = self.files()?;
-        let pending = self.prepare(ws, &vault, self.root(), paths)?;
+        let mut pending = self.prepare(ws, &vault, self.root(), paths)?;
+        if self.options.pruning {
+            for path in paths {
+                if self.documents.members.contains_key(path)
+                    || read(ws.vault_root(), path)?.is_some()
+                {
+                    return Err(fail(format!(
+                        "{path} is not a removed orphan. Review with safix check."
+                    )));
+                }
+                pending.changed.insert(path.clone());
+            }
+        }
         let mut readable = self
             .readable
             .as_ref()
@@ -584,7 +596,19 @@ impl Session {
                     "Cannot publish unverified file {path}. Verify the file before writing."
                 )));
             }
-            let diff = doc.diff(root)?;
+            let mut diff = doc.diff(root)?;
+            if root == self.root()
+                && diff.contains(path)
+                && path.ends_with(".age")
+                && let Some(cipher) = read(root, path)?
+                && let Some(record) = age_audience::record_for(ws.placements()?, path)
+            {
+                let audience = crate::fix::file_audience(ws.audiences()?, path)
+                    .ok_or_else(super::malformed)?;
+                let keys = age_audience::audience_digest(&audience.recipients);
+                put(root, record, age_audience::line(&keys, &cipher).as_bytes())?;
+                diff.insert(record.to_owned());
+            }
             if diff.is_empty() {
                 continue;
             }

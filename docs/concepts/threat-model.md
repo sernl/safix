@@ -53,12 +53,19 @@ A process that replaces a component with a link between the two can still redire
 
 Encrypting needs only public recipients, and every encrypted file names its own.
 Someone who can change the repository and holds no identity cannot read a value, but can replace a whole encrypted file with one holding values of their choosing, encrypted to the same recipients.
-Without signatures, `safix check` reports no drift, and `run`, `get`, `sync` and an installation deliver what the replacement holds.
+Without [file signing](../guides/signing.md), `safix check` reports no drift, and `run`, `get`, `sync` and an installation deliver what the replacement holds.
 A service can be pointed at another server this way, or given a password somebody else knows.
 sops has [the same property](https://github.com/getsops/sops/issues/224): its message authentication code is made with a data key that whoever encrypts the file chooses.
 
 The same person can put back an older version of a file, and with it a value you have replaced.
 They can also change the declarations, and a recipient added there is given the file at the next `safix fix` or by the first write into a new file.
+
+With signing required, each statement binds one file, its public outputs and its records to their paths and repository.
+Readers check the bytes they use and writers check them before making changes.
+The signed roster names signers and recipients, not every change to a grant: review any new access before accepting it.
+The first signature vouches for what is already there.
+It cannot detect an earlier substitution, a dishonest signer or a change to the code you run, including the Nix configuration.
+A fresh clone cannot detect a rewritten branch whose newer history is gone.
 
 Until you can rule that person out, limit who may push to the branch you use, have changes to the storage roots and to the declarations reviewed, and read `git log` for a file before you rely on what it holds.
 Where hosts deploy by themselves, have them accept signed commits only, as comin and Flux can.
