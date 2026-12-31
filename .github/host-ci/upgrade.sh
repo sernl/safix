@@ -11,10 +11,14 @@ unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE SAFIX_VAULT_ROO
 current=/usr/local/bin/safix
 if [[ $(uname) == Darwin ]]; then current=/private/var/db/safix-tools/bin/safix; fi
 machine() { sudo "PATH=$host_path" "$current" host "$@"; }
-source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
 nixlib=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.outPath + "/lib"')
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
+source_tree=$work/current-resolver
+mkdir "$source_tree" "$work/tmp"
+git archive HEAD lib modules/flake/safix modules/consume | tar -x -C "$source_tree"
+export TMPDIR=$work/tmp
+ln -s "$TMPDIR" "$work/linked-tmp"
 if [[ $(uname) == Darwin ]]; then
     account=$(id -un)
     machine setup --user-store "$account" --yes
@@ -281,7 +285,7 @@ EOF
     project_head=$(git rev-parse HEAD)
     storage_head=$(git -C "$storage" rev-parse HEAD)
     check_project "$current" "$trust"
-    "$current" fix --yes
+    TMPDIR=$work/linked-tmp "$current" fix --yes
     for name in token raw password deploy peer; do
         before=$(digest "$old" "$name")
         after=$(digest "$current" "$name")
@@ -425,6 +429,7 @@ release() {
     agreement
     migration "$old" "$current" forward
     migration "$current" "$old" reverse
+    if [[ $version != 0.8.0 ]]; then upgrade_host; fi
     for kind in toml flake; do
         for layout in plain vault; do
             if [[ $version == 0.8.0 && $kind == toml && $layout == vault ]]; then continue; fi
@@ -432,7 +437,6 @@ release() {
             if [[ $version != 0.8.0 ]]; then project "$kind" "$layout" signed; fi
         done
     done
-    if [[ $version != 0.8.0 ]]; then upgrade_host; fi
 }
 
 # Version, Linux x86_64 and macOS arm64 archive SHA-256, and tagged resolver commit.
