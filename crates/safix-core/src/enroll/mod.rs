@@ -205,6 +205,7 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    crate::service_rotation::refuse_open(workspace)?;
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
         workspace.verify_rules(|| crate::signing::declarations::Selection::one("hook/enroll"))?;

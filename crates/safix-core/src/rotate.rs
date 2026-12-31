@@ -416,6 +416,7 @@ pub fn scaffold(
     name: &str,
 ) -> Result<()> {
     use crate::declaration_file::edit;
+    crate::service_rotation::refuse_open(workspace)?;
     let placement = workspace.placement_name(name)?;
     refuse_undeclared(workspace, act, user, &placement)?;
 

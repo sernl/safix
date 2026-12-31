@@ -43,13 +43,41 @@ pub(crate) fn path(entry: &Placement) -> String {
     format!("{}.safix-rotation", entry.definition_record)
 }
 
-pub(crate) fn refuse_open(ws: &Workspace) -> Result<()> {
-    let repo = crate::merge::Repo::vault(ws);
-    if !repo.root.join(".git").exists() {
-        return Ok(());
+pub(crate) fn refuse_replacement(ws: &Workspace, entry: &Placement) -> Result<()> {
+    if declared(entry)
+        || ws
+            .vault_root()
+            .join(path(entry))
+            .try_exists()
+            .map_err(|_| storage())?
+    {
+        return Err(fail(
+            "Use safix rotate for a service credential. Seed its first value before adding service scripts.",
+        ));
     }
-    let tracked = repo.run(&["ls-files", "-z"])?;
-    if tracked
+    Ok(())
+}
+
+pub(crate) fn check_paths(ws: &Workspace) -> Result<()> {
+    let tracked = crate::merge::Repo::vault(ws).run(&["ls-files", "-z"])?;
+    let placements = ws.placements()?;
+    for record in tracked
+        .split(|b| *b == 0)
+        .filter(|p| p.ends_with(b".safix-rotation"))
+    {
+        let entry = placements
+            .0
+            .values()
+            .flat_map(|entries| entries.values())
+            .find(|p| declared(p) && path(p).as_bytes() == record)
+            .ok_or_else(invalid)?;
+        journal::require_committed(ws, &path(entry))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn refuse_records(files: &[u8]) -> Result<()> {
+    if files
         .split(|b| *b == 0)
         .any(|p| p.ends_with(b".safix-rotation"))
     {
@@ -58,6 +86,24 @@ pub(crate) fn refuse_open(ws: &Workspace) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn refuse_open(ws: &Workspace) -> Result<()> {
+    let repo = crate::merge::Repo::vault(ws);
+    if !repo.root.join(".git").exists() {
+        return Ok(());
+    }
+    let git = std::path::PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?);
+    if git
+        .join("safix-rotation.json")
+        .try_exists()
+        .map_err(|_| storage())?
+    {
+        return Err(fail(
+            "Resume the interrupted rotation in this checkout before changing other files.",
+        ));
+    }
+    refuse_records(&repo.run(&["ls-files", "-z"])?)
 }
 
 /// A credential saved in addition to the currently deployed entry.
@@ -365,7 +411,7 @@ pub(crate) fn rotate(
     if entry.format == Format::Age {
         let record = ws
             .read_vault_relative(entry.audience_record.as_ref().ok_or_else(invalid)?)?
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| fail("Run safix fix --yes to record the raw age recipients before the first rotation."))?;
         if record
             != age_audience::line(
                 &audience(ws, entry)?,

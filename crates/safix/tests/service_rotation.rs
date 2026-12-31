@@ -49,6 +49,10 @@ rotation = "hourly"
     commit(&f);
     f.run_env(&["set", "alice", "token"], Some(seed), &[])
         .expect_success("seed");
+    if format.contains("age") {
+        f.run(&["fix", "--yes"])
+            .expect_success("record raw age audience");
+    }
     assert!(f.repo.join(STAMP).exists());
     fs::write(f.repo.join(STAMP), "v1 created=1 updated=1\n").unwrap();
     fs::write(&path, base + generate).unwrap();

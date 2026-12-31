@@ -103,6 +103,7 @@ pub fn drive(base: &Path, ours: &Path, theirs: &Path, path: &str) -> Result<()> 
     {
         return Err(decline());
     }
+    crate::service_rotation::refuse_records(&repo.run(&["ls-files", "-z"])?)?;
     let layouts: BTreeMap<String, Layout> =
         serde_json::from_slice(&repo.run(&["config", "--local", "--get", LAYOUT])?)
             .map_err(|_| decline())?;

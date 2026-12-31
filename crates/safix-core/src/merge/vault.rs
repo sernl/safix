@@ -102,6 +102,12 @@ pub(super) fn start(
     let target = quoted(path);
     verify_commit(vault, &target, &ours)?;
     verify_commit(vault, &target, &theirs)?;
+    crate::service_rotation::refuse_records(&vault.run(&[
+        "ls-tree",
+        "-rz",
+        "--name-only",
+        &theirs,
+    ])?)?;
     if vault.git.head_oid(vault.root)? != ours {
         return Err(fail(format!(
             "The vault is not at the current side's commit {ours}. Review git -C {target} status before proceeding. If you already merged both vault commits, record the result with {}.",

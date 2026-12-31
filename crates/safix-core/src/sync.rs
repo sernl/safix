@@ -351,13 +351,11 @@ impl<'a> Selection<'a> {
     // Opening a store can itself prompt for a password. Authorize every
     // possible pull before opening any store, including for two-way sync.
     fn authorize_pulls(&self, target: Option<Target>, only: &[String]) -> Result<()> {
-        if self.workspace.signed.is_none() {
-            return Ok(());
-        }
         let mut writes = Vec::new();
         let mut approve = |flow, side: &crate::model::SafixSide| -> Result<()> {
             if matches!(flow, Flow::ToSafix | Flow::TwoWay) {
                 let entry = self.workspace.resolve(&side.user, &side.name)?;
+                crate::service_rotation::refuse_replacement(self.workspace, entry)?;
                 writes.push(entry);
             }
             Ok(())
@@ -386,6 +384,9 @@ impl<'a> Selection<'a> {
             for m in chosen {
                 approve(flow(&m.mode, store.word()), &m.safix)?;
             }
+        }
+        if self.workspace.signed.is_none() {
+            return Ok(());
         }
         self.workspace.review_writes(
             &crate::signing::declarations::Selection::store(target, only),

@@ -242,7 +242,13 @@ fn service_rotation_recovers_the_opaque_vault_pointer() {
     if !harness::envelope_or_skip() {
         return;
     }
-    let f = configured(true);
+    for submodule in [false, true] {
+        recover_opaque_pointer(submodule);
+    }
+}
+
+fn recover_opaque_pointer(submodule: bool) {
+    let f = configured(submodule);
     f.run(&["fix", "--yes"]).expect_success("create policy");
     f.run_env(&["set", "alice", "hidden_label"], Some("original"), &[])
         .expect_success("seed");
@@ -252,20 +258,30 @@ fn service_rotation_recovers_the_opaque_vault_pointer() {
     f.git(&["commit", "-qam", "enable service rotation"]);
     let before = vault_head(&f);
     let lock = f.repo.join(".git/index.lock");
-    fs::write(&lock, "held").unwrap();
+    if submodule {
+        fs::write(&lock, "held").unwrap();
+    }
     let rotate = &["rotate", "alice", "hidden_label"];
     f.run(rotate).expect_refusal("cannot advance vault pointer");
     let pending = vault_head(&f);
     assert_ne!(pending, before);
     let files = f.git(&["-C", "vault", "ls-files"]);
     assert!(files.contains(".safix-rotation") && !files.contains("hidden_label"));
-    fs::remove_file(lock).unwrap();
+    if submodule {
+        fs::remove_file(lock).unwrap();
+    }
     f.run(rotate)
         .expect_refusal("service unreachable")
         .says("Unknown service state");
     assert_eq!(vault_head(&f), pending);
-    assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), pending);
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    if submodule {
+        assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), pending);
+        assert!(f.git(&["status", "--porcelain"]).is_empty());
+    }
+    let saved = f
+        .run(&["get", "--pending", "alice", "hidden_label"])
+        .expect_success("opaque pending credential");
+    assert!(!saved.stdout.is_empty() && saved.stdout != b"original");
 }
 
 #[test]

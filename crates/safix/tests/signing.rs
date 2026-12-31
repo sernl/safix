@@ -845,6 +845,9 @@ fn service_rotation_authenticates_scripts_and_saved_values() {
     p.run(rotate, None)
         .expect_refusal("unknown service state")
         .says("Unknown service state");
+    p.run(&["sign", "--declarations"], None)
+        .expect_refusal("cannot authorize new rules mid-rotation")
+        .says("unfinished service rotation");
     let pending = p
         .run(read, None)
         .expect_success("authenticated pending value");

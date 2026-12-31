@@ -141,6 +141,7 @@ impl Workspace {
             .any(|entries| entries.values().any(crate::service_rotation::declared))
         {
             ws.rotation_guard = Some(crate::service_rotation::acquire(&ws)?);
+            crate::service_rotation::check_paths(&ws)?;
         }
         ws.signed = crate::signing::Session::open(&ws, options)?;
         ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
@@ -576,11 +577,7 @@ impl Workspace {
     /// Everything one command writes, so that it asks about access once.
     pub(crate) fn prepare_writes(&self, entries: &[&Placement]) -> Result<()> {
         for entry in entries {
-            if crate::service_rotation::declared(entry) {
-                return Err(crate::service_rotation::fail(
-                    "Use safix rotate for a service credential. Seed its first value before adding service scripts.",
-                ));
-            }
+            crate::service_rotation::refuse_replacement(self, entry)?;
         }
         if let Some(session) = &self.signed {
             let writes: Vec<_> = entries.iter().map(|p| (*p).into()).collect();

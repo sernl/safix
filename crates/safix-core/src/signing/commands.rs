@@ -721,6 +721,9 @@ pub fn manage(
             ws.vault_root().display()
         ));
     }
+    if !matches!(action, Action::Trust) {
+        crate::service_rotation::refuse_open(&ws)?;
+    }
     if matches!(action, Action::Adopt | Action::NewRoster) {
         if matches!(action, Action::Adopt)
             && (local.is_some() || read(ws.root(), CURRENT)?.is_some())
