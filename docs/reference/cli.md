@@ -22,7 +22,7 @@ Refusals lists the codes particular to the subcommand; the ones [every subcomman
 
 ## The subcommands
 
-The table follows the order `safix -h` lists them in.
+`safix -h` groups these commands by task, starting with everyday use.
 `provider` and `install` come last because programs run them: secretspec starts the bare `provider` endpoint and an activation runs `install`.
 
 | Subcommand | What it does | Needs a terminal |

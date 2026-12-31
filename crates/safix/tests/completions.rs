@@ -405,7 +405,7 @@ fn bare_invocation_offers_one_step_without_evaluating_the_project() {
     hint(&project.directory, "git init");
     hint(&project.repository, "safix init");
     std::fs::write(project.repository.join("safix.toml"), "").unwrap();
-    hint(&project.repository, "safix keygen");
+    hint(&project.repository, "safix keygen --kind age");
     let keys = project.directory.join(".config/sops/age");
     std::fs::create_dir_all(&keys).unwrap();
     std::fs::write(keys.join("keys.txt"), "location only").unwrap();

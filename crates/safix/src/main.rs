@@ -441,7 +441,7 @@ fn next_step(nix: &Nix) -> Result<&'static str, Refusal> {
                     .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
             {
                 return Ok(
-                    "No key found: restore your identity or run safix keygen and ask a holder to add your public recipient.",
+                    "No key found: restore your identity or run safix keygen --kind age and ask a holder to add your public recipient.",
                 );
             }
             return Ok("Run safix list to see the secret names in this project.");
