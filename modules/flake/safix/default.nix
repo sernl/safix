@@ -9,6 +9,7 @@
 {
   lib,
   config,
+  options,
   self,
   ...
 }:
@@ -34,6 +35,20 @@ let
     path = cfg.declarationFile;
     root = self;
   };
+
+  # Tag the definition, not its pathname. A consumer can declare a record in
+  # any file, even one with the same name as this module.
+  fromDeclaration =
+    value:
+    lib.mkIf declared (
+      lib.mkDefinition {
+        file = {
+          safixDeclaration = true;
+          __toString = _: toString cfg.declarationFile;
+        };
+        inherit value;
+      }
+    );
 
   sortNames = lib.sort (a: b: a < b);
 
@@ -161,8 +176,8 @@ in
     # definition of the whole namespace guarded by it would need itself.
     {
       config.flake.safix = {
-        users = lib.mkIf declared declarationFile.users;
-        catalogue = lib.mkIf declared declarationFile.catalogue;
+        users = fromDeclaration declarationFile.users;
+        catalogue = fromDeclaration declarationFile.catalogue;
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
         requireReason = lib.mkIf declared declarationFile.requireReason;
@@ -733,5 +748,13 @@ in
     # claim asserted there is asserted about the function a consumer runs rather
     # than about a second copy of it.
     mkChecks = pkgs: args: checks.mkChecks pkgs (policyRegistry // args);
+  }
+  // lib.optionalAttrs declared {
+    declarationSources = import ./declaration-sources.nix {
+      inherit lib;
+      inherit (options.flake.safix) users groups catalogue;
+      path = toString cfg.declarationFile;
+      root = toString self;
+    };
   };
 }
