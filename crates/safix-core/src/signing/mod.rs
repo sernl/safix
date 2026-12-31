@@ -59,35 +59,39 @@ pub fn repository_id() -> Result<String> {
 pub struct Signer {
     /// A public key, never a path or an allowed-signers line.
     pub key: String,
-    /// Empty for unrestricted signers. Only unrestricted keys may sign rosters.
-    #[serde(default)]
-    pub directories: BTreeSet<String>,
+    /// Omitted for unrestricted signers. Only unrestricted keys may sign rosters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directories: Option<BTreeSet<String>>,
 }
 
 /// Principals are literal names, never SSH patterns.
 pub type Signers = BTreeMap<String, Signer>;
 
-fn permitted<'a>(signers: &'a Signers, name: &str, path: Option<&str>) -> Result<&'a str> {
+/// Location in the ciphertext root. A vault's stored name is already opaque.
+#[must_use]
+pub fn statement_path(stored_file: &str) -> String {
+    format!(".safix/statements/{stored_file}.sig")
+}
+
+fn permitted<'a>(signers: &'a Signers, name: &str, directory: Option<&str>) -> Result<&'a str> {
     let signer = signers.get(name).ok_or_else(|| {
         fail(format!(
             "Unknown signer {name}. Check safix trust or have an authorized signer review the file."
         ))
     })?;
-    if signer.directories.is_empty()
-        || path.is_some_and(|p| {
-            signer.directories.iter().any(|d| {
-                relative(d)
-                    && Path::new(p)
-                        .parent()
-                        .is_some_and(|parent| parent.starts_with(d))
-            })
+    if signer.directories.as_ref().is_none_or(|allowed| {
+        directory.is_some_and(|p| {
+            relative(p)
+                && allowed
+                    .iter()
+                    .any(|d| relative(d) && Path::new(p).starts_with(d))
         })
-    {
+    }) {
         return Ok(&signer.key);
     }
     Err(fail(format!(
         "{name} is not authorized for {}. Use an authorized signing key.",
-        path.unwrap_or("the roster")
+        directory.unwrap_or("a repository-wide change")
     )))
 }
 
@@ -137,7 +141,7 @@ pub struct Statement {
     version: u8,
     /// Repository identifier from the trusted roster.
     pub repository: String,
-    /// Logical ciphertext path, not a store path or staging path.
+    /// Stored ciphertext path, opaque in a vault.
     pub path: String,
     /// One greater than the highest previous serial.
     pub serial: u64,
@@ -199,7 +203,8 @@ impl Statement {
             || (v.serial == 1) != v.parents.is_empty()
             || v.parents.len() > 2
             || !v.parents.iter().all(|p| digest(p))
-            || !matches!(v.files.get(&v.path), Some(Some(_)))
+            || !v.files.contains_key(&v.path)
+            || !v.files.values().any(Option::is_some)
             || !v
                 .files
                 .iter()
@@ -214,10 +219,21 @@ impl Statement {
     ///
     /// # Errors
     /// Refuses a malformed statement, unauthorized writer or failed signature.
-    pub fn sign(&self, author: &Author, signers: &Signers) -> Result<Vec<u8>> {
-        permitted(signers, author.name(), Some(&self.path))?;
+    pub fn sign(
+        &self,
+        author: &Author,
+        signers: &Signers,
+        logical_directory: &str,
+    ) -> Result<Vec<u8>> {
+        permitted(signers, author.name(), Some(logical_directory))?;
         let bytes = signed(self, author, FILE)?;
-        Self::verify(&bytes, &self.repository, signers, &self.path)?;
+        Self::verify(
+            &bytes,
+            &self.repository,
+            signers,
+            &self.path,
+            logical_directory,
+        )?;
         Ok(bytes)
     }
 
@@ -225,16 +241,37 @@ impl Statement {
     ///
     /// # Errors
     /// Refuses another repository, path, signer or invalid signature.
-    pub fn verify(bytes: &[u8], repository: &str, signers: &Signers, path: &str) -> Result<Self> {
+    pub fn verify(
+        bytes: &[u8],
+        repository: &str,
+        signers: &Signers,
+        path: &str,
+        logical_directory: &str,
+    ) -> Result<Self> {
         let (record, body, signature) = Self::read(bytes)?;
         if record.repository != repository || record.path != path {
             return Err(fail(format!(
                 "Statement names another repository or file. Restore the signed copy of {path}."
             )));
         }
-        let key = permitted(signers, &record.signer, Some(path))?;
+        let key = permitted(signers, &record.signer, Some(logical_directory))?;
         ssh::verify(FILE, &record.signer, key, body, signature)?;
         Ok(record)
+    }
+
+    /// Compare the complete inventory, including absent paths, with the resolver's.
+    ///
+    /// # Errors
+    /// Refuses missing or extra paths, even if all other hashes match.
+    pub fn verify_members<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
+        let expected: BTreeSet<_> = paths.into_iter().collect();
+        if !self.files.keys().map(String::as_str).eq(expected) {
+            return Err(fail(format!(
+                "The inventory for {} differs from its declaration. Review with safix sign {}.",
+                self.path, self.path
+            )));
+        }
+        Ok(())
     }
 
     /// Compare a covered member with the exact bytes the caller will use.
@@ -262,8 +299,9 @@ pub fn verify_file(
     signers: &Signers,
     path: &str,
     bytes: &[u8],
+    logical_directory: &str,
 ) -> Result<Statement> {
-    let record = Statement::verify(statement, repository, signers, path)?;
+    let record = Statement::verify(statement, repository, signers, path, logical_directory)?;
     record.verify_bytes(path, Some(bytes))?;
     Ok(record)
 }
@@ -306,11 +344,13 @@ impl Roster {
             || (v.serial == 1) != v.parents.is_empty()
             || v.parents.len() > 2
             || !v.parents.iter().all(|p| digest(p))
-            || !v.signers.values().any(|s| s.directories.is_empty())
-            || !v
-                .signers
-                .iter()
-                .all(|(name, s)| ssh::principal(name) && s.directories.iter().all(|d| relative(d)))
+            || !v.signers.values().any(|s| s.directories.is_none())
+            || !v.signers.iter().all(|(name, s)| {
+                ssh::principal(name)
+                    && s.directories
+                        .as_ref()
+                        .is_none_or(|dirs| !dirs.is_empty() && dirs.iter().all(|d| relative(d)))
+            })
         {
             return Err(malformed());
         }

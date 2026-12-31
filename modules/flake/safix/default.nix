@@ -34,9 +34,57 @@ let
     path = cfg.declarationFile;
     root = self;
   };
+  signingRoots = {
+    declarations = self.outPath;
+    documents = if cfg.vault != null then cfg.vault.root else self.outPath;
+  };
+  signingKeys =
+    let
+      named = cfg.signing.signers;
+      people =
+        lib.mapAttrs
+          (
+            name: user:
+            if named ? ${name} then
+              throw "safix: signer '${name}' declared twice"
+            else
+              {
+                key = user.signingKey;
+                directories = user.signingDirectories;
+              }
+          )
+          (
+            lib.filterAttrs (
+              name: user:
+              if user.signingDirectories != null && user.signingKey == null then
+                throw "safix: users.${name}.signingDirectories requires signingKey"
+              else
+                user.signingKey != null
+            ) cfg.users
+          );
+    in
+    lib.mapAttrs (
+      _: signer:
+      {
+        inherit (signer) key;
+      }
+      // lib.optionalAttrs (signer.directories != null) {
+        directories = sortNames (lib.unique signer.directories);
+      }
+    ) (named // people);
   withMachineSettings =
     projection:
     projection
+    // lib.optionalAttrs cfg.signing.required {
+      signing.signers = signingKeys;
+      inherit signingRoots;
+      verifyPublicOutputs =
+        pkgs:
+        (import ../../consume/verify.nix {
+          inherit lib pkgs;
+          registry = config.flake.safix.lib;
+        }).publicCheck;
+    }
     // lib.optionalAttrs (declared && declarationFile.machineSettings != { }) {
       inherit (declarationFile) machineSettings;
     };
@@ -168,6 +216,7 @@ in
     {
       config.flake.safix = {
         users = lib.mkIf declared declarationFile.users;
+        signing = lib.mkIf declared declarationFile.signing;
         catalogue = lib.mkIf declared declarationFile.catalogue;
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
@@ -429,7 +478,16 @@ in
         base = fallbacks.placements;
         companions = bridgeLib.companionsOf registry cfg.bridge;
       in
-      lib.mapAttrs (user: named: named // (companions.${user} or { })) base;
+      lib.mapAttrs (
+        user: named:
+        let
+          all = named // (companions.${user} or { });
+        in
+        if cfg.signing.required then
+          lib.mapAttrs (_: p: p // { statement = ".safix/statements/${p.file}.sig"; }) all
+        else
+          all
+      ) base;
 
     # subject -> [ recipient ]: every key a declared subject holds of its own — a
     # person's own and their recovery keys, a machine's host identity, an
@@ -513,7 +571,9 @@ in
     # this flake's own source. `resolve.nix` holds both and states what each of
     # the three answers is for; binding them here is the only thing this file
     # adds, because `root` is what a check has to be able to vary.
-    publicValue = resolve.publicValueOf registry self;
+    publicValue = resolve.publicValueOf registry (
+      if cfg.signing.required then signingRoots.documents else self
+    );
     outputPath = resolve.outputPathOf registry;
 
     # The declared bridge, flattened into what `safix import` and `safix export`

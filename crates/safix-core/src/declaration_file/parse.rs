@@ -48,10 +48,20 @@ pub(crate) struct Recovery {
     pub(crate) note: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Signing {
+    pub required: bool,
+    #[serde(default)]
+    pub signers: crate::signing::Signers,
+}
+
 /// One `[users.<name>]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct User {
     pub(crate) recipient: Option<String>,
+    pub(crate) signing_key: Option<String>,
+    pub(crate) signing_directories: Option<BTreeSet<String>>,
     pub(crate) recipient_note: Option<String>,
     pub(crate) recovery: BTreeMap<String, Recovery>,
     pub(crate) escrowed_to: Vec<String>,
@@ -211,6 +221,7 @@ pub(crate) struct Profile {
 pub struct DeclarationFile {
     pub(crate) file: String,
     pub(crate) project: Project,
+    pub(crate) signing: Signing,
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
@@ -413,6 +424,7 @@ impl Reader<'_> {
 
     fn file(&self, root: &toml_edit::Table) -> Result<DeclarationFile> {
         let mut project = None;
+        let mut signing = Signing::default();
         let mut users = BTreeMap::new();
         let mut fleet = super::fleet::Fleet::default();
         let mut storage = Storage::default();
@@ -426,6 +438,16 @@ impl Reader<'_> {
         for (key, item) in root {
             match key {
                 "project" => project = Some(self.project(item)?),
+                "signing" => {
+                    signing = self.decode(item, "[signing]", key)?;
+                    if signing
+                        .signers
+                        .values()
+                        .any(|s| s.directories.as_ref().is_some_and(BTreeSet::is_empty))
+                    {
+                        return Err(self.invalid("[signing]", "directories cannot be empty"));
+                    }
+                }
                 "users" => users = self.users(item)?,
                 "machines" => fleet.machines = self.decode(item, key, key)?,
                 "services" => fleet.services = self.decode(item, key, key)?,
@@ -468,6 +490,7 @@ impl Reader<'_> {
         Ok(DeclarationFile {
             file: self.file.to_owned(),
             project,
+            signing,
             users,
             fleet,
             storage,
@@ -594,6 +617,14 @@ impl Reader<'_> {
             for (key, item) in fields.iter() {
                 match key {
                     "recipient" => user.recipient = Some(self.string(item, &at, key)?),
+                    "signing_key" => user.signing_key = Some(self.string(item, &at, key)?),
+                    "signing_directories" => {
+                        let dirs = self.strings(item, &at, key)?;
+                        if dirs.is_empty() {
+                            return Err(self.invalid(&at, "signing_directories cannot be empty"));
+                        }
+                        user.signing_directories = Some(dirs.into_iter().collect());
+                    }
                     "recipient_note" => user.recipient_note = Some(self.note(item, &at, key)?),
                     "recovery_recipients" => user.recovery = self.recovery(item, &at)?,
                     "escrowed_to" => user.escrowed_to = self.strings(item, &at, key)?,

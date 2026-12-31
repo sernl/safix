@@ -140,6 +140,7 @@ pub(crate) struct Effective {
 pub struct Declarations {
     pub(crate) file: String,
     pub(crate) project: Project,
+    pub(crate) signing: parse::Signing,
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
@@ -303,6 +304,7 @@ fn visit(
 /// Merge files given ancestors first; the last is the file the run named.
 fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
+    let mut signing = parse::Signing::default();
     let mut fleet = super::fleet::Fleet::default();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
@@ -315,6 +317,8 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut last = None;
     for file in files {
         users.extend(file.users);
+        signing.required |= file.signing.required;
+        signing.signers.extend(file.signing.signers);
         fleet.overlay(file.fleet);
         storage.encrypted = file.storage.encrypted.or(storage.encrypted);
         storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
@@ -359,6 +363,25 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         recovery_keys: &recovery_keys,
     };
     for (name, user) in &users {
+        if let Some(key) = &user.signing_key {
+            let signer = crate::signing::Signer {
+                key: key.clone(),
+                directories: user.signing_directories.clone(),
+            };
+            if signing.signers.insert(name.clone(), signer).is_some() {
+                return Err(Error::DeclarationInvalid {
+                    file: file.clone(),
+                    table: format!("[users.{name}]"),
+                    rule: "signer declared twice".into(),
+                });
+            }
+        } else if user.signing_directories.is_some() {
+            return Err(Error::DeclarationInvalid {
+                file: file.clone(),
+                table: format!("[users.{name}]"),
+                rule: "signing_directories requires signing_key".into(),
+            });
+        }
         for scope in user.per_host.values().chain(user.per_tag.values()) {
             for update in scope.add.values().chain(scope.force.values()) {
                 if let Some(policy) = &update.rotation
@@ -395,6 +418,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     Ok(Declarations {
         file,
         project,
+        signing,
         users,
         fleet,
         storage,

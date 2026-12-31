@@ -33,6 +33,8 @@ use crate::sandbox::{self, Confinement};
 pub enum Attribute {
     /// `user -> name -> placement`.
     Placements,
+    /// Required signatures and the public keys permitted to make them.
+    Signing,
     /// `file -> who can open it`.
     Audiences,
     /// Which files the recipient policy governs.
@@ -93,7 +95,8 @@ pub enum Attribute {
 
 impl Attribute {
     /// Every attribute, in declaration order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
+        Self::Signing,
         Self::Placements,
         Self::Audiences,
         Self::GovernedFiles,
@@ -124,6 +127,7 @@ impl Attribute {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Placements => "safix.lib.placements",
+            Self::Signing => "safix.lib.signing",
             Self::Audiences => "safix.lib.audiences",
             Self::GovernedFiles => "safix.lib.governedFiles",
             Self::Recipients => "safix.lib.recipients",
@@ -154,6 +158,7 @@ impl Attribute {
     pub const fn declared_as(self) -> &'static str {
         match self {
             Self::Placements => "flake.safix.lib.placements",
+            Self::Signing => "flake.safix.signing",
             Self::Audiences => "flake.safix.lib.audiences",
             Self::GovernedFiles => "flake.safix.lib.governedFiles",
             Self::Recipients => "flake.safix.lib.recipients",
@@ -191,6 +196,7 @@ impl Attribute {
     pub const fn optional_leaf(self) -> Option<&'static str> {
         match self {
             Self::OnboardingHook => Some("onboardingHook"),
+            Self::Signing => Some("lib.signing"),
             Self::EnrollHook => Some("enrollHook"),
             Self::AgePlugins => Some("lib.agePlugins"),
             _ => None,
