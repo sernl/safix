@@ -402,13 +402,8 @@ DH_PARAMS = { type = "dhparams", generate = true }
 ```
 
 The default is RFC 7919's `ffdhe4096` group, written by `openssl genpkey -genparam` in a second or two; `group` chooses `ffdhe2048` through `ffdhe8192`.
-`group = "generated"` with `bits` asks `openssl dhparam` for a fresh safe prime instead, which is what agenix-rekey's `dhparams` does:
-
-```toml
-DH_PARAMS = { type = "dhparams", generate = { group = "generated", bits = 4096 } }
-```
-
-A fresh prime of 4096 bits takes minutes; one of 2048 bits did not finish in thirteen minutes on a heavily loaded machine while this was written, and the `generated` path is exercised in the test suite through a stand-in for `openssl` rather than observed to finish against the real one.
+For a fresh safe prime, set `group = "generated"` and `bits = 4096` in the `generate` table instead.
+This runs `openssl dhparam` and can take minutes or hours.
 Either way the parameters are checked before anything is written: the PEM label, the prime's size, and the generator; a named group's prime is also checked against the RFC 7919 pattern.
 
 ## Keystores and key formats
