@@ -3,7 +3,8 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/sign.sh
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-work=$(mktemp -d)
+umask 077
+work=$(mktemp -d "$HOME/safix-test.XXXXXX")
 uid=$(id -u)
 account=$(id -un)
 if [[ $(uname) == Darwin ]]; then
@@ -48,7 +49,8 @@ if safix get alice token | cmp -s - "$runtime/safix/token"; then exit 1; fi
 safix host rollback --user
 sign_installation --user alice
 safix bundle alice --user --output "$work/signed"
-SAFIX_TRUSTED_ROSTER="$roster" approve host trust --user --from "$work/signed"
+initial_roster=$roster
+SAFIX_TRUSTED_ROSTER="$roster" approve host trust --user --from "$work/repo"
 safix get alice token | cmp - "$runtime/safix/token"
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
 safix bundle alice --user --output "$work/rotated"
@@ -158,6 +160,16 @@ measure(50)
 PY
     safix get alice document200 | cmp - "$runtime/safix/document200"
 fi
+safix host remove --user --yes
+[[ ! -L $runtime/safix && ! -d $runtime/safix.d && -f $SAFIX_AGE_KEY_FILE ]]
+cd "$work/repo"
+setup=(host setup alice --user --generate-key --from "$work/rotated" --yes)
+if safix "${setup[@]}"; then exit 1; fi
+safix "${setup[@]}" --trusted-roster "$initial_roster"
+if safix host update --user --from "$work/first"; then exit 1; fi
+safix host update --user --from "$work/repo"
+safix host boot --user
+safix get alice token | cmp - "$runtime/safix/token"
 safix host remove --user --yes
 [[ ! -L $runtime/safix && ! -d $runtime/safix.d && -f $SAFIX_AGE_KEY_FILE ]]
 if [[ $(uname) == Darwin ]]; then
