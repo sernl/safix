@@ -4,7 +4,7 @@
 
 - [x] 1.1 Canonical text of a statement and of a roster, with a fuzz target for each reader.
 - [x] 1.2 Sign and verify through `ssh-keygen`, with a key from the user's configuration, an agent, or a hardware key.
-- [ ] 1.3 The clone's record of trust, and `SAFIX_TRUSTED_SIGNERS`.
+- [x] 1.3 The clone's record of trust, and `SAFIX_TRUSTED_SIGNERS`.
 
 ## 2. Declarations
 
@@ -15,20 +15,20 @@
 ## 3. Reading
 
 - [ ] 3.1 One function that verifies a file, called by every command that decrypts or reads a public output.
-- [ ] 3.2 Refusal codes, and the findings of `check` in text and JSON.
-- [ ] 3.3 Older versions, and `--allow-older`.
+- [x] 3.2 Refusal codes, and the findings of `check` in text and JSON.
+- [x] 3.3 Older versions, and `--allow-older`.
 
 ## 4. Writing
 
 - [ ] 4.1 Verify, write, sign and commit as one step in every writing command.
 - [ ] 4.2 The key tried before anything is asked for or minted.
-- [ ] 4.3 `fix`: a changed key and a gained recipient wait for a signer.
-- [ ] 4.4 `merge`: both sides verified, one statement written.
+- [x] 4.3 `fix`: a changed key and a gained recipient wait for a signer.
+- [x] 4.4 `merge`: both sides verified, one statement written.
 
 ## 5. Verbs
 
-- [ ] 5.1 `safix sign`: adopt, one file, the roster, a new roster.
-- [ ] 5.2 `safix trust`: accept, show, forget.
+- [x] 5.1 `safix sign`: adopt, one file, the roster, a new roster.
+- [x] 5.2 `safix trust`: accept, show, forget.
 
 ## 6. Builds
 
@@ -47,5 +47,5 @@
 
 ## 8. Documentation
 
-- [ ] 8.1 A guide to adopting, reviewing, losing a key and leaving, and the CI recipe.
-- [ ] 8.2 The threat model, the references, the upgrade guide and the changelog.
+- [x] 8.1 A guide to adopting, reviewing, losing a key and leaving, and the CI recipe.
+- [x] 8.2 The threat model, the references, the upgrade guide and the changelog.
