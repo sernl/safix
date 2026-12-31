@@ -1,0 +1,271 @@
+//! Exercise the service protocol against a loopback token issuer and disposable SQL servers.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod harness;
+
+use harness::Fixture;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+const ROTATE: &[&str] = &["rotate", "alice", "token"];
+const TIMER: &[&str] = &["rotate", "--due", "--yes"];
+const RETIRE: &[&str] = &["rotate", "--retire", "alice", "token"];
+const GET: &[&str] = &["get", "alice", "token"];
+const PENDING: &[&str] = &["get", "--pending", "alice", "token"];
+const PREVIOUS: &[&str] = &["get", "--previous", "alice", "token"];
+const STAMP: &str = "state/safix/definitions/alice/token.stamps";
+const RECORD: &str = "state/safix/definitions/alice/token.safix-rotation";
+
+fn commit(f: &Fixture) {
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-qm", "fixture", "--allow-empty"]);
+}
+
+fn project(generate: &str, seed: &str, format: &str) -> Fixture {
+    let f = Fixture::new();
+    let path = f.repo.join("safix.toml");
+    let base = format!(
+        r#"[project]
+name = "example"
+revision = "1.0"
+[users.alice]
+recipient = "{}"
+[rotation.hourly]
+every = "1h"
+[profiles.default.TOKEN]
+held_by = "alice"
+rotation = "hourly"
+{format}
+"#,
+        f.alice
+    );
+    fs::write(&path, &base).unwrap();
+    commit(&f);
+    f.run(&["fix", "--yes"]).expect_success("policy");
+    commit(&f);
+    f.run_env(&["set", "alice", "token"], Some(seed), &[])
+        .expect_success("seed");
+    assert!(f.repo.join(STAMP).exists());
+    fs::write(f.repo.join(STAMP), "v1 created=1 updated=1\n").unwrap();
+    fs::write(&path, base + generate).unwrap();
+    commit(&f);
+    f
+}
+
+fn http(endpoint: &str, overlap: bool, network: bool) -> String {
+    let request = |op: &str| {
+        format!(
+            r#"{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/{op}"#
+        )
+    };
+    let retire = if overlap {
+        format!("retire = '''{}'''", request("retire"))
+    } else {
+        String::new()
+    };
+    format!(
+        r#"type = "hex"
+[profiles.default.TOKEN.generate]
+bytes = 32
+[profiles.default.TOKEN.generate.service]
+network = {network}
+runtime_inputs = ["curl", "coreutils"]
+verify = '''{}'''
+change = '''{}'''
+{retire}
+"#,
+        request("verify"),
+        request("change")
+    )
+}
+
+struct Api {
+    socket: TcpListener,
+    active: Vec<String>,
+    overlap: bool,
+    changes: usize,
+    retirements: usize,
+}
+
+impl Api {
+    fn new(overlap: bool) -> Self {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        Self {
+            socket,
+            active: vec!["original".to_owned()],
+            overlap,
+            changes: 0,
+            retirements: 0,
+        }
+    }
+    fn project(&self, format: &str) -> Fixture {
+        project(
+            &http(
+                &self.socket.local_addr().unwrap().to_string(),
+                self.overlap,
+                true,
+            ),
+            "original",
+            format,
+        )
+    }
+    fn request(&mut self, stream: &mut TcpStream) -> &'static str {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let op = line.split_whitespace().nth(1).unwrap();
+        let mut size = None;
+        loop {
+            let mut header = String::new();
+            assert!(reader.read_line(&mut header).unwrap() > 0);
+            if header == "\r\n" {
+                break;
+            }
+            if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = Some(n.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut data = vec![0; size.unwrap()];
+        reader.read_exact(&mut data).unwrap();
+        let (old, new) = std::str::from_utf8(&data)
+            .unwrap()
+            .split_once('\n')
+            .unwrap();
+        let accepts = |token: &str| self.active.iter().any(|s| s == token);
+        let pair = (accepts(old), accepts(new));
+        match (op, pair) {
+            ("/verify", (true, true)) => "both",
+            ("/verify", (true, false)) => "old",
+            ("/verify", (false, true)) => "new",
+            ("/change", (true, false)) => {
+                if !self.overlap {
+                    self.active.clear();
+                }
+                self.active.push(new.to_owned());
+                self.changes += 1;
+                "changed"
+            }
+            ("/retire", (true, true)) => {
+                self.active.retain(|s| s != old);
+                self.retirements += 1;
+                "retired"
+            }
+            _ => panic!("invalid operation or neither credential works"),
+        }
+    }
+    // Hold a real HTTP response until safix has died. The restart gets no
+    // success indication from the old script, only the server's actual state.
+    fn run(&mut self, f: &Fixture, args: &[&str], kill_at: Option<usize>) {
+        let mut child = f
+            .command(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut count = 0;
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(45));
+            match self.socket.accept() {
+                Ok((mut stream, _)) => {
+                    let result = self.request(&mut stream);
+                    count += 1;
+                    if Some(count) == kill_at {
+                        f.run(ROTATE)
+                            .expect_refusal("exclusive checkout")
+                            .says("Another rotation");
+                        child.kill().unwrap();
+                        child.wait().unwrap();
+                        return;
+                    }
+                    write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{result}",result.len()).unwrap();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(kill_at.is_none());
+    }
+}
+
+fn token(f: &Fixture, args: &[&str]) -> String {
+    f.run(args).expect_success("credential read").output()
+}
+
+#[test]
+fn token_change_resumes_at_every_service_observation() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for overlap in [false, true] {
+        for step in 1..=3 {
+            let mut api = Api::new(overlap);
+            let f = api.project("");
+            api.run(&f, TIMER, Some(step));
+            let pending = token(&f, PENDING);
+            assert!(api.active.contains(&token(&f, GET)) || api.active.contains(&pending));
+            f.run(&["fix", "--yes"])
+                .expect_refusal("pending custody change");
+            f.run(RETIRE).expect_refusal("premature retirement");
+            api.run(&f, TIMER, None);
+            assert!(token(&f, GET) == pending && api.active.contains(&pending));
+            assert_eq!(api.changes, 1);
+            f.run(PENDING)
+                .expect_refusal("no pending credential after promotion");
+            let stamp = fs::read(f.repo.join(STAMP)).unwrap();
+            assert_ne!(stamp, b"v1 created=1 updated=1\n");
+            api.run(&f, TIMER, None);
+            assert_eq!(api.retirements, 0);
+            if overlap {
+                assert!(api.active.contains(&token(&f, PREVIOUS)));
+                api.run(&f, RETIRE, Some(step));
+                api.run(&f, if step == 1 { RETIRE } else { TIMER }, None);
+                assert_eq!(api.retirements, 1);
+                assert_eq!(fs::read(f.repo.join(STAMP)).unwrap(), stamp);
+            }
+            assert!(api.active == [pending]);
+            assert!(!f.repo.join(RECORD).exists());
+            f.run(PREVIOUS).expect_refusal("no retired credential");
+            assert!(f.git(&["status", "--porcelain"]).is_empty());
+        }
+    }
+}
+
+#[test]
+fn denied_network_leaves_a_recoverable_pending_value() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let api = Api::new(false);
+    let f = project(
+        &http(&api.socket.local_addr().unwrap().to_string(), false, false),
+        "original",
+        "",
+    );
+    f.run(ROTATE)
+        .expect_refusal("network denied")
+        .says("Unknown service state");
+    assert!(api.socket.accept().is_err());
+    let candidate = token(&f, PENDING);
+    assert!(api.active.contains(&token(&f, GET)) && !api.active.contains(&candidate));
+    let path = f.repo.join(RECORD);
+    let bytes = fs::read_to_string(&path).unwrap();
+    assert!(!bytes.contains(&candidate));
+    fs::write(path, bytes.replace("pending", "previous")).unwrap();
+    f.run(ROTATE).expect_refusal("uncommitted rotation record");
+}

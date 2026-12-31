@@ -58,6 +58,7 @@
         formats = "formats";
         storage = "storage";
         rotation = "rotation";
+        service = "service";
         profiles = "profiles";
         extends = "extends/child";
         contract = "contract";
