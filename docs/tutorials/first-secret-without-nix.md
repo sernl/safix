@@ -15,6 +15,9 @@ The output is from one such run, with the scratch home directory shown as `~`; c
 
 You need `safix`, `sops`, `age` and `git` on your `PATH`; [Installing without Nix](../../README.md#installing-without-nix) says how to get them and which versions.
 You need a git repository with a commit identity, and a `.env` file that git ignores.
+To mint the default hybrid identity, use age 1.3.0 or later and sops 3.12.0 or later.
+If your distribution ships an older age, such as 1.2.1, run `safix init --classic --from .env --user alice` in step 1 to mint a classic X25519 identity instead.
+Without `--classic`, an older `age-keygen` produces the wrong kind and safix stops with `safix::keygen_kind_mismatch` without appending it.
 
 The project in this lesson starts like this:
 
@@ -52,8 +55,8 @@ Next, bring the values into custody and remove the plaintext, then run with them
 The project is named for the repository's directory unless `--project` names another.
 This machine held no identity yet, so `init` minted one and appended it to the identity file, which it never truncates.
 
-`init` mints a post-quantum hybrid identity whichever age is installed, because it asks `age-keygen` for that kind by name; its recipient begins `age1pq1` and runs to about 2,000 characters, and anyone who reads a file encrypted to it needs age 1.3.0 or sops 3.12.0 or later.
-`safix init --classic` mints a classic X25519 identity instead, which a raw age file shared with a machine needs.
+The hybrid recipient begins `age1pq1` and runs to about 2,000 characters.
+Use `--classic` if you plan to share a raw age file with a machine that uses a classic recipient.
 
 ## Step 2: bring the values in
 
