@@ -563,9 +563,7 @@ pub(super) fn run(
             .iter()
             .filter(|outcome| **outcome == Outcome::Migrated)
             .count();
-        git::commit_written_files(
-            workspace.git(),
-            workspace.vault_root(),
+        workspace.commit_vault_files(
             progress,
             workspace.vault_message(&format!(
                 "chore(safix): migrate {migrated} entr{} from {}",
@@ -575,7 +573,7 @@ pub(super) fn run(
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
             )),
             &written,
-            Some(&author),
+            &author,
         )?;
     }
     restore.commit();

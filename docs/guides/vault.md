@@ -176,6 +176,7 @@ To leave that history behind as well, point `SAFIX_VAULT_ROOT` and `flake.safix.
 ## What can go wrong
 
 - `safix::vault_unfetched` — fetch the submodule or clone the vault at the declared path.
+- `safix::vault_commit_failed` — no declaration commit was attempted; inspect the vault’s status and last commit, then resolve the git error before retrying.
 - `safix::vault_record_failed` — the vault commit succeeded; review it and run the printed command in the declaration repository.
 - `safix::check::vault_commit_differs` — the checkout and the recorded submodule commit differ.
 - `safix::vault_declared_without_root` — Nix declares a vault and `SAFIX_VAULT_ROOT` names no working tree.
