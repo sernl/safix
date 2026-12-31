@@ -32,6 +32,8 @@ pub enum OnFailure {
 /// The settings the user's config states, with the defaults for what it does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserConfig {
+    /// The absolute signing key path, never supplied by declarations.
+    pub signing_key: Option<PathBuf>,
     /// Whether records are written.
     pub enabled: bool,
     /// The log file the config names, or `None` for the state directory's.
@@ -49,6 +51,7 @@ pub struct UserConfig {
 impl Default for UserConfig {
     fn default() -> Self {
         Self {
+            signing_key: None,
             enabled: true,
             path: None,
             max_size: DEFAULT_MAX_SIZE,
@@ -232,6 +235,17 @@ fn parse_named(text: &str, file: &str) -> Result<UserConfig> {
     };
     for (key, item) in document.as_table() {
         match key {
+            "signing" => {
+                let signing = table(item, "[signing]", file)?;
+                config.signing_key = signing.get("key").and_then(Item::as_str).map(PathBuf::from);
+                if signing.len() != 1
+                    || !config.signing_key.as_ref().is_some_and(|p| p.is_absolute())
+                {
+                    return Err(unusable(
+                        "[signing] takes only an absolute `key` path".to_owned(),
+                    ));
+                }
+            }
             "access_log" => read_log(&mut config, table(item, "[access_log]", file)?, file)?,
             "reason" => read_reason(&mut config, table(item, "[reason]", file)?, file)?,
             other => {

@@ -109,6 +109,7 @@
           # The tests are their own check, so the package build does not run
           # them twice.
           doCheck = false;
+          SAFIX_SSH_KEYGEN = "${pkgs.openssh}/bin/ssh-keygen";
           nativeBuildInputs = [
             pkgs.makeWrapper
             pkgs.installShellFiles
@@ -203,6 +204,7 @@
             cargoTestExtraArgs = "--lib --bins";
             nativeBuildInputs = [
               pkgs.git
+              pkgs.openssh
               pkgs.coreutils
             ]
             ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.curl;

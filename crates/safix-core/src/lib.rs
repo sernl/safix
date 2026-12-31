@@ -145,6 +145,7 @@ mod secret;
 pub mod secret_service;
 pub mod secret_store;
 pub mod set;
+pub mod signing;
 pub mod setec;
 pub mod sops;
 pub mod sops_file;

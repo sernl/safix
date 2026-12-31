@@ -64,6 +64,7 @@ macro_rules! refusal_codes {
 }
 
 refusal_codes! {
+    SigningRefused => "safix::signing_refused",
     DocumentOperation => "safix::document_operation",
     MigrationRefused => "safix::migration_refused",
     KeyManagement => "safix::key_management",

@@ -39,12 +39,14 @@ pub mod provider_frame;
 pub mod provider_request;
 pub mod reason_text;
 pub mod runtime_dir;
+pub mod roster;
 pub mod secret_stream;
 #[cfg(test)]
 mod sha256;
 pub mod sops_metadata;
 pub mod ssh_tag;
 pub mod stamp_record;
+pub mod statement;
 pub mod stored_value;
 pub mod template;
 
@@ -252,6 +254,18 @@ pub const INVENTORY: &[Target] = &[
         cases: 64,
         replayed: true,
         oracle: Some(reason_text::oracle),
+    },
+    Target {
+        name: "statement",
+        cases: 64,
+        replayed: true,
+        oracle: Some(statement::oracle),
+    },
+    Target {
+        name: "roster",
+        cases: 64,
+        replayed: true,
+        oracle: Some(roster::oracle),
     },
 ];
 

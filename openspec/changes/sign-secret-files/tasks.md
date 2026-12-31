@@ -2,8 +2,8 @@
 
 ## 1. Statements and roster
 
-- [ ] 1.1 Canonical text of a statement and of a roster, with a fuzz target for each reader.
-- [ ] 1.2 Sign and verify through `ssh-keygen`, with a key from the user's configuration, an agent, or a hardware key.
+- [x] 1.1 Canonical text of a statement and of a roster, with a fuzz target for each reader.
+- [x] 1.2 Sign and verify through `ssh-keygen`, with a key from the user's configuration, an agent, or a hardware key.
 - [ ] 1.3 The clone's record of trust, and `SAFIX_TRUSTED_SIGNERS`.
 
 ## 2. Declarations
