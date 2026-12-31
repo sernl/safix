@@ -87,7 +87,15 @@ fn full_disk(real: &str, arguments: &[String], directory: &std::path::Path) -> !
         std::process::exit(1)
     };
     let result = Command::new("bwrap")
-        .args(["--ro-bind", "/", "/", "--bind"])
+        .args([
+            "--unshare-user",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--bind",
+        ])
         .arg(&root)
         .arg(&root)
         .args(["--size", "4096", "--tmpfs"])
@@ -96,6 +104,15 @@ fn full_disk(real: &str, arguments: &[String], directory: &std::path::Path) -> !
         .arg(directory)
         .args(["--setenv", "GIT_ALTERNATE_OBJECT_DIRECTORIES"])
         .arg(root.join(".git/objects"))
+        .args([
+            "bash",
+            "-c",
+            r#"
+            dd if=/dev/zero of="$GIT_OBJECT_DIRECTORY/fill" bs=4096 count=2 || exec "$@"
+            exit 0
+        "#,
+            "bash",
+        ])
         .arg(real)
         .args(arguments)
         .env("LC_ALL", "C")
