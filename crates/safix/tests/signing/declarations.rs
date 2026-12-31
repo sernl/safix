@@ -27,8 +27,12 @@ fn changed_composition_stops_delivery_but_not_unrelated_reads() {
     edit(&p, |s| s.replace("one.example.org", "two.example.org"));
     p.run(&["get", "alice", "api_token"], None)
         .expect_success("unrelated read");
-    refuses(&p, &["run", "alice", "--", "true"], "delivery");
-    refuses(&p, &["env", "alice"], "delivery");
+    refuses(&p, &["run", "--all", "alice", "--", "true"], "delivery");
+    refuses(
+        &p,
+        &["env", "--all", "--format", "json", "alice"],
+        "delivery",
+    );
     refuses(&p, &["check"], "delivery");
 }
 
@@ -64,6 +68,14 @@ fn onboarding_requires_review_of_the_hook_before_editing_the_roster() {
 fn enrollment_requires_review_of_the_hook_before_contacting_a_card() {
     let p = Project::new();
     edit(&p, |s| format!("enroll_hook = 'true'\n{s}"));
-    refuses(&p, &["enroll", "alice"], "hook/enroll");
+    let env = p.fixture.card_env();
+    let mut args: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    args.extend([("SAFIX_SIGNING_KEY", p.key.as_str()), ("SAFIX_NIX", "/absent/nix")]);
+    let run = p.fixture.run_on_terminal(&["enroll", "alice"], "", &args);
+    assert!(
+        !run.succeeded() && run.stderr.contains("hook/enroll") && run.stderr.contains("--declarations"),
+        "{}",
+        run.stderr
+    );
     assert!(p.fixture.card_recorded("argv").is_empty());
 }
