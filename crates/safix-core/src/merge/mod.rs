@@ -14,7 +14,7 @@ use crate::git::Git;
 use crate::model::{Placement, Placements};
 use crate::progress::{Progress, note};
 use crate::secret::Secret;
-use crate::workspace::beneath;
+use crate::workspace::{DeclarationSource, beneath, declaration_source};
 use crate::{Error, Result, Workspace, age_audience, stamps};
 use document::{Entries, Layout};
 pub use driver::{drive, setup};
@@ -74,6 +74,49 @@ pub struct Choices {
     pub entries: BTreeMap<String, Side>,
     /// A blanket answer, mutually exclusive with individual ones.
     pub all: Option<Side>,
+}
+
+struct Answers<'a> {
+    choices: &'a Choices,
+    used: BTreeSet<&'a str>,
+    unresolved: Vec<String>,
+}
+
+impl Answers<'_> {
+    fn named(&mut self, name: &str, qualified: &str, answer: &mut Option<Side>) -> Result<()> {
+        for key in [name, qualified] {
+            let Some((key, &side)) = self.choices.entries.get_key_value(key) else {
+                continue;
+            };
+            if !self.used.insert(key) {
+                return Err(fail(format!(
+                    "Ambiguous entry {name}. Choose by user/entry or use the terminal."
+                )));
+            }
+            if answer.replace(side).is_some_and(|old| old != side) {
+                return Err(fail("Choose one side for all outputs of a generator."));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<()> {
+        if !self.unresolved.is_empty() {
+            return Err(fail(format!(
+                "Unresolved entries: {}. Use safix merge --ours <entry> or --theirs <entry>.",
+                self.unresolved.join(", ")
+            )));
+        }
+        if let Some(name) = self
+            .choices
+            .entries
+            .keys()
+            .find(|name| !self.used.contains(name.as_str()))
+        {
+            return Err(fail(format!("No conflicted entry named {name}.")));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -169,23 +212,21 @@ fn compare(
     let open = |path: Option<&Path>| {
         path.map_or_else(|| Ok(Entries::new()), |path| layout.open(path, ids))
     };
-    let mut base = open(base)?;
-    let mut ours = open(ours)?;
-    let mut theirs = open(theirs)?;
-    Ok(layout
+    let mut versions: BTreeMap<_, _> = layout
         .keys
         .iter()
-        .map(|key| {
-            (
-                key.clone(),
-                Versions {
-                    base: base.remove(key),
-                    ours: ours.remove(key),
-                    theirs: theirs.remove(key),
-                },
-            )
-        })
-        .collect())
+        .map(|key| (key.clone(), Versions::default()))
+        .collect();
+    for (key, value) in open(base)? {
+        versions.entry(key).or_default().base = Some(value);
+    }
+    for (key, value) in open(ours)? {
+        versions.entry(key).or_default().ours = Some(value);
+    }
+    for (key, value) in open(theirs)? {
+        versions.entry(key).or_default().theirs = Some(value);
+    }
+    Ok(versions)
 }
 
 fn load(
@@ -208,6 +249,7 @@ fn load(
 
 struct Entry<'a> {
     name: &'a str,
+    qualified: String,
     placement: &'a Placement,
 }
 
@@ -236,7 +278,11 @@ fn groups(placements: &Placements) -> BTreeMap<(&str, &str), Vec<Entry<'_>>> {
             groups
                 .entry((owner, producer))
                 .or_insert_with(Vec::new)
-                .push(Entry { name, placement: p });
+                .push(Entry {
+                    name,
+                    qualified: format!("{owner}/{name}"),
+                    placement: p,
+                });
         }
     }
     groups
@@ -247,6 +293,10 @@ struct Resolution<'a> {
     index: Index,
     operation: Operation,
     docs: Documents,
+    scratch: &'a Scratch,
+    ids: &'a Identities,
+    layouts: &'a BTreeMap<String, Layout>,
+    opened: BTreeMap<(String, u8), Entries>,
 }
 
 impl Resolution<'_> {
@@ -256,9 +306,12 @@ impl Resolution<'_> {
             Side::Theirs => self.operation.incoming.as_str(),
         };
         let commit = self.repo.text(&["rev-parse", "--verify", "--short", rev])?;
-        let record = self
-            .repo
-            .record(&self.index, stamp, side, &self.operation)?;
+        let record = if stamp.is_empty() {
+            None
+        } else {
+            self.repo
+                .record(&self.index, stamp, side, &self.operation)?
+        };
         let when = record
             .as_deref()
             .and_then(|v| std::str::from_utf8(v).ok())
@@ -312,25 +365,24 @@ impl Resolution<'_> {
     fn choose(
         &self,
         group: &[Entry<'_>],
-        choices: &Choices,
+        answers: &mut Answers<'_>,
         ask: &mut impl FnMut(&Conflict<'_>) -> Option<Side>,
     ) -> Result<Option<Side>> {
-        let mut explicit = choices.all;
+        let mut explicit = None;
         let mut versions = group.iter().filter_map(|e| e.version(&self.docs));
         for e in group {
-            if let Some(&side) = choices.entries.get(e.name)
-                && explicit.replace(side).is_some_and(|other| other != side)
-            {
-                return Err(fail("Choose one side for all outputs of a generator."));
-            }
+            answers.named(e.name, &e.qualified, &mut explicit)?;
+        }
+        if explicit.is_some() {
+            return Ok(explicit);
         }
         for side in [Side::Ours, Side::Theirs] {
             if versions.clone().all(|values| values.agrees(side)) {
                 return Ok(Some(side));
             }
         }
-        if explicit.is_some() {
-            return Ok(explicit);
+        if answers.choices.all.is_some() {
+            return Ok(answers.choices.all);
         }
         let Some(values) = versions
             .find(|v| !v.agrees(Side::Ours))
@@ -347,7 +399,7 @@ impl Resolution<'_> {
             .ok_or_else(|| fail("Cannot identify timestamp."))?
             .placement
             .stamp_record;
-        let names: Vec<_> = group.iter().map(|e| e.name).collect();
+        let names: Vec<_> = group.iter().map(|e| e.qualified.as_str()).collect();
         Ok(ask(&Conflict {
             names: &names,
             ours: self.label(Side::Ours, stamp)?,
@@ -373,20 +425,97 @@ impl Resolution<'_> {
         Ok(())
     }
 
-    fn compatible(&self, group: &[Entry<'_>], side: Side) -> Result<bool> {
+    fn read_entries(&mut self, path: &str, stage: u8, bytes: Option<&[u8]>) -> Result<()> {
+        let key = (path.to_owned(), stage);
+        let serial = self.opened.len();
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.opened.entry(key) {
+            let entries = if let Some(data) = bytes {
+                let file = self.scratch.file(&format!("record-{serial}"), data)?;
+                self.layouts
+                    .get(path)
+                    .ok_or_else(declarations)?
+                    .open(&file, self.ids)?
+            } else {
+                Entries::new()
+            };
+            slot.insert(entries);
+        }
+        Ok(())
+    }
+
+    fn compatible(&mut self, group: &[Entry<'_>], side: Side) -> Result<bool> {
         for entry in group {
             let p = entry.placement;
-            if p.public.is_none()
-                && !self.docs.contains_key(&p.file)
-                && self.repo.staged(&p.file)?
-                    != self
-                        .repo
-                        .record(&self.index, &p.file, side, &self.operation)?
-            {
+            if p.public.is_some() || self.docs.contains_key(&p.file) {
+                continue;
+            }
+            let staged = self.repo.staged(&p.file)?;
+            let other = self
+                .repo
+                .record(&self.index, &p.file, side, &self.operation)?;
+            if staged == other {
+                continue;
+            }
+            let stage = if side == Side::Ours { 2 } else { 3 };
+            self.read_entries(&p.file, 0, staged.as_deref())?;
+            self.read_entries(&p.file, stage, other.as_deref())?;
+            let value = |n| {
+                self.opened
+                    .get(&(p.file.clone(), n))
+                    .and_then(|e| e.get(&p.key))
+            };
+            if !equal(value(0), value(stage)) {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    fn undeclared(
+        &mut self,
+        answers: &mut Answers<'_>,
+        ask: &mut impl FnMut(&Conflict<'_>) -> Option<Side>,
+        documents: &mut BTreeMap<String, Entries>,
+    ) -> Result<()> {
+        for (path, entries) in std::mem::take(&mut self.docs) {
+            let layout = self.layouts.get(&path).ok_or_else(declarations)?;
+            for (key, mut values) in entries {
+                if layout.keys.contains(&key) {
+                    continue;
+                }
+                let qualified = format!("{path}/{key}");
+                let mut selected = None;
+                answers.named(&key, &qualified, &mut selected)?;
+                let label = format!("{qualified} (no longer declared)");
+                let side = selected
+                    .or_else(|| {
+                        [Side::Ours, Side::Theirs]
+                            .into_iter()
+                            .find(|s| values.agrees(*s))
+                    })
+                    .or(answers.choices.all);
+                let side = match side {
+                    Some(side) => Some(side),
+                    None => ask(&Conflict {
+                        names: &[&label],
+                        ours: self.label(Side::Ours, "")?,
+                        theirs: self.label(Side::Theirs, "")?,
+                        values: &values,
+                    }),
+                };
+                let Some(side) = side else {
+                    answers.unresolved.push(label);
+                    continue;
+                };
+                if let Some(value) = values.take(side) {
+                    documents
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(key, value);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn resolve(
@@ -397,8 +526,11 @@ impl Resolution<'_> {
     ) -> Result<(BTreeMap<String, Entries>, Files)> {
         let mut documents = BTreeMap::new();
         let mut files = Files::new();
-        let mut unresolved = Vec::new();
-        let mut answered = BTreeSet::new();
+        let mut answers = Answers {
+            choices,
+            used: BTreeSet::new(),
+            unresolved: Vec::new(),
+        };
         for group in groups(placements).into_values() {
             if !group.iter().any(|e| {
                 e.version(&self.docs).is_some()
@@ -408,23 +540,17 @@ impl Resolution<'_> {
             }) {
                 continue;
             }
-            for e in &group {
-                if choices.entries.contains_key(e.name) && !answered.insert(e.name) {
-                    return Err(fail(format!(
-                        "Ambiguous entry {}. Use a blanket choice or the terminal.",
-                        e.name
-                    )));
-                }
-            }
             let selected = if group.iter().any(|e| e.version(&self.docs).is_some()) {
-                self.choose(&group, choices, ask)?
+                self.choose(&group, &mut answers, ask)?
             } else if self.compatible(&group, Side::Ours)? {
                 Some(Side::Ours)
             } else {
                 Some(Side::Theirs)
             };
             let Some(side) = selected else {
-                unresolved.extend(group.iter().map(|e| e.name));
+                answers
+                    .unresolved
+                    .extend(group.iter().map(|e| e.qualified.clone()));
                 continue;
             };
             if !self.compatible(&group, side)? {
@@ -459,19 +585,8 @@ impl Resolution<'_> {
                 }
             }
         }
-        if !unresolved.is_empty() {
-            return Err(fail(format!(
-                "Unresolved entries: {}. Use safix merge --ours <entry> or --theirs <entry>.",
-                unresolved.join(", ")
-            )));
-        }
-        if let Some(name) = choices
-            .entries
-            .keys()
-            .find(|name| !answered.contains(name.as_str()))
-        {
-            return Err(fail(format!("No conflicted entry named {name}.")));
-        }
+        self.undeclared(&mut answers, ask, &mut documents)?;
+        answers.finish()?;
         Ok((documents, files))
     }
 }
@@ -490,6 +605,12 @@ fn publish(repo: &Repo<'_>, scratch: &Scratch, files: Files) -> Result<()> {
     let mut prepared = Vec::new();
     for (n, (relative, bytes)) in files.iter().enumerate() {
         let path = beneath(repo.root, relative, false)?;
+        if bytes.is_some()
+            && let Some(parent) = path.parent()
+        {
+            fs::create_dir_all(parent)
+                .map_err(|_| fail(format!("Cannot create {}.", parent.display())))?;
+        }
         let candidate = bytes
             .as_deref()
             .map(|b| scratch.file(&format!("final-{n}"), b))
@@ -534,23 +655,85 @@ fn declarations() -> Error {
 ///
 /// # Errors
 /// Refuses unresolved declarations or an inaccessible index.
-pub fn preflight() -> Result<()> {
+pub fn preflight(nix: &crate::nix::Nix) -> Result<()> {
     let git = Git::from_environment();
     let root = git.repository_root()?;
     let repo = Repo {
         git: &git,
         root: &root,
     };
-    if repo.conflicts()?.keys().any(|p| {
-        let path = Path::new(p);
-        path.ends_with("flake.lock")
-            || path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("nix") || ext.eq_ignore_ascii_case("toml")
-            })
-    }) {
-        return Err(declarations());
+    let index = repo.conflicts()?;
+    if index.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let reject = |name: &str| {
+        fail(format!(
+            "Conflicted: {name}. Resolve and stage the declarations first, then run safix merge."
+        ))
+    };
+    let check = |name: &str| {
+        if index.contains_key(name) {
+            Err(reject(name))
+        } else {
+            Ok(())
+        }
+    };
+    if nix.entry().is_none() {
+        check(crate::declaration_file::FILE_NAME)?;
+    }
+    if let DeclarationSource::DeclarationFile { path } =
+        declaration_source(nix, &root).map_err(|_| declarations())?
+    {
+        crate::declaration_file::read_files(&path, &root, &check).map_err(|e| match e {
+            Error::Merge { .. } => e,
+            _ => declarations(),
+        })?;
+        return Ok(());
+    }
+    let blocked: Vec<_> = index
+        .keys()
+        .filter(|p| {
+            let path = Path::new(p);
+            path.ends_with("flake.lock")
+                || path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("nix") || ext.eq_ignore_ascii_case("toml")
+                })
+        })
+        .map(String::as_str)
+        .collect();
+    if blocked.is_empty() {
+        Ok(())
+    } else {
+        Err(reject(&blocked.join(", ")))
+    }
+}
+
+fn review_recipients(
+    workspace: &Workspace,
+    path: &str,
+    ours: Option<&Path>,
+    audience: &[String],
+    progress: &dyn Progress,
+) -> Result<bool> {
+    let current = ours
+        .map(document::recipients)
+        .transpose()?
+        .unwrap_or_default();
+    let mut additions = false;
+    for key in audience.iter().filter(|key| !current.contains(key)) {
+        let holders = workspace
+            .recipients()
+            .map_err(|_| declarations())?
+            .holders_of(std::slice::from_ref(key));
+        let names = if holders.named.is_empty() {
+            "no named subject".to_owned()
+        } else {
+            holders.named.join(", ")
+        };
+        note(progress, &format!("{path}: new recipient {names}: {key}"));
+        additions = true;
+    }
+    Ok(additions)
 }
 
 /// Resolve governed conflicts and return the Git command to run next.
@@ -562,6 +745,7 @@ pub fn run(
     choices: &Choices,
     progress: &dyn Progress,
     mut ask: impl FnMut(&Conflict<'_>) -> Option<Side>,
+    confirm: impl FnOnce() -> bool,
 ) -> Result<&'static str> {
     let placements = workspace.placements().map_err(|_| declarations())?;
     workspace.audiences().map_err(|_| declarations())?;
@@ -570,13 +754,18 @@ pub fn run(
     let index = repo.conflicts()?;
     let operation = repo.operation(&index)?;
     let scratch = Scratch::new(repo.root)?;
+    let ids = Identities::from_environment()?;
     let mut resolution = Resolution {
         repo,
         index,
         operation,
         docs: Documents::new(),
+        scratch: &scratch,
+        ids: &ids,
+        layouts: &layouts,
+        opened: BTreeMap::new(),
     };
-    let ids = Identities::from_environment()?;
+    let mut current = BTreeMap::new();
     let mut age_records = BTreeSet::new();
     for (n, (path, layout)) in layouts.iter().enumerate() {
         if let Some(stages) = resolution.index.get(path) {
@@ -593,10 +782,31 @@ pub fn run(
                 &ids,
                 audience(workspace, path)?,
             )?;
+            if layout.format != Format::Age {
+                let [_, ours, _] = paths;
+                current.insert(path, ours);
+            }
             resolution.docs.insert(path.clone(), values);
         }
     }
     let (documents, mut files) = resolution.resolve(placements, choices, &mut ask)?;
+    let mut additions = false;
+    for (path, ours) in current {
+        if documents.get(path).is_some_and(|d| !d.is_empty()) {
+            additions |= review_recipients(
+                workspace,
+                path,
+                ours.as_deref(),
+                audience(workspace, path)?,
+                progress,
+            )?;
+        }
+    }
+    if additions && !confirm() {
+        return Err(fail(
+            "Review new recipients first. Use --accept-recipients only if you approve the listed access.",
+        ));
+    }
     for (n, (path, entries)) in documents.into_iter().enumerate() {
         let layout = layouts.get(&path).ok_or_else(declarations)?;
         let recipients = audience(workspace, &path)?;
@@ -621,6 +831,14 @@ pub fn run(
         }
         files.insert(path, bytes);
     }
+    publish_with_policy(workspace, &resolution, files)
+}
+
+fn publish_with_policy(
+    workspace: &Workspace,
+    resolution: &Resolution<'_>,
+    mut files: Files,
+) -> Result<&'static str> {
     let root = Repo {
         git: workspace.git(),
         root: workspace.root(),
@@ -653,6 +871,6 @@ pub fn run(
             "No unmerged governed files. Inspect git status; a text merge cannot be authenticated without decryption.",
         ));
     }
-    publish(&resolution.repo, &scratch, files)?;
+    publish(&resolution.repo, resolution.scratch, files)?;
     Ok(resolution.operation.next)
 }

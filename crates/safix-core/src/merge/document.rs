@@ -56,42 +56,12 @@ impl Layout {
             )]));
         }
         let bytes = ciphertext::read_document_json(&source, ids)?;
-        let mut document = Private(
+        let document = Private(
             serde_json::from_slice(bytes.expose())
                 .map_err(|_| fail("Cannot decode decrypted document."))?,
         );
         let mut entries = Entries::new();
-        for key in &self.keys {
-            // YAML creation can seed an empty literal key before setting the nested path.
-            if self.format == Format::Yaml
-                && key.contains('/')
-                && let Some(seed) = document.0.get_mut(key)
-                && seed.as_str() == Some("")
-            {
-                *seed = Value::Null;
-            }
-            let mut selected = &mut document.0;
-            let mut parts = key.split('/');
-            loop {
-                let Some(part) = parts.next() else {
-                    let value = Secret::from_storage_json(selected)
-                        .map_err(|_| fail("Unsupported entry or overlapping placements."))?;
-                    entries.insert(key.clone(), value);
-                    ciphertext::wipe_json(selected);
-                    *selected = Value::Null;
-                    break;
-                };
-                let Some(child) = selected.get_mut(part) else {
-                    break;
-                };
-                selected = child;
-            }
-        }
-        if !consumed(&document.0) {
-            return Err(fail(
-                "A stage contains undeclared entries or unsupported nesting. Resolve its declarations first.",
-            ));
-        }
+        collect(&document.0, "", &mut entries)?;
         Ok(entries)
     }
 
@@ -140,9 +110,34 @@ impl Layout {
     }
 }
 
-fn consumed(value: &Value) -> bool {
-    value.is_null()
-        || value
-            .as_object()
-            .is_some_and(|fields| fields.values().all(consumed))
+fn collect(node: &Value, prefix: &str, entries: &mut Entries) -> Result<()> {
+    if !prefix.is_empty()
+        && let Ok(value) = Secret::from_storage_json(node)
+    {
+        entries.insert(prefix.to_owned(), value);
+        return Ok(());
+    }
+    let fields = node
+        .as_object()
+        .ok_or_else(|| fail("Unsupported stored entry."))?;
+    for (part, child) in fields {
+        // YAML creation can seed an empty literal key before setting the nested path.
+        if prefix.is_empty()
+            && part.contains('/')
+            && child.as_str() == Some("")
+            && part.split('/').try_fold(node, |n, k| n.get(k)).is_some()
+        {
+            continue;
+        }
+        if part.is_empty() || part.contains('/') {
+            return Err(fail("Cannot distinguish a literal key from a nested path."));
+        }
+        let key = if prefix.is_empty() {
+            part.clone()
+        } else {
+            format!("{prefix}/{part}")
+        };
+        collect(child, &key, entries)?;
+    }
+    Ok(())
 }

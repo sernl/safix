@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 pub use merge::Declarations;
+pub(crate) use merge::read_files;
 pub use parse::{DeclarationFile, Resolver};
 
 use crate::nix::Attribute;

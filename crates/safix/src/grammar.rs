@@ -600,18 +600,19 @@ pub(crate) const OURS: Flag = Flag::repeated("--ours", Kind::Entry);
 pub(crate) const THEIRS: Flag = Flag::repeated("--theirs", Kind::Entry);
 pub(crate) const OURS_ALL: Flag = Flag::switch("--ours-all");
 pub(crate) const THEIRS_ALL: Flag = Flag::switch("--theirs-all");
+pub(crate) const ACCEPT_RECIPIENTS: Flag = Flag::switch("--accept-recipients");
 pub(crate) const SETUP: Flag = Flag::switch("--setup");
 pub(crate) const DRIVER: Flag = Flag::switch("--driver");
 
 /// `safix merge`.
 pub(crate) const MERGE: Grammar = Grammar {
     name: "merge",
-    form: "merge [--ours <entry>...] [--theirs <entry>...] | merge --ours-all | merge --theirs-all | merge --setup | merge --driver <base> <ours> <theirs> <path>",
+    form: "merge [--ours <entry>...] [--theirs <entry>...] [--accept-recipients] | merge --ours-all [--accept-recipients] | merge --theirs-all [--accept-recipients] | merge --setup | merge --driver <base> <ours> <theirs> <path>",
     summary: "resolve encrypted Git conflicts",
     forms: &[
-        form(&[OURS, THEIRS], &[]),
-        form(&[OURS_ALL], &[]),
-        form(&[THEIRS_ALL], &[]),
+        form(&[OURS, THEIRS, ACCEPT_RECIPIENTS], &[]),
+        form(&[OURS_ALL, ACCEPT_RECIPIENTS], &[]),
+        form(&[THEIRS_ALL, ACCEPT_RECIPIENTS], &[]),
         form(&[SETUP], &[]),
         leading(&[DRIVER], &[Kind::Path; 4]),
     ],

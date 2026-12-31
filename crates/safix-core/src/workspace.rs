@@ -1090,7 +1090,7 @@ fn cached<T>(cell: &OnceLock<T>, load: impl FnOnce() -> Result<T>) -> Result<&T>
 /// other entry is nix; without one, a `safix.toml` at the repository root is
 /// a declaration file unless it asks for the nix resolver, and otherwise the
 /// flake is.
-fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSource> {
+pub(crate) fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSource> {
     if let Some(entry) = nix.entry() {
         let path = entry.to_path_buf();
         return Ok(

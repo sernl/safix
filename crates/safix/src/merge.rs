@@ -42,28 +42,55 @@ fn ask(conflict: &Conflict<'_>) -> Option<Side> {
     }
 }
 
+fn confirm_recipients() -> bool {
+    let input = io::stdin();
+    let mut terminal = io::stderr().lock();
+    if !input.is_terminal()
+        || !terminal.is_terminal()
+        || write!(terminal, "Grant the listed new recipients access? [y/N] ").is_err()
+        || terminal.flush().is_err()
+    {
+        return false;
+    }
+    let mut answer = String::new();
+    input.read_line(&mut answer).is_ok() && matches!(answer.trim(), "yes" | "y")
+}
+
 pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let usage = || Refusal::Usage {
         form: grammar::MERGE.form,
     };
     let setup = arguments == [grammar::SETUP.spelling];
     let mut choices = Choices::default();
+    let mut accept = false;
     if !setup {
         let mut args = arguments.iter();
         while let Some(arg) = args.next() {
             let side = match arg.as_str() {
                 flag if flag == grammar::OURS.spelling => Side::Ours,
                 flag if flag == grammar::THEIRS.spelling => Side::Theirs,
-                flag if arguments.len() == 1 && flag == grammar::OURS_ALL.spelling => {
-                    choices.all = Some(Side::Ours);
-                    break;
+                flag if flag == grammar::ACCEPT_RECIPIENTS.spelling && !accept => {
+                    accept = true;
+                    continue;
                 }
-                flag if arguments.len() == 1 && flag == grammar::THEIRS_ALL.spelling => {
-                    choices.all = Some(Side::Theirs);
-                    break;
+                flag if flag == grammar::OURS_ALL.spelling
+                    || flag == grammar::THEIRS_ALL.spelling =>
+                {
+                    if choices.all.is_some() || !choices.entries.is_empty() {
+                        return Err(usage());
+                    }
+                    choices.all = Some(if flag == grammar::OURS_ALL.spelling {
+                        Side::Ours
+                    } else {
+                        Side::Theirs
+                    });
+                    continue;
                 }
                 _ => return Err(usage()),
             };
+            if choices.all.is_some() {
+                return Err(usage());
+            }
             let entry = args
                 .next()
                 .filter(|s| !s.starts_with('-'))
@@ -80,7 +107,7 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             }
         }
     }
-    merge::preflight()?;
+    merge::preflight(&crate::NIX.get().cloned().unwrap_or_default())?;
     let workspace = crate::workspace().map_err(|_| safix_core::Error::Merge {
         reason: "Cannot evaluate declarations. Resolve safix.toml or Nix declarations first."
             .into(),
@@ -92,7 +119,9 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             workspace.vault_root().display()
         );
     } else {
-        let next = merge::run(&workspace, &choices, &crate::Terminal, ask)?;
+        let next = merge::run(&workspace, &choices, &crate::Terminal, ask, || {
+            accept || confirm_recipients()
+        })?;
         output::err!(
             "Review staged files in {}. Next: {next}\n",
             workspace.vault_root().display()
