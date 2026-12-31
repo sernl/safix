@@ -63,13 +63,14 @@ let
       };
     } ];
   };
-in home.config.launchd.agents.safix-rotate.config
+in home.activationPackage
 NIX
 )
-if SCHEDULE='*:00:13' "$nix" eval --impure --json --expr "$expr" >/dev/null; then exit 1; fi
+if SCHEDULE='*:00:13' "$nix" eval --impure --raw --expr "($expr).drvPath" >/dev/null 2>"$work/rejected"; then exit 1; fi
+grep -F 'launchd cannot represent' "$work/rejected"
+generation=$(SCHEDULE='Mon *-*-* 03:12:00' "$nix" build --impure --no-link --print-out-paths --expr "$expr")
 plist=$work/rotate.plist
-SCHEDULE='Mon *-*-* 03:12:00' "$nix" eval --impure --json --expr "$expr" >"$plist"
-plutil -convert xml1 "$plist"
+cp "$generation"/LaunchAgents/*safix-rotate.plist "$plist"
 [[ $(plutil -extract StartCalendarInterval.Weekday raw "$plist") == 1 ]]
 [[ $(plutil -extract StartCalendarInterval.Hour raw "$plist") == 3 ]]
 [[ $(plutil -extract StartCalendarInterval.Minute raw "$plist") == 12 ]]
