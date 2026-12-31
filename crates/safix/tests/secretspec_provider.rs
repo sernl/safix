@@ -33,6 +33,7 @@
 
 mod harness;
 
+use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -358,10 +359,12 @@ fn neither_presence_nor_delivery_accepts_a_substituted_document() {
     let (key, public) = fixture.signing_key("signer");
     let config = fixture.repo.join("safix.toml");
     let mut declarations = std::fs::read_to_string(&config).unwrap();
-    declarations.push_str(&format!(
-        "\n[signing]\nrequired = true\n[signing.signers.alice]\nkey = '{}'\n",
+    writeln!(
+        declarations,
+        "\n[signing]\nrequired = true\n[signing.signers.alice]\nkey = '{}'",
         public.trim()
-    ));
+    )
+    .unwrap();
     std::fs::write(config, declarations).unwrap();
     commit(&fixture, "require signatures");
     fixture
