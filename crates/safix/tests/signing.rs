@@ -362,7 +362,7 @@ fn security_review_signing_an_older_version_identifies_it_and_extends_the_newer_
         sign.stderr.contains("older version")
             && sign.stderr.contains(original.trim())
             && sign.stderr.contains("serial 1")
-            && sign.stderr.contains(&f.alice),
+            && sign.stderr.contains("Readers: person alice ("),
         "{}",
         sign.stderr
     );

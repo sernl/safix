@@ -870,9 +870,18 @@ in
 
   # flake-parts evaluates `flake` as a submodule; mkVault declares the same
   # options directly. Read the definitions in the scope that merges them.
-  config.flake =
-    if lib.isOption options.flake then
-      ({ options, ... }: { config.safix.lib = withSources options.safix; })
-    else
-      { safix.lib = withSources options.flake.safix; };
+  config = {
+    flake =
+      if lib.isOption options.flake then
+        (
+          { options, ... }:
+          {
+            config = {
+              safix.lib = withSources options.safix;
+            };
+          }
+        )
+      else
+        { safix.lib = withSources options.flake.safix; };
+  };
 }

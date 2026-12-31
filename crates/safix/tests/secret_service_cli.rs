@@ -215,7 +215,14 @@ impl Keyring {
     fn lookup(&self, attributes: &[&str]) -> Vec<u8> {
         let mut arguments = vec!["lookup"];
         arguments.extend_from_slice(attributes);
-        self.tool(&arguments, None).stdout
+        let answer = self.tool(&arguments, None);
+        assert!(
+            answer.status.success(),
+            "secret-tool {arguments:?} answered {}: {}",
+            answer.status,
+            String::from_utf8_lossy(&answer.stderr)
+        );
+        answer.stdout
     }
 
     /// How many items carry at least the attributes.
