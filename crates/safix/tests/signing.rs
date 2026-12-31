@@ -405,14 +405,7 @@ fn a_repo_key_cannot_substitute_for_a_missing_personal_key() {
     );
 }
 
-#[test]
-fn conflicting_ciphertexts_have_two_authenticated_parents() {
-    let p = Project::new();
-    let branch = p.fixture.git(&["branch", "--show-current"]);
-    p.fixture.git(&["switch", "-qc", "incoming"]);
-    p.set("incoming").expect_success("incoming write");
-    p.fixture.git(&["switch", "-q", branch.trim()]);
-    p.set("ours").expect_success("our write");
+fn merge_incoming(p: &Project) {
     let result = Command::new(harness::real_git())
         .current_dir(&p.fixture.repo)
         .env("HOME", &p.fixture.work)
@@ -435,6 +428,118 @@ fn conflicting_ciphertexts_have_two_authenticated_parents() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn independent_roster_updates_need_both_parents_and_approval() {
+    let p = Project::new();
+    let path = p.fixture.repo.join("safix.toml");
+    let common = fs::read_to_string(&path).unwrap();
+    let trust = p.fixture.repo.join(".git/safix-trust");
+    let anchor = fs::read(&trust).unwrap();
+    let branch = p.fixture.git(&["branch", "--show-current"]);
+    let (carol, _) = p.fixture.new_identity("carol");
+    let bob = format!("\n[users.bob]\nrecipient = \"{}\"\n", p.fixture.bob);
+    let carol = format!("\n[users.carol]\nrecipient = \"{carol}\"\n");
+    let update = |user: &str| {
+        fs::write(&path, format!("{common}{user}")).unwrap();
+        p.fixture.git(&["commit", "-qam", "declare recipient"]);
+        p.run(&["sign", "--roster"], Some("yes\n"))
+            .expect_success("update roster");
+    };
+    p.fixture.git(&["switch", "-qc", "incoming"]);
+    update(&bob);
+    p.fixture.git(&["switch", "-q", branch.trim()]);
+    // The other writer starts from the same trust anchor, not the incoming branch's tip.
+    fs::write(&trust, anchor).unwrap();
+    update(&carol);
+    merge_incoming(&p);
+    fs::write(path, format!("{common}{bob}{carol}")).unwrap();
+    p.fixture.git(&["add", "safix.toml"]);
+    let before = p.fixture.git(&["ls-files", "-u"]);
+    let refused = p.run(&["merge"], Some("no\n"));
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("roster"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(before, p.fixture.git(&["ls-files", "-u"]));
+    p.run(&["merge"], Some("yes\n"))
+        .expect_success("merge roster");
+    let roster = safix_core::signing::Roster::parse(
+        &fs::read(p.fixture.repo.join(".safix/roster")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(roster.serial, 3);
+    assert_eq!(roster.parents.len(), 2);
+    assert!(roster.recipients.contains_key("bob") && roster.recipients.contains_key("carol"));
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"original"
+    );
+}
+
+#[test]
+fn sharing_with_an_existing_reader_needs_explicit_approval() {
+    let p = Project::new();
+    let path = p.fixture.repo.join("safix.toml");
+    let mut toml = fs::read_to_string(&path).unwrap();
+    toml.push_str(&format!(
+        "\n[users.bob]\nrecipient = \"{}\"\n",
+        p.fixture.bob
+    ));
+    fs::write(&path, &toml).unwrap();
+    p.fixture.git(&["commit", "-qam", "declare bob"]);
+    let denied = p.run(
+        &["--accept-recipients", "set", "alice", "api_token"],
+        Some("replacement"),
+    );
+    assert!(
+        !denied.succeeded() && denied.stderr.contains("sign --roster"),
+        "{}",
+        denied.stderr
+    );
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("update roster");
+    fs::write(
+        path,
+        toml.replace(
+            "description = \"token\"",
+            "description = \"token\", shared_with = [\"bob\"]",
+        ),
+    )
+    .unwrap();
+    p.fixture.git(&["commit", "-qam", "share with bob"]);
+    let head = p.fixture.git(&["rev-parse", "HEAD"]);
+    let denied = p.set("replacement");
+    assert!(
+        !denied.succeeded()
+            && denied.stderr.contains("bob")
+            && denied.stderr.contains("gains access"),
+        "{}",
+        denied.stderr
+    );
+    assert_eq!(head, p.fixture.git(&["rev-parse", "HEAD"]));
+    p.run(
+        &["--accept-recipients", "set", "alice", "api_token"],
+        Some("replacement"),
+    )
+    .expect_success("approved gain");
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"replacement"
+    );
+}
+
+#[test]
+fn conflicting_ciphertexts_have_two_authenticated_parents() {
+    let p = Project::new();
+    let branch = p.fixture.git(&["branch", "--show-current"]);
+    p.fixture.git(&["switch", "-qc", "incoming"]);
+    p.set("incoming").expect_success("incoming write");
+    p.fixture.git(&["switch", "-q", branch.trim()]);
+    p.set("ours").expect_success("our write");
+    merge_incoming(&p);
     p.run(&["merge", "--theirs-all"], None)
         .expect_success("signed merge");
     let path = safix_core::signing::statement_path(&p.document());
