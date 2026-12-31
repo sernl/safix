@@ -48,6 +48,20 @@ What a clone can still do:
 The walk and the read or write after it are two steps, and the read or write opens its path again.
 A process that replaces a component with a link between the two can still redirect it, and safix makes no attempt to close that window: such a process runs as you or as root with write access to your working tree, and this page already excludes both from what safix protects against.
 
+## Who wrote a value
+
+Encrypting needs only public recipients, and every encrypted file names its own.
+Someone who can change the repository and holds no identity cannot read a value, but can replace a whole encrypted file with one holding values of their choosing, encrypted to the same recipients.
+Nothing safix reads tells such a file from one you wrote: `safix check` reports no drift, and `run`, `get`, `sync` and an installation deliver what it holds.
+A service can be pointed at another server this way, or given a password somebody else knows.
+sops has [the same property](https://github.com/getsops/sops/issues/224): its message authentication code is made with a data key that whoever encrypts the file chooses.
+
+The same person can put back an older version of a file, and with it a value you have replaced.
+They can also change the declarations, and a recipient added there is given the file at the next `safix fix` or by the first write into a new file.
+
+Until you can rule that person out, limit who may push to the branch you use, have changes to the storage roots and to the declarations reviewed, and read `git log` for a file before you rely on what it holds.
+Where hosts deploy by themselves, have them accept signed commits only, as comin and Flux can.
+
 ## Taking access away
 
 One SOPS document has one data key, so whoever can open the file has read every value in it.
