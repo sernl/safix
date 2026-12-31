@@ -17,6 +17,9 @@ refuse_update() {
 
 signed_lifecycle() {
     local work=$1 state=$2 store=$3
+    age-keygen -o "$work/standby.txt"
+    printf '\n[machines.standby]\nrecipient = "%s"\n' "$(age-keygen -y "$work/standby.txt")" >>safix.toml
+    git commit -qam 'declare second machine'
     mkdir "$work/other"
     cp -R "$PWD" "$work/other/repo"
     (
@@ -44,8 +47,8 @@ signed_lifecycle() {
     safix bundle web --output "$work/rotated"
     machine update --from "$work/rotated"
     verify
-    approve sign --user alice
-    safix bundle alice --user --output "$work/personal"
+    approve sign --machine standby
+    git diff-tree --no-commit-id --name-only -r HEAD -- .safix/plans | xargs -n1 cat >"$work/standby-plan"
     python3 - "$work" <<'PY'
 import hashlib, json, pathlib, shutil, sys
 
@@ -67,8 +70,7 @@ for change in ("destination", "template", "unit", "command", "target", "document
     elif change == "command":
         plan["ageSshKeyCommand"] = ["/usr/bin/false"]
     elif change == "target":
-        personal = json.loads((root / "personal/bundle.json").read_bytes())
-        bundle["proof"]["plan"] = personal["proof"]["plan"]
+        bundle["proof"]["plan"] = (root / "standby-plan").read_text()
     elif change == "document":
         previous = json.loads((root / "signed/manifest.json").read_bytes())
         old = next(s for s in previous["secrets"] if s["name"] == "token")
@@ -90,6 +92,13 @@ PY
     machine boot
     if machine update --from "$work/signed"; then exit 1; fi
     machine rollback
+    verify
+    sudo cp "$state/index.json" "$work/selected-signed"
+    machine rollback
+    sudo mv "$state/index.json" "$state/next.json"
+    sudo cp "$work/selected-signed" "$state/index.json"
+    machine boot
+    sudo test ! -e "$state/next.json"
     verify
     sudo cp "$state/index.json" "$work/pinned"
     sudo sh -c 'printf "{}" >"$1/index.json"' _ "$state"
