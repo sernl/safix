@@ -148,6 +148,61 @@ fn bash_completes_entry_names() {
     );
 }
 
+fn literal_file_candidates(shell: &str) {
+    let project = Project::new("literal-files").expect("the project cannot be made");
+    let names = [
+        "input $(touch pwned)",
+        "input 'quoted'",
+        "input $USER",
+        "input `touch pwned`",
+        "input two words",
+    ];
+    for name in names {
+        std::fs::write(project.repository.join(name), "").expect("cannot create a candidate");
+    }
+    let script = project.script_for("bash");
+    let program = r#"
+        source "$1" || exit 1
+        COMP_LINE="safix install input"
+        COMP_POINT=${#COMP_LINE}
+        COMP_WORDS=(safix install input)
+        COMP_CWORD=2
+        _safix || exit 2
+        printf '%s\n' "${COMPREPLY[@]}"
+    "#;
+    let ran = project.shell(
+        shell,
+        &[
+            "--norc",
+            "--noprofile",
+            "-c",
+            program,
+            "completion",
+            script.to_str().expect("the script path is UTF-8"),
+        ],
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let mut offered: Vec<_> = ran.stdout.lines().collect();
+    offered.sort_unstable();
+    let mut expected = names;
+    expected.sort_unstable();
+    assert_eq!(offered, expected, "{}", ran.stderr);
+    assert!(found(&project.directory, "pwned").is_empty());
+}
+
+#[test]
+fn bash_keeps_file_candidates_literal_without_bash_completion() {
+    if available(&["bash"]) {
+        literal_file_candidates("bash");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bash_on_macos_keeps_file_candidates_literal() {
+    literal_file_candidates("/bin/bash");
+}
+
 #[test]
 fn zsh_completes_entry_names() {
     if !available(&["zsh"]) {

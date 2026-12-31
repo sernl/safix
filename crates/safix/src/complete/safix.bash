@@ -2,9 +2,8 @@
 #
 # Every candidate comes from `safix completions --candidates`, which reads the
 # same grammar the command parses with and never prints a declared name that a
-# shell would read as syntax. Candidates are read with `mapfile -t` into an
-# array: never through `eval`, and never through an unquoted substitution that
-# would split or glob them.
+# shell would read as syntax. Read one literal candidate at a time; file names
+# may contain whitespace, quotes or shell syntax.
 
 _safix() {
     local current
@@ -26,12 +25,9 @@ _safix() {
     # Bash replaces only the part of the word after the last `=` or `:`.
     local head=${current%"${current##*[=:]}"}
 
-    local -a lines
-    mapfile -t lines < <(command safix completions --candidates -- "${line[@]}" 2>/dev/null)
-
     COMPREPLY=()
     local files=0 commands=0 candidate
-    for candidate in "${lines[@]}"; do
+    while IFS= read -r candidate; do
         if [[ $candidate == ":files" ]]; then
             files=1
             continue
@@ -42,19 +38,21 @@ _safix() {
         fi
         candidate=${candidate%%$'\t'*}
         COMPREPLY+=("${candidate#"$head"}")
-    done
+    done < <(command safix completions --candidates -- "${line[@]}" 2>/dev/null)
     if ((files)); then
-        local -a paths
-        mapfile -t paths < <(compgen -f -- "$current")
-        COMPREPLY+=("${paths[@]}")
-        compopt -o filenames 2>/dev/null
+        while IFS= read -r candidate; do
+            COMPREPLY+=("$candidate")
+        done < <(compgen -f -- "$current")
+        if type compopt >/dev/null 2>&1; then
+            compopt -o filenames 2>/dev/null
+        fi
     fi
     if ((commands)); then
-        local -a names
-        mapfile -t names < <(compgen -c -- "$current")
-        COMPREPLY+=("${names[@]}")
+        while IFS= read -r candidate; do
+            COMPREPLY+=("$candidate")
+        done < <(compgen -c -- "$current")
     fi
-    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *= ]]; then
+    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *= ]] && type compopt >/dev/null 2>&1; then
         compopt -o nospace 2>/dev/null
     fi
     return 0
