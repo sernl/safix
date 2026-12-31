@@ -7,6 +7,11 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
+if [[ $1 != alpine ]]; then
+    nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
+    nix build -L --out-link "$work/current" .#safix-release-packages
+    cp .github/host-ci/package-guest.sh "$work/"
+fi
 cd "$work"
 export disk_size=12G
 
@@ -40,6 +45,18 @@ reboot_guest() {
 }
 
 case $1 in
+    debian)
+        base=https://cloud.debian.org/images/cloud/trixie/latest
+        image=debian-13-genericcloud-amd64.qcow2
+        curl -fsSLO "$base/$image"
+        curl -fsSL "$base/SHA512SUMS" | grep -F "  $image" | sha512sum -c -
+        ;;
+    noble | resolute)
+        base="https://cloud-images.ubuntu.com/$1/current"
+        image="$1-server-cloudimg-amd64.img"
+        curl -fsSLO "$base/$image"
+        curl -fsSL "$base/SHA256SUMS" | grep -F "*$image" | sha256sum -c -
+        ;;
     fedora)
         consumer=nginx.service
         image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
@@ -61,6 +78,11 @@ case $1 in
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
+if [[ $1 != alpine ]]; then
+    scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
+    remote bash package-guest.sh
+    if [[ $1 != fedora ]]; then exit 0; fi
+fi
 step() { remote bash distro-guest.sh "$@"; }
 step prepare
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config

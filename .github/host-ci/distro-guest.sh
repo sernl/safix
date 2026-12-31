@@ -45,11 +45,11 @@ check_nginx() {
 case $1 in
     prepare)
         install -d /usr/local/bin
-        install safix sops /usr/local/bin/
+        if [[ $ID == alpine ]]; then install safix sops /usr/local/bin/; fi
         if [[ $ID == fedora ]]; then
             dnf -y install age nginx audit policycoreutils-python-utils openssh-clients
             semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/session'
-            restorecon /usr/local/bin/{safix,sops}
+            restorecon /usr/local/bin/sops
             systemctl enable --now auditd
             mkdir -p /etc/systemd/system/nginx.service.d
             cat >/etc/systemd/system/nginx.service.d/safix.conf <<'EOF'
@@ -125,7 +125,11 @@ EOF
         safix host remove --yes
         test ! -e /run/safix
         test ! -e /run/safix.d
-        if [[ $ID == fedora ]]; then check_avc; fi
+        if [[ $ID == fedora ]]; then
+            check_avc
+            dnf -y remove safix
+            test ! -e /usr/bin/safix
+        fi
         ;;
     removed)
         test ! -e /run/safix
