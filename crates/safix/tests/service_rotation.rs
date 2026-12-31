@@ -464,9 +464,12 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
     // Each publication has three barriers: checkout, index and HEAD.
     // Service calls between them are separate barriers, including issuance.
     for (overlap, issued) in [(false, false), (true, false), (true, true)] {
-        let first = if issued { 2 } else { 1 };
-        let promotion = if issued { 6 } else { 7 };
-        for step in (first..first + 3).chain(promotion..promotion + 3) {
+        let (steps, committed_pending, promotion) = if issued {
+            ([2, 3, 4, 6, 7, 8], 4, 6)
+        } else {
+            ([1, 2, 3, 7, 8, 9], 3, 7)
+        };
+        for (step, retirement) in steps.into_iter().zip([2, 3, 4, 7, 8, 9]) {
             let mut api = Api::new(overlap);
             let f = if issued {
                 project(&issuance(&api), "original", "")
@@ -478,17 +481,19 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
             api.run(&f, TIMER, None);
             let current = token(&f, GET);
             assert!(api.active.contains(&current) && current != "original");
-            if step >= promotion || (issued && step == first + 2) {
+            if step >= promotion || (issued && step == committed_pending) {
                 assert!(api.active == committed);
             }
-            assert_eq!(api.changes, if issued && step < first + 2 { 2 } else { 1 });
+            assert_eq!(
+                api.changes,
+                if issued && step < committed_pending {
+                    2
+                } else {
+                    1
+                }
+            );
             if overlap {
                 assert!(token(&f, PREVIOUS) == "original");
-                let retirement = if step < promotion {
-                    step - first + 2
-                } else {
-                    step - promotion + 7
-                };
                 api.execute(&f, RETIRE, Some(retirement), false, true);
                 api.run(&f, if retirement < 4 { RETIRE } else { TIMER }, None);
                 assert_eq!(api.retirements, 1);
@@ -581,7 +586,7 @@ fn pending_credentials_block_replacement_and_reader_changes() {
     let pending = token(&f, PENDING);
     let source = f.scratch("replacement.env");
     fs::write(&source, "TOKEN=replacement\n").unwrap();
-    f.run(&["import", source.to_str().unwrap(), "--yes"])
+    f.run(&["import", "alice", source.to_str().unwrap(), "--declare"])
         .expect_refusal("import")
         .says("unfinished service rotation");
     f.set("alice", "token", "replacement").expect_refusal("set");

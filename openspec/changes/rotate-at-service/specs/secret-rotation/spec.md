@@ -2,9 +2,9 @@
 
 ### Requirement: An existing generated credential can name a service
 
-Both declaration forms SHALL accept `service` on a single secret generator using local randomness or `command`.
-It SHALL require `verify`, allow `retire`, tools and a separate network grant, and affect the generator definition and signed rules only where present.
-A networked command SHALL require `retire` and MAY omit `change` when the server issues the token without invalidating the old one.
+Both resolvers SHALL accept `service` on one random or `command` output.
+It SHALL require `verify`, allow `retire`, tools and network access by grant, and affect definitions and signed rules only where present.
+A networked command SHALL require `retire` and MAY omit `change` for a token issuer that keeps the old token valid.
 Other generators SHALL require `change`.
 Rotation SHALL refuse a missing current credential or an identical candidate before mutation.
 
@@ -57,9 +57,9 @@ Only a verified promotion SHALL move the timestamp and definition and make the c
 
 `verify` SHALL report `old`, `both` or `new` on standard output and exit successfully.
 Any other result SHALL refuse advancement.
-Rotation SHALL change only from old only, and promote only from new only without `retire`, or both with `retire`.
+Rotation SHALL change only on `old` and promote only on `new` without `retire`, or `both` with `retire`.
 Only `rotate --retire USER NAME` SHALL authorize retirement after promotion.
-Only new only after authorization SHALL permit removal of the retained credential.
+Safix SHALL delete the retained credential only on `new` after authorization.
 
 #### Scenario: An uncertain answer
 
