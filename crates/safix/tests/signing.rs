@@ -110,6 +110,15 @@ fn signed_write_and_substitution() {
     ] {
         let run = p.run(args, Some("different"));
         assert!(!run.succeeded(), "{args:?}");
+        if args.contains(&"--json") {
+            let json: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+            assert_eq!(
+                json["findings"][0]["code"],
+                "safix::check::signature_invalid"
+            );
+            assert_eq!(json["findings"][0]["fails"], true);
+            assert_eq!(json["entries"], serde_json::json!([]));
+        }
         assert!(
             format!("{}{}", run.output(), run.stderr).contains(&path),
             "{args:?}: {} {}",

@@ -207,6 +207,14 @@ fn mint_command(mint: &Mint) -> String {
 /// paragraph that reads as a whole.
 fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
     match finding {
+        Finding::SignatureInvalid { reason } => {
+            out.push_str("  signing refused:\n");
+            for line in reason.lines() {
+                out.push_str("    ");
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
         Finding::PolicyMissing
         | Finding::PolicyDiffers
         | Finding::UngovernableExtra { .. }

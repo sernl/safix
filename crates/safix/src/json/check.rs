@@ -112,6 +112,7 @@ pub fn finding(finding: &Finding, declared: &Declared) -> Value {
 /// entry's audience.
 fn audience_fields(finding: &Finding) -> Option<Value> {
     Some(match finding {
+        Finding::SignatureInvalid { reason } => json!({"reason": reason}),
         Finding::PolicyMissing | Finding::PolicyDiffers | Finding::VaultGitignoreMissing => {
             json!({})
         }
@@ -503,6 +504,9 @@ mod tests {
                 policy: text("monthly"),
                 overdue_seconds: 86_400,
                 generator: false,
+            },
+            Finding::SignatureInvalid {
+                reason: text("Restore secrets/db.yaml."),
             },
             Finding::VaultGitignoreMissing,
             Finding::VaultCommitDiffers {

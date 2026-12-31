@@ -124,6 +124,17 @@ impl Workspace {
         Ok(ws)
     }
 
+    /// Identify the declarations for a failed verification without exposing
+    /// a workspace whose files did not pass verification.
+    ///
+    /// # Errors
+    /// Returns the discovery error if the declaration source cannot be found.
+    pub fn origin(nix: &Nix) -> Result<(PathBuf, DeclarationSource)> {
+        let root = Git::from_environment().repository_root()?;
+        let source = declaration_source(nix, &root)?;
+        Ok((root, source))
+    }
+
     pub(crate) fn signing_declaration(&self) -> Result<Option<crate::signing::Declaration>> {
         self.eval(Attribute::Signing)
     }
