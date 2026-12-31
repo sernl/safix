@@ -48,8 +48,8 @@ if safix get alice token | cmp -s - "$runtime/safix/token"; then exit 1; fi
 safix host rollback --user
 sign_installation --user alice
 safix bundle alice --user --output "$work/signed"
-safix host trust --user --from "$work/signed" --trusted-roster "$roster"
-safix host update --user --from "$work/signed"
+SAFIX_TRUSTED_ROSTER="$roster" approve host trust --user --from "$work/signed"
+safix get alice token | cmp - "$runtime/safix/token"
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
 safix bundle alice --user --output "$work/rotated"
 safix host update --user --from "$work/rotated"
