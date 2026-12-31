@@ -566,6 +566,9 @@ fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) ->
         templates.iter().map(|(entry, _)| entry),
         options.ignore_passwd,
     )?);
+    if options.check_mode == CheckMode::Signed && manifest.pending_machine.is_some() {
+        return verify::check(&BTreeMap::new());
+    }
     if matches!(options.check_mode, CheckMode::Document | CheckMode::Signed) {
         check_documents(&manifest, options.check_mode)?;
     }

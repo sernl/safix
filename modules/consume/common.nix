@@ -698,11 +698,8 @@ let
   signed = cfg: cfg.lib != null && cfg.lib ? signing;
   signingErrors =
     cfg:
-    lib.optionals (signed cfg) (
-      lib.optional (!cfg.installer.validate)
-        "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file."
-      ++ lib.optional (isPending cfg) "safix: a pending machine skips document validation. Enrol its recipient before building a signed profile."
-    );
+    lib.optional (signed cfg && !cfg.installer.validate)
+      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file.";
   verifier =
     { cfg, pkgs }:
     import ./verify.nix {
@@ -1137,7 +1134,7 @@ let
         );
         checkPhase =
           if signed cfg then
-            (verifier { inherit cfg pkgs; }).manifestCheck files
+            (verifier { inherit cfg pkgs; }).manifestCheck (if pending then [ ] else files)
           else
             ''
               ${cfg.installer.validationPackage}/bin/safix install --check-mode=${

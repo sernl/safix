@@ -26,7 +26,10 @@ It also checks every present public output in that repository, including outputs
 A missing statement or a changed file stops the build before activation, leaving the running host alone.
 Someone who can edit the host configuration controls the host, including which signatures it accepts.
 The build cannot detect a rollback to an older signed generation.
-Enrol the machine before building a signed profile: a pending machine would skip validation.
+
+A pending machine can boot before its recipient is known.
+Its build checks the public outputs and lists the documents by name, but its installer refuses to install anything.
+Once you declare the recipient and remove `pending`, the next build checks every document the machine will install.
 
 ## Steps
 

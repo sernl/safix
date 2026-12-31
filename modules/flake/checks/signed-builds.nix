@@ -14,6 +14,7 @@
         signing.required = true;
         users = {
           alice.private.token.format = "age";
+          alice.sharedWith.web.token = { };
           alice.private.certificate.format = "binary";
           bob.private = {
             secret.generator = {
@@ -36,6 +37,7 @@
             flake.safix = {
               vault.root = /dev;
               users.alice.recipient = "age1fixturevaultaaaa000000000000000000000000000000000000000000";
+              machines.web.pending = true;
               users.bob.recipient = "age1fixturevaultbbbb000000000000000000000000000000000000000000";
             };
           }
@@ -56,8 +58,8 @@
             export HOME="$TMPDIR"
             python ${./signed-vault.py} ${pkgs.writeText "placements.json" (builtins.toJSON layout.placements)}
           '';
-      projection =
-        revision:
+      machineProjection =
+        pending: revision:
         mkVault {
           root = "${fixture}/declarations";
           modules = [
@@ -69,6 +71,8 @@
                   signingKey = builtins.readFile "${fixture}/alice.pub";
                 };
                 users.bob.recipient = builtins.readFile "${fixture}/recipient";
+                machines.web =
+                  if pending then { pending = true; } else { recipient = builtins.readFile "${fixture}/recipient"; };
                 signing.signers.limited = {
                   key = builtins.readFile "${fixture}/limited.pub";
                   directories = [ "another-directory" ];
@@ -78,6 +82,7 @@
             }
           ];
         };
+      projection = machineProjection false;
       profile = revision: {
         lib = projection revision;
         user = "alice";
@@ -141,6 +146,13 @@
               ];
             }
         ).config.system.build.safix-manifest;
+      web =
+        pending: revision:
+        system {
+          lib = machineProjection pending revision;
+          machine = "web";
+          identity.keyFile = "/etc/safix-identity";
+        };
       test =
         name: manifest:
         let
@@ -181,6 +193,22 @@
       checks = {
         safix-signed-home = test "home" home;
         safix-signed-system = test "system" system;
+        safix-signed-pending = pkgs.runCommand "safix-signed-pending" { } ''
+          pending=${web true "missing"}
+          ${pkgs.jq}/bin/jq -e '
+            .pendingMachine == "web" and .manifestInputHash == null and
+            (.secrets | any(.name == "token" and (.sopsFile | endswith("${layout.placements.alice.token.file}"))))
+          ' "$pending"
+          if ${self'.packages.safix}/bin/safix install "$pending" 2>refusal; then
+            exit 1
+          fi
+          grep -F 'safix::machine_pending' refusal
+          grep -F '(bob)' ${pkgs.testers.testBuildFailure (web true "public")}/testBuildFailure.log
+          test -s ${web false "first"}
+          grep -F 'Missing .safix/statements/' ${pkgs.testers.testBuildFailure (web false "missing")}/testBuildFailure.log
+          grep -F 'differs from the signed statement' ${pkgs.testers.testBuildFailure (web false "replaced")}/testBuildFailure.log
+          touch "$out"
+        '';
         safix-signed-public = pkgs.runCommand "safix-signed-public" { } ''
           test -f ${
             assert
