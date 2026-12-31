@@ -8,6 +8,8 @@
 //! file the resolver refuses.
 
 mod change;
+#[cfg(test)]
+mod properties;
 mod splice;
 mod target;
 
