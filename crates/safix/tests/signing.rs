@@ -299,7 +299,7 @@ fn losing_the_key_after_the_probe_leaves_the_index_and_file_untouched() {
         run.stderr
     );
     assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
     assert_eq!(
         p.run(&["get", "alice", "api_token"], None).stdout,
         b"original"
@@ -462,7 +462,10 @@ fn an_inbound_sync_checks_the_signer_before_reading_the_store() {
         "{}",
         refused.stderr
     );
-    assert!(f.pass_recorded("argv").is_empty());
+    assert!(
+        f.pass_recorded("argv").is_empty(),
+        "the store was opened before authorization"
+    );
     p.key = key;
     p.run(&["sync", "pass"], None)
         .expect_success("pull and sign");
@@ -643,7 +646,7 @@ fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
     let file = f
         .paths_in("HEAD")
         .into_iter()
-        .find(|p| p.ends_with(".yaml"))
+        .find(|p| std::path::Path::new(p).extension() == Some(std::ffi::OsStr::new("yaml")))
         .unwrap();
     let out = f.work.join("offline");
     let build = ["bundle", "web", "--output", out.to_str().unwrap()];
@@ -1107,7 +1110,7 @@ fn gitlink_input_is_authenticated_before_git_touches_the_vault() {
         "{}",
         run.stderr
     );
-    assert!(f.git(&["-C", "vault", "status", "--porcelain"]).is_empty());
+    assert_eq!(f.git(&["-C", "vault", "status", "--porcelain"]), "");
     assert_eq!(before, f.git(&["-C", "vault", "write-tree"]));
     assert!(!f.repo.join("vault/.git/MERGE_HEAD").exists());
 }
@@ -1145,7 +1148,7 @@ fn recipient_edits_require_review_and_commit_the_signed_roster() {
         refused.stderr
     );
     assert_eq!(before, f.git(&["rev-parse", "HEAD"]));
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
     for args in [
         add.as_slice(),
         &["group", "add", "ops", "bob"],
@@ -1188,7 +1191,7 @@ fn missing_roster_key_refuses_before_scaffolding_or_enrollment() {
             "{}",
             run.stderr
         );
-        assert!(f.git(&["status", "--porcelain"]).is_empty());
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
     }
 }
 
