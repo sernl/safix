@@ -96,6 +96,7 @@ impl Image {
 
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {
         let exe = units::program()?;
+        let search = super::tools::PATH;
         let start = "#!/bin/sh\ncase ${1:-} in prereqs) exit 0;; esac\n/usr/bin/safix install /etc/safix-initrd/manifest.json || { echo 'safix: initrd installation failed' >&2; exit 1; }\n";
         let end = "#!/bin/sh\ncase ${1:-} in prereqs) exit 0;; esac\nrm -f /etc/safix-initrd/identity.txt /run/safix-for-initrd\numount /run/safix.d-for-initrd\n";
         match self.builder {
@@ -104,7 +105,7 @@ impl Image {
                     "/etc/initramfs-tools/conf.d/safix".into(),
                     format!("export TMPDIR={BUILD}\nUMASK=0077\numask 077\n"),
                 );
-                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase ${{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\n{exe} host image \"$DESTDIR\"\ncopy_exec {exe} /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\n"));
+                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase ${{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\n"));
                 files.insert(
                     "/etc/initramfs-tools/scripts/init-premount/safix".into(),
                     start.into(),
@@ -116,7 +117,7 @@ impl Image {
             }
             Builder::Dracut => {
                 files.insert(DRACUT.into(), include_str!("dracut.conf").into());
-                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    {exe} host image \"$initdir\" || exit 1\n    inst {exe} /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
+                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
                 files.insert("/etc/safix-dracut/start.sh".into(), start.into());
                 files.insert("/etc/safix-dracut/end.sh".into(), end.into());
             }

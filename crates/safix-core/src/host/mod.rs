@@ -5,8 +5,11 @@ mod bundle;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
+mod tools;
 mod transaction;
 mod units;
+
+pub use tools::secure_cli;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -223,6 +226,7 @@ struct Config {
     subject: String,
     machine: Option<String>,
     manager: units::Manager,
+    programs: tools::Programs,
     files: BTreeMap<PathBuf, String>,
     rotation: Option<PathBuf>,
     initrd: Option<boot::Image>,
@@ -243,8 +247,10 @@ impl Host<'_> {
     fn config(&self) -> Result<Config> {
         let path = self.root.join("setup.json");
         let bytes = fs::read(&path).map_err(io(&path))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| fail("invalid host setup record; check the safix version"))
+        let config: Config = serde_json::from_slice(&bytes)
+            .map_err(|_| fail("invalid host setup record; check the safix version"))?;
+        tools::verify(&config.programs, self.user)?;
+        Ok(config)
     }
 
     fn retained(&self) -> String {
@@ -342,6 +348,7 @@ impl Host<'_> {
             return Err(fail("already configured; use host update or host remove"));
         }
         let manager = units::Manager::detect(self.user)?;
+        let programs = tools::capture(self.user)?;
         #[cfg(target_os = "macos")]
         if self.user && !options.allow_disk_store {
             darwin::directory()?;
@@ -403,6 +410,7 @@ impl Host<'_> {
             subject: options.subject,
             machine: options.machine,
             manager,
+            programs,
             rotation,
             initrd,
             generated: options.generate_key,

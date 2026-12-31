@@ -85,6 +85,16 @@ pub(super) fn identity(host: &Host<'_>, generated: bool, bundle: &Bundle) -> Res
             }
         }
     }
+    if let Some(command) = &manifest.age_ssh_key_command {
+        let program = command
+            .first()
+            .ok_or_else(|| fail("missing SSH identity command"))?;
+        if !host.user {
+            super::tools::trusted(Path::new(program), "ssh_key_command")?;
+        }
+        require(program)?;
+        require_converter()?;
+    }
     if let Some(machine) = &manifest.pending_machine {
         return Err(crate::pending::refuse(
             &manifest,
@@ -92,14 +102,6 @@ pub(super) fn identity(host: &Host<'_>, generated: bool, bundle: &Bundle) -> Res
             &install::ssh_to_age_binary(),
             host.progress,
         ));
-    }
-    if let Some(command) = &manifest.age_ssh_key_command {
-        require(
-            command
-                .first()
-                .ok_or_else(|| fail("missing SSH identity command"))?,
-        )?;
-        require_converter()?;
     }
     if manifest.gnupg_home.is_some() {
         require("gpg")?;

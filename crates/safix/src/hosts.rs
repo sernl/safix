@@ -160,6 +160,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
         _ => return Err(args.usage()),
     };
     args.finish()?;
+    host::secure_cli(user, &action)?;
     host::execute(user, action, &Terminal, |question| {
         if yes {
             Ok(true)

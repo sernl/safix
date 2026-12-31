@@ -2,9 +2,15 @@
 # Only disposable hosted runners: install real boot services and use an isolated sshd.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+[[ ${SAFIX_HOST_CI:-} == disposable ]]
 work=$(mktemp -d)
 cd "$work"
-export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+machine() { sudo "$(command -v safix)" host "$@"; }
+cp "$(command -v safix)" "$work/safix"
+if sudo "$work/safix" host setup web --yes; then exit 1; fi
+ln -s "$(command -v age)" "$work/age"
+if sudo env PATH="$work:$PATH" "$(command -v safix)" host setup web --yes; then exit 1; fi
 unset SAFIX_REPO_ROOT SAFIX_AGE_KEY_FILE SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
 if command -v nix; then exit 1; fi
 if [[ $(uname) == Darwin ]]; then
@@ -14,20 +20,21 @@ if [[ $(uname) == Darwin ]]; then
     account=$(id -un)
     vol=/private/var/run/safix-user-$(id -u)
     if safix host setup alice --user --yes; then exit 1; fi
-    sudo safix host setup --user-store "$account" --yes
+    if sudo "$work/safix" host setup --user-store "$account" --yes; then exit 1; fi
+    machine setup --user-store "$account" --yes
     [[ $(stat -f '%u:%OLp' "$vol") == "$(id -u):700" ]]
     safix host setup alice --user --yes
     launchctl print "gui/$(id -u)/org.safix.install" >/dev/null
     safix host remove --user --yes
-    sudo safix host remove --user-store "$account" --yes
+    machine remove --user-store "$account" --yes
     [[ ! -d $vol ]]
 else
     state=/var/lib/safix
     store=/run/safix
     unit=/etc/systemd/system/safix.service
 fi
-sudo safix host setup web --generate-key --yes
-recipient=$(sudo age-keygen -y "$state/identity.txt")
+machine setup web --generate-key --yes
+recipient=$(sudo "$(command -v age-keygen)" -y "$state/identity.txt")
 export SAFIX_AGE_KEY_FILE=$work/operator.txt
 age-keygen -o "$SAFIX_AGE_KEY_FILE"
 mkdir repo
@@ -60,16 +67,17 @@ verify() {
 mint
 safix bundle web --output "$work/first"
 touch "$work/first/untracked"
-if sudo safix host update --from "$work/first"; then exit 1; fi
+if machine update --from "$work/first"; then exit 1; fi
 rm "$work/first/untracked"
 cp "$work/first/bundle.json" "$work/header"
 sed 's/\"web\"/\"another\"/g' "$work/header" >"$work/first/bundle.json"
-if sudo safix host update --from "$work/first"; then exit 1; fi
+if machine update --from "$work/first"; then exit 1; fi
 cp "$work/header" "$work/first/bundle.json"
-sudo safix host update --from "$work/first"
+machine update --from "$work/first"
 verify
 if [[ $(uname) == Darwin ]]; then
-    sudo launchctl kickstart -k system/org.safix.install
+    sudo launchctl bootout system/org.safix.install
+    sudo launchctl bootstrap system "$unit"
     for _ in {1..30}; do
         sudo launchctl print system/org.safix.install | grep -F 'last exit code = 0' && break
         sleep 1
@@ -78,7 +86,7 @@ if [[ $(uname) == Darwin ]]; then
     verify
     mint
     safix bundle web --output "$work/second"
-    sudo safix host update --from "$work/second"
+    machine update --from "$work/second"
 else
     sudo systemctl restart safix.service
     sudo systemctl is-active safix.service
@@ -96,14 +104,14 @@ else
     PATH="$work:$PATH" safix deploy web --to safix-loop
 fi
 verify
-sudo safix host rollback
+machine rollback
 if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
-sudo safix host rollback
+machine rollback
 verify
 sudo cp "$unit" "$work/unit"
 printf '\n' | sudo tee -a "$unit" >/dev/null
-if sudo safix host remove --yes; then exit 1; fi
+if machine remove --yes; then exit 1; fi
 sudo cp "$work/unit" "$unit"
-sudo safix host remove --yes
+machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]

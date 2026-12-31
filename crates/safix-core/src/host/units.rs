@@ -45,7 +45,11 @@ fn plist(user: bool, label: &str) -> Result<PathBuf> {
 
 fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
     let exe = program()?;
-    let prefix = if user { "/opt/homebrew/bin:" } else { "" };
+    let search = if user {
+        "/opt/homebrew/bin:/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    } else {
+        super::tools::PATH
+    };
     let mut files = Files::new();
     for (label, repo) in [("org.safix.install", None), ("org.safix.rotate", rotation)] {
         if label == "org.safix.rotate" && repo.is_none() {
@@ -66,14 +70,19 @@ fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
                 "<key>RunAtLoad</key><true/>".into(),
             )
         };
-        files.insert(plist(user, label)?, format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+        files.insert(
+            plist(user, label)?,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>{label}</string>
 <key>ProgramArguments</key><array><string>{exe}</string>{arguments}</array>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>{prefix}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>{search}</string></dict>
 {schedule}
 </dict></plist>
-"#));
+"#
+            ),
+        );
     }
     Ok(files)
 }

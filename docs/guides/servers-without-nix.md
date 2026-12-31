@@ -4,7 +4,10 @@ title: "A Linux server without Nix"
 
 Install `safix` from the [release](../../README.md) at a stable, root-owned path on both machines.
 Install `sops` for SOPS files, `age` for raw age files and `age-keygen` for age identities on the server.
-Make them available on the boot service's PATH, not just in your shell.
+Prefer the distribution's packages in `/usr/bin` and `/usr/sbin`.
+For standalone binaries, verify the download and use `sudo install -o root -g root -m 755 safix sops /usr/local/bin/`.
+Each executable and every directory above it must belong to root and deny other accounts write access.
+Setup records the absolute tool paths; remove and set up again to change them.
 Use the distribution's service manager (systemd or OpenRC), mount utilities and, on SELinux systems, `restorecon`.
 The server does not need a checkout, git or Nix to receive a deployment.
 

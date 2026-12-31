@@ -6,8 +6,17 @@ title: "A Mac without Nix"
 
 Install the [release](../../README.md), `age`, `age-keygen` and `sops` in a stable directory under administrator control.
 Do not give a root daemon a PATH containing software another account can replace.
-The examples assume `/usr/local/bin` and its parents are owned by root and not writable by other accounts.
-If you use Homebrew, do not run its user-writable binaries as root.
+Verify the downloaded executables first, then put standalone copies in the machine tool directory.
+Do not link to Homebrew: its prefix and sometimes `/usr/local/bin` belong to a login account.
+
+```sh
+sudo install -d -o root -g wheel -m 755 /private/var/db/safix-tools/bin
+sudo install -o root -g wheel -m 755 safix age age-keygen sops /private/var/db/safix-tools/bin/
+export PATH="/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+```
+
+Use the absolute path to the installed copy with `sudo` if sudo resets PATH.
+Setup records the machine tools and refuses a replacement path or a directory another account can write.
 
 On the Mac, create a launch daemon and a machine identity.
 

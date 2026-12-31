@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+[[ ${SAFIX_HOST_CI:-} == disposable ]]
 nix build -L --out-link standalone .#safix-standalone
-sudo install -m 755 standalone/bin/safix /usr/local/bin/safix
+bin=/usr/local/bin
+if [[ $(uname) == Darwin ]]; then bin=/private/var/db/safix-tools/bin; fi
+sudo install -d -m 755 "$bin"
+sudo install -m 755 standalone/bin/safix "$bin/safix"
 if [[ $(uname) == Linux ]]; then
     sudo apt-get update -q
     sudo apt-get install -y age openssh-server
@@ -13,6 +17,6 @@ if [[ $(uname) == Linux ]]; then
 else
     brew install age sops
     for name in age age-keygen sops; do
-        sudo install -m 755 "$(brew --prefix)/bin/$name" "/usr/local/bin/$name"
+        sudo install -m 755 "$(brew --prefix)/bin/$name" "$bin/$name"
     done
 fi
