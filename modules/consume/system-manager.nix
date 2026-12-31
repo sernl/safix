@@ -7,7 +7,12 @@
 }:
 let
   args = {
-    inherit config options lib pkgs;
+    inherit
+      config
+      options
+      lib
+      pkgs
+      ;
     safixSystemManager = true;
   };
   profile = import ./nixos.nix args;
@@ -85,23 +90,32 @@ let
   errors =
     lib.optional (!cfg.installer.useSystemdActivation)
       "safix.installer.useSystemdActivation must be true: System Manager does not run NixOS activation scripts."
-    ++ lib.optional (cfg.installer.afterActivation != [ ])
-      "safix.installer.afterActivation names NixOS activation scripts, which System Manager does not run. Use safix.installer.afterUnits."
-    ++ lib.optional (installer.hasEarly && !userborn)
-      "safix.secrets.<name>.neededFor = \"users\" requires services.userborn.enable: System Manager has no other user creation step."
+    ++
+      lib.optional (cfg.installer.afterActivation != [ ])
+        "safix.installer.afterActivation names NixOS activation scripts, which System Manager does not run. Use safix.installer.afterUnits."
+    ++
+      lib.optional (installer.hasEarly && !userborn)
+        "safix.secrets.<name>.neededFor = \"users\" requires services.userborn.enable: System Manager has no other user creation step."
     ++ map (
-      e: "safix.secrets.${e.name}.neededFor = \"${e.neededFor}\" requires ${unsupported.${e.neededFor}}, which System Manager does not provide."
+      e:
+      "safix.secrets.${e.name}.neededFor = \"${e.neededFor}\" requires ${unsupported.${e.neededFor}}, which System Manager does not provide."
     ) (lib.filter (e: unsupported ? ${e.neededFor}) installer.entries)
-    ++ lib.optional (cfg.initrd.identity.keyFile != null) "System Manager has no safix.initrd.identity.keyFile."
-    ++ lib.optional (cfg.initrd.identity.embedFrom != null) "System Manager has no safix.initrd.identity.embedFrom."
+    ++ lib.optional (
+      cfg.initrd.identity.keyFile != null
+    ) "System Manager has no safix.initrd.identity.keyFile."
+    ++ lib.optional (
+      cfg.initrd.identity.embedFrom != null
+    ) "System Manager has no safix.initrd.identity.embedFrom."
     ++ lib.optional cfg.initrd.acceptUnencryptedIdentity "System Manager has no safix.initrd.acceptUnencryptedIdentity."
     ++ lib.optional (cfg.initrd.afterUnits != [ ]) "System Manager has no safix.initrd.afterUnits."
     ++ lib.optionals cfg.enable (
       common.deploymentErrors cfg
-      ++ lib.optional (!lib.all common.privatePath installer.identitySshKeyPaths)
-        "safix.identity.derivedHostKeys must be absolute paths outside the Nix store."
+      ++ lib.optional (
+        !lib.all common.privatePath installer.identitySshKeyPaths
+      ) "safix.identity.derivedHostKeys must be absolute paths outside the Nix store."
       ++ map (
-        unit: "safix.installer.afterUnits names ${unit}, which runs after sysinit.target. Disable its default dependencies or remove it from afterUnits."
+        unit:
+        "safix.installer.afterUnits names ${unit}, which runs after sysinit.target. Disable its default dependencies or remove it from afterUnits."
       ) installer.lateAfterUnits
     );
 in
@@ -114,8 +128,9 @@ in
         assertion = false;
         inherit message;
       }) errors;
-      warnings = lib.optional (cfg.enable && !cfg.installer.acceptHibernation)
-        "safix: System Manager cannot check the distribution's resume device. Hibernation writes installed values to the hibernation image. Disable hibernation or encrypt that device before accepting this with safix.installer.acceptHibernation.";
+      warnings =
+        lib.optional (cfg.enable && !cfg.installer.acceptHibernation)
+          "safix: System Manager cannot check the distribution's resume device. Hibernation writes installed values to the hibernation image. Disable hibernation or encrypt that device before accepting this with safix.installer.acceptHibernation.";
       systemd.services = {
         safix-generate-identity = lib.mkIf generate (
           activate installer.identityGenerator [ ]
@@ -130,7 +145,10 @@ in
             description = "Install root-only safix secrets before user creation";
             after = keyUnit;
             requires = keyUnit;
-            requiredBy = [ target "userborn.service" ];
+            requiredBy = [
+              target
+              "userborn.service"
+            ];
           }
         );
         safix-install-secrets = lib.mkIf cfg.enable (
@@ -140,7 +158,13 @@ in
             conflicts = [ "shutdown.target" ];
             requires = keyUnit ++ earlyUnit;
             wants = lib.optional userborn "userborn.service";
-            after = [ "local-fs.target" ] ++ lib.optional userborn "userborn.service" ++ keyUnit ++ earlyUnit ++ cfg.installer.afterUnits;
+            after = [
+              "local-fs.target"
+            ]
+            ++ lib.optional userborn "userborn.service"
+            ++ keyUnit
+            ++ earlyUnit
+            ++ cfg.installer.afterUnits;
           }
         );
         safix-remove-secrets = lib.mkIf (!cfg.enable) (retire "services");

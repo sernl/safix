@@ -22,7 +22,9 @@
       entry.sopsFile = ./fixture-policy.yaml;
       host = evaluate {
         safix.importedSecrets.token = entry;
-        safix.importedSecrets.early = entry // { neededFor = "users"; };
+        safix.importedSecrets.early = entry // {
+          neededFor = "users";
+        };
       };
       inherit (host.config.systemd) services;
       normal = services.safix-install-secrets;
@@ -35,20 +37,42 @@
           actual = {
             builds = builtins.isString host.drvPath;
             ordered = lib.elem "userborn.service" early.before && lib.elem "userborn.service" normal.after;
-            boot = lib.all (s: lib.elem "sysinit.target" s.wantedBy) [ early normal ];
-            switch = lib.all (s: lib.elem "sysinit-reactivation.target" s.partOf) [ early normal ];
-            unsupported = lib.all (neededFor: refused {
-              safix.importedSecrets.token = entry // { inherit neededFor; };
-            }) [ "activation" "bootloader" "initrd" ];
+            boot = lib.all (s: lib.elem "sysinit.target" s.wantedBy) [
+              early
+              normal
+            ];
+            switch = lib.all (s: lib.elem "sysinit-reactivation.target" s.partOf) [
+              early
+              normal
+            ];
+            unsupported =
+              lib.all
+                (
+                  neededFor:
+                  refused {
+                    safix.importedSecrets.token = entry // {
+                      inherit neededFor;
+                    };
+                  }
+                )
+                [
+                  "activation"
+                  "bootloader"
+                  "initrd"
+                ];
             legacy = refused { safix.installer.useSystemdActivation = false; };
             noUsers = refused {
               services.userborn.enable = false;
-              safix.importedSecrets.token = entry // { neededFor = "users"; };
+              safix.importedSecrets.token = entry // {
+                neededFor = "users";
+              };
             };
-            withoutUserborn = builtins.isString (evaluate {
-              services.userborn.enable = false;
-              safix.importedSecrets.token = entry;
-            }).drvPath;
+            withoutUserborn =
+              builtins.isString
+                (evaluate {
+                  services.userborn.enable = false;
+                  safix.importedSecrets.token = entry;
+                }).drvPath;
           };
           expected = {
             builds = true;
