@@ -213,6 +213,23 @@ fn exercise(pg: bool) {
         .unwrap()
         .port();
     let _server = start(&root, pg, port);
+    if pg {
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../modules/flake/checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml")).unwrap();
+        let mut api = Api::new(false);
+        let declaration = guide.split_once("type = ").unwrap().1;
+        let config = format!("type = {declaration}")
+            .replace(".DB_PASSWORD.", ".TOKEN.")
+            .replace(
+                "host='127.0.0.1'",
+                &format!("host='127.0.0.1', port={port}"),
+            );
+        seed(&root, pg, port);
+        let f = project(&config, "initial", "");
+        api.run(&f, TIMER, None);
+        let first = token(&f, GET);
+        api.run(&f, ROTATE, None);
+        assert!(first != "initial" && token(&f, GET) != first);
+    }
     for overlap in [false, true] {
         seed(&root, pg, port);
         let mut api = Api::new(overlap);

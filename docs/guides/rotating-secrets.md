@@ -185,7 +185,7 @@ Save and commit the declaration, run `safix fix --yes`, then enter the same pass
 Check that the application can connect using the stored value before proceeding.
 Replace the `DB_PASSWORD` line with the following tables, placing them after the other entries.
 
-```toml
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml#postgres"
 [profiles.default.DB_PASSWORD]
 held_by = "alice"
 type = "hex"

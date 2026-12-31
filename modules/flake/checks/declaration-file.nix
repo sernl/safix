@@ -75,6 +75,7 @@
         guide-keypairs = "guide-keypairs";
         guide-stores = "guide-stores";
         guide-recovery-keys = "guide-recovery-keys";
+        guide-rotating-secrets = "guide-rotating-secrets";
         guide-asked = "guide-asked";
         guide-store-then-ask = "guide-store-then-ask";
         guide-key-formats = "guide-key-formats";

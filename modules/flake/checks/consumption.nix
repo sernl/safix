@@ -703,6 +703,19 @@ in
                 environmentNamesNoValue = lib.hasInfix "names no secret value" rotationOptions.environment.description;
               };
             }
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              rotationAgent =
+                let
+                  agent = rotationProfile.config.launchd.agents.safix-rotate.config;
+                in
+                {
+                  command =
+                    builtins.match ".*/bin/safix rotate --due --yes" (lib.concatStringsSep " " agent.ProgramArguments)
+                    != null;
+                  inherit (agent) WorkingDirectory EnvironmentVariables StartCalendarInterval;
+                  disabled = inertProfile.config.launchd.agents ? safix-rotate;
+                };
+            }
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
               # The units themselves. Linux only, for the reason
               # `safix-consumption-ordering` gives about the install unit:
@@ -794,6 +807,18 @@ in
                 pushesNothing = true;
                 machinesRebuild = true;
                 environmentNamesNoValue = true;
+              };
+            }
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              rotationAgent = {
+                command = true;
+                WorkingDirectory = "/home/alice/fleet";
+                EnvironmentVariables.SOPS_AGE_KEY_FILE = "/home/alice/.config/sops/age/keys.txt";
+                StartCalendarInterval = {
+                  Hour = 0;
+                  Minute = 0;
+                };
+                disabled = false;
               };
             }
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
