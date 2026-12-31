@@ -14,5 +14,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Exercise merge regressions and negative controls on the remote runners.
+- [x] 3.1 Exercise merge regressions and negative controls on the remote runners.
 - [ ] 3.2 Check the Rust suite, lint, formatting and documentation.

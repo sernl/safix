@@ -15,7 +15,9 @@ git status
 
 Review **all** changes to `safix.toml`, including ones Git merged cleanly.
 If it conflicts, resolve and stage that file first: it decides who receives the result.
+The same rule applies to files it reads through `extends`, but not to an unrelated file like `Cargo.toml`.
 In a Nix project do the same for the Nix declarations and lock file.
+Safix lists conflicting `.nix`, `.toml` and `flake.lock` files because a flake can read any of them.
 Do not edit or stage the conflicting encrypted file, even if it has no conflict markers.
 
 ```sh
@@ -28,6 +30,10 @@ Safix reads the common ancestor and both sides from Git's index, not the working
 You need identities that can open each version and the result.
 It combines these two edits, encrypts the result with a fresh data key for the declared audience, reads it back, verifies the values and stages it.
 It will not restore a recipient that either SOPS file removed from the base: if the declarations still include that recipient, correct them first.
+When a key in the declarations was not a recipient of the current SOPS document, safix prints the key and its declared holders before encrypting.
+Check each key independently before confirming, even if Git merged the declarations cleanly.
+Without a terminal, review the refusal and run again with `--accept-recipients` only if you approve every addition.
+This flag cannot override a removal.
 Review remaining conflicts and the staged changes before running `git merge --continue`.
 Safix does not commit or continue for you.
 
@@ -52,8 +58,9 @@ For example, to keep the current token and the incoming URL when both are disput
 safix merge --ours api_token --theirs database_url
 ```
 
-Repeat either flag for more entries, or use `--ours-all` or `--theirs-all` for all disputed entries.
-Independent changes still survive.
+Repeat either flag for more entries, using `alice/api_token` if the same name belongs to several people.
+A named choice overrides even a one-sided edit, so it can discard an edit or restore a deleted value.
+Use `--ours-all` or `--theirs-all` for all disputed entries while preserving independent edits.
 Git's stage numbers do not change during rebase, but **ours is then the checkout being rebased onto**, not the commit you wrote.
 
 | Operation | Ours, stage 2 | Theirs, stage 3 | After reviewing |
@@ -66,6 +73,8 @@ Git's stage numbers do not change during rebase, but **ours is then the checkout
 
 A generator's outputs take one side together, including a public key stored separately.
 Conflicting timestamps and definition records follow the chosen side, not the newest timestamp.
+If the driver already merged the document, safix compares each affected staged value with the two committed versions.
+When both match, it keeps the current side's conflicting record.
 Safix rebuilds a conflicting `.sops.yaml` from the declarations rather than combining creation rules.
 
 ## Install the optional driver
@@ -99,7 +108,10 @@ For raw age, `safix merge` names the declared recipients and compares each side'
 It reports the same audience, a different audience or no usable record, but a digest cannot tell you which recipient changed.
 Review removals in the declarations themselves: only those declarations decide who can read the new file.
 Safix regenerates the record if either side had one and leaves it absent otherwise.
-Safix refuses unsupported recipient groups, undeclared values and document shapes it cannot round-trip safely.
+Safix also merges keys no longer declared in a governed file.
+An unopposed deletion removes the key, while a deletion against an edit requires a choice by stored key or by the displayed file path and key.
+`safix check` can still report a retained key as unclaimed.
+Safix refuses unsupported recipient groups and document shapes it cannot round-trip safely.
 
 `safix check` can see unmerged index stages and public metadata, but it does not decrypt or verify a SOPS message authentication code (MAC).
 A clean text merge can leave readable metadata and an invalid MAC.

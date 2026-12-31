@@ -164,9 +164,9 @@ It commits nothing: re-wrapping every governed file is a diff to read first, wit
 ## merge
 
 ```text
-safix merge [--ours <entry>...] [--theirs <entry>...]
-safix merge --ours-all
-safix merge --theirs-all
+safix merge [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]
+safix merge --ours-all [--accept-recipients]
+safix merge --theirs-all [--accept-recipients]
 safix merge --setup
 safix merge --driver <base> <ours> <theirs> <path>
 ```
@@ -179,16 +179,19 @@ See [Merging encrypted files](../../guides/merging.md) for the driver, examples 
 ### Options
 
 ```text
---ours <entry>    keep stage two for a disputed entry; repeat for more entries
---theirs <entry>  keep stage three for a disputed entry; repeat for more entries
+--ours <entry>    force stage two for an entry or user/entry; repeat for more entries
+--theirs <entry>  force stage three for an entry or user/entry; repeat for more entries
 --ours-all        keep stage two for all disputed entries
 --theirs-all      keep stage three for all disputed entries
+--accept-recipients  approve all listed additions to the current SOPS audience without a prompt
 --setup           install the clone-local Git driver and update .gitattributes
 --driver          for Git only; merge %O, %A and %B for %P into %A
 ```
 
 During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
 Choices apply to the entire group of outputs of a generator.
+Named choices override independent edits, but blanket choices do not.
+Without approval, new SOPS recipients prevent staging even if all entries merged automatically.
 
 ### What it writes
 

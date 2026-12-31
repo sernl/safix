@@ -22,9 +22,16 @@ It SHALL stage verified results under fresh encryption without committing or con
 - **WHEN** both sides create the same document with distinct entries
 - **THEN** the result includes both entries
 
+#### Scenario: Removed declaration
+
+- **WHEN** one side deletes a key no longer declared in a governed file
+- **THEN** the deletion wins against an unchanged value and requires a choice against an edit
+- **AND** other undeclared keys are merged by the same rule as declared keys
+
 ### Requirement: Explicit choices
 
 The command SHALL accept per-entry or blanket side choices and otherwise ask interactively with stage identities and available timestamps, hiding values by default.
+Named choices SHALL override automatic decisions, with `user/entry` distinguishing identically named entries.
 
 #### Scenario: Unanswered deletion against change
 
@@ -40,6 +47,17 @@ The command SHALL accept per-entry or blanket side choices and otherwise ask int
 
 Explicit resolution SHALL require resolved, evaluable declarations, encrypt only for the declared recipients, refuse to restore an observable removal and regenerate conflicting policy from declarations.
 Generated outputs SHALL stay together with their public outputs, timestamps and definition records.
+New SOPS recipients relative to the current file SHALL be listed by key and declared holder and require approval before publishing.
+
+#### Scenario: Cleanly merged addition to the audience
+
+- **WHEN** the declarations add a recipient without a Git conflict
+- **THEN** resolution refuses without terminal approval or `--accept-recipients`
+
+#### Scenario: Record conflict after a successful driver merge
+
+- **WHEN** the staged document combines both edits and a record remains conflicted
+- **THEN** the record follows the side matching the staged entry, preferring the current side if both match
 
 #### Scenario: Hostile creation rule
 

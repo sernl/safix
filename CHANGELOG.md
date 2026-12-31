@@ -21,6 +21,7 @@ A change to it is a breaking change whether or not any rust changed.
 ### Added
 
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
+  It names new SOPS recipients and asks for approval before granting access.
   `safix merge --setup` installs an optional merge driver for the current clone.
 
 ### Fixed
