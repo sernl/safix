@@ -114,7 +114,7 @@ impl Api {
             format,
         )
     }
-    fn request(&mut self, stream: &mut TcpStream) -> &'static str {
+    fn request(&mut self, stream: &mut TcpStream) -> &str {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -137,6 +137,12 @@ impl Api {
         reader.read_exact(&mut data).unwrap();
         if op == "/checkpoint" {
             return "ok";
+        }
+        if op == "/issue" {
+            assert!(self.active.iter().any(|s| s.as_bytes() == data));
+            self.changes += 1;
+            self.active.push(format!("issued-{}", self.changes));
+            return self.active.last().unwrap();
         }
         let (old, new) = std::str::from_utf8(&data)
             .unwrap()
@@ -353,4 +359,63 @@ fn failed_commit_keeps_local_edits_and_retries_only_the_pending_value() {
     api.run(&f, TIMER, None);
     assert!(token(&f, GET) == pending && api.active == [pending]);
     assert_eq!(api.changes, 1);
+}
+
+#[test]
+fn server_issued_token_survives_a_lost_issue_reply() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(true);
+    let endpoint = api.socket.local_addr().unwrap();
+    let config = format!(
+        r#"type = "command"
+[profiles.default.TOKEN.generate]
+network = true
+runtime_inputs = ["curl"]
+command = '''curl -fsS --max-time 5 --data-binary @- http://{endpoint}/issue < "$old"'''
+[profiles.default.TOKEN.generate.service]
+network = true
+runtime_inputs = ["curl", "coreutils"]
+verify = '''{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/verify'''
+retire = '''{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/retire'''
+"#
+    );
+    let f = project(&config, "original", "");
+    api.run(&f, TIMER, Some(1));
+    assert!(!f.repo.join(RECORD).exists() && api.active.contains(&token(&f, GET)));
+    api.run(&f, TIMER, Some(2));
+    let saved = token(&f, PENDING);
+    api.run(&f, TIMER, None);
+    assert!(token(&f, GET) == saved && api.active.contains(&saved));
+    assert_eq!(api.changes, 2, "a stored candidate must never be reissued");
+    api.run(&f, RETIRE, None);
+    assert!(api.active.len() == 2 && !api.active.iter().any(|s| s == "original"));
+}
+
+#[test]
+fn refused_pending_commit_never_contacts_the_service() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(false);
+    let f = api.project("");
+    for _ in 0..2 {
+        f.run_env(
+            ROTATE,
+            None,
+            &[
+                ("SAFIX_GIT", harness::git_shim()),
+                ("SAFIX_SHIM_GIT", &harness::real_git()),
+                ("SAFIX_GIT_SHIM_REFUSE_ROOT", f.repo.to_str().unwrap()),
+            ],
+        )
+        .expect_refusal("no pending commit")
+        .says("Git refused the rotation commit");
+        assert!(api.socket.accept().is_err());
+        assert!(api.active.contains(&token(&f, GET)));
+    }
+    api.run(&f, TIMER, None);
+    assert_eq!(api.changes, 1);
+    assert!(api.active.contains(&token(&f, GET)));
 }

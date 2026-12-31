@@ -24,6 +24,12 @@ fn isolated(root: &Path, program: &str) -> Command {
     cmd
 }
 
+fn socket_user() -> String {
+    let id = Command::new("id").arg("-un").output().unwrap();
+    assert!(id.status.success());
+    String::from_utf8(id.stdout).unwrap().trim_end().to_owned()
+}
+
 fn start(root: &Path, pg: bool, port: u16) -> Server {
     let (mut init, mut server) = if pg {
         let mut init = isolated(root, "initdb");
@@ -44,6 +50,7 @@ fn start(root: &Path, pg: bool, port: u16) -> Server {
     } else {
         let mut init = isolated(root, "mariadb-install-db");
         init.args(["--no-defaults", "--skip-test-db"])
+            .arg(format!("--auth-root-socket-user={}", socket_user()))
             .arg(format!("--datadir={}/db", root.display()));
         let mut server = isolated(root, "mariadbd");
         server
@@ -65,16 +72,15 @@ fn start(root: &Path, pg: bool, port: u16) -> Server {
     loop {
         assert!(child.0.try_wait().unwrap().is_none(), "server exited");
         let mut probe = admin(root, pg, port);
-        if probe
-            .stderr(Stdio::null())
-            .stdin(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-        {
+        let result = probe.stdin(Stdio::null()).output().unwrap();
+        if result.status.success() {
             break;
         }
-        assert!(clock.elapsed() < Duration::from_secs(30));
+        assert!(
+            clock.elapsed() < Duration::from_secs(30),
+            "admin login: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     child
@@ -100,6 +106,7 @@ fn admin(root: &Path, pg: bool, port: u16) -> Command {
     } else {
         let mut cmd = isolated(root, "mariadb");
         cmd.args(["--no-defaults", "--protocol=socket"])
+            .arg(format!("--user={}", socket_user()))
             .arg(format!("--socket={}/db.sock", root.display()));
         cmd
     }
