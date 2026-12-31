@@ -698,8 +698,14 @@ fn starting_over_requires_the_raw_age_audience_before_any_signature() {
         .expect_success("age file");
     let f = &p.fixture;
     let files = f.git(&["ls-files"]);
-    let audience = files.lines().find(|p| p.ends_with(".audience")).unwrap();
-    let ciphertext = files.lines().find(|p| p.ends_with(".age")).unwrap();
+    let stored = |extension: &str| {
+        files
+            .lines()
+            .find(|path| std::path::Path::new(path).extension() == Some(extension.as_ref()))
+            .unwrap()
+    };
+    let audience = stored("audience");
+    let ciphertext = stored("age");
     for damage in [Some("stale"), None] {
         if let Some(text) = damage {
             fs::write(f.repo.join(audience), text).unwrap();
@@ -717,7 +723,7 @@ fn starting_over_requires_the_raw_age_audience_before_any_signature() {
             refusal.stderr
         );
         assert_eq!(head, f.head());
-        assert!(f.git(&["status", "--porcelain"]).is_empty());
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
     }
 }
 
@@ -1354,11 +1360,13 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
         "{}",
         refused.stderr
     );
+    let deliberate = p
+        .run(&["--allow-older", "get", "alice", "api_token"], None)
+        .expect_success("deliberate read");
+    assert_eq!(deliberate.stdout, b"original");
     assert_eq!(
-        p.run(&["--allow-older", "get", "alice", "api_token"], None)
-            .expect_success("deliberate read")
-            .stdout,
-        b"original"
+        deliberate.stderr.matches("--allow-older: roster").count(),
+        1
     );
     // Another clone, unaware of the removal, signs a new value on this old line.
     let record = f.repo.join(".git/safix-trust");
@@ -1675,7 +1683,7 @@ fn adopting_and_reviewing_a_detached_submodule_record_its_pointer() {
         assert_eq!(
             f.git(&["rev-parse", "HEAD:vault"]),
             f.git(&["-C", "vault", "rev-parse", "HEAD"])
-        )
+        );
     };
     let statement = f.git(&["-C", "vault", "ls-files", ".safix/statements"]);
     let file = statement

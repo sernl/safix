@@ -117,6 +117,25 @@ impl Trust {
         pins: Option<&str>,
         allow: bool,
     ) -> Result<Roster> {
+        let (roster, older) = self.revalidate(ws, bytes, pins, allow)?;
+        if let Some(name) = older {
+            say!(
+                "safix: --allow-older: roster {} on {name} may restore removed signers or readers.",
+                roster.serial
+            );
+        }
+        Ok(roster)
+    }
+
+    /// Recheck under the trust lock for each file. Only opening the session
+    /// announces an older roster, not every file read under that same roster.
+    pub fn revalidate(
+        &mut self,
+        ws: &Workspace,
+        bytes: &[u8],
+        pins: Option<&str>,
+        allow: bool,
+    ) -> Result<(Roster, Option<String>)> {
         let name = branch(ws, ws.root())?;
         let digest = sha256_hex(bytes);
         if pins.is_none()
@@ -124,12 +143,11 @@ impl Trust {
             && self.tips.get(&name) == Some(&digest)
             && self.active == digest
         {
-            return Roster::parse(bytes);
+            return Ok((Roster::parse(bytes)?, None));
         }
         let chain = Chain::load(ws, bytes, pins)?;
         let tip = chain.tip;
         let prior = self.tips.get(&name);
-        let mut remember = true;
         if let Some(newest) = &self.trusted {
             if newest.repository != tip.repository {
                 return Err(fail(
@@ -148,27 +166,22 @@ impl Trust {
                         "Untrusted or older roster on {name}. Restore this branch's roster or use --allow-older for a known ancestor."
                     )));
                 }
-                say!(
-                    "safix: --allow-older: roster {} on {name} may restore removed signers or readers.",
-                    tip.serial
-                );
-                remember = false;
+                self.activate(&digest);
+                return Ok((tip, Some(name)));
             }
         }
         self.activate(&digest);
-        if remember {
-            self.tips.insert(name, digest.clone());
-            // A parallel roster with a higher number is not a newer one: it
-            // may still list a signer the trusted roster removed.
-            if self.trusted.is_none() || chain.records.contains_key(&self.roster) {
-                self.repository.clone_from(&tip.repository);
-                self.serial = tip.serial;
-                self.trusted = Some(tip.clone());
-                self.roster = digest;
-                self.lineage = chain.records.into_keys().collect();
-            }
+        self.tips.insert(name, digest.clone());
+        // A parallel roster with a higher number is not a newer one: it
+        // may still list a signer the trusted roster removed.
+        if self.trusted.is_none() || chain.records.contains_key(&self.roster) {
+            self.repository.clone_from(&tip.repository);
+            self.serial = tip.serial;
+            self.trusted = Some(tip.clone());
+            self.roster = digest;
+            self.lineage = chain.records.into_keys().collect();
         }
-        Ok(tip)
+        Ok((tip, None))
     }
 
     /// What was verified under one roster says nothing under another.

@@ -576,7 +576,7 @@ impl Session {
         // still decides what is old, and is not changed by such a run.
         let (mut trust, roster) = if self.persist {
             let mut local = local.ok_or_else(super::malformed)?;
-            let roster = local.accept(ws, &bytes, None, self.options.allow_older)?;
+            let (roster, _) = local.revalidate(ws, &bytes, None, self.options.allow_older)?;
             (local, roster)
         } else {
             let mut local = local.unwrap_or_default();
@@ -697,8 +697,7 @@ impl Session {
     }
 
     fn consent(&self, shown: &str, grants: bool) -> Result<()> {
-        const QUESTION: &str =
-            "Allow this? Yes lets them read what is listed, and signs it. [y/N] ";
+        const QUESTION: &str = "Approve these access changes and sign the result? [y/N] ";
         if grants && self.options.unattended {
             return Err(fail(
                 "An unattended run does not give access. Run safix fix in a terminal and review the list above.",
