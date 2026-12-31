@@ -201,11 +201,10 @@ $ sudo ls -l /run/safix/
 
 ## Commands on a Mac
 
-The command works on a Mac as it does on Linux, with one difference.
-safix stages plaintext only on a mount it has established is tmpfs or ramfs.
-It recognises those by the Linux kernel's filesystem type numbers, so on a Mac it accepts no mount, the installer's own tmpfs and a RAM disk included.
-So every verb that stages a value refuses on a Mac unless you pass `--allow-disk-staging`: `edit`, `generate` and `rotate` for a script generator or for the key types `ssh_private_key`, `rsa_private_key`, `jwk_private_key` and `openpgp_private_key`, `enroll`'s proof, `upload --to` for the identity it seeds, and `safix run` when it delivers an entry as a file.
-With the flag the staging root is written to disk, usually under `$TMPDIR`, overwritten and removed when the run ends, with the free blocks it used outside what that removal reaches.
+For temporary plaintext, safix needs the [private tmpfs for your account](macs-without-nix.md#install-for-one-account), not the system installer's store or an APFS RAM disk.
+This applies to `edit`, script and key generation, the proof in `enroll`, `upload --to` and file delivery with `safix run`.
+Without that mount, `--allow-disk-staging` permits a temporary file on disk, usually under `$TMPDIR`.
+Removing it does not erase the blocks it used.
 `safix run` delivering variables alone, `env`, `get`, `set` and `import` stage nothing.
 `safix upload --directory` stages nothing and writes the key straight into the tree it names.
 

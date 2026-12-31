@@ -1,17 +1,23 @@
 # safix
 
 safix keeps secrets encrypted in git with [sops](https://github.com/getsops/sops) and [age](https://age-encryption.org).
-You declare who holds each value, a person, a machine or a service, and safix chooses the encrypted file and writes the recipient policy in `.sops.yaml`.
-It installs the values on NixOS, System Manager, nix-darwin, home-manager and Finix, or hands them to a process with `safix run` in a project without Nix.
-`safix sync` keeps chosen entries in step with password managers and other secret stores.
+You declare who can read each value, and safix writes the recipient policy in `.sops.yaml`.
+It can give a password to a service at boot, install a token for one account at login or pass a value to just one command.
+
+| Where do you need the value? | Start here |
+| --- | --- |
+| Debian, Ubuntu, Fedora, Arch or Alpine without Nix | [Install for a service or one user](docs/guides/servers-without-nix.md) |
+| A Mac without Nix | [Install at boot or login](docs/guides/macs-without-nix.md) |
+| NixOS | [Give Grafana a password](docs/tutorials/first-secret.md) |
+| A project or CI job, without installing a service | [Move a `.env` file into encrypted storage](docs/tutorials/first-secret-without-nix.md) |
+| Other Nix configurations | [System Manager](docs/guides/system-manager.md), [nix-darwin](docs/guides/nix-darwin.md), [home-manager](#home-manager) or [Finix](#finix) |
+
+[Compare platforms](docs/reference/platforms.md) or [upgrade from 0.8](docs/guides/upgrading-to-0-9.md).
 
 ## Install
 
-With Nix, the flake's `safix` package is the command, with the sops and age it is tested against:
-
-```console
-$ nix profile install github:sernl/safix/v0.8.0#safix
-```
+For a machine service, follow the [Linux](docs/guides/servers-without-nix.md) or [Mac](docs/guides/macs-without-nix.md) instructions for installing tools under administrator control.
+The commands below install the CLI for your own use.
 
 ### Installing without Nix
 
@@ -37,6 +43,14 @@ $ cargo install --locked --git https://github.com/sernl/safix --tag v0.8.0 --bin
 
 Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
 It is tested against sops 3.13.3, git 2.56.0, and age 1.3.2 and 1.4.0; GnuPG identities need GnuPG 2.4.9 or later.
+
+### Installing with Nix
+
+The flake's `safix` package includes the versions of sops and age it is tested against:
+
+```console
+$ nix profile install github:sernl/safix/v0.8.0#safix
+```
 
 ## Four ways in
 
@@ -272,16 +286,24 @@ Minting the default hybrid identity needs age 1.3.0 or later, and reading the re
 With older tools, add `--classic` to `safix init` below.
 From a `.env` file that git ignores, three commands bring the values into git, encrypted, and start a program with them:
 
-```console title="examples/without-nix/walk.sh#quickstart"
+```console title="examples/without-nix/walk.sh#init"
 $ safix init --from .env --user alice
+```
+
+```console title="examples/without-nix/walk.sh#import"
 $ safix import .env --delete-source
-$ safix run --all -- printenv DATABASE_URL API_TOKEN
+```
+
+```console title="examples/without-nix/walk.sh#only"
+$ safix run --only api_token -- sh -c 'echo "${DATABASE_URL:-unset} ${API_TOKEN:+set}"'
 ```
 
 `init` writes `safix.toml` with the names alone, mints alice an identity if this machine has none, writes `.sops.yaml` and commits both.
 `import` encrypts each value, commits it, and deletes `.env` after asking.
-`run` starts the program with the values in its environment, where the program, its children and other processes of the same user can read them.
+`run` gives just `API_TOKEN` to the shell, which reports `unset set` without printing the token.
+Use an environment that does not already contain either variable.
 [Your first secret without Nix](docs/tutorials/first-secret-without-nix.md) shows every command with its output.
+To install the same token at boot, grant the machine access to `API_TOKEN` in that project's default profile and follow the [Linux](docs/guides/servers-without-nix.md#give-the-server-one-value) or [Mac](docs/guides/macs-without-nix.md#install-for-the-machine) example, using `api_token` wherever it names the entry `token`.
 
 ### System Manager
 

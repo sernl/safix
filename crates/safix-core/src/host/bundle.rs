@@ -303,6 +303,7 @@ impl Bundle {
             check_mode: CheckMode::Manifest,
             ignore_passwd: true,
             dry_run: false,
+            managed: false,
         };
         for manifest in self.phases(Path::new("")) {
             install::install(manifest, options, &Silent, None, |_, _, _| Ok(()))?;

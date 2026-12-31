@@ -119,7 +119,8 @@ The copy is written beside its path with the entry's mode, owner and group and m
 Its default path is `/run/safix.d/copy/<name>`, on the store; an explicit `path` must be on ramfs or a tmpfs mounted `noswap`, such as `/run/keys`, and an installation refuses any other with `safix::install_copy_destination_unsafe` before it decrypts anything.
 The store records each copy it placed, deletes a copy whose entry is gone after the next generation is published, and never replaces a file it did not place.
 A copy never survives a reboot on linux or at system scope on darwin, because every filesystem it may be placed on there is held in memory.
-Disabling the NixOS or home-manager module runs no installation, so a copy it placed stays readable at its path until reboot, or logout at home scope, as the store does; delete the paths in `/run/safix.d/copies.json` to end that sooner.
+On NixOS and home-manager, switch to a configuration with `safix.enable = false` before removing the import so safix can remove the copies, links and generations it recorded.
+Stop consumers first: unlinking a path cannot take a value out of a running program.
 See [`safix.secrets.<name>.delivery`](../reference/profile-options.md#safixsecretsnamedelivery).
 
 ## Values needed before accounts exist

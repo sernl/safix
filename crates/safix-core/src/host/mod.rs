@@ -236,6 +236,8 @@ pub struct Setup {
     pub initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
+    /// Permit a scheduled generator to stage plaintext on disk.
+    pub allow_disk_staging: bool,
     /// Explicitly choose a disk-backed user store on macOS.
     pub allow_disk_store: bool,
 }
@@ -299,6 +301,8 @@ struct Config {
     programs: tools::Programs,
     files: BTreeMap<PathBuf, String>,
     rotation: Option<PathBuf>,
+    #[serde(default)]
+    allow_disk_staging: bool,
     initrd: Option<boot::Image>,
     generated: bool,
     disk: bool,
@@ -308,6 +312,89 @@ struct Host<'a> {
     root: PathBuf,
     user: bool,
     progress: &'a dyn Progress,
+}
+
+fn rotation_policy(disk: bool) -> &'static str {
+    if disk {
+        "Rotation: --allow-disk-staging permits temporary plaintext on disk."
+    } else {
+        "Rotation: staging requires a memory filesystem."
+    }
+}
+
+/// Probe the scheduled generators, including downstream generators not due yet.
+///
+/// # Errors
+/// Refuses an unresolved plan, interactive prompts, missing tools or unusable staging.
+pub fn check_rotation(workspace: &Workspace, disk: bool) -> Result<()> {
+    use crate::model::TypedKind;
+
+    let placements = workspace.placements()?;
+    for (user, plan) in &workspace.generator_plan()?.0 {
+        let roots: Vec<_> = placements
+            .held_by(user)
+            .into_iter()
+            .flatten()
+            .filter(|(_, p)| p.rotation.is_some())
+            .filter_map(|(name, _)| plan.producer_of(name).map(str::to_owned))
+            .collect();
+        if roots.is_empty() {
+            continue;
+        }
+        let order = plan.cascade_all(&roots);
+        let mut staging = false;
+        for name in &order {
+            let Some(record) = &workspace.resolve(user, name)?.generator else {
+                continue;
+            };
+            if !record.prompts.is_empty() {
+                return Err(fail(format!("{user}/{name} needs interactive input")));
+            }
+            if record.kind.is_some_and(TypedKind::converts) {
+                crate::typed::conversion_envelope(name)?;
+            }
+            staging |= match record.kind {
+                Some(
+                    TypedKind::SshPrivateKey | TypedKind::RsaPrivateKey | TypedKind::JwkPrivateKey,
+                ) => {
+                    require("ssh-keygen")?;
+                    true
+                }
+                Some(TypedKind::OpenpgpPrivateKey) => {
+                    require("gpg")?;
+                    true
+                }
+                Some(TypedKind::Dhparams) => {
+                    require("openssl")?;
+                    false
+                }
+                Some(kind) => kind.needs_envelope() || kind.converts(),
+                None => true,
+            };
+        }
+        if staging {
+            crate::staging::Staging::establish(disk)?;
+        }
+        crate::generate::prepare_fragments(workspace, user, &order, disk)?;
+    }
+    Ok(())
+}
+
+fn check_schedule(repo: &Path, disk: bool) -> Result<()> {
+    let mut check = Command::new(units::program()?);
+    check.current_dir(repo).args(["host", "check-rotation"]);
+    if disk {
+        check.arg("--allow-disk-staging");
+    }
+    if !check
+        .stdin(Stdio::null())
+        .status()
+        .map_err(io(repo))?
+        .success()
+    {
+        return Err(fail("cannot schedule rotation from this checkout"));
+    }
+    Ok(())
 }
 
 impl Host<'_> {
@@ -447,6 +534,9 @@ impl Host<'_> {
                 "--allow-disk-store applies only to a macOS user store",
             ));
         }
+        if options.allow_disk_staging && options.rotation.is_none() {
+            return Err(fail("--allow-disk-staging requires --rotate DIR"));
+        }
         if Path::new("/sys/fs/selinux/enforce").exists() {
             require("restorecon")?;
         }
@@ -482,7 +572,12 @@ impl Host<'_> {
             .rotation
             .map(|dir| dir.canonicalize().map_err(io(&dir)))
             .transpose()?;
-        let mut files = manager.files(self.user, rotation.as_deref())?;
+        if let Some(repo) = &rotation {
+            check_schedule(repo, options.allow_disk_staging)?;
+            log(self.progress, rotation_policy(options.allow_disk_staging));
+        }
+        let mut files =
+            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging)?;
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
@@ -496,6 +591,7 @@ impl Host<'_> {
             manager,
             programs,
             rotation,
+            allow_disk_staging: options.allow_disk_staging,
             initrd,
             generated: options.generate_key,
             disk: options.allow_disk_store,

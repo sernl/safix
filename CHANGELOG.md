@@ -53,6 +53,9 @@ A change to it is a breaking change whether or not any rust changed.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
   On SELinux systems, the machine installer applies the local file-context policy before making a new generation available.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
+- Home-manager schedules rotation on macOS with a launchd agent.
+  Generators and file delivery can use the account's private tmpfs on a Mac without accepting disk staging.
+  Both home-manager and `safix host setup --rotate` check scheduled generators before enabling the job.
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
@@ -64,6 +67,10 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Fixed
 
+- `safix.installer.keepGenerations = 0` now retains all generations instead of just the newest.
+  Old values stay in the runtime store until reboot or removal.
+- Switching off safix on NixOS or home-manager removes recorded copies, links and generations without deleting the original identity.
+  Disable the module and switch before removing its import.
 - `safix group remove` removes repeated names and refuses to delete another member on the same line of a multiline Nix list.
 - `safix rotation unset` keeps the entry when the rotation setting was its only field in `safix.toml`.
 - Without Nix, `safix set` warns when a pending machine cannot yet read the value, and `safix check` names its TOML declaration.

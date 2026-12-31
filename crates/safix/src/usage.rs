@@ -2005,7 +2005,7 @@ pub const HOST: &str = "\
 safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
-                 [--rotate DIR] [--allow-disk-store]
+                 [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
@@ -2022,6 +2022,7 @@ Update from a bundle or a built-in safix.toml checkout. Bundle flakes first.
 Rollback exchanges the active and previous bundles.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
+Only --allow-disk-staging permits rotation to stage plaintext on disk.
 On macOS an administrator sets up the user's tmpfs with --user-store NAME.
 On macOS --allow-disk-store explicitly selects disk for a user store.
 An initrd identity is embedded in the boot images, not encrypted.
@@ -2157,11 +2158,14 @@ log, with the reason secretspec passes.
 /// `safix install -h`.
 pub const INSTALL: &str = "\
 safix install <manifest> [--check-mode=off|manifest|document|signed]
-                         [--ignore-passwd] [--dry-run]
+                         [--ignore-passwd] [--dry-run] [--managed]
+safix install --retire [--user]
 
 Install a manifest using raw age or SOPS YAML, JSON, dotenv, INI or binary.
 Decrypt with configured age, SSH or GnuPG identities, render templates in a
 private generation, publish it, then run changed-value service hooks.
+With --managed, record the files placed by the module for removal on disable.
+With --retire, remove only recorded files that have not been replaced.
 
 This is the verb an activation runs, not one an operator types. A NixOS
 activation script and a home-manager activation entry each invoke it against a

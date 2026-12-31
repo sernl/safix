@@ -2,13 +2,16 @@
 title: "safix documentation"
 ---
 
-## What is here
+## Start here
 
-This page lists every page of the documentation, grouped by what you came for: a lesson to work through, a task to get done, a model to understand, or an exact value to look up.
+- **Linux without Nix:** [Give a service a secret at boot](guides/servers-without-nix.md) on Debian, Ubuntu, Fedora, Arch or Alpine.
+- **Mac without Nix:** [Install for the machine or one account](guides/macs-without-nix.md).
+- **NixOS:** [Give Grafana a password and a generated key](tutorials/first-secret.md).
+- **A project or CI job:** [Start with a `.env` file](tutorials/first-secret-without-nix.md) and give one program a token.
+- **Other Nix configurations:** [System Manager](guides/system-manager.md), [nix-darwin](guides/nix-darwin.md), [home-manager](../README.md#home-manager) or [Finix](reference/profile-options.md#finix).
 
-Start with [Your first secret](tutorials/first-secret.md) for a NixOS host, or with [Your first secret without Nix](tutorials/first-secret-without-nix.md) for a project with no Nix.
-Read [The model](concepts/model.md) first if you want the vocabulary before the commands.
-[Installing without Nix](../README.md#installing-without-nix) says how to get the command and the tools it runs.
+[Compare platforms](reference/platforms.md), [install the command](../README.md#install) or [upgrade from 0.8](guides/upgrading-to-0-9.md).
+[The model](concepts/model.md) explains who holds a value and how it reaches a reader.
 
 ## Samples
 
@@ -28,6 +31,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 
 ## Guides
 
+- [Upgrading to 0.9](guides/upgrading-to-0-9.md): check declaration paths and generator tools before changing versions.
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
 - [Signing secret files and upgrading to 0.9](guides/signing.md): reject replacements, review new recipients and set up a check without a decryption identity.
 - [Merging encrypted files](guides/merging.md): resolve Git conflicts by entry, keep generated files together and optionally install a merge driver.
@@ -88,6 +92,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 
 ## Reference
 
+- [What works where](reference/platforms.md): compare repository commands, service installation, user stores and recovery.
 - [CLI](reference/cli.md): one row per subcommand, the global options, and exit status. Each group of subcommands has its own page:
   - [Writing values](reference/cli/writing-values.md)
   - [Reading and delivering values](reference/cli/reading-values.md)
@@ -96,6 +101,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
   - [Password managers and the clan bridge](reference/cli/password-managers.md), with a table of every sync target: its tool, its modes and what was observed
   - [People and identities](reference/cli/people-and-identities.md)
   - [Migration and installation](reference/cli/migration-and-installation.md)
+  - [Bundles, deployment and host management](reference/cli/hosts.md)
   - [Completions, schemas and the secretspec provider](reference/cli/tooling.md)
 - [Declarations](reference/declarations.md): every option of the `flake.safix.*` namespace.
 - [Declaration file](reference/declaration-file.md): `safix.toml`, the declarations a project with no Nix writes.

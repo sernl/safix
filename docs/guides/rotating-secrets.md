@@ -167,7 +167,7 @@ The named form refuses and names `safix set`.
 
 ## The workstation timer
 
-The home-manager profile installs a systemd user timer that runs `safix rotate --due --yes` for you:
+The home-manager profile installs a systemd user timer on Linux or a launchd agent on macOS to run `safix rotate --due --yes`:
 
 ```nix
 {
@@ -184,9 +184,12 @@ Each option is described in [Profile options](../reference/profile-options.md#sc
 The timer is off by default and independent of `safix.enable`: this is the workstation where the declarations and your git identity are, and a machine that only consumes secrets holds neither.
 
 `repository` is the mutable working tree the unit runs in, as an absolute path in a string rather than a nix path, so the repository is not copied into the nix store.
-`onCalendar` is taken as systemd takes it, and the timer is persistent, so a machine that was asleep at the hour catches up on its next boot.
+Linux takes a systemd `OnCalendar` expression and catches up on missed runs.
+On a Mac use the paths under `/Users/alice` instead of `/home/alice` and a [schedule launchd can express](../reference/profile-options.md#safixrotationoncalendar).
+Activation checks the scheduled generators, including their tools and staging requirements, before enabling the job.
 
-Without home-manager, on a machine that is not NixOS, any scheduler that runs `safix rotate --due --yes` in the repository does the same job; the identity rule below applies to it too.
+Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac or a Linux machine with a systemd user manager.
+On OpenRC, arrange for your own scheduler to run `safix rotate --due --yes` in the checkout.
 
 The identity in `environment` must decrypt without a prompt and without a card.
 A unit has no terminal and no pinentry, so a rotation needing either fails the unit with the underlying refusal rather than hanging, and leaves the repository uncommitted.

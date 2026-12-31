@@ -2,6 +2,10 @@
 title: "Your first secret without Nix"
 ---
 
+To install a value at boot, start with [a Linux server](../guides/servers-without-nix.md) or [a Mac](../guides/macs-without-nix.md).
+If you do not yet have an encrypted project, start here and use the same project for either machine.
+For a NixOS flake, follow [Your first secret](first-secret.md).
+
 ## What you will have at the end
 
 This lesson takes a project whose secrets sit in a plaintext `.env` file to one whose values are encrypted in git and handed to a process by `safix run`.
@@ -234,6 +238,10 @@ It lives in a file you own, and anyone who holds your identity can decrypt the f
 
 ## Where to go next
 
+To use Alice's `API_TOKEN` on [a Linux server](../guides/servers-without-nix.md#give-the-server-one-value) or [a Mac](../guides/macs-without-nix.md#install-for-the-machine), keep the same `safix.toml`.
+Follow the guide's `TOKEN` example with `API_TOKEN` instead: edit its existing line under `[profiles.default]` and use `api_token` for the entry name, including in template placeholders.
+Check the public recipient before sharing the value.
+
 For scopes that hand a program only the entries it needs, and `safix env` for tools that read a dotenv or JSON file, read [Handing secrets to a process](../guides/process-delivery.md).
 
 For a CI runner with its own identity, read [Using safix in CI](../guides/ci.md).
@@ -242,4 +250,4 @@ For every key `safix.toml` accepts, profiles and `--profile`, read [Declaration 
 
 For a teammate who should read the same values, add them under `[users]` with their recipient and share the entries with them, as [Declaration file](../reference/declaration-file.md) describes; then run `safix fix`.
 
-For the same project managed from a NixOS flake, read [Your first secret](first-secret.md).
+[What works where](../reference/platforms.md) compares delivery at boot, at login and to one process.

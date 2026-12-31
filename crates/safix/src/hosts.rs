@@ -38,6 +38,7 @@ impl<'a> Args<'a> {
                 | "--yes"
                 | "--generate-key"
                 | "--accept-unencrypted-identity"
+                | "--allow-disk-staging"
                 | "--allow-disk-store" => "",
                 "--" => {
                     args.words.extend(words);
@@ -142,6 +143,12 @@ pub(super) fn host(input: &[String]) -> Outcome {
     let forget = args.words == ["trust"] && args.flag("--forget");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
     let action = match args.words.as_slice() {
+        ["check-rotation"] if !user => {
+            let disk = args.flag("--allow-disk-staging");
+            args.finish()?;
+            host::check_rotation(&workspace()?, disk)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         [verb @ ("setup" | "remove" | "mount")]
             if !user && args.flags.contains_key("--user-store") =>
         {
@@ -166,6 +173,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),
+                allow_disk_staging: args.flag("--allow-disk-staging"),
                 allow_disk_store: args.flag("--allow-disk-store"),
             })
         }

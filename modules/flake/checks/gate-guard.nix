@@ -98,6 +98,7 @@
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.
         "safix-release-static"
+        "safix-retirement-vm"
         # Declared linux-only in process-delivery.nix: one scans other
         # processes' environments through /proc, the other needs `setsid`.
         "safix-run-canary"

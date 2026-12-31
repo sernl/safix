@@ -82,7 +82,7 @@ Every type works without Nix.
 `command` and `x509_identity` use the same [sandbox](#the-sandbox) as scripts.
 With the standalone binary, put OpenSSL 3 or 4 on `PATH` before any LibreSSL installation for `x509_identity`, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
 A key type checks that its two halves belong together before anything is written.
-The key types that call `ssh-keygen` or `gpg` work in a staging root, which on macOS needs `--allow-disk-staging`, as described under [The sandbox](#the-sandbox).
+The key types that call `ssh-keygen` or `gpg` need a staging directory, as described under [The sandbox](#the-sandbox).
 A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.
 The memory of a tool that mints a value is the tool's and outside safix's zeroing; the files it writes stay inside the staging root and are shredded with it.
 
@@ -561,8 +561,9 @@ There is no fallback to `/tmp`.
 On a host whose `/tmp` is disk-backed that would leave plaintext in free blocks under a code path that looked like success.
 Where no memory-backed filesystem is found the run refuses, and `--allow-disk-staging` accepts a disk-backed one.
 
-safix accepts a mount as memory-backed only when the kernel reports tmpfs or ramfs, which only Linux does.
-On macOS every staging root therefore needs `--allow-disk-staging`, and lands on disk, under `$TMPDIR` unless `SAFIX_STAGING_DIR` or `XDG_RUNTIME_DIR` names a directory.
+On Linux safix checks for tmpfs or ramfs.
+On macOS safix uses the [private tmpfs for this account](macs-without-nix.md#install-for-one-account) if the administrator has mounted it.
+Otherwise `--allow-disk-staging` permits temporary files on disk, usually under `$TMPDIR`.
 
 `SAFIX_STAGING_DIR` names the mount to use instead of the conventional ones, replacing them rather than being tried first — see [Environment](../reference/environment.md).
 

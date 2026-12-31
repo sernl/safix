@@ -21,6 +21,16 @@ let
     || cfg.identity.sshKeyCommand != null;
   hasSecrets = cfg.secrets != { };
   hasWork = hasSecrets || cfg.templates != { };
+  rotation = cfg.rotation;
+  diskFlag = lib.optional rotation.allowDiskStaging "--allow-disk-staging";
+  rotate = [
+    "${cfg.installer.package}/bin/safix"
+    "rotate"
+    "--due"
+    "--yes"
+  ]
+  ++ diskFlag;
+  calendar = import ./launchd-calendar.nix lib rotation.onCalendar;
   manifest = common.makeManifest {
     inherit cfg pkgs;
     name = "safix-user-manifest.json";
@@ -65,7 +75,7 @@ let
     )}
     ${common.boundedInstall {
       inherit cfg pkgs;
-    } "${cfg.installer.package}/bin/safix install ${manifest}"}
+    } "${cfg.installer.package}/bin/safix install --managed ${manifest}"}
   '';
 in
 {
@@ -145,7 +155,7 @@ in
             type = lib.types.bool;
             default = false;
             description = ''
-              Install a systemd user timer running `safix rotate --due --yes`
+              Install a systemd user timer or a launchd agent running `safix rotate --due --yes`
               against `safix.rotation.repository`.
 
               Off by default, and independent of `safix.enable`: installing
@@ -164,6 +174,12 @@ in
               pushing are yours; machines receive the rotated values on their
               next rebuild.
             '';
+          };
+
+          allowDiskStaging = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Permit temporary plaintext on disk for scheduled generators when no memory-backed staging directory is available.";
           };
 
           repository = lib.mkOption {
@@ -188,9 +204,9 @@ in
             default = "daily";
             example = "Mon *-*-* 03:00:00";
             description = ''
-              When the timer fires, as `OnCalendar` takes it. The unit is
-              persistent, so a machine that was asleep at the hour catches up
-              on its next boot rather than skipping the interval.
+              A systemd OnCalendar expression on Linux. On macOS use hourly,
+              daily, weekly, monthly, yearly or a time such as 03:00 or
+              Mon *-*-* 03:00:00. Times are local.
             '';
           };
 
@@ -229,6 +245,15 @@ in
   config = lib.mkMerge [
     {
       home.sessionVariables = sessionIdentity;
+      home.activation.safixRetire =
+        lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && !(cfg.enable && hasWork))
+          (
+            lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              if [[ -n ''${oldGenPath:-} && -x $oldGenPath/home-files/.local/share/safix/retire ]]; then
+                run "$oldGenPath/home-files/.local/share/safix/retire"
+              fi
+            ''
+          );
       home.activation.safixVerifyPublic = lib.mkIf (common.signed cfg && !(cfg.enable && hasWork)) (
         lib.hm.dag.entryBefore [ "writeBoundary" ] (common.publicDependency { inherit cfg pkgs; })
       );
@@ -274,16 +299,40 @@ in
           || common.wasSet options.safix.lib;
       };
     }
-    # Outside the `cfg.enable` gate, and Linux-only like the install unit: a
-    # workstation that rotates values need not install any, and a machine with
-    # no user manager has nowhere to put a timer.
-    (lib.mkIf (cfg.rotation.enable && pkgs.stdenv.hostPlatform.isLinux) {
+    # A workstation that rotates values need not install any.
+    (lib.mkIf rotation.enable {
       assertions = [
         {
-          assertion = cfg.rotation.repository != null;
-          message = "safix.rotation.enable is set, but safix.rotation.repository names no repository for `safix rotate --due --yes` to run in.";
+          assertion = rotation.repository != null && lib.hasPrefix "/" rotation.repository;
+          message = "safix.rotation.repository must be an absolute path for scheduled rotation.";
+        }
+        {
+          assertion = !pkgs.stdenv.hostPlatform.isDarwin || builtins.deepSeq calendar true;
+          message = "safix.rotation.onCalendar is not a launchd schedule.";
         }
       ];
+      warnings = lib.optional rotation.allowDiskStaging "safix rotation: --allow-disk-staging permits temporary plaintext on disk.";
+
+      home.activation.safixCheckRotation = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
+        (
+          cd -- ${lib.escapeShellArg rotation.repository}
+          run ${pkgs.coreutils}/bin/env ${
+            lib.escapeShellArgs (lib.mapAttrsToList (name: value: "${name}=${value}") rotation.environment)
+          } ${cfg.installer.package}/bin/safix host check-rotation ${lib.escapeShellArgs diskFlag}
+        ) || warnEcho "safix: scheduled rotation cannot run in "${lib.escapeShellArg rotation.repository}" yet, for the reason above."
+      '';
+
+      launchd.agents.safix-rotate = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        enable = true;
+        config = {
+          ProgramArguments = rotate;
+          WorkingDirectory = rotation.repository;
+          EnvironmentVariables = rotation.environment;
+          StartCalendarInterval = calendar;
+        };
+      };
+    })
+    (lib.mkIf (rotation.enable && pkgs.stdenv.hostPlatform.isLinux) {
 
       systemd.user.services.safix-rotate = {
         Unit.Description = "Re-mint every safix value past its rotation deadline";
@@ -294,7 +343,7 @@ in
           # `--yes` answers the cascade confirmation, which is the one decision
           # a unit answers on the operator's behalf: a rotation that stopped to
           # ask would hang a timer rather than fail it.
-          ExecStart = "${cfg.installer.package}/bin/safix rotate --due --yes";
+          ExecStart = lib.concatStringsSep " " rotate;
         };
       };
 
@@ -351,6 +400,12 @@ in
         lib.hm.dag.entryBefore [ "checkLinkTargets" ] identityPreflight
       );
 
+      home.file.".local/share/safix/retire" = lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && hasWork) {
+        source = pkgs.writeShellScript "safix-retire" ''
+          exec ${cfg.installer.package}/bin/safix install --retire --user
+        '';
+      };
+
       launchd.agents.safix = lib.mkIf (cfg.installer.darwinUserStore && hasWork) {
         enable = true;
         config = {
@@ -360,6 +415,26 @@ in
       };
 
       systemd.user.services = lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && hasWork) {
+        safix-cleanup = {
+          Unit = {
+            Description = "Retire the safix store when installation is disabled";
+            DefaultDependencies = false;
+            Before = [ "safix.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${pkgs.coreutils}/bin/true";
+            ExecStop = toString (
+              pkgs.writeShellScript "safix-retire" ''
+                if [[ ! -e ${lib.escapeShellArg "${config.xdg.configHome}/systemd/user/safix-cleanup.service"} ]]; then
+                  exec ${cfg.installer.package}/bin/safix install --retire --user
+                fi
+              ''
+            );
+          };
+          Install.WantedBy = [ "default.target" ];
+        };
         safix = {
           Unit = {
             Description = "Install safix secrets and render public templates";

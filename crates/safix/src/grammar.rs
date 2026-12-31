@@ -879,7 +879,7 @@ pub(crate) const UPLOAD: Grammar = Grammar {
     ],
 };
 
-const USER_SCOPE: Flag = Flag::switch("--user");
+pub(crate) const USER_SCOPE: Flag = Flag::switch("--user");
 pub(crate) const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
@@ -905,7 +905,7 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
@@ -925,6 +925,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
+                ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
         ),
@@ -954,13 +955,22 @@ pub(crate) const PROVIDER: Grammar = Grammar {
     ],
 };
 
+pub(crate) const MANAGED: Flag = Flag::switch("--managed");
+pub(crate) const RETIRE: Flag = Flag::switch("--retire");
+
 /// `safix install`.
 pub(crate) const INSTALL: Grammar = Grammar {
     name: "install",
     form: "install <manifest> [--check-mode=off|manifest|document|signed] \
-           [--ignore-passwd] [--dry-run]",
+           [--ignore-passwd] [--dry-run] [--managed] | install --retire [--user]",
     summary: "what an activation runs",
-    forms: &[form(&[CHECK_MODE, IGNORE_PASSWD, DRY_RUN], &[Kind::Path])],
+    forms: &[
+        form(
+            &[CHECK_MODE, IGNORE_PASSWD, DRY_RUN, MANAGED],
+            &[Kind::Path],
+        ),
+        form(&[RETIRE, USER_SCOPE], &[]),
+    ],
 };
 
 /// `safix schema`.

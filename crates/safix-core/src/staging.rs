@@ -100,12 +100,14 @@ pub const OVERRIDE_VARIABLE: &str = "SAFIX_STAGING_DIR";
 pub const ACKNOWLEDGEMENT: &str = "--allow-disk-staging";
 
 /// `statfs`'s answer for tmpfs, from `linux/magic.h`.
+#[cfg(not(target_os = "macos"))]
 const TMPFS_MAGIC: i128 = 0x0102_1994;
 
 /// `statfs`'s answer for ramfs, from `linux/magic.h`.
 ///
 /// Accepted alongside tmpfs because ramfs is the stronger of the two — it cannot
 /// be swapped at all — so refusing it would refuse the better filesystem.
+#[cfg(not(target_os = "macos"))]
 const RAMFS_MAGIC: i128 = 0x8584_58f6;
 
 /// Distinguishes two staging roots made by one process.
@@ -125,20 +127,24 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// cannot be stat'd is skipped rather than refused, and running out of
 /// candidates is what raises the refusal.
 ///
-/// The two magic numbers are linux's, and there is deliberately no third answer
-/// for darwin. A RAM disk attached with `hdiutil` carries an ordinary apfs or hfs
-/// filesystem, so `statfs` returns what a disk returns and the two are
-/// indistinguishable from here: any darwin "yes" would be a guess about a mount
-/// this function cannot see the backing of, and a guess is the one thing a probe
-/// whose whole purpose is refusing on doubt must not make. So on darwin every
-/// path answers `false`, `Staging::establish` refuses without
-/// [`ACKNOWLEDGEMENT`], and that refusal — not a fabricated yes — is the
-/// platform's contract.
+/// On macOS only the administrator-provisioned tmpfs for this uid qualifies.
+/// An APFS or HFS volume on a RAM disk is indistinguishable from disk.
 #[must_use]
 pub fn memory_backed(path: &Path) -> Option<bool> {
-    let answer = rustix::fs::statfs(path).ok()?;
-    let kind = i128::from(answer.f_type);
-    Some(kind == TMPFS_MAGIC || kind == RAMFS_MAGIC)
+    #[cfg(target_os = "macos")]
+    {
+        rustix::fs::statfs(path).ok()?;
+        let Ok(dir) = crate::host::darwin::directory() else {
+            return Some(false);
+        };
+        crate::install::darwin_store_at(path, Path::new(&dir)).ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let answer = rustix::fs::statfs(path).ok()?;
+        let kind = i128::from(answer.f_type);
+        Some(kind == TMPFS_MAGIC || kind == RAMFS_MAGIC)
+    }
 }
 
 /// The mounts a staging root is looked for in, in order.
@@ -156,6 +162,10 @@ fn candidates() -> Vec<PathBuf> {
     };
     if let Some(chosen) = named(OVERRIDE_VARIABLE) {
         return vec![chosen];
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(dir) = crate::host::darwin::directory() {
+        return vec![PathBuf::from(dir)];
     }
     let mut found = vec![PathBuf::from("/dev/shm")];
     found.extend(named("XDG_RUNTIME_DIR"));

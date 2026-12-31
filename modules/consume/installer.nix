@@ -76,7 +76,7 @@ let
       ${common.boundedInstall { inherit cfg pkgs; }
         "${cfg.installer.package}/bin/safix install ${
           lib.optionalString (phase != "services") "--ignore-passwd "
-        }${selected}"
+        }${lib.optionalString (!systemManager && phase != "bootloader") "--managed "}${selected}"
       }
     '';
   installerScript = makeScript "services";
@@ -685,6 +685,24 @@ let
           supportsDryActivation = true;
         }
       );
+
+      # Removed units stop before activation. With no shutdown dependency,
+      # only removal, not a reboot, retires the store.
+      systemd.services.safix-cleanup = {
+        description = "Retire safix stores when installation is disabled";
+        wantedBy = [ "sysinit.target" ];
+        before = [ "sysinit.target" ];
+        restartIfChanged = false;
+        stopIfChanged = false;
+        unitConfig.DefaultDependencies = false;
+        path = [ pkgs.util-linux ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.coreutils}/bin/true";
+          ExecStop = "${cfg.installer.package}/bin/safix install --retire";
+        };
+      };
 
       systemd.services.safix-install-users-secrets =
         lib.mkIf (cfg.installer.useSystemdActivation && hasEarly)

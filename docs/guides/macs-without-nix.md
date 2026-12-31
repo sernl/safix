@@ -117,6 +117,9 @@ The login agent checks her private installation record, not the system daemon's.
 The login agent reinstalls the selected bundle at login.
 To check rotation daily, add `--rotate /absolute/path/to/clone` at setup.
 This runs `safix rotate --due --yes` in the checkout and commits locally without pushing.
+Setup checks that generators can run without prompts and that their tools and staging directory are available.
+The private tmpfs above also serves as staging for interactive generation and scheduled rotation.
+Without it, `--allow-disk-staging` permits temporary plaintext on disk during rotation; `--allow-disk-store` alone does not.
 
 ## Undo a deployment
 

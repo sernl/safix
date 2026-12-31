@@ -102,7 +102,8 @@ A bare `safix migrate plan` is refused with `safix::usage`, which names both the
 ## install
 
 ```text
-safix install <manifest> [--check-mode=off|manifest|document|signed] [--ignore-passwd] [--dry-run]
+safix install <manifest> [--check-mode=off|manifest|document|signed] [--ignore-passwd] [--dry-run] [--managed]
+safix install --retire [--user]
 ```
 
 Installs a manifest: decrypts raw age or SOPS YAML, JSON, dotenv, INI and binary documents with the configured age, SSH or GnuPG identities, renders templates into a private generation, publishes it, then runs the service hooks of the values that changed.
@@ -124,12 +125,19 @@ None of these checks decrypts anything, needs a private key or proves that the r
 `--dry-run` validates, decrypts and renders into private staging without publishing live or external links, pruning generations or running service hooks, and removes the candidate afterwards.
 `NIXOS_ACTION=dry-activate` implies it.
 
+`--managed` records the files placed by a module so a later switch can remove them without a new manifest.
+`--retire` removes recorded files that have not been replaced and unmounts the empty system store.
+`--retire --user` acts only on the current account's installation.
+
 ### Options
 
 ```text
 --check-mode=off|manifest|document|signed  how much to verify; off installs
 --ignore-passwd                           skip user and group lookups; owner 0
 --dry-run                                 decrypt and render, publish nothing
+--managed                                 record the installation for removal
+--retire                                  remove recorded installation files
+--user                                    retire the current account's installation
 ```
 
 ### What it writes

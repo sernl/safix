@@ -470,7 +470,8 @@ Stop on any difference, and do not continue with the stand-in in place.
 ### 12. Disk staging on macOS
 
 The installer's store is the tmpfs of step 7.
-The command line is different: it recognises a memory-backed mount only by Linux's filesystem type numbers, so on a Mac it accepts no mount and a verb that stages refuses without `--allow-disk-staging`.
+This refusal test assumes the administrator has **not** mounted a [private tmpfs for your account](../macs-without-nix.md#install-for-one-account).
+If one is mounted, run only the first generation command and `safix check`; expect generation to succeed without the flag.
 
 ```console
 $ cd "$RUNBOOK/vault"
@@ -486,7 +487,7 @@ Expected:
 - The second ends with `1 generator(s) ran.`, and `ls` prints `no staging root left`.
 - `check` prints `safix: no drift. The policy, the recipients and the values all agree with the declarations.`
 
-Stop if the first run generates without the flag.
+Stop if generation succeeds without the flag and without the private tmpfs.
 
 ### 13. Reboot
 
