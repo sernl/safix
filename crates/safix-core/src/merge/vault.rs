@@ -89,12 +89,15 @@ pub(crate) fn check_pointer(workspace: &Workspace) -> Result<()> {
     Err(fail(format!("Unmerged vault pointer {path}. {advice}")))
 }
 
-pub(super) fn start(workspace: &Workspace, vault: &Repo<'_>) -> Result<bool> {
+pub(super) fn start(
+    workspace: &Workspace,
+    vault: &Repo<'_>,
+) -> Result<(bool, Option<crate::signing::Author>)> {
     let Some(path) = workspace.portable_vault() else {
-        return Ok(false);
+        return Ok((false, None));
     };
     let Some((ours, theirs)) = pointer(workspace, path)? else {
-        return Ok(false);
+        return Ok((false, None));
     };
     let target = quoted(path);
     verify_commit(vault, &target, &ours)?;
@@ -111,7 +114,7 @@ pub(super) fn start(workspace: &Workspace, vault: &Repo<'_>) -> Result<bool> {
                 "A different Git operation is in progress in {path}. Finish it first."
             )));
         }
-        return Ok(true);
+        return Ok((true, None));
     }
     if !vault
         .run(&["status", "--porcelain", "--untracked-files=all"])?
@@ -122,6 +125,7 @@ pub(super) fn start(workspace: &Workspace, vault: &Repo<'_>) -> Result<bool> {
         )));
     }
     // Textual success cannot establish that a combined ciphertext authenticates.
+    let author = crate::signing::Merging::preflight_pointer(workspace, vault, &theirs)?;
     let status = vault
         .git
         .command(vault.root)
@@ -156,7 +160,7 @@ pub(super) fn start(workspace: &Workspace, vault: &Repo<'_>) -> Result<bool> {
             "Git could not prepare the vault merge. Inspect git -C {target} status and the vault's Git identity."
         )));
     }
-    Ok(true)
+    Ok((true, author))
 }
 
 fn record(path: &str) -> String {

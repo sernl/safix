@@ -818,10 +818,12 @@ pub fn run(
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
-    let merging_pointer = vault::start(workspace, &repo)?;
+    let (merging_pointer, author) = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;
     let operation = repo.operation(&index)?;
-    let signed = Merging::open(workspace, &index, &repo, &operation, progress, prompt)?;
+    let signed = Merging::open(
+        workspace, &index, &repo, &operation, progress, prompt, author,
+    )?;
     let scratch = Scratch::new(repo.root)?;
     let ids = Identities::from_environment()?;
     let mut resolution = Resolution {

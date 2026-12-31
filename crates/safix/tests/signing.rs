@@ -751,6 +751,86 @@ fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
     assert!(!staged.contains("alice"));
 }
 
+fn gitlink_conflict(damaged: bool) -> Project {
+    let p = Project::new();
+    let f = &p.fixture;
+    f.git(&["init", "-q", "vault"]);
+    f.git(&["-C", "vault", "config", "user.name", "fixture"]);
+    f.git(&["-C", "vault", "config", "user.email", "test@example.com"]);
+    fs::write(f.repo.join("vault/.gitignore"), ".sops-vault-rules.yaml\n").unwrap();
+    f.git(&["-C", "vault", "add", ".gitignore"]);
+    f.git(&["-C", "vault", "commit", "-qm", "initialize"]);
+    let toml = f.repo.join("safix.toml");
+    let mut declaration = fs::read_to_string(&toml).unwrap();
+    writeln!(
+        declaration,
+        "\n[vault]\nroot = 'vault'\nnaming_key = '{}'",
+        "a".repeat(64)
+    )
+    .unwrap();
+    fs::write(toml, declaration).unwrap();
+    fs::write(
+        f.repo.join(".gitmodules"),
+        "[submodule \"vault\"]\npath = vault\nurl = ../vault\n",
+    )
+    .unwrap();
+    f.git(&["add", "safix.toml", ".gitmodules", "vault"]);
+    f.git(&["commit", "-qm", "declare gitlink"]);
+    p.run(&["fix", "--yes"], None)
+        .expect_success("move to submodule");
+    let base = f.head();
+    let vault = f.git(&["-C", "vault", "rev-parse", "HEAD"]);
+    f.git(&["switch", "-qc", "incoming"]);
+    f.git(&["-C", "vault", "switch", "-qc", "incoming"]);
+    p.set("incoming").expect_success("incoming write");
+    if damaged {
+        let statement = f.git(&["-C", "vault", "ls-files", ".safix/statements"]);
+        fs::remove_file(f.repo.join("vault").join(statement.trim())).unwrap();
+        f.git(&["-C", "vault", "commit", "-qam", "remove statement"]);
+        f.git(&["commit", "-qm", "move pointer", "--", "vault"]);
+    }
+    f.git(&["switch", "-qc", "local", &base]);
+    f.git(&["-C", "vault", "switch", "-qc", "local", vault.trim()]);
+    p.set("local").expect_success("local write");
+    merge_incoming(&p);
+    p
+}
+
+#[test]
+fn gitlink_input_is_authenticated_before_git_touches_the_vault() {
+    let p = gitlink_conflict(true);
+    let f = &p.fixture;
+    let before = f.git(&["-C", "vault", "write-tree"]);
+    let run = p.run(&["merge", "--theirs-all"], None);
+    assert!(
+        !run.succeeded() && run.stderr.contains("Unsigned merge input"),
+        "{}",
+        run.stderr
+    );
+    assert!(f.git(&["-C", "vault", "status", "--porcelain"]).is_empty());
+    assert_eq!(before, f.git(&["-C", "vault", "write-tree"]));
+    assert!(!f.repo.join("vault/.git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn signed_gitlink_merge_preserves_both_histories() {
+    let p = gitlink_conflict(false);
+    let f = &p.fixture;
+    let incoming = f.git(&["rev-parse", ":3:vault"]);
+    p.run(&["merge", "--theirs-all"], None)
+        .expect_success("select authenticated entry");
+    f.git(&["-C", "vault", "commit", "--no-edit"]);
+    assert_eq!(incoming, f.git(&["-C", "vault", "rev-parse", "HEAD^2"]));
+    f.git(&["add", "vault"]);
+    f.git(&["commit", "--no-edit"]);
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("read merged value")
+            .stdout,
+        b"incoming"
+    );
+}
+
 #[test]
 fn recipient_edits_require_review_and_commit_the_signed_roster() {
     let p =

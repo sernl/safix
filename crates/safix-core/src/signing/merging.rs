@@ -109,7 +109,77 @@ fn merge_roster(
     ))
 }
 
+fn verify_side(
+    file: &str,
+    doc: &super::inventory::Document,
+    roster: &Roster,
+    side: &Files,
+) -> Result<u64> {
+    let Some(bytes) = require(side, &statement_path(file))? else {
+        if doc
+            .paths
+            .iter()
+            .any(|p| side.get(p).is_some_and(Option::is_some))
+        {
+            return Err(fail(format!(
+                "Unsigned merge input for {file}. Restore its statement."
+            )));
+        }
+        return Ok(0);
+    };
+    let record = Statement::verify(
+        bytes,
+        &roster.repository,
+        &roster.signers,
+        file,
+        &doc.directory,
+    )?;
+    record.verify_members(doc.paths.iter().map(String::as_str))?;
+    for member in &doc.paths {
+        record.verify_bytes(member, require(side, member)?)?;
+    }
+    Ok(record.serial)
+}
+
+fn verify_tip(
+    file: &str,
+    doc: &super::inventory::Document,
+    roster: &Roster,
+    side: &Files,
+    history: &super::history::History,
+) -> Result<u64> {
+    let serial = verify_side(file, doc, roster, side)?;
+    if serial < history.highest(file, &doc.directory, roster, serial) {
+        return Err(fail(format!(
+            "Older signed input for {file}. Restore the newer version before merging."
+        )));
+    }
+    Ok(serial)
+}
+
 impl Merging {
+    // Git's own merge installs conflict-free changes even with --no-commit.
+    pub(crate) fn preflight_pointer(
+        ws: &Workspace,
+        repo: &Repo<'_>,
+        incoming: &str,
+    ) -> Result<Option<Author>> {
+        let Some(session) = super::Session::open(ws, super::Options::default())? else {
+            return Ok(None);
+        };
+        let roster = &session.roster;
+        let history = super::history::History::load(ws, repo.root, incoming)?;
+        let author = Author::local(ws.root(), repo.root, &roster.signers)?;
+        for (file, doc) in inventory(ws)? {
+            let mut side = Files::new();
+            for path in doc.paths.iter().chain([&statement_path(&file)]) {
+                side.insert(path.clone(), repo.at(incoming, path)?);
+            }
+            verify_tip(&file, &doc, roster, &side, &history)?;
+        }
+        Ok(Some(author))
+    }
+
     pub(crate) fn open(
         ws: &Workspace,
         index: &Index,
@@ -117,6 +187,7 @@ impl Merging {
         operation: &Operation,
         progress: &dyn Progress,
         prompt: &mut dyn Interaction,
+        preflighted: Option<Author>,
     ) -> Result<Option<Self>> {
         let local = Trust::load(ws)?;
         if ws.signing_declaration()?.is_none() {
@@ -125,12 +196,17 @@ impl Merging {
             }
             return Ok(None);
         }
-        let local =
+        let mut local =
             local.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
         let (roster, changes) = merge_roster(ws, index, repo, &local, progress, prompt)?;
-        let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
+        let author = match preflighted {
+            Some(author) => author,
+            None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
+        };
         let documents = inventory(ws)?;
-        let history = super::history::History::load(ws, ws.vault_root(), "HEAD")?;
+        let branch = trust::branch(ws, repo.root)?;
+        let history = super::history::History::load(ws, repo.root, "HEAD")?;
+        let incoming = super::history::History::load(ws, repo.root, &operation.incoming)?;
         let common = repo.text(&["merge-base", "HEAD", &operation.incoming])?;
         let mut ours = Files::new();
         let mut theirs = Files::new();
@@ -170,37 +246,13 @@ impl Merging {
                     staged.insert(member.clone(), data);
                 }
             }
-            let mut highest = 0;
-            for side in [&ours, &theirs].into_iter().chain(touched.then_some(&base)) {
-                let Some(bytes) = require(side, &statement)? else {
-                    if doc
-                        .paths
-                        .iter()
-                        .any(|p| side.get(p).is_some_and(Option::is_some))
-                    {
-                        return Err(fail(format!(
-                            "Unsigned merge input for {file}. Restore its statement."
-                        )));
-                    }
-                    continue;
-                };
-                let record = Statement::verify(
-                    bytes,
-                    &roster.repository,
-                    &roster.signers,
-                    file,
-                    &doc.directory,
-                )?;
-                record.verify_members(doc.paths.iter().map(String::as_str))?;
-                for member in &doc.paths {
-                    record.verify_bytes(member, require(side, member)?)?;
-                }
-                highest = highest.max(record.serial);
-            }
-            if touched && highest < history.highest(file, &doc.directory, &roster, highest) {
-                return Err(fail(format!(
-                    "Older signed input for {file}. Restore the newer version before merging."
-                )));
+            let current = verify_tip(file, doc, &roster, &ours, &history)?;
+            local.observe(&branch, file, current, 0, false)?;
+            verify_tip(file, doc, &roster, &theirs, &incoming)?;
+            if touched {
+                verify_side(file, doc, &roster, &base)?;
+            } else {
+                verify_side(file, doc, &roster, &staged)?;
             }
         }
         Ok(Some(Self {
