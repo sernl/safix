@@ -107,6 +107,16 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["resolve", file, root, out] => resolve(Path::new(file), Path::new(root), Path::new(out)),
         ["install", root, machine, user] => installation(Path::new(root), machine, user),
+        ["plan", root, machine, user] => {
+            let user = (!user.is_empty()).then_some(*user);
+            match declaration_file::resolve_machine(Path::new(root), machine, user) {
+                Ok(plan) => {
+                    print!("{}", serde_json::json!(plan));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => fail(&error.to_string()),
+            }
+        }
         ["refusal", file, root] => refusal(Path::new(file), Path::new(root)),
         ["canonicalize", input, output] => canonicalize(Path::new(input), Path::new(output)),
         _ => fail(

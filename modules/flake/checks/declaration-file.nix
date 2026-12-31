@@ -644,6 +644,16 @@
               '') accepted
             )}
             ${compareInstallation "system" "" checkedInstallation}
+            ${import ./declaration-file/plans.nix {
+              inherit
+                lib
+                pkgs
+                dump
+                moduleForm
+                fixtures
+                fleet
+                ;
+            }}
             mkdir rust/command-package
             ${dump} resolve ${fixtures}/command-package/safix.toml ${fixtures} rust/command-package
             ${pkgs.jq}/bin/jq -e '.alice.token.generator.runtimeInputs == ["cat"]' rust/command-package/placements.json

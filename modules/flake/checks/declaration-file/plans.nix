@@ -1,0 +1,127 @@
+{
+  lib,
+  pkgs,
+  dump,
+  moduleForm,
+  fixtures,
+  fleet,
+}:
+let
+  compare =
+    name: root: projection: machine: user:
+    let
+      expected = projection.installation { inherit machine user; };
+    in
+    ''
+      ${dump} plan ${root} ${machine} "${if user == null then "" else user}" > rust/${name}.json
+      ${dump} canonicalize ${pkgs.writeText name (builtins.toJSON expected)} nix/${name}.json
+      diff <(tr ',' '\n' < nix/${name}.json) <(tr ',' '\n' < rust/${name}.json)
+    '';
+  make =
+    { delivery, phase }:
+    let
+      name = "${phase}-${delivery}";
+      boot = phase == "bootloader";
+      person = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
+      host = "age1web";
+      project = pkgs.writeTextDir "safix.toml" ''
+        [project]
+        name = "plan"
+        revision = "1.0"
+        [users.alice]
+        recipient = "${person}"
+        per_host.web.omit.key = {}
+        per_tag.edge.force.extra = {mode = "0600", path = "/srv/one"}
+        [machines.web]
+        recipient = "${host}"
+        tags = ["edge"]
+        identity = {key_file = "/etc/key", ssh_key_paths = [], ssh_key_command = ["/bin/key", "read"], gnupg_home = "/var/keys"}
+        installer = {keep_generations = 0, log = ["key_import"], accept_hibernation = true, accept_unencrypted_identity = true}
+        templates.env = {content = "EXTRA=<safix:extra>", uid = 42, gid = 81, reload_units = ["api.service"], delivery = "${delivery}"}
+        converted_secrets.cert = {from = "extra", type = "x509_certificate", format = "der", path = "/srv/cert", mode = "0440", owner = "api", group = "keys"}
+        [profiles.default]
+        KEY = {held_by = "alice", shared_with = ["web"], needed_for = "${phase}", accept_unencrypted_boot = ${lib.boolToString boot}}
+        EXTRA = {held_by = "alice", shared_with = ["web"], delivery = "${delivery}", restart_units = ["api.service"]}
+      '';
+      native =
+        (moduleForm {
+          flake.safix = {
+            users.alice = {
+              recipient = person;
+              perHost.web.omit.key = { };
+              perTag.edge.force.extra = {
+                mode = "0600";
+                path = _: "/srv/one";
+              };
+              private.key = {
+                neededFor = phase;
+                acceptUnencryptedBoot = boot;
+              };
+              private.extra = {
+                inherit delivery;
+                restartUnits = [ "api.service" ];
+              };
+              sharedWith.web = {
+                key = { };
+                extra = { };
+              };
+            };
+            machines.web = {
+              recipient = host;
+              tags = [ "edge" ];
+              identity = {
+                keyFile = "/etc/key";
+                sshKeyPaths = [ ];
+                sshKeyCommand = [
+                  "/bin/key"
+                  "read"
+                ];
+                gnupgHome = "/var/keys";
+              };
+              installer = {
+                keepGenerations = 0;
+                log = [ "keyImport" ];
+                acceptHibernation = true;
+                acceptUnencryptedIdentity = true;
+              };
+              templates.env = {
+                content = "EXTRA=<safix:extra>";
+                uid = 42;
+                gid = 81;
+                reloadUnits = [ "api.service" ];
+                inherit delivery;
+              };
+              convertedSecrets.cert = {
+                from = "extra";
+                type = "x509_certificate";
+                format = "der";
+                path = "/srv/cert";
+                mode = "0440";
+                owner = "api";
+                group = "keys";
+              };
+            };
+          };
+        }).config.flake.safix.lib;
+    in
+    compare name project native "web" null + compare "${name}-user" project native "web" "alice";
+in
+compare "fleet-system" (fixtures + "/fleet") fleet "web" null
++ compare "fleet-person" (fixtures + "/fleet") fleet "web" "alice"
++ compare "fleet-alone" (fixtures + "/fleet") fleet "alice" "alice"
++ compare "fleet-pending" (fixtures + "/fleet") fleet "spare" null
++ lib.concatMapStrings make (
+  lib.cartesianProductOfSets {
+    delivery = [
+      "copy"
+      "link"
+    ];
+    phase = [
+      "services"
+      "users"
+      "activation"
+      "initrd"
+      "bootloader"
+    ];
+  }
+)
