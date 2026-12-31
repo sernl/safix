@@ -119,6 +119,10 @@ in
       };
 
   config = lib.mkMerge [
+    (common.machineDefaults {
+      inherit cfg;
+      platform = "Finix";
+    })
     {
       safix.secrets =
         let

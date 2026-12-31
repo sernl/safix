@@ -29,10 +29,10 @@ pub(crate) struct Machine {
     pub pending: bool,
     pub owner: Option<String>,
     pub tags: Vec<String>,
-    pub identity: super::machine::Identity,
-    pub installer: super::machine::Installer,
-    pub templates: Named<super::machine::Template>,
-    pub converted_secrets: Named<super::machine::Conversion>,
+    pub(super) identity: super::machine::Identity,
+    pub(super) installer: super::machine::Installer,
+    pub(super) templates: Named<super::machine::Template>,
+    pub(super) converted_secrets: Named<super::machine::Conversion>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -105,10 +105,11 @@ impl Fleet {
             .machines
             .iter()
             .map(|(n, m)| {
-                let mut row = json!({"owner":m.owner,"tags":m.tags});
-                if m.pending {
-                    row["pending"] = json!(true);
-                }
+                let row = if m.pending {
+                    json!({"owner":m.owner,"tags":m.tags,"pending":true})
+                } else {
+                    json!({"owner":m.owner,"tags":m.tags})
+                };
                 (n.clone(), row)
             })
             .collect();
@@ -314,10 +315,11 @@ impl Registry {
             }
         }
         while !open.is_empty() {
-            let Some(&ready) = open
-                .iter()
-                .find(|g| f.groups[**g].members.iter().all(|m| !open.contains(m)))
-            else {
+            let Some(&ready) = open.iter().find(|g| {
+                f.groups
+                    .get(**g)
+                    .is_some_and(|group| group.members.iter().all(|m| !open.contains(m)))
+            }) else {
                 return Err(refuse.at("[groups]", "membership cycle"));
             };
             open.remove(ready);

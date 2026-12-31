@@ -467,6 +467,54 @@ let
         )
     );
 
+  machineDefaults =
+    { cfg, platform }:
+    let
+      declared =
+        if cfg.machine == null || cfg.lib == null then
+          { }
+        else
+          cfg.lib.machineSettings.${cfg.machine} or { };
+      id = declared.identity or { };
+      installer = declared.installer or { };
+      value = source: key: lib.mkIf (source ? ${key}) (lib.mkDefault source.${key});
+      defaults = source: keys: lib.genAttrs keys (value source);
+      unsupported = field: key: {
+        assertion = !(installer ? ${key});
+        message = "safix: safix.toml [machines.${toString cfg.machine}.installer].${field} has no counterpart on ${platform}.";
+      };
+      linux = platform != "nix-darwin";
+      nixos = platform == "NixOS";
+      hibernation = nixos || platform == "System Manager";
+    in
+    {
+      safix = {
+        identity = defaults id [
+          "keyFile"
+          "sshKeyPaths"
+          "sshKeyCommand"
+          "gnupgHome"
+        ];
+        installer = defaults installer (
+          [
+            "keepGenerations"
+            "log"
+          ]
+          ++ lib.optional linux "useTmpfs"
+          ++ lib.optional hibernation "acceptHibernation"
+        );
+        templates = lib.mapAttrs (_: lib.mkDefault) (declared.templates or { });
+        convertedSecrets = lib.mapAttrs (_: lib.mkDefault) (declared.convertedSecrets or { });
+      }
+      // lib.optionalAttrs nixos {
+        initrd.acceptUnencryptedIdentity = value installer "acceptUnencryptedIdentity";
+      };
+      assertions =
+        lib.optional (!linux) (unsupported "use_tmpfs" "useTmpfs")
+        ++ lib.optional (!hibernation) (unsupported "accept_hibernation" "acceptHibernation")
+        ++ lib.optional (!nixos) (unsupported "accept_unencrypted_identity" "acceptUnencryptedIdentity");
+    };
+
   sharedOptions =
     {
       cfg,
@@ -1076,6 +1124,7 @@ in
     wasSet
     secretEntryType
     sharedOptions
+    machineDefaults
     resolvedFor
     assertionsFor
     entryManifest
