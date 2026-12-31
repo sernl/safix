@@ -147,7 +147,7 @@ impl<'a> Scripts<'a> {
             (true, b"new") => Ok(Accepted::New),
             (true, b"both") => Ok(Accepted::Both),
             _ => Err(fail(
-                "Unknown service state. Check connectivity and verify both credentials, then retry rotation.",
+                "Unknown service state. Check connectivity and verify both credentials, then retry safix rotate.",
             )),
         }
     }

@@ -37,7 +37,12 @@ fn main() -> ! {
             eprintln!("safix-git-shim: could not run the real git: {cause}");
             std::process::exit(1);
         });
-    if status.success() && (adding || (saving && arguments.iter().any(|s| s == "commit"))) {
+    if status.success()
+        && saving
+        && arguments
+            .iter()
+            .any(|s| matches!(s.as_str(), "add" | "commit" | "reset"))
+    {
         checkpoint();
     }
     std::process::exit(status.code().unwrap_or(1));

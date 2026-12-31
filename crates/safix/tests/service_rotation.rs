@@ -297,6 +297,29 @@ fn token_change_resumes_at_every_service_observation() {
 }
 
 #[test]
+fn missing_service_tool_stops_before_preparing_a_credential() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let f = project(
+        r#"type = "hex"
+[profiles.default.TOKEN.generate.service]
+verify = "echo old"
+change = "exit 1"
+runtime_inputs = ["safix-absent-service-tool"]
+"#,
+        "original",
+        "",
+    );
+    let head = f.git(&["rev-parse", "HEAD"]);
+    f.run(TIMER)
+        .expect_refusal("missing tool")
+        .says("safix-absent-service-tool");
+    assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
+    assert!(!f.repo.join(RECORD).exists());
+}
+
+#[test]
 fn denied_network_leaves_a_recoverable_pending_value() {
     if !harness::envelope_or_skip() {
         return;
@@ -389,6 +412,9 @@ fn failed_commit_keeps_local_edits_and_retries_only_the_pending_value() {
     f.run(TIMER).expect_refusal("unrelated edit");
     assert_eq!(fs::read(&stamp).unwrap(), b"unrelated edit");
     fs::write(stamp, partial).unwrap();
+    // Die again after Git restores the index but before file repair.
+    api.execute(&f, TIMER, Some(1), false, true);
+    assert!(f.repo.join(".git/safix-rotation.json").exists());
     api.run(&f, TIMER, None);
     assert!(token(&f, GET) == pending && api.active == [pending]);
     assert_eq!(api.changes, 1);
