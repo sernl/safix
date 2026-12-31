@@ -91,6 +91,14 @@ A run without such a record SHALL refuse unless `SAFIX_TRUSTED_SIGNERS` names th
 A clone SHALL refuse a statement with a lower serial than it has seen on this branch or can verify in reachable history for this file, unless given `--allow-older`, and SHALL then name each such file without lowering its record.
 The record SHALL be shared by linked worktrees, and a detached HEAD SHALL use the remote default branch, or `main` when unknown.
 A shallow clone SHALL warn that history is incomplete.
+The clone SHALL require descent from the roster remembered for this branch and SHALL retain the newest roster across branches.
+A parallel line SHALL share an ancestor with that newest roster and every step outside their shared history SHALL be signed by a key still authorized to change the newest roster.
+Accepting an older roster on a new branch or rolling back a known branch SHALL require `--allow-older` and a known ancestor, without resetting either record.
+
+#### Scenario: A branch predates a removal
+
+- **WHEN** a new branch starts before a signer was removed and that signer adds a signed value there
+- **THEN** the clone refuses its older roster before delivering the value
 
 #### Scenario: Returning to a branch
 

@@ -271,15 +271,14 @@ impl Session {
             ));
         }
         let bytes = trust::current(ws)?;
-        let roster = trust::verify_chain(ws, &bytes, local.as_ref(), pins.as_ref())?;
+        let mut trust = local.unwrap_or_default();
+        let roster = trust.accept(ws, &bytes, pins.as_ref(), options.allow_older)?;
         let changes = differences(ws, &roster, &declared.signers)?;
         if !changes.is_empty() {
             return Err(fail(format!(
                 "The trusted roster differs from the declarations:\n{changes}Review with safix sign --roster."
             )));
         }
-        let mut trust = local.unwrap_or_default();
-        trust.advance(&roster, &bytes);
         let session = Self::snapshot(ws, options, roster, &mut trust, pins.is_none())?;
         if pins.is_none() {
             trust.save(ws)?;
@@ -296,7 +295,7 @@ impl Session {
     pub(crate) fn enrolling(&self, ws: &Workspace) -> Result<Self> {
         let mut trust = Trust::load(ws)?.ok_or_else(super::malformed)?;
         let previous = trust::current(ws)?;
-        let roster = trust::verify_chain(ws, &previous, Some(&trust), None)?;
+        let roster = trust.accept(ws, &previous, None, false)?;
         let declared = ws.signing_declaration()?.ok_or_else(super::malformed)?;
         if roster != self.roster || roster.signers != declared.signers {
             return Err(fail(
@@ -398,8 +397,10 @@ impl Session {
         }
         let _lock = self.persist.then(|| trust::lock(ws)).transpose()?;
         let mut trust = if self.persist {
-            let local = Trust::load(ws)?.ok_or_else(super::malformed)?;
-            if local.trusted.as_ref() != Some(&self.roster) {
+            let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;
+            if local.accept(ws, &trust::current(ws)?, None, self.options.allow_older)?
+                != self.roster
+            {
                 return Err(fail(
                     "Trust changed while reading files. Review safix trust --show and retry.",
                 ));

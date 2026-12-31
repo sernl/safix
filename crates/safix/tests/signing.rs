@@ -832,12 +832,122 @@ fn merge_incoming(p: &Project) {
 }
 
 #[test]
+fn roster_rollback_is_refused_across_linked_checkouts() {
+    let p = Project::new();
+    let f = &p.fixture;
+    f.git(&["branch", "-M", "main"]);
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let (bob, public) = f.signing_key("other");
+    fs::write(
+        &path,
+        format!(
+            "{original}\n[signing.signers.bob]\nkey = '{}'\n",
+            public.trim()
+        ),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "support a second signer"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("add signer");
+    let previous = f.git(&["rev-parse", "HEAD"]);
+    let other = f.work.join("linked");
+    f.git(&[
+        "worktree",
+        "add",
+        "--detach",
+        other.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let linked = || {
+        f.run_env(
+            &[
+                "--entry",
+                other.join("safix.toml").to_str().unwrap(),
+                "get",
+                "alice",
+                "api_token",
+            ],
+            None,
+            &[
+                ("SAFIX_NIX", "/absent/nix"),
+                ("SAFIX_REPO_ROOT", other.to_str().unwrap()),
+            ],
+        )
+    };
+    assert_eq!(linked().expect_success("shared tip").stdout, b"original");
+    fs::write(&path, original).unwrap();
+    f.git(&["commit", "-qam", "remove second signer"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("remove signer");
+    let current = f.git(&["rev-parse", "HEAD"]);
+    let refused = linked();
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("roster"),
+        "{}",
+        refused.stderr
+    );
+    f.git(&["switch", "-qc", "stale", previous.trim()]);
+    let read = ["get", "alice", "api_token"];
+    let refused = p.run(&read, None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("--allow-older"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(
+        p.run(&["--allow-older", "get", "alice", "api_token"], None)
+            .expect_success("deliberate read")
+            .stdout,
+        b"original"
+    );
+    // Another clone, unaware of the removal, signs a new value on this old line.
+    let record = f.repo.join(".git/safix-trust");
+    let trust = fs::read(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    let pin = safix_core::signing::fingerprint(public.trim()).unwrap();
+    let alice = fs::read_to_string(format!("{}.pub", p.key)).unwrap();
+    let pins = format!(
+        "{pin},{}",
+        safix_core::signing::fingerprint(alice.trim()).unwrap()
+    );
+    f.run_env(
+        &["set", "alice", "api_token"],
+        Some("replaced"),
+        &[
+            ("SAFIX_NIX", "/absent/nix"),
+            ("SAFIX_TRUSTED_SIGNERS", &pins),
+            ("SAFIX_SIGNING_KEY", bob.to_str().unwrap()),
+        ],
+    )
+    .expect_success("write from the older clone");
+    fs::write(record, trust).unwrap();
+    let refused = p.run(&read, None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("roster"),
+        "{}",
+        refused.stderr
+    );
+    f.git(&["branch", "-f", "main", previous.trim()]);
+    f.git(&["switch", "-q", "main"]);
+    let refused = p.run(&read, None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("roster"),
+        "{}",
+        refused.stderr
+    );
+    f.git(&["switch", "-q", "--detach", current.trim()]);
+    assert_eq!(
+        p.run(&read, None).expect_success("original main").stdout,
+        b"original"
+    );
+}
+
+#[test]
 fn independent_roster_updates_need_both_parents_and_approval() {
     let p = Project::new();
     let path = p.fixture.repo.join("safix.toml");
     let common = fs::read_to_string(&path).unwrap();
-    let trust = p.fixture.repo.join(".git/safix-trust");
-    let anchor = fs::read(&trust).unwrap();
     let branch = p.fixture.git(&["branch", "--show-current"]);
     let (carol, _) = p.fixture.new_identity("carol");
     let bob = format!("\n[users.bob]\nrecipient = \"{}\"\n", p.fixture.bob);
@@ -851,9 +961,24 @@ fn independent_roster_updates_need_both_parents_and_approval() {
     p.fixture.git(&["switch", "-qc", "incoming"]);
     update(&bob);
     p.fixture.git(&["switch", "-q", branch.trim()]);
-    // The other writer starts from the same trust anchor, not the incoming branch's tip.
-    fs::write(&trust, anchor).unwrap();
+    let read = ["get", "alice", "api_token"];
+    assert_eq!(
+        p.run(&read, None).expect_success("return to main").stdout,
+        b"original"
+    );
     update(&carol);
+    p.fixture.git(&["switch", "-q", "incoming"]);
+    assert_eq!(
+        p.run(&read, None)
+            .expect_success("return to incoming")
+            .stdout,
+        b"original"
+    );
+    p.fixture.git(&["switch", "-q", branch.trim()]);
+    assert_eq!(
+        p.run(&read, None).expect_success("sibling roster").stdout,
+        b"original"
+    );
     merge_incoming(&p);
     let merged = format!("{common}{bob}{carol}");
     let renamed = merged.replace("signing_key = ", "[signing.signers.delegate]\nkey = ");
