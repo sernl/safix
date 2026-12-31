@@ -186,7 +186,9 @@ safix sign --user alice
 safix sign --user alice --machine studio
 ```
 
-An unrestricted signer compares both plans, including template text, ownership, permissions, service actions, identity commands and early boot settings.
+An unrestricted signer reviews the template text, ownership, permissions, service actions, identity commands and early boot settings.
+After the first signature, safix shows only changes and counts unchanged entries.
+Add `--full` to see the whole installation.
 The approval names each source by repository path, not ciphertext digest.
 Rotation and recipient changes do not change the plan unless they also change the installation.
 The review copy and signature are public, so never put a secret in a template or command argument.

@@ -115,7 +115,7 @@ fn deliver(input: &[String], remote: bool) -> Outcome {
     )?;
     Ok(ExitCode::SUCCESS)
 }
-pub(super) fn sign(subject: &str, machine: Option<&str>, user: bool) -> Outcome {
+pub(super) fn sign(subject: &str, machine: Option<&str>, user: bool, full: bool) -> Outcome {
     if std::iter::once(subject)
         .chain(machine)
         .any(|name| name.is_empty() || name.starts_with('-'))
@@ -124,7 +124,7 @@ pub(super) fn sign(subject: &str, machine: Option<&str>, user: bool) -> Outcome 
             form: grammar::SIGN.form,
         });
     }
-    host::sign(&workspace()?, subject, machine, user, &Terminal)?;
+    host::sign(&workspace()?, subject, machine, user, full, &Terminal)?;
     Ok(ExitCode::SUCCESS)
 }
 

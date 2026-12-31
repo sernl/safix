@@ -16,6 +16,7 @@ use crate::progress::Progress;
 pub(super) use merge::merge;
 use parts::Parts;
 pub(crate) use parts::Selection;
+pub(super) use review::difference;
 use serde_json::Value;
 
 pub(super) const PATH: &str = ".safix/declarations";

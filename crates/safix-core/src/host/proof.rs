@@ -143,7 +143,7 @@ pub(super) fn prepare(
 ) -> Result<Proof> {
     let target = bundle.target();
     let policy = project(ws, bundle)?;
-    plans::approve(ws, &target, &policy, progress)?;
+    plans::approve(ws, &target, &policy, false, progress)?;
     let proof = Proof::collect(&target, |vault, at| {
         plans::required(if vault { ws.vault_root() } else { ws.root() }, at)
     })?;
@@ -267,7 +267,10 @@ impl Proof {
                 .ok_or_else(invalid)
         })?;
         let roster = chain.tip;
-        let recipients = roster.recipients.get(bundle.subject()).ok_or_else(invalid)?;
+        let recipients = roster
+            .recipients
+            .get(bundle.subject())
+            .ok_or_else(invalid)?;
         match bundle.recipient() {
             Some(key) if !recipients.contains(key) => return Err(invalid()),
             None if !bundle.manifest.user_mode && !recipients.is_empty() => return Err(invalid()),

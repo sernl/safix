@@ -161,6 +161,7 @@ pub fn sign(
     subject: &str,
     machine: Option<&str>,
     user: bool,
+    full: bool,
     progress: &dyn Progress,
 ) -> Result<()> {
     let target = crate::signing::MachineTarget {
@@ -172,8 +173,13 @@ pub fn sign(
             crate::signing::MachineScope::System
         },
     };
-    crate::signing::plans::approve(workspace, &target, &policy(workspace, &target)?, progress)?;
-    Ok(())
+    crate::signing::plans::approve(
+        workspace,
+        &target,
+        &policy(workspace, &target)?,
+        full,
+        progress,
+    )
 }
 
 /// Write an offline bundle, or send it directly over a verified SSH connection.

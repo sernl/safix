@@ -332,9 +332,17 @@ impl Target {
         Ok(())
     }
 
-    pub(crate) fn restore(&self, workspace: &Workspace, edited: &str, original: &str) -> Result<()> {
+    pub(crate) fn restore(
+        &self,
+        workspace: &Workspace,
+        edited: &str,
+        original: &str,
+    ) -> Result<()> {
         if workspace.read_relative(&self.relative)?.as_deref() != Some(edited) {
-            return Err(invalid(&self.relative, "changed while signing; restore the original by hand"));
+            return Err(invalid(
+                &self.relative,
+                "changed while signing; restore the original by hand",
+            ));
         }
         atomic_write(&workspace.absolute(&self.relative)?, original)
     }

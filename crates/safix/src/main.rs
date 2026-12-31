@@ -603,21 +603,25 @@ fn manage(action: safix_core::signing::Action<'_>) -> Result<ExitCode, Refusal> 
 
 fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
     use safix_core::signing::Action;
+    let (args, full) = match args {
+        [flag, rest @ ..] | [rest @ .., flag] if flag == grammar::FULL.spelling => (rest, true),
+        _ => (args, false),
+    };
     manage(match args {
-        [arg] if arg == grammar::ADOPT.spelling => Action::Adopt,
-        [arg] if arg == grammar::ROSTER.spelling => Action::Roster,
-        [arg] if arg == grammar::DECLARATIONS.spelling => Action::Declarations,
-        [arg] if arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
         [flag, name] if matches!(flag.as_str(), "--machine" | "--user") => {
-            return hosts::sign(name, None, flag == "--user");
+            return hosts::sign(name, None, flag == "--user", full);
         }
         [m, machine, u, person] if u == "--user" && m == "--machine" => {
-            return hosts::sign(person, Some(machine), true);
+            return hosts::sign(person, Some(machine), true, full);
         }
         [u, person, m, machine] if u == "--user" && m == "--machine" => {
-            return hosts::sign(person, Some(machine), true);
+            return hosts::sign(person, Some(machine), true, full);
         }
-        [path] if !path.starts_with('-') => Action::File(path),
+        [arg] if !full && arg == grammar::ADOPT.spelling => Action::Adopt,
+        [arg] if !full && arg == grammar::ROSTER.spelling => Action::Roster,
+        [arg] if !full && arg == grammar::DECLARATIONS.spelling => Action::Declarations,
+        [arg] if !full && arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
+        [path] if !full && !path.starts_with('-') => Action::File(path),
         _ => {
             return Err(Refusal::Usage {
                 form: grammar::SIGN.form,

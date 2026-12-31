@@ -1078,6 +1078,14 @@ fn personal_plan_survives_rotation_but_not_relocation_or_deletion() {
     assert!(!out.exists());
     let review = p.approve(&build);
     assert!(review.stderr.contains("/tmp/moved") && review.stderr.contains("%r/safix/api_token"));
+    assert!(
+        review.stderr.contains("entries unchanged")
+            && !review.stderr.contains("Identity: age file")
+    );
+    let full = p
+        .run(&["sign", "--user", "alice", "--full"], None)
+        .expect_success("inspect approved plan");
+    assert!(full.stderr.contains("/tmp/moved") && full.stderr.contains("Identity: age file"));
     fs::remove_file(plan).unwrap();
     assert!(!p.run(&["check"], None).succeeded());
 }

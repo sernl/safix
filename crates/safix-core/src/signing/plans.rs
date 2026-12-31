@@ -200,10 +200,47 @@ pub(crate) fn check(ws: &Workspace, session: &Session) -> Result<()> {
     Ok(())
 }
 
+fn entries(bytes: &[u8]) -> Result<BTreeMap<String, serde_json::Value>> {
+    let mut policy: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| malformed())?;
+    let mut entries = BTreeMap::new();
+    for (field, kind) in [("secrets", "install"), ("templates", "render")] {
+        let values = policy["manifest"][field]
+            .as_array_mut()
+            .ok_or_else(malformed)?;
+        for entry in values.drain(..) {
+            let name = entry["name"].as_str().ok_or_else(malformed)?;
+            if entries.insert(format!("{kind} {name}"), entry).is_some() {
+                return Err(malformed());
+            }
+        }
+    }
+    entries.insert("installation settings".into(), policy);
+    Ok(entries)
+}
+
+fn review_changes(old: &[u8], new: &[u8], display: &mut String) -> Result<()> {
+    use std::fmt::Write as _;
+    let before = entries(old)?;
+    let after = entries(new)?;
+    let unchanged = before
+        .iter()
+        .filter(|(key, value)| {
+            key.as_str() != "installation settings" && after.get(*key) == Some(*value)
+        })
+        .count();
+    display.push_str(&super::declarations::difference(&before, &after));
+    let _ = writeln!(
+        display,
+        "{unchanged} entries unchanged. Use --full with safix sign for both plans."
+    );
+    Ok(())
+}
+
 pub(crate) fn approve(
     ws: &Workspace,
     target: &MachineTarget,
     policy: &Policy,
+    full: bool,
     progress: &dyn Progress,
 ) -> Result<()> {
     let session = ws
@@ -220,7 +257,7 @@ pub(crate) fn approve(
     let prior = current(scene, &lineage, local.as_ref(), &at)?;
     let roster: &Roster = &session.roster;
     let mut display = format!(
-        "{:?} installation of {:?} on {:?}\nPrevious plan:\n",
+        "{:?} installation of {:?} on {:?}\n",
         target.scope, target.subject, target.machine
     );
     if let Some(bytes) = prior.as_deref() {
@@ -238,15 +275,24 @@ pub(crate) fn approve(
             )
             .is_ok()
         {
+            if full {
+                policy.describe(&mut display);
+                progress.write(&display);
+            }
             return Ok(());
         }
-        let previous: Policy = serde_json::from_slice(&old).map_err(|_| malformed())?;
-        previous.describe(&mut display);
-    } else {
-        display.push_str("  No previously signed installation.\n");
+        if full {
+            display.push_str("Previous plan:\n");
+            let previous: Policy = serde_json::from_slice(&old).map_err(|_| malformed())?;
+            previous.describe(&mut display);
+        } else {
+            review_changes(&old, &normalized, &mut display)?;
+        }
     }
-    display.push_str("New plan:\n");
-    policy.describe(&mut display);
+    if prior.is_none() || full {
+        display.push_str("New plan:\n");
+        policy.describe(&mut display);
+    }
     if session.options.unattended
         || !session.persist
         || crate::terminal::ask("", &format!("{display}Sign this installation plan? [y/N] "))

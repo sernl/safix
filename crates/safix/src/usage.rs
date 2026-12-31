@@ -137,13 +137,14 @@ safix sign --adopt
 safix sign --roster
 safix sign --declarations
 safix sign --new-roster
-safix sign --machine NAME
-safix sign --user PERSON [--machine NAME]
+safix sign --machine NAME [--full]
+safix sign --user PERSON [--machine NAME] [--full]
 
 Review one ciphertext and its records, adopt signing in a clean tree, approve
 a roster or declaration change, or replace the repository identity after losing
 the last key. --declarations shows the old and new rules before signing them.
 Review a system or personal installation plan before bundling or deploying.
+After the first approval, only changes are shown. Use --full for both plans.
 Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
 ";
 pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";

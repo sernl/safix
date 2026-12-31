@@ -10,11 +10,12 @@ For a [signed project](../../guides/signing.md#sign-an-installation-plan), the t
 ## sign an installation
 
 ```text
-safix sign --machine NAME
-safix sign --user PERSON [--machine NAME]
+safix sign --machine NAME [--full]
+safix sign --user PERSON [--machine NAME] [--full]
 ```
 
-An unrestricted signer reviews the previous and proposed installation at a terminal.
+An unrestricted signer reviews the installation at a terminal.
+After the first approval only changes are shown, unless you request both plans with `--full`.
 Approval commits the statement, review copy and any required history.
 The plan identifies stored paths rather than current ciphertext digests.
 

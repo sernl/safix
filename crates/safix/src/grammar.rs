@@ -602,19 +602,20 @@ pub(crate) const ADOPT: Flag = Flag::switch("--adopt");
 pub(crate) const ROSTER: Flag = Flag::switch("--roster");
 pub(crate) const DECLARATIONS: Flag = Flag::switch("--declarations");
 pub(crate) const NEW_ROSTER: Flag = Flag::switch("--new-roster");
+pub(crate) const FULL: Flag = Flag::switch("--full");
 pub(crate) const TRUST_SHOW: Flag = Flag::switch("--show");
 pub(crate) const FORGET: Flag = Flag::switch("--forget");
 pub(crate) const SIGN: Grammar = Grammar {
     name: "sign",
-    form: "sign <file> | sign --adopt | sign --roster | sign --declarations | sign --new-roster | sign --machine NAME | sign --user PERSON [--machine NAME]",
+    form: "sign <file> | sign --adopt | sign --roster | sign --declarations | sign --new-roster | sign --machine NAME [--full] | sign --user PERSON [--machine NAME] [--full]",
     summary: "review and sign files, declarations or the roster",
     forms: &[
         form(&[], &[Kind::Path]),
         form(&[ADOPT], &[]),
         form(&[ROSTER], &[]),
         form(&[DECLARATIONS], &[]),
-        form(&[MACHINE], &[]),
-        form(&[USER, MACHINE], &[]),
+        form(&[MACHINE, FULL], &[]),
+        form(&[USER, MACHINE, FULL], &[]),
         form(&[NEW_ROSTER], &[]),
     ],
 };
