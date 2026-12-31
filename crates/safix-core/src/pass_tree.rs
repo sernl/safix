@@ -348,6 +348,13 @@ impl PassTree {
 }
 
 impl Endpoint for PassTree {
+    fn unauthenticated(&self, _address: &str) -> Option<&Path> {
+        match &self.tool {
+            Tool::Passage { root } => Some(root),
+            Tool::Gopass => None,
+        }
+    }
+
     fn target(&self) -> &'static str {
         self.word()
     }

@@ -629,6 +629,16 @@ pub fn prepare<'w>(
     }
     let contract = workspace.contract()?;
     let mut order = resolve(workspace, user, selection, &specs, contract)?;
+    workspace.verify_rules(|| {
+        let mut inputs = BTreeSet::new();
+        reach(&specs, order.clone(), &mut inputs);
+        crate::signing::declarations::Selection::delivery(
+            workspace.profile(),
+            user,
+            &inputs,
+            selection,
+        )
+    })?;
     let mut passed_over = Vec::new();
     let mut transient = BTreeSet::new();
     if missing.is_some() {

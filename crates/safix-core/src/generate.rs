@@ -302,6 +302,43 @@ pub fn run_order(
     walk(workspace, progress, interaction, user, order, options)
 }
 
+/// What the generators of `order` that have something to mint write.
+///
+/// # Errors
+///
+/// Whatever reading the declarations or a governed document refuses.
+pub(crate) fn writes<'w>(
+    workspace: &'w Workspace,
+    user: &str,
+    order: &[String],
+    options: Options,
+) -> Result<Vec<&'w Placement>> {
+    let mut files = Vec::new();
+    let Some(mine) = workspace.generator_plan()?.for_user(user) else {
+        return Ok(files);
+    };
+    for generator in order {
+        let mut minted = Vec::new();
+        let mut missing = options.regenerate;
+        for output in mine.outputs.get(generator).into_iter().flatten() {
+            let placement = workspace.resolve(user, output)?;
+            let target = match &placement.public {
+                Some(file) => Target::Public { file: file.clone() },
+                None => Target::Secret {
+                    file: placement.file.clone(),
+                    key: placement.key.clone(),
+                },
+            };
+            missing = missing || !holds_a_value(workspace, &target)?;
+            minted.push(placement);
+        }
+        if missing {
+            files.extend(minted);
+        }
+    }
+    Ok(files)
+}
+
 /// The walk itself: the probe once, then each generator in turn.
 fn walk(
     workspace: &Workspace,
@@ -315,6 +352,12 @@ fn walk(
         return Ok(0);
     }
     workspace.refuse_unwalkable_storage()?;
+    if workspace.signed.is_some() {
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::generators(user, order),
+            &writes(workspace, user, order, options)?,
+        )?;
+    }
 
     let fragments = prepare_fragments(workspace, user, order, options.allow_disk_staging)?;
 
@@ -633,9 +676,7 @@ fn preflight(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
-    for placement in &records.stamps {
-        workspace.prepare_write(&placement.file)?;
-    }
+    workspace.prepare_writes(&records.stamps)?;
     Ok(distinct)
 }
 

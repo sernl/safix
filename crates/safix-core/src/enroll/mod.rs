@@ -207,6 +207,7 @@ pub fn run(
 ) -> Result<Run> {
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
+        workspace.verify_rules(|| crate::signing::declarations::Selection::one("hook/enroll"))?;
     }
     if let Some(request) = &options.plugin {
         return plugin::run(workspace, progress, user, request, options);
@@ -1207,9 +1208,9 @@ impl Ceremony<'_> {
     fn rewrap(&mut self) -> Result<()> {
         let mut fresh = declarations(&self.workspace);
         if let Some(session) = &self.workspace.signed {
-            fresh.signed = Some(session.enrolling(&fresh)?);
+            fresh.signed = Some(session.enrolling(&fresh, true)?);
         }
-        let status = fix::run(&fresh, self.progress, true, false)?;
+        let status = fix::converge(&fresh, self.progress, true, false)?;
         if status != 0 {
             return Err(Error::RewrapUnschedulable {
                 cause: format!("a governed file's re-wrap exited {status}; nothing was committed"),

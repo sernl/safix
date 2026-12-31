@@ -1,6 +1,6 @@
 //! Only the operator can choose between competing edits.
 
-use std::io::{self, IsTerminal as _, Write as _};
+use std::io::{self, IsTerminal as _};
 use std::process::ExitCode;
 
 use safix_core::merge::{self, Choices, Conflict, Side};
@@ -9,21 +9,17 @@ use crate::{Refusal, grammar, output};
 
 fn ask(conflict: &Conflict<'_>) -> Option<Side> {
     let input = io::stdin();
-    let mut terminal = io::stderr().lock();
-    if !input.is_terminal() || !terminal.is_terminal() {
+    if !input.is_terminal() || !io::stderr().is_terminal() {
         return None;
     }
-    writeln!(
-        terminal,
-        "{}\n  ours (2): {}\n  theirs (3): {}",
-        conflict.names.join(", "),
-        conflict.ours,
-        conflict.theirs
-    )
-    .ok()?;
+    // One name to a line, and none able to start a line of its own.
+    for name in conflict.names {
+        output::errln!("{}", output::inline(name));
+    }
+    output::errln!("  ours (2): {}", output::inline(&conflict.ours));
+    output::errln!("  theirs (3): {}", output::inline(&conflict.theirs));
     loop {
-        write!(terminal, "Keep [o]urs or [t]heirs, [s]how or [q]uit? ").ok()?;
-        terminal.flush().ok()?;
+        output::err!("Keep [o]urs or [t]heirs, [s]how or [q]uit? ");
         let mut answer = String::new();
         input.read_line(&mut answer).ok()?;
         match answer.trim() {
@@ -31,9 +27,9 @@ fn ask(conflict: &Conflict<'_>) -> Option<Side> {
             "theirs" | "t" => return Some(Side::Theirs),
             "show" | "s" => {
                 for (name, side) in [("ours", Side::Ours), ("theirs", Side::Theirs)] {
-                    write!(terminal, "{name}: ").ok()?;
-                    conflict.reveal(side, &mut terminal).ok()?;
-                    writeln!(terminal).ok()?;
+                    output::err!("{name}: ");
+                    conflict.reveal(side, &mut output::Stderr).ok()?;
+                    output::errln!();
                 }
             }
             "" | "quit" | "q" => return None,
@@ -44,14 +40,10 @@ fn ask(conflict: &Conflict<'_>) -> Option<Side> {
 
 fn confirm_recipients() -> bool {
     let input = io::stdin();
-    let mut terminal = io::stderr().lock();
-    if !input.is_terminal()
-        || !terminal.is_terminal()
-        || write!(terminal, "Grant the listed new recipients access? [y/N] ").is_err()
-        || terminal.flush().is_err()
-    {
+    if !input.is_terminal() || !io::stderr().is_terminal() {
         return false;
     }
+    output::err!("Grant the listed new recipients access? [y/N] ");
     let mut answer = String::new();
     input.read_line(&mut answer).is_ok() && matches!(answer.trim(), "yes" | "y")
 }
@@ -112,7 +104,7 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         let workspace = crate::workspace()?;
         merge::setup(&workspace)?;
         output::err!(
-            "Installed this clone's driver. Review .gitattributes in {}.\n",
+            "Installed this clone's driver. Signed conflicts still need safix merge. In {}, review the attributes with git add .gitattributes && git diff --cached -- .gitattributes.\n",
             workspace.vault_root().display()
         );
     } else {

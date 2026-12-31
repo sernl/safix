@@ -127,6 +127,7 @@ Use --ours-all or --theirs-all for disputed entries only.
 Use --accept-recipients to authorize the listed new SOPS recipients without prompting.
 During rebase ours is the checkout being rebased onto, theirs the replayed commit.
 Use --setup to install this clone's merge driver and update .gitattributes.
+Signed files still need safix merge, even with the driver installed.
 Only Git should invoke --driver with its three temporary files and the path.
 ";
 
@@ -134,10 +135,12 @@ pub const SIGN: &str = "\
 safix sign <file>
 safix sign --adopt
 safix sign --roster
+safix sign --declarations
 safix sign --new-roster
 
 Review one ciphertext and its records, adopt signing in a clean tree, approve
-a roster change, or replace the repository identity after losing the last key.
+a roster or declaration change, or replace the repository identity after losing
+the last key. --declarations shows the old and new rules before signing them.
 Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
 ";
 pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
@@ -183,8 +186,10 @@ The governed set is the union of the files the declarations imply and the ones
 named in flake.safix.extraGovernedFiles. A file left out of it is a file a change
 of audience reaches for every other file and not for that one.
 
-It does not commit: re-wrapping every governed file is a diff worth reading
-first. It does not revoke either. A person removed from an audience has already
+In a signed project fix commits the files, signatures and .sops.yaml together.
+Review that commit with git show. Commit your declaration edits separately.
+Without signing, review git diff and commit the result yourself.
+Re-wrapping does not revoke access to old values. A removed reader has already
 read every value in the file, and re-wrapping the data key does not unread it;
 revoking means a new value, which is `set` or `rotate`.
 
@@ -2210,7 +2215,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
-  safix sign     <file> | --adopt | --roster | --new-roster  review and sign files or the roster
+  safix sign     <file> | --adopt | --roster | --declarations | --new-roster  review and sign files, declarations or the roster
   safix trust    [--show | --forget]                compare and remember signer fingerprints
   safix fix      [--yes]                            converge policy and ciphertext
   safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts

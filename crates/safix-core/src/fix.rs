@@ -7,11 +7,8 @@
 //! declare a name, because each of those is a decision rather than a
 //! convergence.
 //!
-//! The two halves run in this order and not the other: re-wrapping first
-//! re-wraps to a policy that is about to change.
-//!
-//! It does not commit. Re-wrapping every governed file is a diff worth reading
-//! before it becomes history.
+//! Signed projects commit the file and signature together after one review of
+//! the access changes. Unsigned projects leave the changes for review in Git.
 //!
 //! # Why the fan-out is bounded by one on the interactive path
 //!
@@ -123,6 +120,21 @@ pub fn run(
     assume_yes: bool,
     rollback: bool,
 ) -> Result<i32> {
+    let before = heads(workspace)?;
+    let status = converge(workspace, progress, assume_yes, rollback)?;
+    if status == 0 && workspace.signed.is_some() {
+        report_commits(workspace, progress, &before)?;
+    }
+    Ok(status)
+}
+
+/// [`run`] without the closing report, for a caller that commits more after it.
+pub(crate) fn converge(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    assume_yes: bool,
+    rollback: bool,
+) -> Result<i32> {
     scratch::set_floor(workspace.vault_root());
     scratch::set_floor(workspace.root());
     let _guard = scratch::Guard;
@@ -136,9 +148,6 @@ pub fn run(
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
     let audiences = workspace.audiences()?;
     for relative in &managed {
-        if workspace.signed.is_some() && workspace.vault_exists(relative)? {
-            workspace.prepare_write(relative)?;
-        }
         if crate::ciphertext::Format::from_path(Path::new(relative))?
             == crate::ciphertext::Format::Age
             && let Some(audience) = file_audience(audiences, relative)
@@ -148,11 +157,41 @@ pub fn run(
     }
 
     let moves = planned_moves(workspace, rollback)?;
-    if workspace.signed.is_some() {
-        for document in &moves.fresh {
-            workspace.prepare_write(&document.opaque_file)?;
+    if let Some(session) = &workspace.signed {
+        use crate::signing::{Losses, Write};
+        let mut writes = Vec::new();
+        for relative in &managed {
+            if workspace.vault_exists(relative)? {
+                writes.push(Write {
+                    file: relative,
+                    entry: None,
+                });
+            }
         }
+        if !rollback {
+            let placements = &workspace.placements()?.0;
+            for moved in moves.fresh.iter().chain(&moves.merging) {
+                writes.extend(
+                    placements
+                        .values()
+                        .flat_map(std::collections::BTreeMap::values)
+                        .filter(|p| {
+                            p.file == moved.opaque_file
+                                && moved.keys.iter().any(|(opaque, _)| *opaque == p.key)
+                        })
+                        .map(Write::from),
+                );
+            }
+        }
+        let losses = if assume_yes {
+            Losses::Show
+        } else {
+            Losses::Ask
+        };
+        session.approve(workspace, &writes, losses)?;
     }
+    // The answer just given covers what sops would ask about each file.
+    let assume_yes = assume_yes || workspace.signed.is_some();
     if let Some(status) = scratch::interrupted() {
         return Ok(status);
     }
@@ -163,7 +202,7 @@ pub fn run(
 
     let noted = match relocate(workspace, progress, rollback, &moves.fresh)? {
         RelocateOutcome::Interrupted(status) => return Ok(status),
-        RelocateOutcome::Moved => true,
+        RelocateOutcome::Moved => workspace.signed.is_none(),
         RelocateOutcome::Nothing => false,
     };
     if noted {
@@ -185,23 +224,79 @@ pub fn run(
     if let Some(status) = carry(workspace, progress, rollback, &moves.merging, None)? {
         return Ok(status);
     }
-    if !noted && !moves.merging.is_empty() {
-        progress.write(RELOCATION_NOTE);
-    }
     if let Some(session) = &workspace.signed {
-        session.commit(
+        write_policy(workspace, progress)?;
+        let ignored =
+            workspace.vault_root() != workspace.root() && ensure_vault_gitignore(workspace)?;
+        session.commit_with(
             workspace,
             progress,
             "chore(safix): update signed recipients",
             &[],
+            if ignored { &[".gitignore"] } else { &[] },
+            &[".sops.yaml"],
         )?;
-        write_policy(workspace, progress)?;
         if workspace.vault_root() != workspace.root() {
-            ensure_vault_gitignore(workspace)?;
             workspace.record_vault_commit(progress)?;
         }
+    } else if !noted && !moves.merging.is_empty() {
+        progress.write(RELOCATION_NOTE);
     }
     Ok(0)
+}
+
+/// Each repository a run can commit in, with the commit it is at.
+fn heads(workspace: &Workspace) -> Result<Vec<(PathBuf, String)>> {
+    if workspace.signed.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut roots = vec![workspace.vault_root()];
+    if workspace.root() != workspace.vault_root() {
+        roots.push(workspace.root());
+    }
+    roots
+        .into_iter()
+        .map(|root| Ok((root.to_owned(), workspace.git().head_oid(root)?)))
+        .collect()
+}
+
+/// Say what a signed run committed and what it left for the operator.
+fn report_commits(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    before: &[(PathBuf, String)],
+) -> Result<()> {
+    let mut committed = false;
+    for (index, (root, head)) in before.iter().enumerate() {
+        if workspace.git().head_oid(root)? == *head {
+            continue;
+        }
+        committed = true;
+        let changes = match (before.len(), index) {
+            (1, _) => "signed file or policy changes",
+            (_, 0) => "signed file changes",
+            _ => "policy or vault pointer changes",
+        };
+        log(
+            progress,
+            &format!(
+                "safix: committed {changes} in {}. Review with: git -C {} log -p {}..",
+                crate::signing::place(workspace, root),
+                crate::workspace::portable_vault::quoted(&root.display().to_string()),
+                workspace.git().short(root, head)?
+            ),
+        );
+    }
+    if !committed {
+        log(
+            progress,
+            "safix: nothing changed, so nothing was committed.",
+        );
+    }
+    for line in crate::signing::uncommitted(workspace)? {
+        log(progress, &line);
+    }
+    Ok(())
 }
 
 /// Re-wrap every governed file to the policy just written, returning the status
@@ -212,7 +307,14 @@ fn rewrap(
     managed: &[String],
     assume_yes: bool,
 ) -> Result<i32> {
-    progress.write(NOT_REVOCATION);
+    if workspace.signed.is_some() {
+        progress.write(
+            "Removed readers may have kept old values. Replace those values with \
+             safix set <user> <name> or safix rotate <user> <name>.\n",
+        );
+    } else {
+        progress.write(NOT_REVOCATION);
+    }
 
     let mut sops_files = Vec::new();
     for relative in managed {
@@ -950,10 +1052,11 @@ fn ensure_parent(path: &Path) -> Result<()> {
 /// when it is missing — the migration's write half; the check-finding half is
 /// `Finding::VaultGitignoreMissing`.
 ///
-/// A no-op when the vault's `.gitignore` already covers it.
-fn ensure_vault_gitignore(workspace: &Workspace) -> Result<()> {
+/// Returns whether it changed the file, which is not when the vault's
+/// `.gitignore` already covers it.
+fn ensure_vault_gitignore(workspace: &Workspace) -> Result<bool> {
     if workspace.vault_gitignore_covers_rules()? {
-        return Ok(());
+        return Ok(false);
     }
     let path = workspace.vault_absolute(".gitignore")?;
     let mut text = workspace
@@ -968,7 +1071,8 @@ fn ensure_vault_gitignore(workspace: &Workspace) -> Result<()> {
     std::fs::write(&path, text).map_err(|cause| Error::FileUnwritable {
         path: path.display().to_string(),
         cause,
-    })
+    })?;
+    Ok(true)
 }
 
 /// What the environment asks for, or [`DEFAULT_CONCURRENCY`].
@@ -985,11 +1089,12 @@ fn concurrency() -> NonZeroUsize {
 }
 
 /// The line announcing what is about to happen to one file, or why nothing is.
-fn announce(relative: &str, present: bool) -> String {
+fn announce(workspace: &Workspace, relative: &str, present: bool) -> String {
     if present {
         format!("==> sops updatekeys {relative}")
     } else {
-        format!("==> {relative} does not exist yet; create it with: sops {relative}")
+        let path = workspace.display_document(relative);
+        format!("==> {relative} does not exist yet; create it with: sops {path}")
     }
 }
 
@@ -1101,7 +1206,7 @@ fn rewrap_one_at_a_time(
     let sops = workspace.sops();
     for relative in managed {
         let present = workspace.vault_exists(relative)?;
-        log(progress, &announce(relative, present));
+        log(progress, &announce(workspace, relative, present));
         if !present {
             continue;
         }
@@ -1128,7 +1233,7 @@ fn rewrap_one_at_a_time(
             }
         }
     }
-    finish(progress);
+    finish(workspace, progress);
     Ok(0)
 }
 
@@ -1228,7 +1333,7 @@ fn rewrap_together(
     for relative in managed {
         log(
             progress,
-            &announce(relative, by_file.contains_key(relative)),
+            &announce(workspace, relative, by_file.contains_key(relative)),
         );
         let Some(output) = by_file.get(relative) else {
             continue;
@@ -1255,7 +1360,7 @@ fn rewrap_together(
         }
     }
 
-    finish(progress);
+    finish(workspace, progress);
     Ok(0)
 }
 
@@ -1290,7 +1395,10 @@ fn rotate_replaying(
     Ok(code)
 }
 
-fn finish(progress: &dyn Progress) {
+fn finish(workspace: &Workspace, progress: &dyn Progress) {
+    if workspace.signed.is_some() {
+        return;
+    }
     log(
         progress,
         "safix: review the diff before committing it: git diff",

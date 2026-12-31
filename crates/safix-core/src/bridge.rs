@@ -386,14 +386,19 @@ pub fn sync(
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
-    let mappings = selected(workspace, direction, only)?;
+    let mappings = select(workspace, direction, only)?;
     if workspace.signed.is_some() {
+        let mut writes = Vec::new();
         for mapping in &mappings {
             if mapping.direction == Direction::ClanToSafix {
                 let side = &mapping.safix;
-                workspace.prepare_write(&workspace.resolve(&side.user, &side.name)?.file)?;
+                writes.push(workspace.resolve(&side.user, &side.name)?);
             }
         }
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::mappings("clan", only),
+            &writes,
+        )?;
     }
     if mappings.iter().all(|m| m.direction == Direction::TwoWay) {
         return Ok(Run {
@@ -462,6 +467,15 @@ pub(crate) fn selected<'a>(
     direction: Option<Direction>,
     only: &[String],
 ) -> Result<Vec<&'a Mapping>> {
+    workspace.verify_rules(|| crate::signing::declarations::Selection::mappings("clan", only))?;
+    select(workspace, direction, only)
+}
+
+fn select<'a>(
+    workspace: &'a Workspace,
+    direction: Option<Direction>,
+    only: &[String],
+) -> Result<Vec<&'a Mapping>> {
     let bridge = workspace.bridge()?;
     if only.is_empty() {
         return Ok(match direction {
@@ -491,6 +505,20 @@ pub(crate) fn selected<'a>(
 }
 
 /// clan holds the value; safix receives it through the hand-set write path.
+/// Where the clan's flake is on this machine, when it is a local one.
+fn clan_directory(workspace: &Workspace) -> Result<Option<std::path::PathBuf>> {
+    let Some(flake) = workspace.bridge()?.clan_flake.as_deref() else {
+        return Ok(None);
+    };
+    let place = flake.split(['#', '?']).next().unwrap_or(flake);
+    let place = ["git+file://", "path:", "file://"]
+        .iter()
+        .find_map(|scheme| place.strip_prefix(scheme))
+        .unwrap_or(place);
+    let path = workspace.root().join(place);
+    Ok(path.exists().then_some(path))
+}
+
 fn one_import(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -513,6 +541,7 @@ fn one_import(
         progress,
         &format!("safix: {clan_address} -> {safix_address}"),
     );
+    workspace.admit_foreign(clan_directory(workspace)?.as_deref(), &safix_address)?;
 
     let status = set::run_committing(
         workspace,
@@ -748,7 +777,7 @@ pub fn commit_subject(mapping: &Mapping) -> String {
 pub mod bridge_sync {
     use super::{
         Addressing, Clan, Direction, Error, Held, Mapping, Progress, Reading, Result, Secret,
-        Verdict, Workspace, endpoints, held_for, judge, log, scratch, selected, set,
+        Verdict, Workspace, endpoints, held_for, judge, log, scratch, select, set,
     };
 
     /// The tag the recorded agreement carries.
@@ -1067,6 +1096,12 @@ pub mod bridge_sync {
             &format!("safix: {clan_address} -> {safix_address}"),
         );
 
+        let admitted = super::clan_directory(workspace)
+            .and_then(|from| workspace.admit_foreign(from.as_deref(), &safix_address));
+        if let Err(reason) = admitted {
+            return Outcome::Refused(reason);
+        }
+
         // Computed from a second reading before the write below consumes it.
         let line = memory_of(&value);
 
@@ -1164,7 +1199,7 @@ pub mod bridge_sync {
         scratch::set_floor(workspace.vault_root());
         let _guard = scratch::Guard;
 
-        let mappings: Vec<&Mapping> = selected(workspace, direction, only)?
+        let mappings: Vec<&Mapping> = select(workspace, direction, only)?
             .into_iter()
             .filter(|mapping| mapping.direction == Direction::TwoWay)
             .collect();
@@ -1174,12 +1209,17 @@ pub mod bridge_sync {
             });
         }
         if workspace.signed.is_some() {
+            let mut writes = Vec::new();
             for mapping in &mappings {
                 let side = &mapping.safix;
                 for name in [&side.name, &companion_name(mapping)] {
-                    workspace.prepare_write(&workspace.resolve(&side.user, name)?.file)?;
+                    writes.push(workspace.resolve(&side.user, name)?);
                 }
             }
+            workspace.review_writes(
+                &crate::signing::declarations::Selection::mappings("clan", only),
+                &writes,
+            )?;
         }
 
         let flake = workspace

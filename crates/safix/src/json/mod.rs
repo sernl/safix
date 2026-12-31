@@ -21,7 +21,7 @@ pub mod rotate;
 pub mod schemas;
 pub mod sync;
 
-use std::io::Write;
+use std::io::{IsTerminal as _, Write};
 use std::sync::OnceLock;
 
 use miette::Diagnostic;
@@ -72,13 +72,46 @@ impl Envelope {
     }
 }
 
+// Use JSON escapes, not Rust's \u{...}: a terminal is still a JSON consumer.
+struct TerminalJson;
+
+impl serde_json::ser::Formatter for TerminalJson {
+    fn write_string_fragment<W: ?Sized + Write>(
+        &mut self,
+        writer: &mut W,
+        fragment: &str,
+    ) -> std::io::Result<()> {
+        let mut rest = fragment;
+        while let Some(at) = rest.find(safix_core::terminal::acted_on) {
+            let (before, affected) = rest.split_at(at);
+            writer.write_all(before.as_bytes())?;
+            let mut chars = affected.chars();
+            if let Some(character) = chars.next() {
+                for unit in character.encode_utf16(&mut [0; 2]) {
+                    write!(writer, "\\u{unit:04x}")?;
+                }
+            }
+            rest = chars.as_str();
+        }
+        writer.write_all(rest.as_bytes())
+    }
+}
+
 /// Write one document to standard output, compact, on one line.
 ///
 /// The only write to standard output any reporting verb makes under `--json`.
 /// A reader that has gone ends the run as [`crate::output`] describes.
 pub fn emit(document: &impl Serialize) {
     let mut out = crate::output::Stdout;
-    if serde_json::to_writer(&mut out, document).is_ok() {
+    let result = if std::io::stdout().is_terminal() {
+        document.serialize(&mut serde_json::Serializer::with_formatter(
+            &mut out,
+            TerminalJson,
+        ))
+    } else {
+        serde_json::to_writer(&mut out, document)
+    };
+    if result.is_ok() {
         let _ = out.write_all(b"\n");
     }
     let _ = out.flush();
@@ -96,6 +129,10 @@ impl Progress for JsonTerminal {
     }
 
     fn write_output(&self, bytes: &[u8]) {
+        if std::io::stderr().is_terminal() {
+            crate::output::err!("{}", String::from_utf8_lossy(bytes));
+            return;
+        }
         let mut err = crate::output::Stderr;
         let _ = err.write_all(bytes);
         let _ = err.flush();
@@ -181,6 +218,20 @@ pub fn corpus(schema: &str, label: &str, document: &impl Serialize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_json_preserves_text_without_applying_direction_or_control_codes() {
+        let text = "a\u{202e}b\u{009b}c\u{1b}d";
+        let mut bytes = Vec::new();
+        text.serialize(&mut serde_json::Serializer::with_formatter(
+            &mut bytes,
+            TerminalJson,
+        ))
+        .unwrap();
+        let encoded = String::from_utf8(bytes).unwrap();
+        assert!(!encoded.chars().any(safix_core::terminal::acted_on));
+        assert_eq!(serde_json::from_str::<String>(&encoded).unwrap(), text);
+    }
 
     #[test]
     fn the_envelope_serializes_in_camel_case() {

@@ -40,7 +40,7 @@ The table follows the order `safix -h` lists them in.
 | [`log`](cli/reading-values.md#log) | Prints the access log | No |
 | [`generate`](cli/generating-and-rotating.md#generate) | Mints values from declared generators | Only for prompts and the cascade confirmation |
 | [`check`](cli/drift-and-convergence.md#check) | Reports drift and changes nothing | No |
-| [`fix`](cli/drift-and-convergence.md#fix) | Converges the recipient policy and the ciphertext | Only for sops' confirmation, which `--yes` answers |
+| [`fix`](cli/drift-and-convergence.md#fix) | Updates recipients and policy, committing them in signed projects | For new grants in signed projects unless `--accept-recipients` approves them; `--yes` answers sops |
 | [`merge`](cli/drift-and-convergence.md#merge) | Merges encrypted entries and stages the result, or installs the optional Git driver | For unanswered entries and for new SOPS recipients unless `--accept-recipients` approves them |
 | [`prune`](cli/drift-and-convergence.md#prune) | Removes generated files no declaration names | Only for its one confirmation, which `--yes` answers |
 | [`audit`](cli/password-managers.md#audit) | Compares declared password-manager and clan mappings | Where a store needs a password typed |

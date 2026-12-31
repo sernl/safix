@@ -5,9 +5,48 @@ use File::Find qw(find);
 # Count raw capabilities, not fs calls: a root can be passed to a subprocess
 # or aliased long before a read. A second use in an approved function fails too.
 my %reviewed = (
+    # Raw streams, terminal probes and child output, including test fixtures.
+    'cli/abort.rs:foreground:terminal' => 1,
+    'cli/abort.rs:note_blocking_stdout:terminal' => 1,
+    'cli/abort.rs:restore_blocking_stdout:terminal' => 2,
+    'cli/complete/mod.rs:candidates:terminal' => 1,
+    'cli/credential.rs:answer:terminal' => 1,
+    'cli/credential.rs:cargo_plugin:terminal' => 1,
+    'cli/credential.rs:not_a_terminal:terminal' => 1,
+    'cli/delivery.rs:env_command:terminal' => 2,
+    'cli/json/mod.rs:emit:terminal' => 2,
+    'cli/json/mod.rs:write_output:terminal' => 2,
+    'cli/main.rs:get:terminal' => 1,
+    'cli/main.rs:get_elsewhere:terminal' => 1,
+    'cli/main.rs:provider_command:terminal' => 2,
+    'cli/main.rs:reveal:terminal' => 1,
+    'cli/main.rs:write_output:terminal' => 2,
+    'cli/merge.rs:ask:terminal' => 2,
+    'cli/merge.rs:confirm_recipients:terminal' => 1,
+    'cli/output.rs:flush:terminal' => 2,
+    'cli/output.rs:to_stdout:terminal' => 1,
+    'cli/output.rs:write:terminal' => 2,
+    'cli/output.rs:write_all:terminal' => 2,
+    'cli/prompt.rs:echoed_line:terminal' => 1,
+    'cli/prompt.rs:plain_line:terminal' => 1,
+    'cli/prompt.rs:scaffold:terminal' => 1,
+    'cli/prompt.rs:unechoed_line:terminal' => 1,
+    'cli/tty.rs:module:terminal' => 1,
+    'cli/tty.rs:the_prompt_opens_the_device_this_module_names:terminal' => 1,
+    'core/deliver/redact.rs:wait:terminal' => 2,
+    'core/enroll/mod.rs:terminal_present:terminal' => 2,
+    'core/enroll/pty.rs:lead_session:terminal' => 1,
+    'core/generate.rs:of:terminal' => 2,
+    'core/identity.rs:configure_pinentry:terminal' => 2,
+    'core/sandbox.rs:the_darwin_profile_grants_no_terminal_device:terminal' => 1,
+    'core/secret_store/curl.rs:ready:terminal' => 1,
+    'core/terminal.rs:ask:terminal' => 1,
+    'core/terminal.rs:ask_on:terminal' => 1,
+    'core/terminal.rs:line:terminal' => 1,
     # Personal config, destination fences and external store exclusions.
     'access/mod.rs:begin' => 2, 'deliver/destination.rs:inside' => 2,
     'foreign.rs:locate' => 1, 'foreign.rs:refuse_governed' => 3,
+    'bridge.rs:clan_directory' => 1,
     # Enumerate names, inspect fences and policy; never parse an unsigned stray.
     'check.rs:fenced' => 2, 'check.rs:findings' => 3,
     'check.rs:orphaned_files' => 1, 'check.rs:policy' => 1,
@@ -35,22 +74,36 @@ my %reviewed = (
     'set.rs:refuse_bad_repository_state' => 1, 'set.rs:run_committing' => 1,
     'set.rs:run_missing_among' => 1, 'set.rs:value_changed' => 1,
     # Relocation takes its source from the session, except in unsigned projects.
-    'fix.rs:named_move' => 1, 'fix.rs:relocate_document' => 1, 'fix.rs:run' => 1,
+    'fix.rs:named_move' => 1, 'fix.rs:relocate_document' => 1,
+    'fix.rs:converge' => 1, 'fix.rs:heads' => 4,
     # Merging authenticates Git stages and both tips, not worktree contents.
     'merge/mod.rs:publish_with_policy' => 1, 'merge/mod.rs:run' => 2,
+    'merge/mod.rs:merge_outer_rules' => 3,
     'merge/repository.rs:vault' => 1, 'merge/vault.rs:pointer' => 1,
 );
 
 my %seen;
+my $crate = 'core';
 sub inspect {
     my $file = $File::Find::name;
     $file =~ s{^\./}{};
     return unless $file =~ /\.rs$/;
-    return if $file =~ m{^(?:signing/|workspace[./]|git\.rs$)};
     open my $input, '<', $_ or die "$file: $!";
     local $/;
     my $text = <$input>;
     $text =~ s{//[^\n]*}{}g;
+    my $scope = 'module';
+    while ($text =~ m{
+        \bfn\s+(\w+)|
+        \b(?:e?print(?:ln)?|dbg)\s*!|
+        \b(?:stdout|stderr)\s*\(\s*\)|
+        "/dev/tty"|
+        \boutput::(?:Stdout|Stderr)\b
+    }gx) {
+        if (defined $1) { $scope = $1; next }
+        $seen{"$crate/$file:$scope:terminal"}++;
+    }
+    return if $crate eq 'cli' || $file =~ m{^(?:signing/|workspace[./]|git\.rs$)};
     # Comparisons, scratch boundaries and the compiler's staging trees never
     # supply document bytes. Git identity and operation probes use metadata.
     $text =~ s{(?:self\.)?workspace\.vault_root\(\)\s*[!=]=\s*(?:self\.)?workspace\.root\(\)}{}g;
@@ -68,6 +121,11 @@ sub inspect {
     }
 }
 find(\&inspect, '.');
+if (my $cli = shift) {
+    chdir $cli or die "$cli: $!";
+    $crate = 'cli';
+    find(\&inspect, '.');
+}
 my %all = (%reviewed, %seen);
 my $bad = 0;
 for my $site (sort keys %all) {
@@ -75,4 +133,4 @@ for my $site (sort keys %all) {
     warn "$site: expected ", ($reviewed{$site} // 0), " raw access(es), saw ", ($seen{$site} // 0), "\n";
     $bad = 1;
 }
-die "Use Workspace::vault_absolute for documents and commit_documents for writes.\n" if $bad;
+die "Use Workspace for document access and terminal or output for messages.\n" if $bad;

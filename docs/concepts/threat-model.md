@@ -60,15 +60,38 @@ sops has [the same property](https://github.com/getsops/sops/issues/224): its me
 The same person can put back an older version of a file, and with it a value you have replaced.
 They can also change the declarations, and a recipient added there is given the file at the next `safix fix` or by the first write into a new file.
 
-With signing required, each statement binds one file, its public outputs and its records to their paths and repository.
+With signing required, each statement identifies the entries a file holds and binds the file, public outputs and records to their paths and repository.
 Readers check the bytes they use and writers check them before making changes.
-The signed roster names signers and recipients, not every change to a grant: review any new access before accepting it.
+The signed roster names signers, their limits and recipients, not every change to a grant.
+Review new access even if the reader already has other entries in the same file.
+A raw age audience record is a signer's assertion, not a way to read hidden recipient names from the ciphertext.
+A file used as another store inside either repository is not covered by these signatures: a signer must approve each changed value pulled from it, and fallback is refused.
 The first signature vouches for what is already there.
 It cannot detect an earlier substitution, a dishonest signer or a change to the code you run, including the Nix configuration.
+The clone compares signed versions by digest and ancestry on each branch, not by serial alone.
+A shallow checkout cannot check versions whose parents it lacks.
+A stateless CI job trusts the roster pinned by `SAFIX_TRUSTED_ROSTER` and its signed successors, including any parallel chain from that pin.
+Advance the protected pin after a removal or key change.
 A fresh clone cannot detect a rewritten branch whose newer history is gone.
 
 Until you can rule that person out, limit who may push to the branch you use, have changes to the storage roots and to the declarations reviewed, and read `git log` for a file before you rely on what it holds.
 Where hosts deploy by themselves, have them accept signed commits only, as comin and Flux can.
+
+## Who decides how a value is used
+
+Replacing a destination in a store mapping can send a genuine token to the wrong project.
+Changing a generator can expose its inputs or produce a predictable password that the next writer would then sign.
+Neither change needs to touch an encrypted file.
+
+With signing required, an unrestricted signer approves the [rules safix uses](../guides/signing.md#review-a-declaration).
+These include delivery defaults, composition, transformations, fallback stores, prompts, scopes and redaction, generator definitions, rotation schedules, store mappings, onboarding and enrollment hooks, and the policies for access reasons, age plugins and vault routing.
+Removing a rule also requires approval.
+The record contains the rules in clear text, not the values they read from encrypted files.
+
+This is not a signature on the entire project.
+In a Nix project, safix compares the result of evaluation, not the code it had to evaluate.
+An approved command also cannot prove that the program it names, the remote service it contacts or the account you chose is trustworthy.
+Review those separately.
 
 ## Taking access away
 

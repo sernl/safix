@@ -40,7 +40,9 @@ def statement(vault: Path, placement: dict, signer: str, parent: Path | None = N
                                                "stampRecord", "audienceRecord") if p[field]}
     sign(vault / placement["statement"], "safix-statement@safix", signer,
          path=file, serial=2 if parent else 1, parents=[digest(parent)] if parent else [],
-         files={name: digest(vault / name) for name in sorted(paths)})
+         files={name: digest(vault / name) for name in sorted(paths)},
+         entries=sorted({p["definitionRecord"] for entries in placements.values()
+                         for p in entries.values() if p["file"] == file}))
 
 
 for name in ["alice", "limited", "outsider"]:

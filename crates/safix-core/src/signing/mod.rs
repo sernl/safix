@@ -2,7 +2,9 @@
 //! logical path and actual bytes, not a path for the verifier to reopen.
 
 mod commands;
+pub(crate) mod declarations;
 mod history;
+mod holders;
 mod inventory;
 mod merging;
 pub(crate) use merging::Merging;
@@ -10,16 +12,18 @@ mod session;
 mod trust;
 use crate::Workspace;
 pub use commands::{Action, manage};
-pub(crate) use session::{Declaration, Session};
+pub(crate) use session::{Declaration, Losses, Session, Write, admit_foreign};
 pub use session::{Options, Scope};
 mod machine;
 pub use machine::{MachinePlan, MachineScope, MachineTarget};
+pub(crate) use trust::{place, uncommitted};
 mod ssh;
 #[cfg(test)]
 mod tests;
 
 use crate::digest::sha256_hex;
 use crate::{Error, Result};
+use history::Version;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub use ssh::{Author, fingerprint};
 use std::collections::{BTreeMap, BTreeSet};
@@ -196,37 +200,48 @@ pub struct Statement {
     pub path: String,
     /// One greater than the highest previous serial.
     pub serial: u64,
-    /// Digests of the complete previous signed statements.
+    /// Digests of the complete previous signed statements, and of the version
+    /// the branch started from, which keeps the link when commits are squashed.
     pub parents: BTreeSet<String>,
     /// Each path holds either a ciphertext or public digest, or explicit absence.
     pub files: BTreeMap<String, Option<String>>,
+    /// The entries whose values the file holds, each named by the path of its
+    /// definition record, which is opaque in a vault. Declaring another entry
+    /// does not add it here; only a write does.
+    pub entries: BTreeSet<String>,
     /// Principal in the trusted roster.
     pub signer: String,
 }
 
 impl Statement {
-    /// Start a record from zero, one or two previously verified statements.
+    /// Start a record from previously verified statements.
     ///
     /// # Errors
     /// Refuses malformed parents or an exhausted serial.
     pub fn new(repository: &str, path: &str, author: &Author, parents: &[&[u8]]) -> Result<Self> {
-        let mut serial = 0;
-        let mut previous = BTreeSet::new();
-        for bytes in parents {
-            let parent = Self::parse(bytes)?;
-            if parent.repository != repository {
-                return Err(malformed());
-            }
-            serial = serial.max(parent.serial);
-            previous.insert(sha256_hex(bytes));
-        }
+        let parents = parents
+            .iter()
+            .map(|bytes| {
+                let parent = Self::parse(bytes)?;
+                if parent.repository != repository {
+                    return Err(malformed());
+                }
+                Ok(Version::of(&parent, bytes))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Self::after(repository, path, author, &parents)
+    }
+
+    fn after(repository: &str, path: &str, author: &Author, parents: &[Version]) -> Result<Self> {
+        let serial = parents.iter().map(|p| p.serial).max().unwrap_or_default();
         Ok(Self {
             version: 1,
             repository: repository.to_owned(),
             path: path.to_owned(),
             serial: serial.checked_add(1).ok_or_else(malformed)?,
-            parents: previous,
+            parents: parents.iter().map(|p| p.digest.clone()).collect(),
             files: BTreeMap::new(),
+            entries: BTreeSet::new(),
             signer: author.name().to_owned(),
         })
     }
@@ -252,7 +267,6 @@ impl Statement {
             || !relative(&v.path)
             || v.serial == 0
             || (v.serial == 1) != v.parents.is_empty()
-            || v.parents.len() > 2
             || !v.parents.iter().all(|p| digest(p))
             || !v.files.contains_key(&v.path)
             || !v.files.values().any(Option::is_some)
@@ -260,6 +274,7 @@ impl Statement {
                 .files
                 .iter()
                 .all(|(p, h)| relative(p) && h.as_deref().is_none_or(digest))
+            || !v.entries.iter().all(|e| relative(e))
         {
             return Err(malformed());
         }
@@ -326,27 +341,24 @@ impl Statement {
         Ok(record)
     }
 
-    /// Compare the complete inventory, including absent paths, with the resolver's.
+    /// Compare a declared member with the exact bytes the caller will use.
     ///
-    /// # Errors
-    /// Refuses missing or extra paths, even if all other hashes match.
-    pub fn verify_members<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Result<()> {
-        let expected: BTreeSet<_> = paths.into_iter().collect();
-        if !self.files.keys().map(String::as_str).eq(expected) {
-            return Err(fail(format!(
-                "The inventory for {} differs from its declaration. Review with safix sign {}.",
-                self.path, self.path
-            )));
-        }
-        Ok(())
-    }
-
-    /// Compare a covered member with the exact bytes the caller will use.
+    /// A member the statement does not name is one declared since it was
+    /// signed. It holds no value yet, so it must not exist.
     ///
     /// # Errors
     /// Refuses a missing, unexpected or changed member.
     pub fn verify_bytes(&self, path: &str, bytes: Option<&[u8]>) -> Result<()> {
-        if self.files.get(path) != Some(&bytes.map(sha256_hex)) {
+        let Some(signed) = self.files.get(path) else {
+            if bytes.is_none() {
+                return Ok(());
+            }
+            return Err(fail(format!(
+                "{path} exists, but the signed statement for {} does not cover it. Remove it if you did not expect it, or review with safix sign {}.",
+                self.path, self.path
+            )));
+        };
+        if *signed != bytes.map(sha256_hex) {
             return Err(fail(format!(
                 "{path} differs from the signed statement for {}. Restore it, use safix merge for a conflict, or review with safix sign {}.",
                 self.path, self.path

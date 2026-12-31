@@ -74,6 +74,11 @@ impl Due {
 /// Any refusal from evaluating the nix half, and
 /// [`Error::StampRecordUnparsable`] for a record that cannot be read.
 pub fn due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
+    workspace.verify_rules(|| crate::signing::declarations::Selection::rotation(only, &[]))?;
+    collect_due(workspace, only)
+}
+
+fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
     let placements = workspace.placements()?;
     let plan = workspace.generator_plan()?;
     let now = stamps::now();
@@ -180,7 +185,10 @@ pub struct Plan {
 ///
 /// Every refusal [`due`] raises, and every refusal [`runs`] raises.
 pub fn plan(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
-    let overdue = due(workspace, only)?;
+    plan_for(workspace, due(workspace, only)?)
+}
+
+fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
     if overdue.is_empty() {
         return Ok(Plan {
             due: overdue,
@@ -266,7 +274,26 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = plan(workspace, only)?;
+    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
+    if workspace.signed.is_some() {
+        let mut files = Vec::new();
+        for run in &plan.runs {
+            let regenerating = generate::Options {
+                regenerate: true,
+                ..options
+            };
+            files.extend(generate::writes(
+                workspace,
+                &run.user,
+                &run.order,
+                regenerating,
+            )?);
+        }
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::rotation(only, &plan.runs),
+            &files,
+        )?;
+    }
     if plan.due.is_empty() {
         note(progress, "Nothing is past its rotation deadline.");
         return Ok(0);
@@ -440,18 +467,32 @@ pub fn scaffold(
             Act::Unset => format!("safix: removing {name}'s rotation policy from {relative}"),
         },
     );
+    if let Some(session) = &workspace.signed {
+        session.roster_author(workspace)?;
+    }
     target.write(
         workspace,
         &original,
         &edited,
         edit::Change::Rotation(&placement, policy),
     )?;
+    let fresh = edit::fresh(workspace);
+    if let Some(session) = &workspace.signed
+        && let Err(error) = session.sign_edit(workspace, &fresh, &mut paths)
+    {
+        let path = workspace.absolute(&relative)?;
+        std::fs::write(&path, &original).map_err(|cause| Error::FileUnwritable {
+            path: path.display().to_string(),
+            cause,
+        })?;
+        return Err(error);
+    }
 
     workspace
         .git()
         .stage(workspace.root(), std::slice::from_ref(&relative))?;
     if target.toml() {
-        crate::group::regenerate_policy(&edit::fresh(workspace))?;
+        crate::group::regenerate_policy(&fresh)?;
     }
 
     let mut message = match act {

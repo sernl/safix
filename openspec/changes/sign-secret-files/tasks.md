@@ -4,13 +4,15 @@
 
 - [x] 1.1 Canonical text of a statement and of a roster, with a fuzz target for each reader.
 - [x] 1.2 Sign and verify through `ssh-keygen`, with a key from the user's configuration, an agent, or a hardware key.
-- [x] 1.3 The clone's record of trust, and `SAFIX_TRUSTED_SIGNERS`.
+- [x] 1.3 The clone's record of trust, and `SAFIX_TRUSTED_ROSTER`.
 
 ## 2. Declarations
 
 - [x] 2.1 `signing` and `signingKey` in both resolvers, held to one answer by the parity checks.
 - [x] 2.2 The statement's path in every placement, opaque in a vault.
 - [x] 2.3 Projections unchanged where signing is not declared.
+- [x] 2.4 Sign effective declaration rules, compare them before use, and review changes and removals at a terminal.
+- [x] 2.5 Check the rule record's ancestry and combine approvals during a merge.
 
 ## 3. Reading
 

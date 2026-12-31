@@ -1,10 +1,11 @@
 //! Keep the authenticated Git objects themselves until resolution has finished.
 use super::{
-    Author, BTreeSet, Result, Roster, Statement, Workspace, fail,
-    inventory::{Inventory, inventory},
+    Author, BTreeSet, Result, Roster, Statement, Version, Workspace, fail,
+    history::{Lineage, STATEMENTS, Scene},
+    inventory::{Document, Inventory, inventory},
     session::{differences, subjects},
     sha256_hex, statement_path,
-    trust::{self, CURRENT, Trust},
+    trust::{self, CURRENT, Subject, Trust},
 };
 use crate::{
     generate::Interaction,
@@ -35,7 +36,7 @@ fn merge_roster(
     ws: &Workspace,
     index: &Index,
     repo: &Repo<'_>,
-    local: &Trust,
+    local: &mut Trust,
     progress: &dyn Progress,
     prompt: &mut dyn Interaction,
 ) -> Result<(Roster, Files)> {
@@ -44,7 +45,7 @@ fn merge_roster(
         .ok_or_else(super::malformed)?
         .signers;
     let Some(stages) = index.get(CURRENT).filter(|_| ws.root() == repo.root) else {
-        let roster = trust::verify_chain(ws, &trust::current(ws)?, Some(local), None)?;
+        let roster = local.accept(ws, &trust::current(ws)?, None, false)?;
         let delta = differences(ws, &roster, &declared)?;
         if !delta.is_empty() {
             return Err(fail(format!(
@@ -60,18 +61,19 @@ fn merge_roster(
     let base = blob(stages.base.as_deref())?;
     let ours = blob(stages.ours.as_deref())?;
     let theirs = blob(stages.theirs.as_deref())?;
-    let ancestor = trust::verify_chain(ws, &base, None, None)?;
-    let mut anchor = Trust::default();
-    anchor.advance(&ancestor, &base);
-    let left = trust::verify_chain(ws, &ours, Some(&anchor), None)?;
-    let right = trust::verify_chain(ws, &theirs, Some(&anchor), None)?;
-    if trust::verify_chain(ws, &ours, Some(local), None).is_err()
-        && trust::verify_chain(ws, &theirs, Some(local), None).is_err()
+    let left = local.accept(ws, &ours, None, false)?;
+    let right = trust::Chain::load(ws, &theirs, None)?;
+    let common = sha256_hex(&base);
+    if !right.records.contains_key(&common)
+        || !trust::Chain::load(ws, &ours, None)?
+            .records
+            .contains_key(&common)
     {
         return Err(fail(
-            "Neither side descends from this clone's trusted roster. Compare the fingerprints with safix trust.",
+            "The two rosters do not share the merge base. Restore their history.",
         ));
     }
+    let right = right.tip;
     let author = Author::local(ws.root(), ws.vault_root(), &left.signers)?;
     for (name, prior) in [("ours", &left), ("theirs", &right)] {
         progress.write(&format!(
@@ -111,10 +113,10 @@ fn merge_roster(
 
 fn verify_side(
     file: &str,
-    doc: &super::inventory::Document,
+    doc: &Document,
     roster: &Roster,
     side: &Files,
-) -> Result<u64> {
+) -> Result<Option<Statement>> {
     let Some(bytes) = require(side, &statement_path(file))? else {
         if doc
             .paths
@@ -125,7 +127,7 @@ fn verify_side(
                 "Unsigned merge input for {file}. Restore its statement."
             )));
         }
-        return Ok(0);
+        return Ok(None);
     };
     let record = Statement::verify(
         bytes,
@@ -134,30 +136,65 @@ fn verify_side(
         file,
         &doc.directory,
     )?;
-    record.verify_members(doc.paths.iter().map(String::as_str))?;
     for member in &doc.paths {
         record.verify_bytes(member, require(side, member)?)?;
     }
-    Ok(record.serial)
+    Ok(Some(record))
 }
 
 fn verify_tip(
     file: &str,
-    doc: &super::inventory::Document,
-    roster: &Roster,
+    doc: &Document,
+    scene: Scene<'_>,
     side: &Files,
-    history: &super::history::History,
-) -> Result<u64> {
-    let serial = verify_side(file, doc, roster, side)?;
-    if serial < history.highest(file, &doc.directory, roster, serial) {
+    lineage: &Lineage,
+) -> Result<()> {
+    let record = verify_side(file, doc, scene.roster, side)?;
+    let bytes = require(side, &statement_path(file))?;
+    let node = bytes.map(|bytes| lineage.read(bytes)).transpose()?;
+    let version = record
+        .zip(bytes)
+        .map(|(record, bytes)| Version::of(&record, bytes));
+    let passed = lineage.passed_over(
+        scene,
+        file,
+        &doc.directory,
+        version.as_ref().zip(node.as_ref()),
+    )?;
+    if let Some(passed) = passed {
         return Err(fail(format!(
-            "Older signed input for {file}. Restore the newer version before merging."
+            "One side of the merge holds a version of {file} that does not build on version {} in its own history. Restore the version that does, or review it with safix sign {file} on that branch, before merging.",
+            passed.serial
         )));
     }
-    Ok(serial)
+    Ok(())
 }
 
 impl Merging {
+    pub(crate) fn outer(ws: &Workspace, repo: &Repo<'_>) -> Result<Files> {
+        let index = repo.conflicts()?;
+        if !index.contains_key(super::declarations::PATH) {
+            return Ok(Files::new());
+        }
+        let mut local = Trust::load(ws)?
+            .ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
+        let roster = local.accept(ws, &trust::current(ws)?, None, false)?;
+        let declared = ws.signing_declaration()?.ok_or_else(super::malformed)?;
+        if !differences(ws, &roster, &declared.signers)?.is_empty() {
+            return Err(fail(
+                "Resolve the signed roster before merging declarations.",
+            ));
+        }
+        let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
+        let operation = repo.operation(&index)?;
+        let signed =
+            super::declarations::merge(ws, repo, &index, &operation, &roster, &author, &mut local)?;
+        Ok(Files::from([(
+            super::declarations::PATH.to_owned(),
+            signed,
+        )]))
+    }
+
     // Git's own merge installs conflict-free changes even with --no-commit.
     pub(crate) fn preflight_pointer(
         ws: &Workspace,
@@ -168,14 +205,19 @@ impl Merging {
             return Ok(None);
         };
         let roster = &session.roster;
-        let history = super::history::History::load(ws, repo.root, incoming)?;
+        let lineage = Lineage::at(STATEMENTS, repo.text(&["rev-parse", "--verify", incoming])?);
+        let scene = Scene {
+            ws,
+            root: repo.root,
+            roster,
+        };
         let author = Author::local(ws.root(), repo.root, &roster.signers)?;
         for (file, doc) in inventory(ws)? {
             let mut side = Files::new();
             for path in doc.paths.iter().chain([&statement_path(&file)]) {
                 side.insert(path.clone(), repo.at(incoming, path)?);
             }
-            verify_tip(&file, &doc, roster, &side, &history)?;
+            verify_tip(&file, &doc, scene, &side, &lineage)?;
         }
         Ok(Some(author))
     }
@@ -198,15 +240,28 @@ impl Merging {
         }
         let mut local =
             local.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
-        let (roster, changes) = merge_roster(ws, index, repo, &local, progress, prompt)?;
+        let (roster, mut changes) = merge_roster(ws, index, repo, &mut local, progress, prompt)?;
         let author = match preflighted {
             Some(author) => author,
             None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
         };
+        if let Some(signed) =
+            super::declarations::merge(ws, repo, index, operation, &roster, &author, &mut local)?
+        {
+            changes.insert(super::declarations::PATH.to_owned(), Some(signed));
+        }
         let documents = inventory(ws)?;
-        let branch = trust::branch(ws, repo.root)?;
-        let history = super::history::History::load(ws, repo.root, "HEAD")?;
-        let incoming = super::history::History::load(ws, repo.root, &operation.incoming)?;
+        let line = trust::line(ws, repo.root)?;
+        let history = Lineage::at(STATEMENTS, trust::head(ws, repo.root)?);
+        let incoming = Lineage::at(
+            STATEMENTS,
+            repo.text(&["rev-parse", "--verify", operation.incoming.as_str()])?,
+        );
+        let scene = Scene {
+            ws,
+            root: repo.root,
+            roster: &roster,
+        };
         let common = repo.text(&["merge-base", "HEAD", &operation.incoming])?;
         let mut ours = Files::new();
         let mut theirs = Files::new();
@@ -246,9 +301,20 @@ impl Merging {
                     staged.insert(member.clone(), data);
                 }
             }
-            let current = verify_tip(file, doc, &roster, &ours, &history)?;
-            local.observe(&branch, file, current, 0, false)?;
-            verify_tip(file, doc, &roster, &theirs, &incoming)?;
+            verify_tip(file, doc, scene, &ours, &history)?;
+            local.observe(
+                scene,
+                &history,
+                &line,
+                Subject {
+                    path: file,
+                    directory: &doc.directory,
+                    bytes: require(&ours, &statement)?,
+                    entries: Some(&doc.names()),
+                },
+                false,
+            )?;
+            verify_tip(file, doc, scene, &theirs, &incoming)?;
             if touched {
                 verify_side(file, doc, &roster, &base)?;
             } else {
@@ -296,12 +362,27 @@ impl Merging {
                 .flatten()
                 .collect();
             let mut next = Statement::new(&self.roster.repository, &file, &self.author, &parents)?;
-            for member in doc.paths {
-                let data = files
-                    .get(&member)
-                    .or_else(|| self.staged.get(&member))
-                    .ok_or_else(|| fail(format!("Resolve {member} before signing the merge.")))?;
-                next.cover(&member, data.as_deref());
+            let resolved = |member: &str| {
+                files
+                    .get(member)
+                    .or_else(|| self.staged.get(member))
+                    .cloned()
+                    .ok_or_else(|| fail(format!("Resolve {member} before signing the merge.")))
+            };
+            for member in &doc.paths {
+                next.cover(member, resolved(member)?.as_deref());
+            }
+            next.entries = doc.held(&file, resolved)?;
+            let mut named = BTreeSet::new();
+            for side in [&self.ours, &self.theirs] {
+                if let Some(bytes) = require(side, &at)? {
+                    named.extend(Statement::parse(bytes)?.entries);
+                }
+            }
+            if let Some(id) = next.entries.iter().find(|id| !named.contains(*id)) {
+                return Err(fail(format!(
+                    "The merged {file} holds an entry neither side signed ({id}). Restore the declarations of one side, then merge again."
+                )));
             }
             let signed = if next.files.values().any(Option::is_some) {
                 Some(next.sign(&self.author, &self.roster.signers, &doc.directory)?)

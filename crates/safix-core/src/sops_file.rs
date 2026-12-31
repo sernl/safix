@@ -350,6 +350,10 @@ fn select(address: &str, document: &Secret, key: &[String]) -> Result<Option<Sec
 }
 
 impl Endpoint for SopsFile {
+    fn unauthenticated(&self, address: &str) -> Option<&std::path::Path> {
+        Some(&self.places.get(address)?.path)
+    }
+
     fn target(&self) -> &'static str {
         TARGET
     }

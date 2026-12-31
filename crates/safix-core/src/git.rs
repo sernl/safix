@@ -262,6 +262,12 @@ impl Git {
         Ok(head.trim_end_matches('\n').to_owned())
     }
 
+    /// The abbreviated name of `commit`.
+    pub(crate) fn short(&self, root: &Path, commit: &str) -> Result<String> {
+        let short = self.capture(root, &["rev-parse".into(), "--short".into(), commit.into()])?;
+        Ok(short.trim_end_matches('\n').to_owned())
+    }
+
     /// The text of `relative` as the current commit holds it, or `None` when
     /// the commit does not hold it or git cannot answer.
     ///

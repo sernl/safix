@@ -409,6 +409,32 @@ fn a_text_merge_can_leave_readable_metadata_but_an_invalid_mac() {
 }
 
 #[test]
+fn undeclared_conflict_names_cannot_control_the_terminal() {
+    let f = Fixture::new();
+    let write = |value: &str| {
+        f.encrypt_to(
+            ALICE_FILE,
+            &[&f.alice],
+            &format!("\"stale\\u001b[2J\": {value}\n"),
+        );
+        f.git(&["add", ALICE_FILE]);
+        f.git(&["commit", "-qm", "update a retired entry"]);
+    };
+    write("initial");
+    f.git(&["switch", "-c", "incoming"]);
+    write("other");
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    write("ours");
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let run = f.run_on_terminal(&["merge"], "q\n", &[]);
+    assert!(
+        run.stderr.contains("stale") && !run.stderr.contains("\x1b[2J"),
+        "{:?}",
+        run.stderr
+    );
+}
+
+#[test]
 fn rebase_prompt_labels_both_commits_without_revealing_either_value() {
     let f = Fixture::new();
     diverge(&f, API, true);

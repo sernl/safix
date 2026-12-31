@@ -29,6 +29,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 - [Require signatures on secret files](docs/guides/signing.md) with `signing.required` in Nix or `safix.toml`.
   `safix sign --adopt` signs existing files, `safix trust` records who can sign and `safix check` verifies without a decryption identity.
+  Signed projects ask before giving another reader a new entry and commit `safix fix` changes with the policy.
+  Use `SAFIX_TRUSTED_ROSTER` from `safix trust --show` to pin a roster in CI.
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
   It names new SOPS recipients and asks for approval before granting access.
   For a conflicted vault submodule pointer it prepares the vault merge and tells you how to record the result.

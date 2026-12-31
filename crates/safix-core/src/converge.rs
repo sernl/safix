@@ -987,6 +987,12 @@ fn pull(
     let Some(value) = leg.theirs.take() else {
         return Outcome::Refused(Error::NoValueRead);
     };
+    if let Err(reason) = workspace.admit_foreign(
+        endpoint.unauthenticated(&link.address),
+        &format!("{}/{}", link.safix.user, link.safix.name),
+    ) {
+        return Outcome::Refused(reason);
+    }
     // Derived before the write path consumes the value.
     let memory = match remember.then(|| agreement::record(&value)).transpose() {
         Ok(memory) => memory,
