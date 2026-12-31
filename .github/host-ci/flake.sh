@@ -3,7 +3,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/sign.sh
 source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
-nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.outPath')
+nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.rev')
 work=$(mktemp -d)
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:$PATH
 unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
@@ -36,7 +36,7 @@ git config user.name Operator
 git config user.email test@example.invalid
 cat >flake.nix <<EOF
 {
-  inputs.nixpkgs.url = "path:$nixpkgs";
+  inputs.nixpkgs.url = "github:nixos/nixpkgs/$nixpkgs";
   inputs.safix = { url = "path:$source_tree"; flake = false; };
   outputs = { self, nixpkgs, safix }: {
     safix.lib = (import (safix + "/lib") { inherit (nixpkgs) lib; }).mkVault {
