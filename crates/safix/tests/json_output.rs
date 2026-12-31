@@ -460,6 +460,60 @@ fn declared_in_toml() -> (Fixture, Vec<(String, String)>) {
     (fixture, no_nix)
 }
 
+#[test]
+fn deploy_previews_only_addressed_ready_machines_without_ssh() {
+    let (fixture, no_nix) = declared_in_toml();
+    let path = fixture.repo.join("safix.toml");
+    let mut declarations = std::fs::read_to_string(&path).unwrap();
+    declarations.push_str(
+        r#"
+[machines.web]
+deploy_to = "admin@web"
+tags = ["edge"]
+templates.welcome.content = "hello"
+
+[machines.db]
+deploy_to = "root@db"
+
+[machines.spare]
+pending = true
+deploy_to = "root@spare"
+
+[machines.local]
+"#,
+    );
+    std::fs::write(&path, &declarations).unwrap();
+    let (all, run) = both(&fixture, &["deploy", "--all", "--dry-run"], &no_nix);
+    assert_eq!(run.code, Some(0), "{}", run.combined());
+    assert_eq!(all["schema"], "deploy/1");
+    assert_eq!(all["summary"]["planned"], 2);
+    assert_eq!(all["summary"]["skipped"], 2);
+    assert_eq!(all["machines"][0]["name"], "db");
+    assert_eq!(all["machines"][1]["outputs"], json!(["/run/safix/welcome"]));
+    assert_eq!(all["machines"][2]["reason"], "no deploy_to address");
+    assert_eq!(all["machines"][3]["reason"], "pending");
+    let (edge, _) = both(&fixture, &["deploy", "--tag", "edge", "--dry-run"], &no_nix);
+    assert_eq!(edge["machines"][0]["address"], "admin@web");
+    assert_eq!(edge["summary"]["planned"], 1);
+    let (named, _) = both(&fixture, &["deploy", "web", "db", "--dry-run"], &no_nix);
+    assert_eq!(named["machines"][0]["name"], "web");
+    let (other, _) = both(&fixture, &["deploy", "web", "--to", "root@other", "--dry-run"], &no_nix);
+    assert_eq!(other["machines"][0]["address"], "root@other");
+    for invalid in [
+        &["web", "db", "--to", "other"][..],
+        &["web", "local"],
+        &["web", "web"],
+        &["web", "--jobs", "0"],
+        &["web", "--to", "admin@-bad"],
+        &["--all", "web"],
+        &["--tag", "unknown"],
+    ] {
+        let mut args = vec!["deploy", "--dry-run"];
+        args.extend_from_slice(invalid);
+        with(&fixture, &args, &no_nix).expect_refusal("invalid deployment selection");
+    }
+}
+
 /// One entry of a document's `entries`, by name.
 fn entry<'a>(document: &'a Value, name: &str) -> &'a Value {
     document["entries"]
