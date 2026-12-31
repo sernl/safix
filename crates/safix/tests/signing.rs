@@ -5,6 +5,8 @@
     clippy::panic,
     clippy::indexing_slicing
 )]
+#[path = "signing/declarations.rs"]
+mod declarations;
 mod harness;
 use harness::{Fixture, Run};
 use std::{fmt::Write as _, fs, process::Command};
