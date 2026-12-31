@@ -584,6 +584,8 @@ No value and no derivative of a value is in it, which is what lets it be committ
 `safix check` reads it back and reports a value whose declaration has changed since it was minted.
 It names regeneration and reverting the edit as the two remedies and recommends neither.
 A value with no record predates the record and is not a finding.
+An old `safix-definition-v1` digest predates the network setting and cannot establish drift.
+An unfamiliar format stops the check or regeneration with `safix::record_unsupported`; upgrade safix before continuing.
 
 Beside each definition record sits one stamp record per value, named for the value with a `.stamps` suffix.
 It holds the seconds the value was first written and the seconds it last changed, and it is what `safix list` prints as `CREATED` and `UPDATED`.

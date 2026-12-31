@@ -15,6 +15,12 @@ It does not cover the Rust API.
 
 - The [compatibility policy](docs/reference/compatibility.md) explains which versions can share a project or exchange bundles and how to upgrade a team.
 
+### Fixed
+
+- Safix now refuses unfamiliar generator, raw age audience, agreement and installation records instead of ignoring or replacing them.
+  Upgrade the reader before using a newer writer.
+- A machine that receives an unsupported bundle version reports `safix::bundle_version_unknown`.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

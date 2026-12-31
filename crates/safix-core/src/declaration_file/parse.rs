@@ -594,7 +594,7 @@ impl Reader<'_> {
         if revision != REVISION {
             return Err(self.invalid(
                 AT,
-                format!("`revision` is not \"{REVISION}\", the one revision this version reads"),
+                format!("`revision` is not \"{REVISION}\", the one revision this version reads; if a newer release wrote it, upgrade safix"),
             ));
         }
         Ok(Project {

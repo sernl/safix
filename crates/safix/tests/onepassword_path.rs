@@ -805,9 +805,7 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
     );
     assert_eq!(fixture.value(ALICE_FILE, "agreed"), "safix-moved-too");
 
-    // And with one side empty, an unreadable memory bootstraps rather than
-    // refusing.
-    fixture.seed_output("fresh", ALICE_FILE);
+    // A bootstrap must not overwrite a newer agreement either.
     let mut second = Fixture::new();
     second.seed_output("fresh", ALICE_FILE);
     second.seed_onepassword_mapping(
@@ -831,17 +829,19 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
                 "id": "safix-sync-state",
                 "type": "CONCEALED",
                 "label": "safix-sync-state",
-                "value": "not a memory at all",
+                "value": "safix-sync-v99 future",
             }],
         }),
     );
     second
         .run_with(&["set", "alice", "fresh"], "only-safix-holds-one")
         .expect_success("seeding the one side that holds a value");
-    let bootstrapped = second
+    second
         .run_env(&["sync", "1password"], None, &extra)
-        .expect_success("an unreadable memory with one side empty");
-    bootstrapped.says("fresh  alice.fresh -> fixture-vault/fresh  two-way  updated");
+        .expect_refusal("a newer memory with one side empty")
+        .says("upgrade safix")
+        .silent_about("safix-sync-v99");
+    assert_eq!(stored_field(&second, VAULT, "fresh", "password"), None);
 }
 
 /// An item no mapping declares is reported and never removed.

@@ -332,6 +332,11 @@ EOF
     grep -q 'bundle version 99' "$dir/refusal"
     value "$old" token | sudo cmp -s - "$store/token"
     sudo install -m 755 "$repo/standalone/bin/safix" "$current"
+    jq '.version = 99 | .future = true' "$dir/second/bundle.json" >"$dir/future/bundle.json"
+    if machine update --from "$dir/future" >"$dir/refusal" 2>&1; then exit 1; fi
+    grep -q 'safix::bundle_version_unknown' "$dir/refusal"
+    grep -q 'upgrade safix' "$dir/refusal"
+    value "$old" token | sudo cmp -s - "$store/token"
     machine remove --yes
 )
 

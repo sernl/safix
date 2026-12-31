@@ -16,6 +16,21 @@ Deprecation SHALL name a replacement and retain the old behavior throughout 1.x.
 - **WHEN** a flag changes arity, a refusal is renamed, an option changes default or a schema changes an existing field type
 - **THEN** the compatibility check fails and identifies the difference
 
+### Requirement: Refuse unreadable stored formats
+
+Safix SHALL refuse unsupported record formats with a stable code and an upgrade remedy before relying on or replacing the record.
+An unversioned installation receipt from 0.9 SHALL remain readable.
+
+#### Scenario: A future record exists
+
+- **WHEN** a generator definition, age audience, agreement or installation receipt uses an unsupported version
+- **THEN** safix refuses rather than treating it as missing or stale
+
+#### Scenario: A machine receives a newer bundle
+
+- **WHEN** a bundle uses an unsupported version, even with additional fields
+- **THEN** the machine reports `safix::bundle_version_unknown` and retains the current installation
+
 ### Requirement: Exercise published releases
 
 The upgrade check SHALL run published binaries against disposable flake and declaration-file projects and exercise both directions of each supported transition.

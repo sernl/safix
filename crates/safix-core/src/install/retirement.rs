@@ -16,6 +16,7 @@ use super::{
 };
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Stamp {
     device: u64,
     inode: u64,
@@ -37,8 +38,18 @@ impl Stamp {
     }
 }
 
+const VERSION: u32 = 1;
+
+// Unversioned receipts from 0.9 have exactly the v1 fields.
+const fn legacy_version() -> u32 {
+    1
+}
+
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Receipt {
+    #[serde(default = "legacy_version")]
+    version: u32,
     mount: PathBuf,
     store: Stamp,
     files: BTreeMap<PathBuf, Stamp>,
@@ -70,7 +81,23 @@ fn check_directory(root: &Path) -> Result<()> {
 
 fn load(path: &Path) -> Result<Receipt> {
     let bytes = fs::read(path).map_err(|e| unwritable(path, e))?;
-    serde_json::from_slice(&bytes).map_err(|_| layout_error("invalid safix installation receipt"))
+    decode(&bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<Receipt> {
+    let unsupported = || crate::Error::RecordUnsupported {
+        kind: "installation receipt",
+    };
+    let receipt: Receipt = serde_json::from_slice(bytes).map_err(|_| {
+        if crate::records::version(bytes).is_some_and(|v| v != VERSION) {
+            return unsupported();
+        }
+        layout_error("invalid safix installation receipt")
+    })?;
+    if receipt.version != VERSION {
+        return Err(unsupported());
+    }
+    Ok(receipt)
 }
 
 impl Receipt {
@@ -181,6 +208,7 @@ pub(super) fn record<'a>(
         old
     } else {
         Receipt {
+            version: VERSION,
             store: Stamp::of(&mount)?,
             mount: mount.clone(),
             files: BTreeMap::new(),
@@ -216,12 +244,37 @@ pub fn retire(user: bool) -> Result<()> {
         return Ok(());
     }
     check_directory(&root)?;
+    let mut receipts = Vec::new();
     for entry in fs::read_dir(&root).map_err(|e| unwritable(&root, e))? {
         let path = entry.map_err(|e| unwritable(&root, e))?.path();
         if path.extension().is_some_and(|suffix| suffix == "json") {
-            load(&path)?.remove(user)?;
-            fs::remove_file(&path).map_err(|e| unwritable(&path, e))?;
+            receipts.push((load(&path)?, path));
         }
     }
+    for (receipt, path) in receipts {
+        receipt.remove(user)?;
+        fs::remove_file(&path).map_err(|e| unwritable(&path, e))?;
+    }
     remove_empty(&root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    #[test]
+    fn retirement_accepts_legacy_receipts_and_refuses_future_ones() {
+        let old = br#"{"mount":"/run/example","store":{"device":1,"inode":2},"files":{}}"#;
+        let receipt = decode(old).expect("unversioned 0.9 receipt");
+        let mut written = serde_json::to_value(receipt).expect("receipt");
+        assert_eq!(written.get("version"), Some(&serde_json::json!(1)));
+        written["version"] = serde_json::json!(99);
+        for field in ["version", "future"] {
+            written[field] = serde_json::json!(99);
+            assert!(matches!(
+                decode(&serde_json::to_vec(&written).expect("receipt")),
+                Err(crate::Error::RecordUnsupported { .. })
+            ));
+        }
+    }
 }

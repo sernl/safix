@@ -1,6 +1,7 @@
 ## 1. Record public interfaces
 
 - [x] 1.1 Compare command forms, refusal and finding codes, Nix options and schemas against reviewed records, including negative controls.
+- [x] 1.2 Reject unsupported record and bundle formats, read old receipts and test preservation on refusal.
 
 ## 2. Exercise upgrades
 

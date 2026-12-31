@@ -81,18 +81,8 @@ use crate::model::{Generator, OptionValue, Placement};
 /// The tag every record file begins with, naming the canonical form the digest
 /// was computed over.
 ///
-/// A record is read only when this tag is the one it carries. That is what keeps
-/// a change to the canonical form from reading as universal drift: the old records
-/// become unknown-version rather than mismatched, and an unknown version is no
-/// finding at all. Changing the canonical form means moving this tag in the same
-/// commit.
-///
-/// `v2` is the first exercise of that rule. `v1` covered every field of the
-/// generator record that existed when it was written; `network` arrived after it,
-/// and covering a new field changes every digest, so the tag moved with it. A `v1`
-/// record therefore reads as unknown-version and produces no finding, which is the
-/// grandfathering the mechanism was built for rather than a special case for this
-/// change.
+/// v1 predates the network grant and its digest cannot be compared with
+/// v2. [`crate::records::Sidecar`] distinguishes it from unknown formats.
 pub const FORMAT: &str = "safix-definition-v2";
 
 /// The digest of one generator's declaration, as this format records it.
@@ -110,11 +100,7 @@ pub fn line(record: &Generator) -> String {
 /// The digest a record file records, or nothing when it records none this format
 /// can read.
 ///
-/// Nothing is the answer for an empty file, a file whose first token is another
-/// format's tag, and a file with no digest after the tag. Each of those is a
-/// record this version has nothing to say about, and saying nothing is the
-/// documented behaviour rather than a fallback: a finding derived from a record
-/// this code cannot read would be a finding about the reader.
+/// Callers reading files first check the tag with [`crate::records::Sidecar`].
 #[must_use]
 pub fn recorded(text: &str) -> Option<&str> {
     let (tag, rest) = text.trim_end_matches('\n').split_once(' ')?;

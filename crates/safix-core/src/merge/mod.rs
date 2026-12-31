@@ -363,6 +363,9 @@ impl Resolution<'_> {
         for (label, side, path) in [("ours", Side::Ours, ours), ("theirs", Side::Theirs, theirs)] {
             let bytes = self.record(record, side)?;
             existed |= bytes.is_some();
+            if let Some(bytes) = &bytes {
+                crate::records::Sidecar::Audience.check(bytes)?;
+            }
             let recorded = bytes
                 .as_deref()
                 .and_then(|b| std::str::from_utf8(b).ok())
@@ -604,6 +607,20 @@ impl Resolution<'_> {
                     || self.index.contains_key(&e.placement.definition_record)
             }) {
                 continue;
+            }
+            for entry in &group {
+                use crate::records::Sidecar;
+                let p = entry.placement;
+                for (kind, path) in [
+                    (Sidecar::Stamp, &p.stamp_record),
+                    (Sidecar::Definition, &p.definition_record),
+                ] {
+                    for side in [Side::Ours, Side::Theirs] {
+                        if let Some(bytes) = self.record(path, side)? {
+                            kind.check(&bytes)?;
+                        }
+                    }
+                }
             }
             let selected = if group.iter().any(|e| e.version(&self.docs).is_some()) {
                 self.choose(&group, &mut answers, ask)?

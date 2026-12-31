@@ -42,7 +42,7 @@ impl Index {
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut state: Self = serde_json::from_slice(bytes)
-            .map_err(|_| fail("invalid deployment index; restore a trusted copy"))?;
+            .map_err(|_| fail("invalid deployment index; if a newer release wrote it, upgrade safix; otherwise restore a trusted copy"))?;
         let checksum = state.checksum.take();
         state.encode()?;
         if state.checksum != checksum {

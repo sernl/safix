@@ -31,7 +31,8 @@ Its `code` is the code below; see [JSON output](json-output.md#the-refusal-docum
 | `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, or the root `SAFIX_REPO_ROOT` or `SAFIX_VAULT_ROOT` names is reached through a symbolic link, so safix did not open the path | It names the root, the path and the component, or the root as given and the path it resolves to; replace that component with a plain directory or file, correct the declaration that names the path, or set the variable that named the root to the resolved path |
 | `safix::document_unreadable` | The bytes are not a YAML document | It names what the parser objected to |
 | `safix::stanza_unreadable` | A `sops.age` entry is not a mapping carrying a string recipient | Repair the document's own metadata |
-| `safix::stamp_record_unparsable` | A per-value record exists and is not the one line safix writes | Restore it from git history to keep the dates it held, or remove it; an entry with no record reads as having no dates |
+| `safix::stamp_record_unparsable` | A per-value timestamp record is unreadable | Upgrade safix if a newer release wrote it, otherwise restore the record from Git history |
+| `safix::record_unsupported` | The generator definition, raw age audience, timestamp, clan agreement or installation receipt uses an unreadable format | Upgrade safix before changing the record |
 
 ## Declaration files
 
@@ -412,7 +413,7 @@ The targets added since the Secret Service share these codes; each message names
 | --- | --- | --- |
 | `safix::sync_group_incomplete` | Another store moved the value of a safix entry, and a mapping of the same entry could not be read, so this mapping was not written | It names the mappings that could not be read; make them readable and run sync again, or run sync naming only the mappings you mean to converge |
 | `safix::sync_group_pull_refused` | This mapping would have carried the value another mapping of the same entry pulled into safix, and safix's write path refused that value | It names the pulling mapping, whose own refusal says why; a store is never given a value safix did not take |
-| `safix::sync_memory_unreadable` | The two sides of a two-way mapping differ, and the record of their last agreement is damaged, or in a format a newer safix wrote | Run the newer release if there is one; otherwise delete the companion or the `safix-sync-state` field and settle the two sides with a one-way mode |
+| `safix::sync_memory_unreadable` | A two-way mapping's agreement record is damaged or uses a format this version cannot read | Upgrade safix if a newer release wrote it; otherwise settle the two sides with a one-way mode before replacing the damaged record |
 
 ## Mapped fields
 
@@ -467,6 +468,7 @@ The targets added since the Secret Service share these codes; each message names
 | --- | --- | --- |
 | `safix::manifest_unreadable` | The installer manifest could not be read | It names the path |
 | `safix::manifest_unparsable` | The file is not an installer manifest this runtime reads | It names the path and what the deserializer objected to |
+| `safix::bundle_version_unknown` | This machine cannot read the bundle version | Upgrade safix on the machine or send a compatible bundle |
 | `safix::manifest_version_unknown` | The manifest declares a schema version this build does not read | It names the version found and the one supported |
 | `safix::manifest_mode_unparsable` | An entry's mode is not an octal file mode | It names the entry and the value |
 | `safix::manifest_owner_unknown` | An entry names an owner this host declares no user for | Declare the user, or pass `--ignore-passwd` where no such user is meant to exist |

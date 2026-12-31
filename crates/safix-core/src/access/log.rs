@@ -122,12 +122,15 @@ pub fn records(text: &str) -> Vec<Result<Record, LineUnreadable>> {
             let number = index.saturating_add(1);
             let record: Record = serde_json::from_str(line).map_err(|cause| LineUnreadable {
                 line: number,
-                problem: cause.to_string(),
+                problem: format!("{cause}; if a newer release wrote it, upgrade safix"),
             })?;
             if record.schema != SCHEMA {
                 return Err(LineUnreadable {
                     line: number,
-                    problem: format!("schema {} is not one this version reads", record.schema),
+                    problem: format!(
+                        "schema {} is not one this version reads; upgrade safix",
+                        record.schema
+                    ),
                 });
             }
             Ok(record)

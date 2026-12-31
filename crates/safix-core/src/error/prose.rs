@@ -933,6 +933,12 @@ pub(super) fn enroll_hook_unreadable(root: &str) -> String {
 
 /// A card's custody record that is there and could not be read.
 pub(super) fn card_record_unreadable(name: &str, file: &str, status: i32) -> String {
+    if status == 0 {
+        return format!(
+            "{file} holds {name} in an unreadable card record. If a newer release wrote it, \
+             upgrade safix before enrolling. Nothing on the card was changed."
+        );
+    }
     format!(
         "{file} holds {name} and it could not be read (sops exited {status}), so\n\
         enrollment did not start. Nothing on the card was changed.\n\
@@ -1788,6 +1794,7 @@ pub(super) fn vault_relocation_unclaimed(unclaimed: &[(String, String)]) -> Stri
 pub(super) fn stamp_record_unparsable(path: &str) -> String {
     format!(
         "{path} is not a stamp record this version of safix can read.\n\
+        If a newer release wrote it, upgrade safix before changing it.\n\
         \n\
         A stamp record is one line: v1 created=<unix seconds> updated=<unix\n\
         seconds>. Restore it from git history to keep the dates it held, or\n\
@@ -1935,10 +1942,10 @@ pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String 
 /// A two-way mapping's recorded agreement is damaged or from another release.
 pub(super) fn sync_memory_unreadable(mapping: &str, address: &str, reason: &str) -> String {
     format!(
-        "the two sides of {mapping} differ, and the record of what they last agreed on, \
+        "for {mapping}, the record of what the two sides last agreed on, \
         kept in the store for {address}, cannot be read: {reason}. Nothing was written for it.\n\
         \n\
-        If a newer safix wrote the record, run that release. Otherwise delete the record, \
+        If a newer release wrote the record, upgrade safix. Otherwise delete the record, \
         the item or field named safix-sync-state, and settle the two sides with one of the \
         one-way modes; the next two-way run that writes records a new agreement."
     )

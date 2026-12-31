@@ -443,6 +443,22 @@ pub enum Error {
         cause: io::Error,
     },
 
+    /// A persisted record cannot be interpreted by this release.
+    #[error("unsupported {kind} record; a newer safix may have written it. Please upgrade safix")]
+    RecordUnsupported {
+        /// A fixed description, never a field from the record.
+        kind: &'static str,
+    },
+
+    /// A host received a bundle with a different wire version.
+    #[error("bundle version {found} is unsupported (expected {supported}); upgrade safix")]
+    BundleVersionUnknown {
+        /// The version on the wire.
+        found: u32,
+        /// The version accepted by this machine.
+        supported: u32,
+    },
+
     /// A stamp record exists and is not the line [`crate::stamps`] writes.
     ///
     /// A refusal rather than an absent answer: a record that will not parse
@@ -2234,7 +2250,7 @@ pub enum Error {
     /// older is a binary ahead of the modules that built it.
     #[error(
         "the installer manifest declares schema version {found}, and this safix reads version \
-        {supported}"
+        {supported}; upgrade safix or use matching modules"
     )]
     ManifestVersionUnknown {
         /// The version the manifest declares.

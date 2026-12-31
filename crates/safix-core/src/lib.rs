@@ -137,6 +137,7 @@ pub mod prune;
 pub mod public;
 mod random;
 pub mod recipient;
+mod records;
 pub mod recovery;
 mod relocation;
 pub mod rotate;

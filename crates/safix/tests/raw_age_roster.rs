@@ -336,6 +336,19 @@ fn fix_leaves_an_unchanged_raw_age_file_alone() {
         "the re-wrap is to the declared audience alone"
     );
     assert_eq!(opened(&fixture, &file), VALUE);
+
+    let future = "safix-age-audience-v99 future\n";
+    fixture.write(RECORD, future);
+    commit_all(&fixture, "fixture: future audience format");
+    for arguments in [["check", "alice"], ["fix", "--yes"]] {
+        fixture
+            .run_graphical(&arguments)
+            .expect_refusal("a newer audience record is not a missing one")
+            .says("safix::record_unsupported")
+            .says("upgrade safix");
+        assert_eq!(bytes_of(&fixture, &file), rewrapped);
+        assert_eq!(fixture.read(RECORD), future);
+    }
 }
 
 /// A changed audience is re-wrapped, and the record names the new audience and

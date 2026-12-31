@@ -297,7 +297,9 @@ impl Credentials {
                         .collect::<Vec<_>>(),
                 );
             } else if let Some(value) = line.strip_prefix("GENERATING=") {
-                generating = value.parse::<u8>().ok();
+                generating = Some(value.parse::<u8>().ok()?);
+            } else {
+                return None;
             }
         }
         let mut applied = match (state.as_deref(), applied) {
@@ -306,14 +308,21 @@ impl Credentials {
                 pin: true,
                 generating: None,
             },
-            (Some(_), names) => {
+            (Some("pending"), names) => {
                 let names = names.unwrap_or_default();
+                if names
+                    .iter()
+                    .any(|name| !matches!(name.as_str(), "puk" | "pin"))
+                {
+                    return None;
+                }
                 Applied {
                     puk: names.iter().any(|name| name == "puk"),
                     pin: names.iter().any(|name| name == "pin"),
                     generating: None,
                 }
             }
+            (Some(_), _) => return None,
         };
         applied.generating = generating;
         Some((Self { pin: pin?, puk }, applied))

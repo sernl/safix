@@ -58,6 +58,23 @@ fn with_two_way_mapping() -> Fixture {
 /// The companion entry's own key, as `bridge.nix`'s `stateSuffix` names it.
 const COMPANION_KEY: &str = "api-token-safix-bridge-sync-state";
 
+#[test]
+fn a_newer_companion_prevents_a_bootstrap_write() {
+    let fixture = with_two_way_mapping();
+    fixture
+        .set("alice", "api-token", "CANARY-first")
+        .expect_success("seeding the safix side");
+    fixture
+        .set("alice", COMPANION_KEY, "safix-bridge-sync-v99 future")
+        .expect_success("seeding a future agreement");
+    let before = fixture.head();
+    converge(&fixture, &["sync", "clan", "bothways"], &[])
+        .expect_refusal("the companion belongs to a newer release")
+        .says("upgrade safix");
+    assert_eq!(fixture.head(), before);
+    assert_eq!(fixture.clan_writes(), 0);
+}
+
 // ── the four outcome classes ────────────────────────────────────────────────
 
 /// Neither side holding anything writes nothing and reports unchanged.

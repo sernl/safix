@@ -759,8 +759,7 @@ fn a_rotation_carries_its_downstream_set_and_nothing_else() {
 /// Then the four states the finding has to tell apart. A declaration edited after
 /// the mint is reported, naming both remedies and no value. Regenerating clears
 /// it. A hand-set entry never produces it, because nothing minted it. And a
-/// generated value whose record is absent, or is in a format this version does not
-/// write, produces nothing either — grandfathering is the claim, not an accident.
+/// generated value with no record or the legacy v1 record produces nothing.
 #[test]
 fn a_definition_edited_after_a_mint_is_reported_and_a_regeneration_clears_it() {
     const RECORD: &str = "state/safix/definitions/alice/recorded";
@@ -930,11 +929,21 @@ fn a_definition_edited_after_a_mint_is_reported_and_a_regeneration_clears_it() {
         "a hand-set entry acquired a definition record"
     );
 
-    // A record this version cannot read says nothing, which is what keeps a change
-    // to the canonical form from reporting every value in the tree as drifted. The
-    // fixture is a `v1` line rather than an invented tag, because that is the
-    // grandfathering this repository actually has to do: every record written
-    // before `network` joined the canonical form carries it.
+    let future = "safix-definition-v99 future\n";
+    fixture.write(RECORD, future);
+    for arguments in [
+        &["check", "alice"][..],
+        &["generate", "--regenerate", "alice", "recorded"],
+    ] {
+        fixture
+            .run_graphical(arguments)
+            .expect_refusal("a newer definition must not be ignored or replaced")
+            .says("safix::record_unsupported")
+            .says("upgrade safix");
+        assert_eq!(fixture.read(RECORD), future);
+    }
+
+    // The v1 digest predates the network grant, so it cannot establish drift.
     fixture.write(RECORD, "safix-definition-v1 0000\n");
     fixture
         .run(&["check", "alice"])

@@ -35,10 +35,38 @@ A 1.x reader that cannot interpret a newer format must name the unsupported form
 Upgrade the reader or use a compatible project revision or bundle.
 Never strip a version, signature or unknown field to get past the refusal.
 
-Do not assume this protection in 0.x.
-For example, an unfamiliar generator record can look like no record at all, and `fix` can rewrap a raw age file if it cannot read the audience record.
-The 0.8 command does not verify signatures: it rejects a flake placement with a `statement` field rather than checking the signature.
+### What older releases can miss
+
+Do not rely on a refusal from 0.8.0 or 0.9.0.
+Both can overlook a generator definition with an unfamiliar tag or rewrap raw age ciphertext as if its audience record were missing.
+Merge can carry an unfamiliar definition or report no timestamp instead of refusing it.
+Two-way sync checks an agreement only when the values differ, so a bootstrap can overwrite it.
+Clan can report a conflict rather than identify an unfamiliar agreement.
+An unfamiliar card custody field can be ignored and a new state mistaken for a pending change.
+A registered Git merge driver can ignore additional layout fields.
+The 0.9.0 installer can ignore additional fields in a retirement receipt, including a version.
+The 0.8.0 command does not verify signatures: it rejects a flake placement with a `statement` field rather than checking the signature.
 Upgrade everyone before [requiring signatures](../guides/signing.md).
+
+### How readers handle a newer format
+
+| Stored data | What happens when this release cannot read the format |
+| --- | --- |
+| `safix.toml` and flake settings | An unsupported revision or field fails declaration parsing or Nix evaluation. |
+| Generator definitions and raw age audiences | Check, generation, repair and merge refuse unsupported records they use with `safix::record_unsupported`. The old v1 definition cannot establish drift. |
+| Creation and update times | Reads refuse with `safix::stamp_record_unparsable`; moving or merging an unfamiliar format stops with `safix::record_unsupported`. |
+| Sync and clan agreements | Two-way sync refuses an unfamiliar agreement with `safix::sync_memory_unreadable` or, for clan, `safix::record_unsupported`. |
+| Card custody | Enrollment stops with `safix::card_record_unreadable` before changing the card. |
+| Roster, statements, signed declarations and machine plans, clone trust | Signature checks reject unsupported versions or unexpected fields with `safix::signing_refused`. |
+| Bundles and installer manifests | The machine refuses with `safix::bundle_version_unknown` or `safix::manifest_version_unknown`. |
+| Host setup and deployment index | The machine rejects unexpected fields rather than guessing the installed generation. |
+| Retirement receipts and placed copies | Retirement reads the unversioned 0.9 receipt as version 1 and refuses another version. The list of placed copies must remain an array of paths. |
+| Migration plans and interrupted migration journals | `safix::migration_refused` stops the migration. A migration receipt is a report, not an input. |
+| Access log | The reader reports the unreadable line and continues with later lines. |
+| Merge driver | Re-register the driver after upgrading if its stored layout is unreadable. |
+
+Git tracks vault pointers and lock files; safix does not assign those files a format version.
+Sops and age interpret the encrypted files themselves.
 
 ## Deprecation and exceptions
 

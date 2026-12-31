@@ -526,20 +526,27 @@ impl Bundle {
 
     fn decode(early: bool, mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
         let header_bytes = read(HEADER)?;
-        let header: Header = serde_json::from_slice(&header_bytes)
-            .map_err(|_| fail("unrecognized bundle header; check the safix version"))?;
+        let unsupported = |found| crate::Error::BundleVersionUnknown {
+            found,
+            supported: VERSION,
+        };
+        let header: Header = serde_json::from_slice(&header_bytes).map_err(|_| {
+            if let Some(found) = crate::records::version(&header_bytes).filter(|v| *v != VERSION) {
+                return unsupported(found);
+            }
+            fail("unrecognized bundle header; check the safix version")
+        })?;
         if header.version != VERSION {
-            return Err(fail(format!(
-                "bundle version {} is unsupported (expected {VERSION}); upgrade safix",
-                header.version
-            )));
+            return Err(unsupported(header.version));
         }
         let bytes = read(MANIFEST)?;
         if sha256_hex(&bytes) != header.manifest_sha256 {
             return Err(fail("bundle manifest digest mismatch"));
         }
-        let manifest: Manifest = serde_json::from_slice(&bytes)
-            .map_err(|_| fail("unrecognized bundle manifest; check the safix version"))?;
+        let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| {
+            install::version_error(&bytes)
+                .unwrap_or_else(|| fail("unrecognized bundle manifest; check the safix version"))
+        })?;
         manifest.validate_version()?;
         if json(&header)? != header_bytes || json(&manifest)? != bytes {
             return Err(fail("noncanonical or duplicate bundle fields"));

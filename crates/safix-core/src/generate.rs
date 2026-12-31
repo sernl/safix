@@ -663,7 +663,10 @@ fn preflight(
             distinct.push(target.file().to_owned());
         }
     }
-    for relative in distinct.iter().chain(&records.paths).chain(
+    for record in &records.paths {
+        crate::records::Sidecar::Definition.read(workspace, record)?;
+    }
+    for relative in distinct.iter().chain(
         records
             .stamps
             .iter()

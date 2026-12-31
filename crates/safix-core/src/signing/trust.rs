@@ -93,7 +93,7 @@ impl Trust {
         read(&directory(ws)?, LOCAL)?
             .map(|data| {
                 serde_json::from_slice(&data).map_err(|_| {
-                    fail("The clone's trust record is damaged. Compare fingerprints with safix trust before replacing it.")
+                    fail("The clone's trust record cannot be read. If a newer release wrote it, upgrade safix. Compare fingerprints with safix trust before replacing it.")
                 })
             })
             .transpose()

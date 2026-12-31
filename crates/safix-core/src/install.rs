@@ -497,9 +497,19 @@ pub fn load(path: &Path) -> Result<Manifest> {
         path: path.display().to_string(),
         cause,
     })?;
-    serde_json::from_str(&text).map_err(|cause| Error::ManifestUnparsable {
-        path: path.display().to_string(),
-        cause: cause.to_string(),
+    serde_json::from_str(&text).map_err(|cause| {
+        version_error(text.as_bytes()).unwrap_or_else(|| Error::ManifestUnparsable {
+            path: path.display().to_string(),
+            cause: cause.to_string(),
+        })
+    })
+}
+
+pub(crate) fn version_error(bytes: &[u8]) -> Option<Error> {
+    let found = crate::records::version(bytes)?;
+    (found != MANIFEST_VERSION).then_some(Error::ManifestVersionUnknown {
+        found,
+        supported: MANIFEST_VERSION,
     })
 }
 
@@ -820,7 +830,7 @@ impl CopyRecord {
                 serde_json::from_slice(&bytes).map_err(|cause| Error::DocumentOperation {
                     operation: "read the record of placed copies",
                     path: path.display().to_string(),
-                    cause: cause.to_string(),
+                    cause: format!("{cause}; if a newer release wrote it, upgrade safix"),
                 })?
             }
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => BTreeSet::new(),

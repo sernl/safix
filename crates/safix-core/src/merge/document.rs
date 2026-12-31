@@ -13,6 +13,7 @@ use crate::sops::document;
 pub(super) type Entries = BTreeMap<String, Secret>;
 
 #[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Layout {
     pub format: Format,
     pub keys: BTreeSet<String>,

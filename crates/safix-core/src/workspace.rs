@@ -554,6 +554,9 @@ impl Workspace {
 
     /// Everything one command writes, so that it asks about access once.
     pub(crate) fn prepare_writes(&self, entries: &[&Placement]) -> Result<()> {
+        for entry in entries {
+            crate::stamps::read(self, entry)?;
+        }
         if let Some(session) = &self.signed {
             let writes: Vec<_> = entries.iter().map(|p| (*p).into()).collect();
             session.approve(self, &writes, crate::signing::Losses::Ignore)?;
