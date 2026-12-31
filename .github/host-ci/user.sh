@@ -111,14 +111,50 @@ EOF
     safix host trust --user --from ../bundle --trusted-roster "$roster"
     safix host update --user --from ../bundle
     python3 - <<'PY'
-import json, pathlib, subprocess, time
+import hashlib, json, os, pathlib, subprocess, time
 
-assert len(json.loads(pathlib.Path('../bundle/bundle.json').read_bytes())['proof']['statements']) == 200
-# Status takes the boot path through the accepted bundle and stops before decryption.
-for verb in ('status', 'boot'):
-    start = time.monotonic()
-    subprocess.run(['safix', 'host', verb, '--user'], check=True)
-    print(f'200 signed documents: {verb} {time.monotonic() - start:.3f} s')
+directory = pathlib.Path('../bundle')
+header = directory / 'bundle.json'
+bundle = json.loads(header.read_bytes())
+proof = bundle['proof']
+assert len(proof['statements']) == 200
+
+def host(verb, *args, check=True):
+    return subprocess.run(['safix', 'host', verb, '--user', *args], check=check)
+
+def measure(versions):
+    size = sum(path.stat().st_size for path in directory.iterdir())
+    print(f'200 signed documents, {versions} versions: {size} bytes')
+    # Status verifies the accepted bundle and stops before decryption.
+    for verb in ('status', 'boot'):
+        start = time.monotonic()
+        host(verb)
+        print(f'200 signed documents, {versions} versions: {verb} {time.monotonic() - start:.3f} s')
+
+measure(1)
+# Reapprove the same bytes with a linear history, skipping 48 deliveries.
+ancestors = {}
+for name, current in proof['statements'].items():
+    body = json.loads(current.splitlines()[0])
+    for _ in range(49):
+        digest = hashlib.sha256(current.encode()).hexdigest()
+        ancestors[digest] = current
+        body['serial'] += 1
+        body['parents'] = [digest]
+        data = json.dumps(body, separators=(',', ':'), ensure_ascii=False) + '\n'
+        signature = subprocess.run([
+            'ssh-keygen', '-Y', 'sign', '-q', '-n', 'safix-statement@safix',
+            '-f', os.environ['SAFIX_SIGNING_KEY'],
+        ], input=data, text=True, stdout=subprocess.PIPE, check=True)
+        current = data + signature.stdout
+    proof['statements'][name] = current
+header.write_bytes(json.dumps(bundle, indent=2, ensure_ascii=False).encode())
+assert host('update', '--from', directory, check=False).returncode != 0
+host('boot')
+proof['ancestors'] = dict(sorted(ancestors.items()))
+header.write_bytes(json.dumps(bundle, indent=2, ensure_ascii=False).encode())
+host('update', '--from', directory)
+measure(50)
 PY
     safix get alice document200 | cmp - "$runtime/safix/document200"
 fi
