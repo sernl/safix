@@ -29,6 +29,8 @@ A change to it is a breaking change whether or not any rust changed.
   Use `shared_with` to grant an entry to any subject.
   Both resolvers read these tables, which older releases refused.
 - `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
+- Without Nix, use a Git submodule or a nested clone for the vault.
+  Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
 ### Fixed
 

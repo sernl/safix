@@ -147,8 +147,11 @@ It creates no recipient rule.
 
 `naming_key` is at least 64 lowercase hexadecimal characters, visible to anyone who can read the declaration.
 It determines opaque file names, not who can decrypt the files.
-Set `SAFIX_VAULT_ROOT` to the second working tree as described in [Vault](../guides/vault.md).
-For a Nix build, `root` can name a directory relative to the flake source; a separate locked input can instead supply `flake.safix.vault.root`.
+With the Rust resolver, set `root` to the relative path of a second Git checkout under this repository, for example `root = "vault"`.
+A submodule records the vault version; a plain clone does not.
+Safix never fetches either or follows a symbolic link in the path.
+For a Nix build, `root` names a directory relative to the flake source; omit it if a separate locked input supplies `flake.safix.vault.root`.
+See [Vault](../guides/vault.md).
 
 
 #### `[age_plugins.<name>]`

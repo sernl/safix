@@ -39,8 +39,9 @@ Under `--entry`, a `generate` or `rotate` run with something to mint and neither
 #### `SAFIX_VAULT_ROOT`
 
 The vault repository's working tree: a mutable path, different from the locked path the declaration resolves at evaluation.
-It is unread when no vault is declared and required whenever one is.
-A declared vault with this unset is refused with `safix::vault_declared_without_root`, and this set with no vault declared with `safix::vault_root_without_declaration`.
+The Nix resolver requires this variable with a vault and refuses it without one, with `safix::vault_declared_without_root` and `safix::vault_root_without_declaration` respectively.
+The Rust resolver reads the checkout from `[vault].root` in `safix.toml`.
+Leave the variable unset there; if set, it must point at that same checkout.
 A path any component of which is a symbolic link, as `/tmp` is on macOS, is refused with `safix::storage_path_unwalkable`, which names the path it resolves to; set the variable to that path.
 Any other path is used in its canonical form.
 See [The vault](../guides/vault.md).

@@ -14,12 +14,13 @@ The vault host sees only the opaque ones.
 
    ```toml
    [vault]
+   root = "vault"
    naming_key = "<64 or more lowercase hexadecimal characters>"
    ```
 
    Generate the naming key with `openssl rand -hex 32`.
    It is visible to readers of the declarations, so never use an identity or a password for it.
-   With a flake that reads this file, set `flake.safix.vault.root = inputs.vault;` for the read-only copy.
+   When a flake supplies a separate locked input, omit `root` from the file and set `flake.safix.vault.root = inputs.vault;` for the read-only copy.
    To declare both fields in Nix instead, take the second repository as a non-flake input:
 
    ```nix
@@ -33,13 +34,25 @@ The vault host sees only the opaque ones.
 
    See [`flake.safix.vault.root`](../reference/declarations.md#flakesafixvaultroot) and [`flake.safix.vault.namingKey`](../reference/declarations.md#flakesafixvaultnamingkey).
 
-2. Point the command at your own working tree of that repository, which is what it writes and commits into:
+2. With the Rust resolver, fetch that checkout under your declaration repository.
+   For a project with a submodule at `vault`, run:
+
+   ```console
+   $ git submodule update --init -- vault
+   ```
+
+   To start using a submodule, use `git submodule add <vault-url> vault` and commit the path and `.gitmodules` first.
+   If you do not want to pin the version, use `git clone <vault-url> vault` instead and ignore that directory in the declaration repository.
+   Safix never fetches a checkout or follows a link to it.
+   Add `.sops-vault-rules.yaml` to the vault's own `.gitignore`.
+
+   With the Nix resolver, point the command at the working tree it writes and commits into:
 
    ```console
    $ export SAFIX_VAULT_ROOT=/home/alice/src/vault
    ```
 
-   The variable is unset and unread while no vault is declared, and required whenever one is.
+   Leave this variable unset with the Rust resolver.
    Name the working tree by its resolved path: a path through a symbolic link, such as one under `/tmp` on macOS, is refused.
    See [Environment](../reference/environment.md).
 
@@ -93,6 +106,11 @@ A command touching both roots commits the vault first and the declaration root s
 
 `fix` itself commits nothing.
 It prints the order that follows, so the diff is yours to read first.
+
+With a submodule, commands that commit a change in the vault also commit just its path in the outer repository.
+Other staged files stay staged.
+After a manual commit in the vault, for example after `fix`, review the update and run `git commit -m 'Record the vault commit' -- vault` in the declaration repository.
+With a plain nested clone nothing records the version, and safix says so once per run.
 
 When a flake pins the vault, a build sees the commit only after the flake’s lock entry for the vault is updated.
 The commit's closing note says so, and names the exact lock command, `nix flake update <input>`, when exactly one lock input settles on the vault root; run it in the declaring flake's directory.
@@ -157,7 +175,10 @@ To leave that history behind as well, point `SAFIX_VAULT_ROOT` and `flake.safix.
 
 ## What can go wrong
 
-- `safix::vault_declared_without_root` — a vault is declared and `SAFIX_VAULT_ROOT` names no working tree.
+- `safix::vault_unfetched` — fetch the submodule or clone the vault at the declared path.
+- `safix::vault_record_failed` — the vault commit succeeded; review it and run the printed command in the declaration repository.
+- `safix::check::vault_commit_differs` — the checkout and the recorded submodule commit differ.
+- `safix::vault_declared_without_root` — Nix declares a vault and `SAFIX_VAULT_ROOT` names no working tree.
 - `safix::vault_root_without_declaration` — the variable is set and no vault is declared.
 - `safix::vault_not_a_repository` — the path it names is not a repository.
 - `safix::vault_root_not_top_level` — the path is inside a repository rather than at its top level.
