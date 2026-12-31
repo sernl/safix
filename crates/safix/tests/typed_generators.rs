@@ -1127,6 +1127,40 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
     assert!(shown.contains("DNS:example.org"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn native_fragments_refuse_system_libressl_before_any_mint() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let version = harness::confined("/usr/bin/openssl")
+        .arg("version")
+        .output()
+        .unwrap();
+    if !version.stdout.starts_with(b"LibreSSL") {
+        eprintln!("the system openssl is not LibreSSL");
+        return;
+    }
+    let fixture = Fixture::new();
+    declared(
+        &fixture,
+        "TLS = { type = \"x509_identity\", generate = { san = [\"dns:example.org\"] } }\n",
+    );
+    fixture
+        .run_env(&["fix", "--yes"], None, &[NO_NIX])
+        .expect_success("fix");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
+    let head = fixture.head();
+    let path = format!("/usr/bin:/bin:{}", std::env::var("PATH").unwrap());
+    let refused = fixture
+        .run_graphical_env(&["generate", "alice"], &[NO_NIX, ("PATH", &path)])
+        .expect_refusal("LibreSSL cannot mint the declared certificate");
+    assert_eq!(refused.refusal_code(), "generator_command_unavailable");
+    refused.says("openssl").says("OpenSSL 3").says("tls");
+    assert_eq!(fixture.head(), head);
+}
+
 #[test]
 fn native_fragments_refuse_a_shell_under_home_before_minting() {
     let fixture = Fixture::new();
