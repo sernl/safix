@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 work=$(mktemp -d)
 uid=$(id -u)
@@ -45,6 +46,20 @@ done
 safix host rollback --user
 if safix get alice token | cmp -s - "$runtime/safix/token"; then exit 1; fi
 safix host rollback --user
+sign_installation --user alice
+safix bundle alice --user --output "$work/signed"
+safix host trust --user --from "$work/signed" --trusted-roster "$roster"
+safix host update --user --from "$work/signed"
+openssl rand -hex 32 | tr -d '\n' | safix set alice token
+safix bundle alice --user --output "$work/rotated"
+safix host update --user --from "$work/rotated"
+safix host rollback --user
+if safix get alice token | cmp -s - "$runtime/safix/token"; then exit 1; fi
+safix host rollback --user
+for old in first signed; do
+    if safix host update --user --from "$work/$old"; then exit 1; fi
+    safix get alice token | cmp - "$runtime/safix/token"
+done
 rm "$runtime/safix/token"
 if [[ $(uname) == Darwin ]]; then
     launchctl print "gui/$uid/org.safix.rotate" >/dev/null

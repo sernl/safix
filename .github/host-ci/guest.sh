@@ -35,7 +35,7 @@ inspect() (
 case $1 in
 prepare)
     apt-get update -q
-    apt-get install -y --no-install-recommends age git initramfs-tools grub2-common
+    apt-get install -y --no-install-recommends age git initramfs-tools grub2-common python3 openssh-client libdigest-sha-perl
     for key in operator web early; do age-keygen -o "/root/$key.txt"; done
     mkdir repo
     cd repo
@@ -97,6 +97,19 @@ initramfs | dracut)
         lsinitramfs "$image" | grep -F 'etc/safix-initrd/identity.txt'
     fi
     inspect
+    cp /proc/sys/kernel/random/boot_id /root/before-reboot
+    ;;
+sign)
+    cd /root/repo
+    if [[ ! -d /root/signed ]]; then
+        # shellcheck source=.github/host-ci/sign.sh
+        source /root/sign.sh
+        sign_installation --machine web
+        safix bundle web --output /root/signed
+    fi
+    roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+    safix host trust --from /root/signed --trusted-roster "$roster"
+    safix host update --from /root/signed
     cp /proc/sys/kernel/random/boot_id /root/before-reboot
     ;;
 rebuild)

@@ -3,6 +3,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 [[ ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
 work=$(mktemp -d)
 cd "$work"
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -229,6 +230,30 @@ if [[ $(uname) == Linux ]]; then
     safix get alice token | sudo grep -rFl -f - "$state" /root/safix-ci-checkout /etc/systemd/system "$work" || rc=$?
     [[ $rc == 1 ]]
 fi
+sign_installation --machine web
+safix bundle web --output "$work/signed"
+if machine trust --from "$work/signed" --trusted-roster "$(printf '%064d' 0)"; then exit 1; fi
+machine trust --from "$work/signed" --trusted-roster "$roster"
+machine update --from "$work/signed"
+verify
+mint
+safix bundle web --output "$work/rotated"
+machine update --from "$work/rotated"
+verify
+for old in first signed; do
+    if machine update --from "$work/$old"; then exit 1; fi
+    verify
+done
+machine rollback
+if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
+machine boot
+machine rollback
+verify
+sudo cp "$state/index.json" "$work/pinned"
+sudo sh -c 'printf "{}" >"$1/index.json"' _ "$state"
+if machine boot; then exit 1; fi
+verify
+sudo cp "$work/pinned" "$state/index.json"
 sudo cp "$unit" "$work/unit"
 printf '\n' | sudo tee -a "$unit" >/dev/null
 machine boot

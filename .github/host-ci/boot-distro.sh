@@ -2,6 +2,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/cloud.sh
+source .github/host-ci/sign.sh
 sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
@@ -104,6 +105,15 @@ if [[ $1 == fedora ]]; then mint unlock; fi
 PATH="$work:$PATH" safix deploy web --to web
 verify
 step deployed
+reboot_guest
+step verify
+verify
+sign_installation --machine web
+safix bundle web --output ../signed
+scp "${options[@]}" -P 2222 -r ../signed tester@127.0.0.1:
+remote safix host trust --from signed --trusted-roster "$roster"
+PATH="$work:$PATH" safix deploy web --to web
+verify
 reboot_guest
 step verify
 verify
