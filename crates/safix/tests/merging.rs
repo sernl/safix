@@ -56,6 +56,138 @@ fn assert_both(f: &Fixture) {
 }
 
 #[test]
+fn deleted_declaration_does_not_orphan_other_keys() {
+    for dispute in [false, true] {
+        let mut f = Fixture::new();
+        set(&f, API, "initial");
+        set(&f, "aliased-secret", "retain");
+        let base = f.head();
+        f.git(&["switch", "-c", "incoming"]);
+        set(&f, MAIL, "mail-edit");
+        if dispute {
+            set(&f, API, "changed");
+        }
+        f.git(&["switch", "-c", "local", &base]);
+        f.git(&["rm", ALICE_FILE]);
+        f.git(&["commit", "-m", "remove retired entries"]);
+        set(&f, "aliased-secret", "retain");
+        f.seed_holder_of_nothing("alice");
+        f.seed_output(MAIL, ALICE_FILE);
+        assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+        if dispute {
+            let refusal = f.run(&["merge"]).expect_refusal("deleted against changed");
+            assert!(refusal.stderr.contains(API) && refusal.stderr.contains("no longer declared"));
+            f.run(&["merge", "--ours", API])
+                .expect_success("keep deletion");
+        } else {
+            f.run(&["merge"]).expect_success("merge across deletion");
+        }
+        assert_secret(&f.value(ALICE_FILE, MAIL), "mail-edit");
+        assert_secret(&f.value(ALICE_FILE, "custom-key"), "retain");
+        assert!(!f.ciphertext_lines(ALICE_FILE).contains_key(API));
+    }
+}
+
+#[test]
+fn driver_leaves_only_the_stamp_to_reconcile() {
+    let f = Fixture::new();
+    f.run(&["merge", "--setup"])
+        .expect_success("install driver");
+    f.git(&["add", ".gitattributes"]);
+    f.git(&["commit", "-m", "use driver"]);
+    set(&f, API, "initial");
+    let base = f.head();
+    let stamp = "state/safix/definitions/alice/api-token.stamps";
+    for (branch, entry, time) in [("incoming", MAIL, 20), ("local", "aliased-secret", 30)] {
+        f.git(&["switch", "-c", branch, &base]);
+        set(&f, API, "matching");
+        set(&f, entry, "different");
+        f.stamp("alice", API, time);
+        f.git(&["add", stamp]);
+        f.git(&["commit", "-m", "date edit"]);
+    }
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    assert_eq!(f.git(&["ls-files", "-u", "--", ALICE_FILE]), "");
+    assert_ne!(f.git(&["ls-files", "-u", "--", stamp]), "");
+    f.run(&["merge"]).expect_success("match the staged entry");
+    assert_eq!(f.stamps_of(stamp), Some((30, 30)));
+    assert_eq!(f.git(&["ls-files", "-u"]), "");
+}
+
+#[test]
+fn a_named_choice_overrides_a_one_sided_edit() {
+    let f = Fixture::new();
+    diverge(&f, MAIL, true);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    f.run(&["merge", "--theirs", API])
+        .expect_success("explicitly discard local edit");
+    assert_secret(&f.value(ALICE_FILE, API), "initial");
+    assert_secret(&f.value(ALICE_FILE, MAIL), "remote-edit");
+}
+
+#[test]
+fn new_recipients_need_consent_before_staging() {
+    let mut f = Fixture::new();
+    diverge(&f, MAIL, true);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let before = f.git(&["ls-files", "-u"]);
+    let (alice, bob) = (f.alice.clone(), f.bob.clone());
+    f.declare_subject("bob", &[&bob]);
+    f.set_audience(ALICE_FILE, &["alice", "bob"], &[&alice, &bob]);
+    let refusal = f.run(&["merge"]).expect_refusal("new access");
+    assert!(refusal.stderr.contains(&bob) && refusal.stderr.contains("bob"));
+    assert_eq!(before, f.git(&["ls-files", "-u"]));
+    f.run(&["merge", "--accept-recipients"])
+        .expect_success("confirmed new recipient");
+    assert!(
+        std::fs::read_to_string(f.repo.join(ALICE_FILE))
+            .unwrap()
+            .contains(&bob)
+    );
+    assert_both(&f);
+}
+
+#[test]
+fn different_owners_can_answer_the_same_name_independently() {
+    let mut f = Fixture::new();
+    let name = "wifi-psk";
+    f.seed_output(name, ALICE_FILE);
+    let base = f.head();
+    for branch in ["incoming", "local"] {
+        f.git(&["switch", "-c", branch, &base]);
+        for owner in ["alice", "bob"] {
+            f.set(owner, name, branch)
+                .expect_success("write owner's entry");
+        }
+    }
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    f.run(&["merge", "--ours", name])
+        .expect_refusal("ambiguous");
+    f.run(&[
+        "merge",
+        "--ours",
+        "alice/wifi-psk",
+        "--theirs",
+        "bob/wifi-psk",
+    ])
+    .expect_success("qualified answers");
+    assert_secret(&f.value(ALICE_FILE, name), "local");
+    assert_secret(&f.value(harness::SHARED_FILE, name), "incoming");
+}
+
+#[test]
+fn restores_a_missing_parent_from_index_entries() {
+    let f = Fixture::new();
+    diverge(&f, MAIL, true);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let path = f.repo.join(ALICE_FILE);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    f.run(&["merge"]).expect_success("restore missing parent");
+    assert_both(&f);
+}
+
+#[test]
 fn merge_and_add_add_preserve_independent_edits_without_committing() {
     for base in [true, false] {
         let f = Fixture::new();
@@ -376,10 +508,18 @@ fn toml_driver_and_manual_resolution_need_only_path_tools() {
     );
     f.git(&["switch", "-c", "disputed"]);
     edit("api_token", "remote-edit");
+    let unrelated = |branch| {
+        std::fs::write(f.repo.join("Cargo.toml"), branch).unwrap();
+        f.git(&["add", "Cargo.toml"]);
+        f.git(&["commit", "-m", "independent metadata"]);
+    };
+    unrelated("incoming");
     f.git(&["switch", "local"]);
     edit("api_token", "further-edit");
+    unrelated("local");
     assert!(!merge("disputed"));
     run(&["merge", "--theirs", "api_token"], None);
+    assert_ne!(f.git(&["ls-files", "-u", "--", "Cargo.toml"]), "");
     assert!(
         run(&["get", "alice", "api_token"], None)
             .stdout
@@ -465,6 +605,7 @@ fn conflicting_declarations_block_decryption_and_policy_is_regenerated() {
         .run(&["merge"])
         .expect_refusal("resolve declarations first");
     assert!(refused.stderr.contains("declarations first"));
+    assert!(refused.stderr.contains("policy.nix"));
     f.git(&["checkout", "--ours", "policy.nix"]);
     f.git(&["add", "policy.nix"]);
     f.run(&["merge"]).expect_success("regenerate policy");
