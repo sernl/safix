@@ -820,7 +820,10 @@ pub fn run(
     let repo = Repo::vault(workspace);
     let mut outer_rules = false;
     if workspace.root() != repo.root {
-        let root = Repo { git: workspace.git(), root: workspace.root() };
+        let root = Repo {
+            git: workspace.git(),
+            root: workspace.root(),
+        };
         let rules = Merging::outer(workspace, &root)?;
         if !rules.is_empty() {
             publish(&root, &Scratch::new(root.root)?, rules)?;
@@ -911,7 +914,12 @@ pub fn run(
     if let Some(verified) = resolution.signed.take() {
         verified.finish(&mut files, &resolution.index)?;
     }
-    publish_with_policy(workspace, &resolution, files, merging_pointer || outer_rules)?;
+    publish_with_policy(
+        workspace,
+        &resolution,
+        files,
+        merging_pointer || outer_rules,
+    )?;
     let next = vault::next(workspace, resolution.operation.next)?;
     Ok((workspace.vault_root().to_owned(), next))
 }

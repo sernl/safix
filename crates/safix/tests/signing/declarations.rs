@@ -141,3 +141,49 @@ fn a_plain_entry_and_description_do_not_change_the_rules() {
         result.stderr
     );
 }
+
+#[test]
+fn independent_rule_changes_merge_without_another_approval() {
+    let p = Project::with_entries("SITE = { default = 'one' }");
+    let f = &p.fixture;
+    let branch = f.git(&["branch", "--show-current"]);
+    f.git(&["switch", "-qc", "incoming"]);
+    edit(&p, |s| s.replace("alice/api", "alice/demo"));
+    p.approve_rules();
+    f.git(&["switch", "-q", branch.trim()]);
+    edit(&p, |s| s.replace("default = 'one'", "default = 'two'"));
+    p.approve_rules();
+    super::merge_incoming(&p);
+    p.run(&["merge"], None)
+        .expect_success("combine distinct approvals");
+    f.git(&["commit", "-qm", "merge rules"]);
+    p.run(&["check"], None)
+        .expect_success("both approvals retained");
+}
+
+#[test]
+fn conflicting_rules_require_review_of_the_staged_resolution() {
+    let p = Project::with_entries("SITE = { default = 'one' }");
+    let f = &p.fixture;
+    let branch = f.git(&["branch", "--show-current"]);
+    f.git(&["switch", "-qc", "incoming"]);
+    edit(&p, |s| s.replace("default = 'one'", "default = 'two'"));
+    p.approve_rules();
+    f.git(&["switch", "-q", branch.trim()]);
+    edit(&p, |s| s.replace("default = 'one'", "default = 'three'"));
+    p.approve_rules();
+    let path = f.repo.join("safix.toml");
+    let ours = fs::read(&path).unwrap();
+    super::merge_incoming(&p);
+    fs::write(path, ours).unwrap();
+    f.git(&["add", "safix.toml"]);
+    let rejected = p.run(&["merge"], Some("yes\n"));
+    assert!(
+        !rejected.succeeded() && rejected.stderr.contains("delivery/default/site"),
+        "{}",
+        rejected.stderr
+    );
+    p.approve(&["merge"]);
+    f.git(&["commit", "-qm", "resolve rules"]);
+    p.run(&["check"], None).expect_success("reviewed merge");
+}

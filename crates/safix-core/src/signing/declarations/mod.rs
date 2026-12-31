@@ -17,7 +17,6 @@ pub(super) use merge::merge;
 use parts::Parts;
 pub(crate) use parts::Selection;
 use serde_json::Value;
-use std::io::{BufRead as _, Write as _};
 
 pub(super) const PATH: &str = ".safix/declarations";
 const NAMESPACE: &str = "safix-declarations@safix";
@@ -92,7 +91,11 @@ impl Record {
             parts,
         };
         let bytes = signed(&record, author, NAMESPACE)?;
-        Ok(Snapshot { bytes, record, reconcile: Vec::new() })
+        Ok(Snapshot {
+            bytes,
+            record,
+            reconcile: Vec::new(),
+        })
     }
 }
 
@@ -100,13 +103,19 @@ impl Snapshot {
     fn verified(bytes: Option<Vec<u8>>, roster: &Roster) -> Result<Self> {
         let bytes = bytes.ok_or_else(|| fail(format!("{PATH} is missing. Restore it, or run safix sign --adopt in a repository starting signing.")))?;
         let record = Record::verify(&bytes, roster)?;
-        Ok(Self { bytes, record, reconcile: Vec::new() })
+        Ok(Self {
+            bytes,
+            record,
+            reconcile: Vec::new(),
+        })
     }
 
     pub(super) fn verify_vault(&self, ws: &Workspace) -> Result<()> {
         let (_, diff) = self.compare(ws, &Selection::one("policy/vault"))?;
         if !diff.is_empty() {
-            return Err(fail(format!("{PATH}: resolve the vault declaration before merging.\n{diff}")));
+            return Err(fail(format!(
+                "{PATH}: resolve the vault declaration before merging.\n{diff}"
+            )));
         }
         Ok(())
     }
@@ -191,25 +200,14 @@ pub(super) fn approve(
 }
 
 fn confirm(diff: &str) -> Result<()> {
-    let refused = || {
-        fail(format!(
+    let question = format!("{diff}Sign these declaration changes? [y/N] ");
+    match crate::terminal::ask("", &question) {
+        Some(true) => Ok(()),
+        Some(false) => Err(fail(format!("{PATH}: changes not approved. {REMEDY}"))),
+        None => Err(fail(format!(
             "{PATH}: approval requires a signer at a terminal.\n{diff}{REMEDY}"
-        ))
-    };
-    let mut tty = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .map_err(|_| refused())?;
-    write!(tty, "{diff}Sign these declaration changes? [y/N] ").map_err(|_| refused())?;
-    let mut answer = String::new();
-    std::io::BufReader::new(tty)
-        .read_line(&mut answer)
-        .map_err(|_| refused())?;
-    if !matches!(answer.trim(), "yes" | "y") {
-        return Err(fail(format!("{PATH}: changes not approved. {REMEDY}")));
+        ))),
     }
-    Ok(())
 }
 
 impl Workspace {

@@ -176,16 +176,23 @@ impl Merging {
         if !index.contains_key(super::declarations::PATH) {
             return Ok(Files::new());
         }
-        let mut local = Trust::load(ws)?.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
+        let mut local = Trust::load(ws)?
+            .ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
         let roster = local.accept(ws, &trust::current(ws)?, None, false)?;
         let declared = ws.signing_declaration()?.ok_or_else(super::malformed)?;
         if !differences(ws, &roster, &declared.signers)?.is_empty() {
-            return Err(fail("Resolve the signed roster before merging declarations."));
+            return Err(fail(
+                "Resolve the signed roster before merging declarations.",
+            ));
         }
         let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
         let operation = repo.operation(&index)?;
-        let signed = super::declarations::merge(ws, repo, &index, &operation, &roster, &author, &mut local)?;
-        Ok(Files::from([(super::declarations::PATH.to_owned(), signed)]))
+        let signed =
+            super::declarations::merge(ws, repo, &index, &operation, &roster, &author, &mut local)?;
+        Ok(Files::from([(
+            super::declarations::PATH.to_owned(),
+            signed,
+        )]))
     }
 
     // Git's own merge installs conflict-free changes even with --no-commit.
@@ -239,7 +246,9 @@ impl Merging {
             None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
         };
         if ws.root() == repo.root {
-            if let Some(signed) = super::declarations::merge(ws, repo, index, operation, &roster, &author, &mut local)? {
+            if let Some(signed) = super::declarations::merge(
+                ws, repo, index, operation, &roster, &author, &mut local,
+            )? {
                 changes.insert(super::declarations::PATH.to_owned(), Some(signed));
             }
         } else {
