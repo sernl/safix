@@ -98,6 +98,9 @@ pub fn run(
             &tracked,
             Some(&identity),
         )?;
+        if workspace.resolved_without_nix() {
+            workspace.record_vault_commit(progress)?;
+        }
     }
     Ok(count)
 }
