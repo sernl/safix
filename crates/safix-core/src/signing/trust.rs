@@ -72,6 +72,8 @@ pub(super) struct Trust {
     pub trusted: Option<Roster>,
     #[serde(default)]
     pub verified: BTreeSet<String>,
+    #[serde(default)]
+    pub checked: BTreeMap<String, String>,
 }
 
 impl Trust {
@@ -94,6 +96,7 @@ impl Trust {
         let digest = sha256_hex(bytes);
         if self.roster != digest {
             self.verified.clear();
+            self.checked.clear();
             self.trusted = Some(roster.clone());
         }
         self.repository.clone_from(&roster.repository);
@@ -138,6 +141,10 @@ impl Trust {
             .insert(path.to_owned(), serial.max(highest));
         Ok(())
     }
+}
+
+pub(super) fn head(ws: &Workspace, root: &Path) -> Result<String> {
+    text(ws, root, &["rev-parse", "--verify", "HEAD"])
 }
 
 pub(super) fn branch(ws: &Workspace, root: &Path) -> Result<String> {

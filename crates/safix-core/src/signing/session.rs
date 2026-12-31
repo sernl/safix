@@ -115,6 +115,8 @@ pub struct Options {
     pub unattended: bool,
     /// List obsolete statements for a confirmed prune instead of stopping at the first.
     pub pruning: bool,
+    /// Verify documents on first use, rather than scanning the complete repository.
+    pub on_demand: bool,
 }
 
 pub(crate) struct Session {
@@ -125,41 +127,111 @@ pub(crate) struct Session {
     author: OnceLock<Author>,
     pub(crate) options: Options,
     enrollment: Option<(Vec<u8>, Vec<u8>)>,
+    persist: bool,
 }
 
 struct Snapshot {
     files: Mutex<Inventory>,
     directory: ssh::Directory,
+    members: BTreeMap<String, String>,
+    branch: String,
+    head: Option<String>,
+    history: OnceLock<super::history::History>,
 }
 
 impl Snapshot {
-    fn load(
-        ws: &Workspace,
-        root: &Path,
-        mut files: Inventory,
-        roster: &Roster,
-        trust: &mut Trust,
-        allow: bool,
-    ) -> Result<Self> {
-        let branch = trust::branch(ws, root)?;
-        let shallow = trust::shallow(ws, root)?;
-        let directory = ssh::Directory::new()?;
-        for (path, doc) in &mut files {
-            let serial = doc.load(root, path, roster, &directory.0)?;
-            if root != ws.vault_root() && serial == 0 {
-                continue;
+    fn new(ws: &Workspace, root: &Path, files: Inventory) -> Result<Self> {
+        let mut members = BTreeMap::new();
+        for (file, doc) in &files {
+            for path in &doc.paths {
+                if members.insert(path.clone(), file.clone()).is_some() {
+                    return Err(fail(format!(
+                        "More than one statement covers {path}. Check the declarations."
+                    )));
+                }
             }
-            let highest = if shallow {
-                0
-            } else {
-                doc.history(ws, root, path, roster)?
-            };
-            trust.observe(&branch, path, serial, highest, allow)?;
         }
         Ok(Self {
             files: Mutex::new(files),
-            directory,
+            members,
+            branch: trust::branch(ws, root)?,
+            head: if trust::shallow(ws, root)? {
+                None
+            } else {
+                Some(trust::head(ws, root)?)
+            },
+            directory: ssh::Directory::new()?,
+            history: OnceLock::new(),
         })
+    }
+
+    fn load(
+        &self,
+        ws: &Workspace,
+        root: &Path,
+        session: &Session,
+        trust: &mut Trust,
+        member: Option<&str>,
+    ) -> Result<()> {
+        let mut files = self.files.lock().map_err(|_| super::malformed())?;
+        let mut verify = |path: &str, doc: &mut inventory::Document| -> Result<()> {
+            if doc.loaded {
+                return Ok(());
+            }
+            let serial = doc.load(root, path, &session.roster, &self.directory.0, trust)?;
+            if root == ws.vault_root() || serial != 0 {
+                let highest = self.reachable(
+                    ws,
+                    root,
+                    (&session.roster, trust),
+                    path,
+                    &doc.directory,
+                    serial,
+                )?;
+                trust.observe(
+                    &self.branch,
+                    path,
+                    serial,
+                    highest,
+                    session.options.allow_older,
+                )?;
+            }
+            doc.loaded = true;
+            Ok(())
+        };
+        if let Some(path) = member {
+            verify(path, files.get_mut(path).ok_or_else(super::malformed)?)?;
+        } else {
+            for (path, doc) in &mut *files {
+                verify(path, doc)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn reachable(
+        &self,
+        ws: &Workspace,
+        root: &Path,
+        authority: (&Roster, &mut Trust),
+        path: &str,
+        directory: &str,
+        serial: u64,
+    ) -> Result<u64> {
+        let Some(head) = &self.head else { return Ok(0) };
+        let (roster, trust) = authority;
+        let id = format!("{}\0{directory}\0{path}", self.branch);
+        if trust.checked.get(&id) == Some(head) {
+            return Ok(0);
+        }
+        if self.history.get().is_none() {
+            let _ = self
+                .history
+                .set(super::history::History::load(ws, root, head)?);
+        }
+        let history = self.history.get().ok_or_else(super::malformed)?;
+        trust.checked.insert(id, head.clone());
+        Ok(history.highest(path, directory, roster, serial))
     }
 }
 
@@ -198,7 +270,7 @@ impl Session {
         }
         let mut trust = local.unwrap_or_default();
         trust.advance(&roster, &bytes);
-        let session = Self::snapshot(ws, options, roster, &mut trust)?;
+        let session = Self::snapshot(ws, options, roster, &mut trust, pins.is_none())?;
         if pins.is_none() {
             trust.save(ws)?;
         }
@@ -216,7 +288,16 @@ impl Session {
             ));
         }
         let delta = differences(ws, &roster, &declared.signers)?;
-        let mut session = Self::snapshot(ws, self.options, roster, &mut trust)?;
+        let mut session = Self::snapshot(
+            ws,
+            Options {
+                on_demand: false,
+                ..self.options
+            },
+            roster,
+            &mut trust,
+            self.persist,
+        )?;
         if !delta.is_empty() {
             eprintln!("safix: enrollment changes the roster:\n{delta}");
             if !confirm_access() {
@@ -252,39 +333,36 @@ impl Session {
         options: Options,
         roster: Roster,
         trust: &mut Trust,
+        persist: bool,
     ) -> Result<Self> {
         let root = ws.vault_root();
         let files = inventory::inventory(ws)?;
         let mut orphans = Vec::new();
-        for path in crate::check::files_under(root, ".safix/statements")? {
-            if !path
-                .strip_prefix(".safix/statements/")
-                .and_then(|p| p.strip_suffix(".sig"))
-                .is_some_and(|f| files.contains_key(f))
-            {
-                if options.pruning {
-                    orphans.push(path);
-                    continue;
+        if !options.on_demand {
+            for path in crate::check::files_under(root, ".safix/statements")? {
+                if !path
+                    .strip_prefix(".safix/statements/")
+                    .and_then(|p| p.strip_suffix(".sig"))
+                    .is_some_and(|f| files.contains_key(f))
+                {
+                    if options.pruning {
+                        orphans.push(path);
+                        continue;
+                    }
+                    return Err(fail(format!(
+                        "Statement without a declared file: {path}. Review the removal with safix prune."
+                    )));
                 }
-                return Err(fail(format!(
-                    "Statement without a declared file: {path}. Review the removal with safix prune."
-                )));
             }
         }
-        let documents = Snapshot::load(ws, root, files, &roster, trust, options.allow_older)?;
+        let documents = Snapshot::new(ws, root, files)?;
         let readable = if root == ws.root() {
             None
         } else {
-            Some(Snapshot::load(
-                ws,
-                ws.root(),
-                inventory::readable(ws)?,
-                &roster,
-                trust,
-                options.allow_older,
-            )?)
+            Some(Snapshot::new(ws, ws.root(), inventory::readable(ws)?)?)
         };
-        Ok(Self {
+        let session = Self {
+            persist,
             enrollment: None,
             roster,
             documents,
@@ -292,7 +370,41 @@ impl Session {
             orphans,
             author: OnceLock::new(),
             options,
-        })
+        };
+        if !options.on_demand {
+            session.documents.load(ws, root, &session, trust, None)?;
+            if let Some(readable) = &session.readable {
+                readable.load(ws, ws.root(), &session, trust, None)?;
+            }
+        }
+        Ok(session)
+    }
+
+    fn ensure(&self, ws: &Workspace, member: &str) -> Result<()> {
+        let Some(path) = self.documents.members.get(member) else {
+            return Ok(());
+        };
+        if self.files()?.get(path).is_some_and(|doc| doc.loaded) {
+            return Ok(());
+        }
+        let _lock = self.persist.then(|| trust::lock(ws)).transpose()?;
+        let mut trust = if self.persist {
+            let local = Trust::load(ws)?.ok_or_else(super::malformed)?;
+            if local.trusted.as_ref() != Some(&self.roster) {
+                return Err(fail(
+                    "Trust changed while reading files. Review safix trust --show and retry.",
+                ));
+            }
+            local
+        } else {
+            Trust::default()
+        };
+        self.documents
+            .load(ws, ws.vault_root(), self, &mut trust, Some(path))?;
+        if self.persist {
+            trust.save(ws)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -310,6 +422,7 @@ impl Session {
         if !super::relative(path) {
             return Err(super::malformed());
         }
+        self.ensure(ws, path)?;
         crate::workspace::beneath(self.root(), path, true)
     }
     fn files(&self) -> Result<std::sync::MutexGuard<'_, Inventory>> {
@@ -334,6 +447,7 @@ impl Session {
             .is_empty())
     }
     pub(crate) fn approve(&self, ws: &Workspace, file: &str) -> Result<()> {
+        self.ensure(ws, file)?;
         let author = self.author(ws)?;
         let files = self.files()?;
         let doc = files.get(file).ok_or_else(|| {
@@ -464,6 +578,11 @@ impl Session {
         for (path, doc) in files {
             if !paths.is_empty() && !paths.iter().any(|p| doc.paths.contains(p)) {
                 continue;
+            }
+            if !doc.loaded {
+                return Err(fail(format!(
+                    "Cannot publish unverified file {path}. Verify the file before writing."
+                )));
             }
             let diff = doc.diff(root)?;
             if diff.is_empty() {

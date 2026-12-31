@@ -2,6 +2,7 @@
 //! logical path and actual bytes, not a path for the verifier to reopen.
 
 mod commands;
+mod history;
 mod inventory;
 mod merging;
 pub(crate) use merging::Merging;

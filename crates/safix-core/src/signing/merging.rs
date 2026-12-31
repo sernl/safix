@@ -130,6 +130,7 @@ impl Merging {
         let (roster, changes) = merge_roster(ws, index, repo, &local, progress, prompt)?;
         let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
         let documents = inventory(ws)?;
+        let history = super::history::History::load(ws, ws.vault_root(), "HEAD")?;
         let common = repo.text(&["merge-base", "HEAD", &operation.incoming])?;
         let mut ours = Files::new();
         let mut theirs = Files::new();
@@ -196,7 +197,7 @@ impl Merging {
                 }
                 highest = highest.max(record.serial);
             }
-            if touched && highest < doc.history(ws, ws.vault_root(), file, &roster)? {
+            if touched && highest < history.highest(file, &doc.directory, &roster, highest) {
                 return Err(fail(format!(
                     "Older signed input for {file}. Restore the newer version before merging."
                 )));

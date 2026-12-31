@@ -443,6 +443,10 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     };
     let _ =
         UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling));
+    let _ = VERIFY_ALL.set(matches!(
+        subcommand.as_str(),
+        "check" | "prune" | "fix" | "enroll"
+    ));
     if !json::requested() {
         return (verb.run)(rest);
     }
@@ -537,6 +541,7 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
 static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
 static UNATTENDED: OnceLock<bool> = OnceLock::new();
+static VERIFY_ALL: OnceLock<bool> = OnceLock::new();
 
 /// The workspace `--entry`, `SAFIX_ENTRY`, `--nixpkgs` and `SAFIX_NIXPKGS`
 /// name, in place of [`Workspace::discover`]'s environment-only form.
@@ -557,6 +562,7 @@ fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
             pruning,
+            on_demand: !VERIFY_ALL.get().copied().unwrap_or_default(),
         },
     )?
     .with_profile(PROFILE.get().cloned().flatten());
