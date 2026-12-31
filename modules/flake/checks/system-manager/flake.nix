@@ -16,6 +16,8 @@
     }:
     let
       system = builtins.readFile ./system;
+      # Only the reboot fixture has a persistent identity and distinct early value.
+      reboot = builtins.pathExists ./early.age;
       entry = {
         format = "age";
         key = "";
@@ -37,7 +39,7 @@
         installed = host (
           { config, pkgs, ... }:
           {
-            safix.identity.keyFile = "/run/safix-test-key";
+            safix.identity.keyFile = if reboot then "/root/safix-test-key" else "/run/safix-test-key";
             safix.importedSecrets = {
               token = entry // {
                 owner = "safix-reader";
@@ -45,6 +47,7 @@
                 restartUnits = [ "safix-reader.service" ];
               };
               early = entry // {
+                sopsFile = if reboot then ./early.age else ./token.age;
                 neededFor = "users";
               };
             };
