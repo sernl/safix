@@ -78,6 +78,13 @@
             machine.start()
             machine.wait_for_unit("multi-user.target")
             machine.succeed("systemctl is-active safix-cleanup.service reader.service")
+            machine.power_off()
+            machine.start()
+            machine.wait_for_unit("multi-user.target")
+            journal = machine.succeed("journalctl -b -1 --no-pager -o cat _PID=1")
+            assert "Reached target System Shutdown" in journal
+            assert "Stopping Retire safix stores" not in journal
+            assert "ordering cycle" not in journal
             machine.succeed("test $(cat /run/keys/copied) = first && touch /run/identity")
             base = machine.succeed("readlink -f /run/current-system").strip()
 
@@ -111,6 +118,11 @@
             machine.wait_until_succeeds(f"test $(cat {runtime}/linked) = second")
             machine.succeed(user + " ${profile null}/activate >&2")
             machine.wait_until_succeeds(f"test ! -L {runtime}/linked && test ! -e {runtime}/copied && test ! -L {runtime}/safix && test ! -e {runtime}/safix.d", timeout=15)
+            machine.succeed(user + " ${profile "first"}/activate >&2")
+            machine.wait_until_succeeds(user + " systemctl --user is-active safix.service")
+            machine.succeed(f"test -L {runtime}/linked && test -e {runtime}/copied")
+            machine.succeed(user + " ${self'.packages.safix}/bin/safix install --retire --user")
+            machine.succeed(f"test ! -L {runtime}/linked && test ! -e {runtime}/copied && test ! -e {runtime}/safix.d")
           '';
         };
       };
