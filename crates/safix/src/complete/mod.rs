@@ -546,7 +546,8 @@ mod tests {
             vec![
                 "--check-mode=off",
                 "--check-mode=manifest",
-                "--check-mode=document"
+                "--check-mode=document",
+                "--check-mode=signed"
             ]
         );
     }
