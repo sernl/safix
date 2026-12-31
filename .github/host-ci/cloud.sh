@@ -4,22 +4,23 @@
 boot_cloud() {
     [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
     [[ ${SAFIX_HOST_CI:-} == disposable ]]
-    qemu-img resize "${image:?}" "${disk_size:-8G}"
     ssh-keygen -q -t ed25519 -N '' -f guest
     cat >user-data <<EOF
 #cloud-config
 users:
   - name: tester
-    sudo: ALL=(ALL) NOPASSWD:ALL
+${cloud_sudo-    sudo: ALL=(ALL) NOPASSWD:ALL}
     ssh_authorized_keys:
       - $(cat guest.pub)
 runcmd:
 ${cloud_setup:-}
   - touch /root/safix-ci-guest
 EOF
-    local seed=()
-    if [[ -f network-config ]]; then seed+=(--network-config=network-config); fi
-    cloud-localds "${seed[@]}" seed.img user-data
+    if [[ -f network-config ]]; then
+        seed_alpine
+    fi
+    qemu-img resize "${image:?}" "${disk_size:-8G}"
+    cloud-localds seed.img user-data
     qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial file:serial.log \
         -drive "file=$image,format=qcow2,if=virtio" -drive file=seed.img,format=raw,if=virtio \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 &

@@ -8,6 +8,34 @@ work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
 cd "$work"
 export disk_size=12G
+
+# Alpine detects its local NoCloud seed before it detects a virtio seed disk.
+# Work on the checked image without mounting a guest filesystem on the runner.
+seed_alpine() {
+    local start size
+    qemu-img convert -f qcow2 -O raw "$image" alpine.raw
+    read -r start size < <(sfdisk --json alpine.raw | jq -r '.partitiontable.partitions[] | select(.name == "/") | "\(.start) \(.size)"')
+    dd if=alpine.raw of=fs.img iflag=skip_bytes,count_bytes skip=$((start * 512)) count=$((size * 512)) bs=4M status=none
+    printf 'instance-id: alpine-ci\nlocal-hostname: alpine-ci\n' >meta-data
+    debugfs -w -f - fs.img <<'EOF'
+mkdir /var/lib/cloud
+mkdir /var/lib/cloud/seed
+mkdir /var/lib/cloud/seed/nocloud
+write user-data /var/lib/cloud/seed/nocloud/user-data
+write meta-data /var/lib/cloud/seed/nocloud/meta-data
+write network-config /var/lib/cloud/seed/nocloud/network-config
+EOF
+    dd if=fs.img of=alpine.raw oflag=seek_bytes seek=$((start * 512)) bs=4M conv=notrunc status=none
+    image=seeded.qcow2
+    qemu-img convert -f raw -O qcow2 alpine.raw "$image"
+}
+
+reboot_guest() {
+    # sshd may stop before returning the reboot command's exit status.
+    step reboot || [[ $? == 255 ]]
+    ready bash distro-guest.sh booted
+}
+
 case $1 in
     fedora)
         image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
@@ -18,9 +46,11 @@ case $1 in
         image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
         curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
         echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
+        export cloud_sudo=''
         export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server
   - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester
-  - rc-service sshd start'
+  - echo "tester:*" | chpasswd -e
+  - rc-service sshd restart'
         printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
         ;;
     *) exit 2 ;;
@@ -69,8 +99,7 @@ if [[ $1 == fedora ]]; then mint unlock; fi
 PATH="$work:$PATH" safix deploy web --to web
 verify
 step deployed
-step reboot
-ready bash distro-guest.sh booted
+reboot_guest
 step verify
 verify
 previous=$(safix get alice session | sha256sum)
@@ -83,6 +112,5 @@ verify
 step rollback
 [[ $(remote sha256sum /run/safix/session | cut -d' ' -f1) == "${previous%% *}" ]]
 step remove
-step reboot
-ready bash distro-guest.sh booted
+reboot_guest
 step removed
