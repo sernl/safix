@@ -819,7 +819,10 @@ fn levels() -> Vec<Level> {
                 ("groups", format!("{PROJECT}[groups]\n")),
                 ("organizations", format!("{PROJECT}[organizations]\n")),
                 ("silos", format!("{PROJECT}[silos]\n")),
-                ("vault", format!("{PROJECT}[vault]\nnaming_key = 'a'\n")),
+                (
+                    "vault",
+                    format!("{PROJECT}[vault]\nnaming_key = '{}'\n", "a".repeat(64)),
+                ),
                 (
                     "onboarding_hook",
                     format!("onboarding_hook='echo hello'\n{PROJECT}"),
