@@ -1,0 +1,181 @@
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
+{
+  perSystem =
+    { pkgs, self', ... }:
+    let
+      inherit (pkgs.stdenv.hostPlatform) isLinux isDarwin;
+      mkVault = (import ../../../lib { inherit lib; }).mkVault;
+      fleet = {
+        signing.required = true;
+        users = {
+          alice.private.token.format = "age";
+          bob.private = {
+            secret.generator = {
+              script = ''
+                age-keygen -o "$out/secret"
+                age-keygen -y "$out/secret" > "$out/peer"
+              '';
+              files.peer.secret = false;
+            };
+            peer = { };
+          };
+        };
+        vault.namingKey = builtins.hashString "sha256" "fixture";
+      };
+      layout = mkVault {
+        root = /dev/null;
+        modules = [
+          { flake.safix = fleet; }
+          { flake.safix.vault.root = /dev; }
+        ];
+      };
+      fixture =
+        pkgs.runCommand "safix-signed-vault"
+          { nativeBuildInputs = [ pkgs.age pkgs.openssh pkgs.python3 ]; }
+          ''
+            export HOME="$TMPDIR"
+            python ${./signed-vault.py} ${pkgs.writeText "placements.json" (builtins.toJSON layout.placements)}
+          '';
+      projection =
+        revision:
+        mkVault {
+          root = "${fixture}/declarations";
+          modules = [
+            { flake.safix = fleet; }
+            {
+              flake.safix = {
+                users.alice = {
+                  recipient = builtins.readFile "${fixture}/recipient";
+                  signingKey = builtins.readFile "${fixture}/alice.pub";
+                };
+                users.bob.recipient = builtins.readFile "${fixture}/recipient";
+                signing.signers.limited = {
+                  key = builtins.readFile "${fixture}/limited.pub";
+                  directories = [ "another-directory" ];
+                };
+                vault.root = "${fixture}/${revision}";
+              };
+            }
+          ];
+        };
+      profile = revision: {
+        lib = projection revision;
+        user = "alice";
+        hostname = "host";
+        identity.keyFile = "/etc/safix-identity";
+      };
+      refusals = {
+        replaced = "differs from the signed statement";
+        missing = "Missing .safix/statements/";
+        swapped = "another repository or file";
+        outsider = "Unknown signer outsider";
+        limited = "limited is not authorized";
+        public = "${layout.placements.bob.peer.public} differs";
+        record = "${layout.placements.alice.token.audienceRecord} differs";
+      };
+      home = args: (inputs.home-manager.lib.homeManagerConfiguration {
+        inherit pkgs;
+        modules = [
+          config.flake.homeModules.safix
+          {
+            home = {
+              username = "alice";
+              homeDirectory = if isDarwin then "/Users/alice" else "/home/alice";
+              stateVersion = "24.05";
+            };
+            safix = args;
+          }
+        ];
+      }).config.safix.installer.manifest;
+      system = args: (if isDarwin then inputs.nix-darwin.lib.darwinSystem {
+        modules = [
+          config.flake.darwinModules.safix
+          {
+            nixpkgs.pkgs = pkgs;
+            system.stateVersion = 6;
+            safix = args;
+          }
+        ];
+      } else inputs.nixpkgs.lib.nixosSystem {
+        modules = [
+          config.flake.nixosModules.safix
+          {
+            nixpkgs.pkgs = pkgs;
+            safix = args;
+          }
+        ];
+      }).config.system.build.safix-manifest;
+      test = name: manifest:
+        let
+          bypass = manifest ((profile "first") // { installer.validate = false; });
+          refused = lib.mapAttrs (rev: _: pkgs.testers.testBuildFailure (manifest (profile rev))) refusals;
+        in
+        assert !(builtins.tryEval bypass.drvPath).success;
+        pkgs.runCommand "safix-signed-${name}" { } ''
+          test -s ${manifest (profile "first")}
+          ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rev: reason: ''
+            grep -F ${lib.escapeShellArg reason} ${refused.${rev}}/testBuildFailure.log
+          '') refusals)}
+          touch "$out"
+        '';
+      public = revision: (projection revision).verifyPublicOutputs (pkgs // {
+        pkgsBuildBuild = pkgs.pkgsBuildBuild // { safix = self'.packages.safix; };
+      });
+      bad = lib.mapAttrs (rev: _: system (profile rev)) refusals;
+      drv = manifest: builtins.unsafeDiscardOutputDependency manifest.drvPath;
+    in
+    {
+      checks = {
+        safix-signed-home = test "home" home;
+        safix-signed-system = test "system" system;
+        safix-signed-public =
+          assert (projection "first").publicValue "bob" "peer" != (projection "public").publicValue "bob" "peer";
+          pkgs.runCommand "safix-signed-public" { } ''
+            test -f ${public "first"}
+            grep -F '(bob)' ${pkgs.testers.testBuildFailure (public "public")}/testBuildFailure.log
+            touch "$out"
+          '';
+      }
+      // lib.optionalAttrs isLinux {
+        safix-signed-builds-vm = pkgs.testers.runNixOSTest {
+          name = "safix-signed-builds";
+          nodes.machine = {
+            imports = [ config.flake.nixosModules.safix ];
+            safix = profile "first";
+            environment.etc.safix-identity = {
+              source = "${fixture}/identity";
+              mode = "0400";
+            };
+            specialisation.rotated.configuration.safix.lib = lib.mkForce (projection "second");
+            nix.enable = true;
+            nix.settings.substituters = lib.mkForce [ ];
+            virtualisation.writableStore = true;
+            # Supply the builders and their inputs, not the rejected outputs.
+            virtualisation.additionalPaths = lib.concatMap (manifest: [
+              (drv manifest)
+              (pkgs.writeText "manifest-inputs" (builtins.toJSON manifest.drvAttrs))
+            ]) (builtins.attrValues bad);
+          };
+          testScript = ''
+            machine.wait_for_unit("multi-user.target")
+            machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
+            previous = machine.succeed("readlink /run/safix")
+            ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rev: reason: ''
+              with subtest("${rev}"):
+                  machine.fail("nix-store -r ${drv bad.${rev}} > /tmp/build.log 2>&1")
+                  machine.succeed("grep -F '${reason}' /tmp/build.log")
+                  machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
+                  assert machine.succeed("readlink /run/safix") == previous
+            '') refusals)}
+            machine.succeed("/run/current-system/specialisation/rotated/bin/switch-to-configuration test")
+            machine.succeed("cmp /run/safix/token ${fixture}/second.expected")
+          '';
+        };
+      };
+    };
+}

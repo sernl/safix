@@ -35,7 +35,9 @@ let
     installed:
     let
       required = lib.genAttrs (map toString installed) (_: true);
-      selected = lib.filterAttrs (file: entries: required ? ${toString (source file)} || public entries) grouped;
+      selected = lib.filterAttrs (
+        file: entries: required ? ${toString (source file)} || public entries
+      ) grouped;
     in
     pkgs.writeText "safix-verification.json" (
       builtins.toJSON {

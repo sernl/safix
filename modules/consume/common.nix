@@ -701,8 +701,7 @@ let
     lib.optionals (signed cfg) (
       lib.optional (!cfg.installer.validate)
         "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file."
-      ++ lib.optional (isPending cfg)
-        "safix: a pending machine skips document validation. Enrol its recipient before building a signed profile."
+      ++ lib.optional (isPending cfg) "safix: a pending machine skips document validation. Enrol its recipient before building a signed profile."
     );
   verifier =
     { cfg, pkgs }:
@@ -721,10 +720,7 @@ let
     else
       "test -f ${(verifier args).publicCheck}";
 
-  assertionsFor = { cfg, configured }: map (message: {
-    assertion = false;
-    inherit message;
-  }) (signingErrors cfg) ++ [
+  assertionsFor = { cfg, configured }: [
     {
       assertion = cfg.lib != null || !configured;
       message = flakelessMessage;
@@ -762,7 +758,10 @@ let
       assertion = !cfg.identity.generateKey || cfg.identity.keyFile != null;
       message = "safix: safix.identity.generateKey is set, but safix.identity.keyFile names no file to generate.";
     }
-  ];
+  ] ++ map (message: {
+    assertion = false;
+    inherit message;
+  }) (signingErrors cfg);
 
   # The identity is the kind `safix.identity.generateKeyKind` names, asked of
   # age-keygen by name wherever its help names `-pq` (age 1.3.0 and later),
@@ -1133,11 +1132,15 @@ let
           }
           // lib.optionalAttrs pending { pendingMachine = cfg.machine; }
         );
-        checkPhase = if signed cfg then (verifier { inherit cfg pkgs; }).manifestCheck files else ''
-          ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
-            if validate then "document" else "manifest"
-          } --ignore-passwd "$out"
-        '';
+        checkPhase =
+          if signed cfg then
+            (verifier { inherit cfg pkgs; }).manifestCheck files
+          else
+            ''
+              ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
+                if validate then "document" else "manifest"
+              } --ignore-passwd "$out"
+            '';
       };
 in
 {
