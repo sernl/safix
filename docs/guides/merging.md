@@ -40,8 +40,39 @@ Safix does not commit or continue for you.
 During a merge, safix, sops and age hold decrypted values in memory and write them to no file.
 As with any command that decrypts, the operating system can [page that memory out](../concepts/threat-model.md#hibernation-and-copies-of-memory).
 
-For a separate vault, run safix in the declarations repository with `SAFIX_VAULT_ROOT` pointing at the vault checkout.
-Inspect the staged ciphertext and continue Git in the vault.
+## Merge a vault
+
+Run safix in the **declaration repository**, not inside the vault.
+With `[vault]` and `root = "vault"` in `safix.toml`, the same commands work for a nested clone and a submodule, without Nix or `SAFIX_VAULT_ROOT`.
+For a separate Nix vault, point `SAFIX_VAULT_ROOT` at the vault checkout.
+
+If Git stopped on a conflict inside the vault, run `safix merge` from the declaration repository.
+Inspect `git -C vault status` and continue the operation in the vault.
+For a nested clone, the declaration repository records no vault commit.
+
+With a submodule, two branches that both wrote secrets can conflict on the **pointer** to the vault commit instead of the encrypted file.
+Start with a clean vault at the current side's commit.
+If the incoming commit is missing, safix gives you a `git -C vault fetch origin <commit>` command and leaves both checkouts alone.
+Fetch it and retry.
+
+For an outer `git merge`, the sequence is:
+
+```sh
+safix merge
+git -C vault status
+git -C vault diff --cached --stat
+git -C vault merge --continue
+git add -- vault
+git status
+git merge --continue
+```
+
+Safix starts a Git merge in the vault without committing, even if Git can combine the files without help.
+If safix asks for a choice, rerun it with the answer before continuing.
+Resolve any other conflicts in each checkout before continuing there.
+While the pointer is unmerged, `safix check` tells you whether to finish the vault merge or stage the new pointer.
+Publish the vault commit before publishing a declaration commit that names it.
+To abandon an unfinished merge, abort the merge in the vault as well as the outer operation.
 
 ## Choose between two edits
 
@@ -89,6 +120,7 @@ git config --local --get merge.safix.driver
 
 Review and commit `.gitattributes` to share the patterns.
 Every clone must run setup separately: the `safix merge --driver %O %A %B %P` command and the file layouts live only in the storage repository's local Git configuration.
+For a vault, run setup from the declaration repository but review and commit `.gitattributes` in the vault and inspect the driver with `git -C vault config --local --get merge.safix.driver`.
 Keep `safix` on `PATH` and repeat setup after changing placements or generators.
 An attribute naming an unconfigured driver does **not** force a conflict: Git can use its ordinary text merge and report success.
 

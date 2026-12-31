@@ -28,6 +28,22 @@ It SHALL stage verified results under fresh encryption without committing or con
 - **THEN** the deletion wins against an unchanged value and requires a choice against an edit
 - **AND** other undeclared keys are merged by the same rule as declared keys
 
+### Requirement: Resolve vault conflicts from the declaration repository
+
+For a nested clone or submodule declared in `safix.toml`, safix SHALL resolve encrypted files and install the optional driver in the vault repository.
+For a conflicted submodule pointer it SHALL prepare the merge of the two indexed vault commits without committing or staging a new pointer.
+
+#### Scenario: Diverging submodule commits
+
+- **WHEN** both commits are available and the vault is clean at stage two
+- **THEN** safix prepares their merge in the vault and resolves its governed conflicts
+- **AND** until the pointer is staged, `safix check` identifies the remaining step
+
+#### Scenario: Missing submodule commit
+
+- **WHEN** the other side's vault commit is unavailable
+- **THEN** safix names the fetch command and changes neither checkout
+
 ### Requirement: Explicit choices
 
 The command SHALL accept per-entry or blanket side choices and otherwise ask interactively with stage identities and available timestamps, hiding values by default.

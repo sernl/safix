@@ -27,6 +27,7 @@ A change to it is a breaking change whether or not any rust changed.
 
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
   It names new SOPS recipients and asks for approval before granting access.
+  For a conflicted vault submodule pointer it prepares the vault merge and tells you how to record the result.
   `safix merge --setup` installs an optional merge driver for the current clone.
 
 - `systemManagerModules.safix` installs secrets for systemd services and user creation on Debian, Ubuntu and other Linux distributions managed by System Manager.
