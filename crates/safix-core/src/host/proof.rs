@@ -267,6 +267,12 @@ impl Proof {
                 .ok_or_else(invalid)
         })?;
         let roster = chain.tip;
+        let recipients = roster.recipients.get(bundle.subject()).ok_or_else(invalid)?;
+        match bundle.recipient() {
+            Some(key) if !recipients.contains(key) => return Err(invalid()),
+            None if !bundle.manifest.user_mode && !recipients.is_empty() => return Err(invalid()),
+            _ => (),
+        }
         let mut policy = bundle.policy(self.directories.clone());
         if self.sources.len() != policy.manifest.secrets.len() {
             return Err(invalid());

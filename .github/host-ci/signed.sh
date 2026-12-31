@@ -53,7 +53,7 @@ signed_lifecycle() {
 import hashlib, json, pathlib, shutil, sys
 
 root = pathlib.Path(sys.argv[1])
-for change in ("destination", "template", "unit", "command", "target", "document", "blob"):
+for change in ("destination", "template", "unit", "command", "target", "recipient", "document", "blob"):
     directory = root / change
     shutil.copytree(root / "rotated", directory)
     header = directory / "bundle.json"
@@ -71,6 +71,8 @@ for change in ("destination", "template", "unit", "command", "target", "document
         plan["ageSshKeyCommand"] = ["/usr/bin/false"]
     elif change == "target":
         bundle["proof"]["plan"] = (root / "standby-plan").read_text()
+    elif change == "recipient":
+        bundle["recipient"] = None
     elif change == "document":
         previous = json.loads((root / "signed/manifest.json").read_bytes())
         old = next(s for s in previous["secrets"] if s["name"] == "token")
@@ -84,7 +86,7 @@ for change in ("destination", "template", "unit", "command", "target", "document
     bundle["manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
     header.write_bytes(json.dumps(bundle, indent=2, ensure_ascii=False).encode())
 PY
-    for change in signed sibling unrelated destination template unit command target document blob; do
+    for change in signed sibling unrelated destination template unit command target recipient document blob; do
         refuse_update "$change"
     done
     machine rollback
