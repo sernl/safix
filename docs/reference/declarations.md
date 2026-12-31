@@ -481,6 +481,18 @@ See [Generators](../guides/generators.md).
 
 The fragment that produces this generator's output values, running under `bash -euo pipefail` with `runtimeInputs` on PATH, its working directory at a private staging root, and one file written per declared output.
 
+#### `flake.safix.catalogue.<name>.generator.service`
+
+*Type:* null or a table. *Default:* `null`.
+
+Rotate one existing password, passphrase, hex, base64, uuid or command output at its service.
+In `safix.toml`, write `generate.service` and use `runtime_inputs` for `runtimeInputs`.
+Supply `verify` to report `old`, `new` or `both` and `change` to install the candidate.
+Declare `retire` only when both credentials work during deployment.
+Only a command with `retire` can mint over the network, and it can omit `change` if the server issues the token.
+Service scripts have their own `network` grant (default `false`) and `runtimeInputs` (default `[]`).
+See [Rotating secrets](../guides/rotating-secrets.md) for the retry contract.
+
 #### `flake.safix.catalogue.<name>.generator.runtimeInputs`
 
 *Type:* list of strings. *Default:* `[ "coreutils" ]`.

@@ -47,6 +47,7 @@ pub(crate) struct Generator {
     pub(crate) options: BTreeMap<String, OptionValue>,
     pub(crate) files: BTreeMap<String, GeneratorFile>,
     pub(crate) runtime_inputs: Vec<String>,
+    pub(crate) service: Option<crate::model::Service>,
     pub(crate) network: bool,
     pub(crate) tags: Vec<String>,
 }
@@ -173,6 +174,7 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
             .runtime_inputs
             .clone()
             .unwrap_or_else(|| vec!["coreutils".to_owned()]),
+        service: written.service.clone(),
         network: written.network.unwrap_or(false),
         tags: written.tags.clone().unwrap_or_default(),
     }
@@ -202,6 +204,7 @@ fn asking_generator(asking: &Asking, name: &str) -> Generator {
         options: BTreeMap::new(),
         files: BTreeMap::new(),
         runtime_inputs: vec!["coreutils".to_owned()],
+        service: None,
         network: false,
         tags: Vec::new(),
     }

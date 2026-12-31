@@ -1242,7 +1242,12 @@ let
             if entry.generator == null then
               null
             else
-              entry.generator
+              (
+                if (entry.generator.service or null) == null then
+                  removeAttrs entry.generator [ "service" ]
+                else
+                  entry.generator
+              )
               // {
                 # Derived rather than authored, and true only when every entry
                 # this generator writes agrees. A generator whose outputs
@@ -1520,6 +1525,33 @@ let
             typeOf = n: p.${n}.generator.type;
             scriptGens = lib.filter (n: typeOf n == null) gens;
             typedGens = lib.filter (n: typeOf n != null) gens;
+            serviceViolations = lib.concatMap (
+              n:
+              let
+                g = p.${n}.generator;
+                s = g.service or null;
+              in
+              lib.optional
+                (
+                  s != null
+                  && (
+                    !(builtins.elem g.type [
+                      "password"
+                      "passphrase"
+                      "hex"
+                      "base64"
+                      "uuid"
+                      "command"
+                    ])
+                    || g.files != { }
+                    || g.prompts != { }
+                    || g.dependencies != [ ]
+                    || (g.network && s.retire == null)
+                    || (!g.network && s.change == null)
+                  )
+                )
+                "${at n} needs one password, passphrase, hex, base64, uuid or command output, verify and change; a network command needs retire and may omit change"
+            ) gens;
             fileRecord = n: f: p.${n}.generator.files.${f};
 
             # A script generator writes `$out/<name>` itself, so a role on one
@@ -1884,6 +1916,7 @@ let
               crossUser
               ++ unknownDependency
               ++ unsafeTag
+              ++ serviceViolations
               ++ selfDependency
               ++ unknownFile
               ++ selfFile

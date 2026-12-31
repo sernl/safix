@@ -2,7 +2,7 @@
 
 ## 1. Establish the contract
 
-- [ ] 1.1 Model interrupted writes, delayed replies, competing runs and retirement; check recoverability and progress with a failing variant for each property.
+- [x] 1.1 Model interrupted writes, delayed replies, competing runs and retirement; check recoverability and progress with a failing variant for each property.
 - [ ] 1.2 Add the service declaration and companion path in both resolvers and schemas; exercise valid and refused declarations, signed rule drift and unchanged projections without a service.
 - [ ] 1.3 Document the declaration and check the examples against both resolvers.
 

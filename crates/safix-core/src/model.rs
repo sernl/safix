@@ -288,6 +288,24 @@ pub enum OptionValue {
     List(Vec<String>),
 }
 
+/// Operations on the credential held at a service, separate from minting it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    /// Install the candidate, absent when the generator issues it.
+    pub change: Option<String>,
+    /// Observe the service without mutating it.
+    pub verify: String,
+    /// Revoke the previous credential after consumers have switched.
+    pub retire: Option<String>,
+    /// Permit the service scripts to reach the network.
+    #[serde(default)]
+    pub network: bool,
+    /// Tools available to the service scripts.
+    #[serde(default, rename = "runtimeInputs", alias = "runtime_inputs")]
+    pub runtime_inputs: Vec<String>,
+}
+
 /// What mints an entry's value, as data rather than as a derivation.
 ///
 /// The whole generator travels inside the placement map, because the command
@@ -321,6 +339,8 @@ pub struct Generator {
     /// nixpkgs attribute names put on `PATH` while the script runs.
     #[serde(rename = "runtimeInputs")]
     pub runtime_inputs: Vec<String>,
+    /// How to rotate an existing credential at its service.
+    pub service: Option<Service>,
     /// The shell fragment that produces the value.
     pub script: String,
     /// Whether every entry this generator writes is shared.

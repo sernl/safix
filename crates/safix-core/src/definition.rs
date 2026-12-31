@@ -177,6 +177,32 @@ fn canonical(record: &Generator) -> String {
     // grant applies to the script and the validation alike, which is what it has
     // in common with them and not with a list of tool names.
     field(&mut out, "network", if record.network { "1" } else { "0" });
+    if let Some(service) = &record.service {
+        field(&mut out, "service.verify", &service.verify);
+        field(
+            &mut out,
+            "service.change",
+            service.change.as_deref().unwrap_or_default(),
+        );
+        field(
+            &mut out,
+            "service.retire",
+            service.retire.as_deref().unwrap_or_default(),
+        );
+        field(
+            &mut out,
+            "service.network",
+            if service.network { "1" } else { "0" },
+        );
+        count(
+            &mut out,
+            "service.runtimeInputs",
+            service.runtime_inputs.len(),
+        );
+        for input in &service.runtime_inputs {
+            field(&mut out, "service.runtimeInput", input);
+        }
+    }
 
     count(&mut out, "runtimeInputs", record.runtime_inputs.len());
     for input in &record.runtime_inputs {

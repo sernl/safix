@@ -2,8 +2,10 @@
 
 ### Requirement: An existing generated credential can name a service
 
-Both declaration forms SHALL accept `service` on a single secret generator using local randomness or an offline `command`.
-It SHALL require `change` and `verify`, allow `retire`, tools and a separate network grant, and affect the generator definition and signed rules only where present.
+Both declaration forms SHALL accept `service` on a single secret generator using local randomness or `command`.
+It SHALL require `verify`, allow `retire`, tools and a separate network grant, and affect the generator definition and signed rules only where present.
+A networked command SHALL require `retire` and MAY omit `change` when the server issues the token without invalidating the old one.
+Other generators SHALL require `change`.
 Rotation SHALL refuse a missing current credential or an identical candidate before mutation.
 
 #### Scenario: Rules change
@@ -21,7 +23,8 @@ Rotation SHALL refuse a missing current credential or an identical candidate bef
 On Linux and macOS, with and without Nix, scripts SHALL run in the generator sandbox with network denied unless granted, including loopback.
 The command generator MAY read `$old`.
 Service scripts SHALL receive `$old` and `$new` as read-once files.
-Safix SHALL NOT put the values in arguments, environment variables, disk files or diagnostics, or relay script output.
+Safix SHALL NOT put the values in arguments, environment variables, disk files or diagnostics.
+It SHALL mask both credentials before relaying standard error and keep standard output private.
 
 #### Scenario: A script prints its input
 
@@ -52,7 +55,7 @@ Only a verified promotion SHALL move the timestamp and definition and make the c
 
 ### Requirement: Verification decides whether to promote or retire
 
-`verify` SHALL report old only with 10, both with 11 and new only with 12.
+`verify` SHALL report `old`, `both` or `new` on standard output and exit successfully.
 Any other result SHALL refuse advancement.
 Rotation SHALL change only from old only, and promote only from new only without `retire`, or both with `retire`.
 Only `rotate --retire USER NAME` SHALL authorize retirement after promotion.
