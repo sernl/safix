@@ -1399,6 +1399,26 @@ mod tests {
     }
 
     #[test]
+    fn personal_installations_refuse_ownership_and_early_phases() {
+        let root = repository("personal");
+        for field in [
+            "owner = \"root\"",
+            "group = \"wheel\"",
+            "needed_for = \"users\"",
+        ] {
+            write(
+                &root,
+                "",
+                &format!("{}[profiles.default]\nTOKEN = {{ {field} }}\n", head(&[])),
+            );
+            let error = crate::declaration_file::resolve_machine(&root, "alice", Some("alice"))
+                .unwrap_err();
+            assert!(error.to_string().contains("home installation"), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_diamond_applies_its_shared_ancestor_once() {
         let root = repository("diamond");
         write(

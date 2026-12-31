@@ -643,6 +643,10 @@
               '') accepted
             )}
             ${compareInstallation "system" "" checkedInstallation}
+            mkdir rust/command-package
+            ${dump} resolve ${fixtures}/command-package/safix.toml ${fixtures} rust/command-package
+            ${pkgs.jq}/bin/jq -e '.alice.token.generator.runtimeInputs == ["cat"]' rust/command-package/placements.json
+            ${pkgs.jq}/bin/jq -e '.alice.token.generator.runtimeInputs == ["coreutils"]' ${nixSide "command-package" "command-package"}/placements.json
             ${compareInstallation "person" "alice" (installation "NixOS" "alice")}
             [ "$failed" = 0 ]
             touch "$out"
