@@ -1095,7 +1095,8 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
     declared(
         &fixture,
         "STAMP = { type = \"command\", generate = { command = \"date +%s\" } }\n\
-         TLS = { type = \"x509_identity\", generate = { san = [\"dns:a.example.org\"] } }\n",
+         TLS = { type = \"x509_identity\", generate = { san = [\"dns:a.example.org\"], files = { CERT = { output = \"certificate\", secret = false } } } }\n\
+         CERT = {}\n",
     );
     fixture
         .run_env(&["fix", "--yes"], None, &[NO_NIX])
@@ -1112,25 +1113,13 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
     fixture
         .run_env(&["generate", "alice", "tls"], None, &[NO_NIX])
         .expect_success("an identity with the machine's openssl");
-    let identity = fixture.value(ALICE_FILE, "tls");
-    let archive = harness::confined("openssl")
-        .args(["base64", "-d", "-A"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map(|mut child| {
-            child.stdin.take().unwrap().write_all(identity.as_bytes()).unwrap();
-            child.wait_with_output().unwrap()
-        })
-        .unwrap();
-    assert!(archive.status.success());
-    let certificate = piped(
+    let certificate = fixture.public_value(&public_path("cert"));
+    let shown = piped(
         "openssl",
-        &["pkcs12", "-nokeys", "-passin", "pass:"],
-        &archive.stdout,
+        &["x509", "-noout", "-ext", "subjectAltName"],
+        certificate.as_bytes(),
     );
-    assert!(piped("openssl", &["x509", "-noout", "-text"], certificate.as_bytes())
-        .contains("DNS:a.example.org"));
+    assert!(shown.contains("DNS:a.example.org"));
 }
 
 #[test]
