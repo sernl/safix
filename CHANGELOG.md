@@ -23,6 +23,7 @@ A change to it is a breaking change whether or not any rust changed.
 - `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
   Use `shared_with` to grant an entry to any subject.
   Both resolvers read these tables, which older releases refused.
+- `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
 
 ### Fixed
 
