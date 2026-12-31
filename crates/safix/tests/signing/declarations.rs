@@ -74,15 +74,78 @@ fn a_directory_signer_can_use_but_not_change_an_approved_generator() {
 }
 
 #[test]
-fn removing_the_record_names_the_adoption_command() {
+fn removing_the_record_names_a_commit_and_cannot_restart_its_history() {
     let p = Project::new();
-    fs::remove_file(p.fixture.repo.join(".safix/declarations")).unwrap();
-    let result = p.run(&["get", "alice", "api_token"], None);
+    let path = ".safix/declarations";
+    let restore = p.fixture.git(&["log", "-1", "--format=%H", "--", path]);
+    p.fixture.git(&["rm", "-q", path]);
+    p.fixture.git(&["commit", "-qm", "remove approvals"]);
+    p.approve(&["trust", "--forget"]);
+    p.approve(&["trust"]);
+    for args in [
+        &["get", "alice", "api_token"][..],
+        &["sign", "--declarations"],
+    ] {
+        let result = p.run(args, None);
+        assert!(
+            !result.succeeded() && result.stderr.contains(path) && result.stderr.contains(&restore),
+            "{}",
+            result.stderr
+        );
+    }
+}
+
+#[test]
+fn local_trust_remembers_approvals_beyond_a_shallow_boundary() {
+    let p = Project::new();
+    let known = p.fixture.head();
+    p.run(&["check"], None).expect_success("see approvals");
+    p.fixture.git(&["rm", "-q", ".safix/declarations"]);
+    p.fixture.git(&["commit", "-qm", "remove approvals"]);
+    fs::write(
+        p.fixture.repo.join(".git/shallow"),
+        format!("{}\n", p.fixture.head()),
+    )
+    .unwrap();
+    let result = p.run(&["sign", "--declarations"], None);
     assert!(
-        !result.succeeded()
-            && result.stderr.contains(".safix/declarations")
-            && result.stderr.contains("sign --adopt")
+        !result.succeeded() && result.stderr.contains(&known),
+        "{}",
+        result.stderr
     );
+}
+
+#[test]
+fn a_first_record_requires_a_full_review_and_warns_about_incomplete_history() {
+    let p = Project::with_entries("SITE = { default = 'https://one.example.org' }");
+    p.fixture.git(&["rm", "-q", ".safix/declarations"]);
+    p.fixture
+        .git(&["commit", "-qm", "project with a roster only"]);
+    fs::write(
+        p.fixture.repo.join(".git/shallow"),
+        format!("{}\n", p.fixture.head()),
+    )
+    .unwrap();
+    p.approve(&["trust", "--forget"]);
+    p.approve(&["trust"]);
+    refuses(&p, &["check"], ".safix/declarations");
+    refuses(&p, &["sign", "--declarations"], "one.example.org");
+    assert!(!p.run(&["sign", "--adopt"], Some("yes\n")).succeeded());
+    let result = p.fixture.run_with_a_controlling_terminal(
+        &["sign", "--declarations"],
+        "yes\n",
+        &[("SAFIX_SIGNING_KEY", &p.key), ("SAFIX_NIX", "/absent/nix")],
+    );
+    let result = result.expect_success("approve the first record");
+    assert!(
+        result.stderr.contains("shallow")
+            && result.stderr.contains("one.example.org")
+            && result.stderr.contains("alice/api"),
+        "{}",
+        result.stderr
+    );
+    p.run(&["check"], None)
+        .expect_success("check initial approvals");
 }
 
 #[test]
