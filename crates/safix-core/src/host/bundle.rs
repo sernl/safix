@@ -352,6 +352,7 @@ impl Bundle {
     pub(super) fn accepts_identity(&self) -> bool {
         self.header.accept_unencrypted_identity
     }
+    #[cfg(target_os = "linux")]
     pub(super) fn accepts_hibernation(&self) -> bool {
         self.header.accept_hibernation
     }
