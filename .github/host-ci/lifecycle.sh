@@ -41,8 +41,14 @@ if [[ $(uname) == Linux ]]; then
     machine setup web --generate-key --yes
     sudo systemctl disable safix.service
     sudo rm "$unit"
+    printf 'partial' | sudo tee "$unit.safix-pending" >/dev/null
     machine remove --yes
     sudo test ! -e "$state/setup.json"
+    sudo test ! -e "$unit.safix-pending"
+    machine setup web --generate-key --yes
+    sudo systemctl disable safix.service
+    machine remove --yes
+    sudo test ! -e "$unit"
 fi
 machine setup web --generate-key --yes
 recipient=$(sudo "$(command -v age-keygen)" -y "$state/identity.txt")

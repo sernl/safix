@@ -342,7 +342,7 @@ impl Host<'_> {
     }
 
     fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
-        for path in files.keys() {
+        for path in files.keys().flat_map(|p| [p.clone(), units::pending(p)]) {
             if path.symlink_metadata().is_ok() {
                 return Err(fail(format!(
                     "{} already exists; refusing to overwrite it",
@@ -479,6 +479,7 @@ impl Host<'_> {
             .unregister(self.user, config.rotation.is_some())?;
         for path in config.files.keys() {
             unlink(path)?;
+            unlink(&units::pending(path))?;
         }
         if let Some(image) = &config.initrd {
             image.rebuild(None)?;

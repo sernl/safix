@@ -30,7 +30,7 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial fi
 pid=$!
 trap 'kill "$pid"' EXIT
 options=(-F /dev/null -i guest -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o UserKnownHostsFile=known -o StrictHostKeyChecking=accept-new)
-remote() { ssh "${options[@]}" -p 2222 tester@127.0.0.1 sudo "$@"; }
+remote() { ssh "${options[@]}" -p 2222 tester@127.0.0.1 sudo env SAFIX_HOST_CI="$SAFIX_HOST_CI" "$@"; }
 ready() {
     for _ in {1..60}; do
         if remote "$@" 2>/dev/null; then return; fi

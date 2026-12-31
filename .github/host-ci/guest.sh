@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run inside the disposable Debian guest only.
 set -euo pipefail
-[[ -f /root/safix-ci-guest && $(id -u) == 0 ]]
+[[ ${SAFIX_HOST_CI:-} == disposable && -f /root/safix-ci-guest && $(id -u) == 0 ]]
 export DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 cd /root

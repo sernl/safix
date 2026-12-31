@@ -265,13 +265,21 @@ pub(super) fn check(files: &Files, removing: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn pending(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".safix-pending");
+    name.into()
+}
+
 pub(super) fn place(files: &Files) -> Result<()> {
     for (path, contents) in files {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io(parent))?;
         }
+        // Never expose a partial service file: removal protects files with changed hashes.
+        let temporary = pending(path);
         write_new(
-            path,
+            &temporary,
             contents.as_bytes(),
             if contents.starts_with("#!") {
                 0o755
@@ -279,6 +287,11 @@ pub(super) fn place(files: &Files) -> Result<()> {
                 0o644
             },
         )?;
+        fs::hard_link(&temporary, path).map_err(io(path))?;
+        super::unlink(&temporary)?;
+        if let Some(parent) = path.parent() {
+            super::sync(parent)?;
+        }
         if Path::new("/sys/fs/selinux/enforce").exists() {
             run(Command::new("restorecon").arg(path))?;
         }
