@@ -5,6 +5,8 @@
     clippy::panic,
     clippy::indexing_slicing
 )]
+#[path = "signing/declarations.rs"]
+mod declarations;
 mod harness;
 use harness::{Fixture, Run};
 use std::{fmt::Write as _, fs, process::Command};
@@ -60,11 +62,11 @@ pass = {{ path = "alice/api" }}
         project
             .run(&["fix", "--yes"], None)
             .expect_success("policy");
-        assert!(
+        assert_eq!(
             project
                 .fixture
-                .git(&["status", "--porcelain", "--", ".sops.yaml"])
-                .is_empty()
+                .git(&["status", "--porcelain", "--", ".sops.yaml"]),
+            ""
         );
         project.set("original").expect_success("set");
         project
@@ -89,6 +91,30 @@ pass = {{ path = "alice/api" }}
         self.run(&["set", "alice", "api_token"], Some(value))
     }
     fn add_generator(&self) {
+        self.prepare_generator();
+        self.approve_rules();
+    }
+    fn approve_rules(&self) {
+        self.approve(&["sign", "--declarations"]);
+    }
+    fn approve(&self, args: &[&str]) -> Run {
+        let store = self.fixture.pass_env();
+        let mut env: Vec<_> = store
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        env.extend([
+            ("SAFIX_SIGNING_KEY", self.key.as_str()),
+            ("SAFIX_NIX", "/absent/nix"),
+        ]);
+        let run = self
+            .fixture
+            .approve_once(args, &env)
+            .expect_success("approve signed rules");
+        assert_eq!(run.stderr.matches("[y/N] ").count(), 1, "{}", run.stderr);
+        run
+    }
+    fn prepare_generator(&self) {
         let path = self.fixture.repo.join("safix.toml");
         let text = fs::read_to_string(&path).unwrap();
         fs::write(
@@ -846,6 +872,7 @@ fn an_inbound_sync_checks_the_signer_before_reading_the_store() {
     )
     .unwrap();
     f.git(&["commit", "-qam", "pull from pass"]);
+    p.approve_rules();
     f.pass_seed("alice/api", "incoming\n");
     let key = std::mem::replace(&mut p.key, "/absent/signer".to_owned());
     let refused = p.run(&["sync", "pass"], None);
@@ -931,7 +958,7 @@ fn signed_write_and_substitution() {
             run.stderr
         );
     }
-    assert_eq!(head.trim(), p.fixture.git(&["rev-parse", "HEAD~1"]).trim());
+    assert_eq!(head.trim(), p.fixture.git(&["rev-parse", "HEAD~2"]).trim());
 }
 
 #[test]
@@ -1271,12 +1298,14 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
     p.run(&["sign", "--roster"], Some("yes\n"))
         .expect_success("remove signer");
     let current = f.git(&["rev-parse", "HEAD"]);
-    let refused = linked();
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    let refused_roster = |run: Run| {
+        assert!(
+            !run.succeeded() && run.stderr.contains("roster"),
+            "{}",
+            run.stderr
+        );
+    };
+    refused_roster(linked());
     f.git(&["switch", "-qc", "stale", previous.trim()]);
     let read = ["get", "alice", "api_token"];
     let refused = p.run(&read, None);
@@ -1307,20 +1336,10 @@ fn roster_rollback_is_refused_across_linked_checkouts() {
     )
     .expect_success("write from the older clone");
     fs::write(record, trust).unwrap();
-    let refused = p.run(&read, None);
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    refused_roster(p.run(&read, None));
     f.git(&["branch", "-f", "main", previous.trim()]);
     f.git(&["switch", "-q", "main"]);
-    let refused = p.run(&read, None);
-    assert!(
-        !refused.succeeded() && refused.stderr.contains("roster"),
-        "{}",
-        refused.stderr
-    );
+    refused_roster(p.run(&read, None));
     f.git(&["switch", "-q", "--detach", current.trim()]);
     assert_eq!(
         p.run(&read, None).expect_success("original main").stdout,
@@ -1552,6 +1571,7 @@ fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
     )
     .unwrap();
     fs::write(toml, declaration).unwrap();
+    p.approve_rules();
     let value = fs::read(f.repo.join(&old)).unwrap();
     f.make_sops_file(&old, &["api_token"]);
     assert!(!p.run(&["fix", "--yes"], None).succeeded());
@@ -1600,6 +1620,7 @@ fn submodule() -> Project {
     .unwrap();
     f.git(&["add", "safix.toml", ".gitmodules", "vault"]);
     f.git(&["commit", "-qm", "declare gitlink"]);
+    p.approve_rules();
     p.run(&["fix", "--yes"], None)
         .expect_success("move to submodule");
     p
@@ -1734,8 +1755,16 @@ fn recipient_edits_require_review_and_commit_the_signed_roster() {
             b"original"
         );
     }
-    p.run(&["rotation", "set", "alice", "api_token", "weekly"], None)
-        .expect_success("rotation");
+    let rotation = ["rotation", "set", "alice", "api_token", "weekly"];
+    assert!(!p.run(&rotation, Some("yes\n")).succeeded());
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    p.approve(&rotation);
+    assert!(
+        f.paths_in("HEAD")
+            .iter()
+            .any(|p| p == ".safix/declarations")
+    );
+    p.run(&["check"], None).expect_success("signed policy");
     assert!(!f.paths_in("HEAD").iter().any(|p| p == ".safix/roster"));
     p.run(&["get", "alice", "api_token"], None)
         .expect_success("read after policy edit");

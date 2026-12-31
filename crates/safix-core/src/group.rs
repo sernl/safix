@@ -197,7 +197,10 @@ pub(crate) fn stage_membership(
     let fresh = edit::fresh(workspace);
     let mut paths = Vec::new();
     if let Some(session) = &workspace.signed {
-        let signed = match session.enrolling(&fresh, false) {
+        let signed = match session.enrolling(&fresh, false).and_then(|signed| {
+            session.sign_edit(workspace, &fresh, &mut paths)?;
+            Ok(signed)
+        }) {
             Ok(signed) => signed,
             Err(error) => {
                 let path = workspace.absolute(relative)?;

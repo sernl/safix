@@ -78,6 +78,7 @@ my %reviewed = (
     'fix.rs:converge' => 1, 'fix.rs:heads' => 4,
     # Merging authenticates Git stages and both tips, not worktree contents.
     'merge/mod.rs:publish_with_policy' => 1, 'merge/mod.rs:run' => 2,
+    'merge/mod.rs:merge_outer_rules' => 3,
     'merge/repository.rs:vault' => 1, 'merge/vault.rs:pointer' => 1,
 );
 

@@ -171,6 +171,30 @@ fn verify_tip(
 }
 
 impl Merging {
+    pub(crate) fn outer(ws: &Workspace, repo: &Repo<'_>) -> Result<Files> {
+        let index = repo.conflicts()?;
+        if !index.contains_key(super::declarations::PATH) {
+            return Ok(Files::new());
+        }
+        let mut local = Trust::load(ws)?
+            .ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
+        let roster = local.accept(ws, &trust::current(ws)?, None, false)?;
+        let declared = ws.signing_declaration()?.ok_or_else(super::malformed)?;
+        if !differences(ws, &roster, &declared.signers)?.is_empty() {
+            return Err(fail(
+                "Resolve the signed roster before merging declarations.",
+            ));
+        }
+        let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
+        let operation = repo.operation(&index)?;
+        let signed =
+            super::declarations::merge(ws, repo, &index, &operation, &roster, &author, &mut local)?;
+        Ok(Files::from([(
+            super::declarations::PATH.to_owned(),
+            signed,
+        )]))
+    }
+
     // Git's own merge installs conflict-free changes even with --no-commit.
     pub(crate) fn preflight_pointer(
         ws: &Workspace,
@@ -216,11 +240,16 @@ impl Merging {
         }
         let mut local =
             local.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
-        let (roster, changes) = merge_roster(ws, index, repo, &mut local, progress, prompt)?;
+        let (roster, mut changes) = merge_roster(ws, index, repo, &mut local, progress, prompt)?;
         let author = match preflighted {
             Some(author) => author,
             None => Author::local(ws.root(), ws.vault_root(), &roster.signers)?,
         };
+        if let Some(signed) =
+            super::declarations::merge(ws, repo, index, operation, &roster, &author, &mut local)?
+        {
+            changes.insert(super::declarations::PATH.to_owned(), Some(signed));
+        }
         let documents = inventory(ws)?;
         let line = trust::line(ws, repo.root)?;
         let history = Lineage::at(STATEMENTS, trust::head(ws, repo.root)?);

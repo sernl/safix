@@ -294,6 +294,11 @@ impl<'a> Selection<'a> {
         target: Option<Target>,
         only: &[String],
     ) -> Result<Self> {
+        workspace.verify_rules(|| crate::signing::declarations::Selection::store(target, only))?;
+        Self::collect(workspace, target, only)
+    }
+
+    fn collect(workspace: &'a Workspace, target: Option<Target>, only: &[String]) -> Result<Self> {
         let wants = |wanted: Target| target.is_none() || target == Some(wanted);
         let names = |wanted: Target| {
             if target == Some(wanted) { only } else { &[] }
@@ -345,7 +350,7 @@ impl<'a> Selection<'a> {
 
     // Opening a store can itself prompt for a password. Authorize every
     // possible pull before opening any store, including for two-way sync.
-    fn authorize_pulls(&self) -> Result<()> {
+    fn authorize_pulls(&self, target: Option<Target>, only: &[String]) -> Result<()> {
         if self.workspace.signed.is_none() {
             return Ok(());
         }
@@ -382,7 +387,10 @@ impl<'a> Selection<'a> {
                 approve(flow(&m.mode, store.word()), &m.safix)?;
             }
         }
-        self.workspace.prepare_writes(&writes)
+        self.workspace.review_writes(
+            &crate::signing::declarations::Selection::store(target, only),
+            &writes,
+        )
     }
 }
 
@@ -751,13 +759,13 @@ pub fn run(
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
-    let selection = Selection::of(workspace, target, only)?;
+    let selection = Selection::collect(workspace, target, only)?;
     // Here rather than where the stores are opened: `audit` opens them too, and
     // only reads.
     if let Some((_, chosen)) = &selection.onepassword {
         onepassword::admit_under_connect(chosen.iter().copied())?;
     }
-    selection.authorize_pulls()?;
+    selection.authorize_pulls(target, only)?;
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);

@@ -386,7 +386,7 @@ pub fn sync(
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
-    let mappings = selected(workspace, direction, only)?;
+    let mappings = select(workspace, direction, only)?;
     if workspace.signed.is_some() {
         let mut writes = Vec::new();
         for mapping in &mappings {
@@ -395,7 +395,10 @@ pub fn sync(
                 writes.push(workspace.resolve(&side.user, &side.name)?);
             }
         }
-        workspace.prepare_writes(&writes)?;
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::mappings("clan", only),
+            &writes,
+        )?;
     }
     if mappings.iter().all(|m| m.direction == Direction::TwoWay) {
         return Ok(Run {
@@ -460,6 +463,15 @@ pub fn sync(
 /// [`crate::endpoint`] exists to deduplicate here is the judge, and the judge
 /// is what it deduplicates.
 pub(crate) fn selected<'a>(
+    workspace: &'a Workspace,
+    direction: Option<Direction>,
+    only: &[String],
+) -> Result<Vec<&'a Mapping>> {
+    workspace.verify_rules(|| crate::signing::declarations::Selection::mappings("clan", only))?;
+    select(workspace, direction, only)
+}
+
+fn select<'a>(
     workspace: &'a Workspace,
     direction: Option<Direction>,
     only: &[String],
@@ -765,7 +777,7 @@ pub fn commit_subject(mapping: &Mapping) -> String {
 pub mod bridge_sync {
     use super::{
         Addressing, Clan, Direction, Error, Held, Mapping, Progress, Reading, Result, Secret,
-        Verdict, Workspace, endpoints, held_for, judge, log, scratch, selected, set,
+        Verdict, Workspace, endpoints, held_for, judge, log, scratch, select, set,
     };
 
     /// The tag the recorded agreement carries.
@@ -1187,7 +1199,7 @@ pub mod bridge_sync {
         scratch::set_floor(workspace.vault_root());
         let _guard = scratch::Guard;
 
-        let mappings: Vec<&Mapping> = selected(workspace, direction, only)?
+        let mappings: Vec<&Mapping> = select(workspace, direction, only)?
             .into_iter()
             .filter(|mapping| mapping.direction == Direction::TwoWay)
             .collect();
@@ -1204,7 +1216,10 @@ pub mod bridge_sync {
                     writes.push(workspace.resolve(&side.user, name)?);
                 }
             }
-            workspace.prepare_writes(&writes)?;
+            workspace.review_writes(
+                &crate::signing::declarations::Selection::mappings("clan", only),
+                &writes,
+            )?;
         }
 
         let flake = workspace

@@ -541,8 +541,14 @@ pub fn declare(
     )
     .with_source(workspace.declaration_source().clone())
     .with_profile(Some(workspace.profile().to_owned()));
+    let mut paths = vec![relative, ".sops.yaml".to_owned()];
     if let Some(session) = &workspace.signed {
         fresh.signed = crate::signing::Session::open(&fresh, session.options)?;
+        if let Err(error) = session.sign_edit(workspace, &fresh, &mut paths) {
+            crate::declaration_file::edit::write_checked(path, &text, root)?;
+            workspace.git().unstage(root, &paths)?;
+            return Err(error);
+        }
     }
     let staging = workspace.absolute(".sops.yaml.new")?;
     fresh.write_policy_to(&staging)?;
@@ -561,7 +567,7 @@ pub fn declare(
             keys.join(", "),
             source.label()
         ),
-        &[relative, ".sops.yaml".to_owned()],
+        &paths,
         Some(&identity),
     )?;
     Ok(Some(fresh))

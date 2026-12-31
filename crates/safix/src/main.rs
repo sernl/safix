@@ -462,8 +462,10 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             subcommand: subcommand.clone(),
         });
     };
-    let _ =
-        UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling));
+    let _ = UNATTENDED.set(
+        subcommand == "check"
+            || (subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling)),
+    );
     let _ = VERIFY.set(match subcommand.as_str() {
         "prune" => Scope::Prune,
         "check" | "fix" | "enroll" => Scope::All,
@@ -604,6 +606,7 @@ fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
     manage(match args {
         [arg] if arg == grammar::ADOPT.spelling => Action::Adopt,
         [arg] if arg == grammar::ROSTER.spelling => Action::Roster,
+        [arg] if arg == grammar::DECLARATIONS.spelling => Action::Declarations,
         [arg] if arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
         [path] if !path.starts_with('-') => Action::File(path),
         _ => {

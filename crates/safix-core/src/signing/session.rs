@@ -252,9 +252,10 @@ pub(crate) struct Session {
     author: OnceLock<Author>,
     pub(crate) options: Options,
     enrollment: Option<(Vec<u8>, Vec<u8>)>,
+    pub(super) persist: bool,
+    pub(super) declarations: Mutex<super::declarations::Snapshot>,
     /// A roster change shown with the next approval rather than on its own.
     unanswered: Mutex<Option<String>>,
-    persist: bool,
 }
 
 struct Snapshot {
@@ -536,6 +537,12 @@ impl Session {
             Some(Snapshot::new(ws, ws.root(), inventory::readable(ws)?)?)
         };
         let session = Self {
+            declarations: Mutex::new(super::declarations::Snapshot::load(
+                ws,
+                &roster,
+                trust,
+                options.allow_older,
+            )?),
             roster,
             documents,
             readable,
@@ -636,6 +643,16 @@ impl Session {
         writes: &[Write<'_>],
         losses: Losses,
     ) -> Result<()> {
+        self.approve_changes(ws, writes, losses, "")
+    }
+
+    pub(super) fn approve_changes(
+        &self,
+        ws: &Workspace,
+        writes: &[Write<'_>],
+        losses: Losses,
+        rules: &str,
+    ) -> Result<()> {
         for write in writes {
             self.ensure(ws, write.file)?;
         }
@@ -664,7 +681,9 @@ impl Session {
             say!("{}", shown.trim_end());
         }
         let grants = access.grants() || roster.is_some();
-        if grants || (losses == Losses::Ask && !access.is_empty()) {
+        if !rules.is_empty() {
+            super::declarations::confirm_changes(rules, &shown)?;
+        } else if grants || (losses == Losses::Ask && !access.is_empty()) {
             self.consent(&shown, grants)?;
         }
         *self.unanswered.lock().map_err(|_| super::malformed())? = None;

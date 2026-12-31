@@ -13,6 +13,7 @@ They may hold an identity that decrypts: a host in the audience is a reader and 
 | Add their key as a signer or recipient in the declarations | The roster no longer matches its signature, and nothing is written or read until a signer signs it |
 | Grant an existing recipient a file they did not have | `fix` names who gains the file and a signer has to accept it |
 | Remove the signing declaration | A clone that has trusted the repository refuses to go on without it |
+| Change a generator, a delivery rule, a store destination or a hook | The command refuses before using that change unless an unrestricted signer reviews and accepts it |
 | Change the NixOS configuration in the same repository | Nothing here helps: whoever writes a host's configuration controls the host |
 | Replace a secret in what is deployed to a machine without Nix | The machine holds its own list of signers and refuses the bundle |
 | Change in `safix.toml` what such a machine installs, where, or with which program it reads its key | The machine's plan no longer matches its signature: the machine refuses it, and a signer who deploys is shown the difference first |
@@ -183,8 +184,8 @@ Every edit, a description included, would need a signature, and `extends` spread
 ## D11. Adoption and removal
 
 `safix sign --adopt` requires clean checkouts and current raw age audience records.
-It lists the entries, files, signers and recipients before signing.
-It commits the statements with the first roster, or commits the vault statements first and records the submodule pointer with the roster.
+It lists the entries, files, signers, recipients and rules before signing.
+It commits the statements with the first roster and the signed rules, or commits the vault statements first and records the submodule pointer with the roster and rules.
 It vouches for the files as they are that day, and says so: it cannot show that nothing was replaced before.
 
 Removing signing is a change to the declarations that each clone has to accept with `safix trust --forget`.
@@ -193,6 +194,25 @@ Removing signing is a change to the declarations that each clone has to accept w
 
 A safix older than 0.9.0 does not know signatures: it reads such a repository without checking and writes files the others refuse.
 The declaration carries a field older resolvers refuse by name, so that they stop instead.
+
+## D12. Sign the rules a command acts on
+
+`.safix/declarations` belongs to the declaration repository, not to a separate vault.
+It binds a sorted map of named parts to the repository identifier, signer, serial and parent digests under the SSH namespace `safix-declarations@safix`.
+Only an unrestricted signer can approve it.
+For example, `delivery/default/site` holds the effective delivery instructions for `site` in the default profile.
+Keeping their text rather than only a digest lets the reviewer compare the old and new instructions without trusting an earlier checkout.
+
+Both resolvers supply the effective rules after inheritance and defaults.
+These include delivery and scope rules, fallback and prompt settings, generators with their inputs and validation, rotation, mappings with their store settings, hooks and policies for access reasons, age plugins and vault routing.
+Commands compare the selected parts in both directions, so deletion is a change too.
+`check` compares the whole map.
+The record follows the same branch and descent checks as a file statement.
+During a merge, independent changes combine without a question, but a disputed resolution requires a signer to review the differences against both parents.
+
+Signing whole source files would make comments, descriptions and adding plain stored entries require approval, while missing rules inherited from other files.
+The encrypted files, roster and machine plans already have their own signatures.
+The Nix installer consumes none of these CLI rules: its trusted configuration supplies the installation plan and its build verifies the files.
 
 ## Verification by command
 

@@ -2,6 +2,7 @@
 //! logical path and actual bytes, not a path for the verifier to reopen.
 
 mod commands;
+pub(crate) mod declarations;
 mod history;
 mod holders;
 mod inventory;

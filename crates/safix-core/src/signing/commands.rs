@@ -22,6 +22,8 @@ pub enum Action<'a> {
     NewRoster,
     /// Review and approve changed declarations.
     Roster,
+    /// Review and approve effective operational rules.
+    Declarations,
     /// Review and sign a single stored path.
     File(&'a str),
     /// Compare and pin the roster.
@@ -221,11 +223,13 @@ fn start(
             progress.write(&warning);
         }
     }
+    let parts = super::declarations::preview(ws, progress)?;
     confirm(
         prompt,
-        "Sign these files, signers and recipients as they are today? A file replaced before now is signed with the rest. [y/N] ",
+        "Sign these files, rules, signers and recipients as they are today? A file replaced before now is signed with the rest. [y/N] ",
     )?;
     let signed = roster.sign(author, &roster.signers)?;
+    let declarations = super::declarations::adopt(parts, roster, author)?;
     let mut records = Vec::new();
     for (file, doc) in files {
         if let Some(statement) = doc.signed(&directory.0, &file, roster, author, &[])? {
@@ -241,10 +245,12 @@ fn start(
         paths.push(path);
     }
     put(ws.root(), CURRENT, &signed)?;
+    put(ws.root(), super::declarations::PATH, &declarations)?;
+    let metadata = [CURRENT.to_owned(), super::declarations::PATH.to_owned()];
     let identity = ws.git().author_identity(ws.root())?;
     let message = "feat(safix): adopt secret file signing";
     if ws.root() == ws.vault_root() {
-        paths.push(CURRENT.to_owned());
+        paths.extend(metadata);
         crate::git::commit_written_files(
             ws.git(),
             ws.root(),
@@ -254,7 +260,7 @@ fn start(
             Some(&identity),
         )?;
     } else {
-        let mut outer = vec![CURRENT.to_owned()];
+        let mut outer = Vec::from(metadata);
         if !paths.is_empty()
             && let Some(path) = ws.portable_vault()
             && ws.git().gitlink(ws.root(), path)?.is_some()
@@ -276,6 +282,7 @@ fn start(
     }
     let mut trust = Trust::default();
     trust.accept(ws, &signed, None, false)?;
+    trust.declaration_commit = Some(trust::head(ws, ws.root())?);
     trust.save(ws)?;
     let digest = sha256_hex(&signed);
     progress.write(&format!(
@@ -329,6 +336,11 @@ fn update(
     };
     let bytes = next.sign(author, &roster.signers)?;
     let archive = trust::archive(&hash);
+    let mut paths = vec![archive.clone(), CURRENT.to_owned()];
+    if let Some(declarations) = super::declarations::renew(ws, roster, &next, author)? {
+        put(ws.root(), super::declarations::PATH, &declarations)?;
+        paths.push(super::declarations::PATH.to_owned());
+    }
     put(ws.root(), &archive, previous)?;
     put(ws.root(), CURRENT, &bytes)?;
     crate::git::commit_written_files(
@@ -336,7 +348,7 @@ fn update(
         ws.root(),
         progress,
         "chore(safix): approve the signing roster",
-        &[archive, CURRENT.to_owned()],
+        &paths,
         None,
     )?;
     let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;
@@ -760,6 +772,7 @@ pub fn manage(
         )?;
         if let Some(old) = local.filter(|a| a.repository == roster.repository) {
             anchor.branches = old.branches;
+            anchor.declaration_commit = old.declaration_commit;
             anchor.placed = old.placed;
         }
         return anchor.save(&ws);
@@ -774,6 +787,9 @@ pub fn manage(
         return Err(fail(
             "Review the changed declarations with safix sign --roster first.",
         ));
+    }
+    if matches!(action, Action::Declarations) {
+        return super::declarations::approve(&ws, &roster, &author, progress, &mut anchor);
     }
     let Action::File(file) = action else {
         return Err(super::malformed());

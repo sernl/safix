@@ -175,6 +175,37 @@ A command that signs a changed plan SHALL show the difference and ask, and SHALL
 - **WHEN** a signer runs `safix deploy` after someone else changed what the machine installs
 - **THEN** the changed paths, templates, units and commands are shown, and nothing is signed or sent until the signer accepts them
 
+### Requirement: Commands use approved declaration rules
+
+Where signatures are required, safix SHALL sign the effective rules for delivery, generation, rotation, mapping, hooks and policy in a record at the declaration root.
+Adoption SHALL show and sign those rules.
+Before acting on any rule, a command SHALL compare it with the signed record, including removals, and show any difference with control characters escaped.
+Only an unrestricted signer at a terminal MAY approve a changed rule.
+`safix sign --declarations` SHALL offer all changed rules for review, and `safix check` SHALL report all differences without requesting approval.
+An edit made by safix SHALL commit any changed approval with the edit.
+The record SHALL follow the same ancestry checks as file statements.
+
+#### Scenario: An adopted repository has no declaration record
+
+- **WHEN** the declaration record is absent
+- **THEN** commands that need it refuse, and if reachable history or local trust has seen one, safix names a commit to restore it from
+- **AND** only when neither has seen one, `safix sign --declarations` offers the complete first record for review, warning in the question if the clone is shallow
+
+#### Scenario: Someone changes a store destination
+
+- **WHEN** an unattended sync selects a mapping whose destination differs from the signed one
+- **THEN** safix refuses before contacting the store and names the previous and proposed destinations
+
+#### Scenario: Someone changes a generator
+
+- **WHEN** a generator changes without approval and a reader gets a previously signed value without generating anything
+- **THEN** the read succeeds but generating a new value requires approval
+
+#### Scenario: Branches change the same rule
+
+- **WHEN** two branches change the same rule differently and the source conflict is resolved
+- **THEN** `safix merge` requires approval of the resolution and signs it with both parent digests
+
 ### Requirement: check verifies signatures without an identity
 
 `safix check` SHALL verify every covered file and the roster without decrypting anything, and SHALL exit non-zero for any that does not hold.

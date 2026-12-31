@@ -162,19 +162,24 @@ pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
 pub struct Projection {
     values: Vec<(Attribute, Value)>,
     policy_text: String,
+    pub(crate) vault_naming_digest: Option<String>,
 }
 
 impl Projection {
+    pub(crate) fn value(&self, attribute: Attribute) -> &Value {
+        self.values
+            .iter()
+            .find(|(held, _)| *held == attribute)
+            .map_or(&Value::Null, |(_, value)| value)
+    }
+
     /// One attribute, as `nix eval --json` would print it.
     #[must_use]
     pub fn json(&self, attribute: Attribute) -> Value {
         if attribute == Attribute::PolicyText {
             return Value::String(self.policy_text.clone());
         }
-        self.values
-            .iter()
-            .find(|(held, _)| *held == attribute)
-            .map_or(Value::Null, |(_, value)| value.clone())
+        self.value(attribute).clone()
     }
 
     /// The recipient policy the declarations imply.
@@ -253,6 +258,12 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     Ok(Projection {
         values,
         policy_text: policy::render(&resolved),
+        vault_naming_digest: declarations
+            .fleet
+            .vault
+            .as_ref()
+            .filter(|_| declarations.signing.required)
+            .map(|v| crate::digest::sha256_hex(v.naming_key.as_bytes())),
     })
 }
 

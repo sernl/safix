@@ -801,6 +801,22 @@ fn review_recipients(
     Ok(additions)
 }
 
+fn merge_outer_rules(workspace: &Workspace) -> Result<bool> {
+    if workspace.root() == workspace.vault_root() {
+        return Ok(false);
+    }
+    let root = Repo {
+        git: workspace.git(),
+        root: workspace.root(),
+    };
+    let rules = Merging::outer(workspace, &root)?;
+    if rules.is_empty() {
+        return Ok(false);
+    }
+    publish(&root, &Scratch::new(root.root)?, rules)?;
+    Ok(true)
+}
+
 /// Resolve governed conflicts and return the Git command to run next.
 ///
 /// # Errors
@@ -818,6 +834,7 @@ pub fn run(
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
+    let outer_rules = merge_outer_rules(workspace)?;
     let (merging_pointer, author) = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;
     let operation = repo.operation(&index)?;
@@ -902,7 +919,12 @@ pub fn run(
     if let Some(verified) = resolution.signed.take() {
         verified.finish(&mut files, &resolution.index)?;
     }
-    publish_with_policy(workspace, &resolution, files, merging_pointer)?;
+    publish_with_policy(
+        workspace,
+        &resolution,
+        files,
+        merging_pointer || outer_rules,
+    )?;
     let next = vault::next(workspace, resolution.operation.next)?;
     Ok((workspace.vault_root().to_owned(), next))
 }

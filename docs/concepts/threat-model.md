@@ -77,6 +77,22 @@ A fresh clone cannot detect a rewritten branch whose newer history is gone.
 Until you can rule that person out, limit who may push to the branch you use, have changes to the storage roots and to the declarations reviewed, and read `git log` for a file before you rely on what it holds.
 Where hosts deploy by themselves, have them accept signed commits only, as comin and Flux can.
 
+## Who decides how a value is used
+
+Replacing a destination in a store mapping can send a genuine token to the wrong project.
+Changing a generator can expose its inputs or produce a predictable password that the next writer would then sign.
+Neither change needs to touch an encrypted file.
+
+With signing required, an unrestricted signer approves the [rules safix uses](../guides/signing.md#review-a-declaration).
+These include delivery defaults, composition, transformations, fallback stores, prompts, scopes and redaction, generator definitions, rotation schedules, store mappings, onboarding and enrollment hooks, and the policies for access reasons, age plugins and vault routing.
+Removing a rule also requires approval.
+The record contains the rules in clear text, not the values they read from encrypted files.
+
+This is not a signature on the entire project.
+In a Nix project, safix compares the result of evaluation, not the code it had to evaluate.
+An approved command also cannot prove that the program it names, the remote service it contacts or the account you chose is trustworthy.
+Review those separately.
+
 ## Taking access away
 
 One SOPS document has one data key, so whoever can open the file has read every value in it.

@@ -207,6 +207,7 @@ pub fn run(
 ) -> Result<Run> {
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
+        workspace.verify_rules(|| crate::signing::declarations::Selection::one("hook/enroll"))?;
     }
     if let Some(request) = &options.plugin {
         return plugin::run(workspace, progress, user, request, options);
