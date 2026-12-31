@@ -33,6 +33,10 @@ else
     store=/run/safix
     unit=/etc/systemd/system/safix.service
 fi
+inventory() {
+    sudo find /var/lib /etc/systemd/system /run -xdev -maxdepth 2 -name '*safix*' -print | LC_ALL=C sort
+}
+if [[ $(uname) == Linux ]]; then inventory >"$work/before"; fi
 if [[ $(uname) == Linux ]]; then
     machine setup web --generate-key --yes
     sudo systemctl disable safix.service
@@ -70,19 +74,27 @@ git commit --allow-empty -qm policy
 mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice token; }
 verify() {
     safix get alice token | sudo cmp - "$store/token"
-    { printf 'TOKEN='; safix get alice token; } | sudo cmp - "$store/env"
-    { printf 'TOKEN='; safix get alice token; } | sudo cmp - "$store.d/copy/copy"
+    {
+        printf 'TOKEN='
+        safix get alice token
+    } | sudo cmp - "$store/env"
+    {
+        printf 'TOKEN='
+        safix get alice token
+    } | sudo cmp - "$store.d/copy/copy"
 }
 mint
 safix bundle web --output "$work/first"
+cp "$work/first/bundle.json" "$work/header"
+machine update --from "$work/first"
 touch "$work/first/untracked"
 if machine update --from "$work/first"; then exit 1; fi
 rm "$work/first/untracked"
-cp "$work/first/bundle.json" "$work/header"
-sed 's/\"web\"/\"another\"/g' "$work/header" >"$work/first/bundle.json"
+sed 's/"web"/"another"/g' "$work/header" >"$work/first/bundle.json"
+if machine update --from "$work/first"; then exit 1; fi
+sed 's/"version": 1/"version": 99/' "$work/header" >"$work/first/bundle.json"
 if machine update --from "$work/first"; then exit 1; fi
 cp "$work/header" "$work/first/bundle.json"
-machine update --from "$work/first"
 verify
 if printf 'short' | machine receive; then exit 1; fi
 verify
@@ -143,15 +155,37 @@ else
     sudo systemctl restart safix.service
     sudo systemctl is-active safix.service
     verify
+    printf '%s\n' 'EARLY = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }' >>safix.toml
+    git commit -qam early
+    safix fix --yes
+    git add -A
+    git commit --allow-empty -qm policy
+    openssl rand -hex 32 | tr -d '\n' | safix set alice early
+    safix bundle web --output "$work/early"
+    machine update --from "$work/early"
+    safix get alice early | sudo cmp - /run/safix-for-users/early
+    mkdir "$work/failed"
+    cp -R . "$work/failed/"
+    (
+        cd "$work/failed"
+        openssl rand -hex 32 | tr -d '\n' | safix set alice early
+        printf '%s\n' '[machines.web.templates.blocked]' 'content = "<safix:token>"' 'path = "/proc/safix-ci-denied"' >>safix.toml
+        git commit -qam blocked
+        safix bundle web --output "$work/blocked"
+    )
+    if machine update --from "$work/blocked" 2>"$work/diagnostic"; then exit 1; fi
+    grep -F 'Restored the previous deployment' "$work/diagnostic"
+    safix get alice early | sudo cmp - /run/safix-for-users/early
+    verify
     sudo install -d -m 755 /run/sshd
     ssh-keygen -q -t ed25519 -N '' -f "$work/host"
     ssh-keygen -q -t ed25519 -N '' -f "$work/client"
     sudo install -m 644 "$work/client.pub" /run/sshd/safix-authorized
     sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -o AuthorizedKeysFile=/run/sshd/safix-authorized -o UsePAM=yes -o KbdInteractiveAuthentication=no -o ListenAddress=127.0.0.1 -p 2322 -o "PidFile=$work/pid" -o PasswordAuthentication=no
-    printf 'Host safix-loop\n HostName 127.0.0.1\n User %s\n Port 2322\n IdentityFile %s/client\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$(id -un)" "$work" "$work" > "$work/config"
-    printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" > "$work/ssh"
+    printf 'Host safix-loop\n HostName 127.0.0.1\n User %s\n Port 2322\n IdentityFile %s/client\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$(id -un)" "$work" "$work" >"$work/config"
+    printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >"$work/ssh"
     chmod 700 "$work/ssh"
-    printf '[127.0.0.1]:2322 %s\n' "$(cat "$work/host.pub")" > "$work/known"
+    printf '[127.0.0.1]:2322 %s\n' "$(cat "$work/host.pub")" >"$work/known"
     mint
     PATH="$work:$PATH" safix deploy web --to safix-loop
 fi
@@ -186,3 +220,9 @@ machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]
 sudo test ! -e "$store.d/copy/copy"
+if [[ $(uname) == Linux ]]; then
+    sudo rm /run/sshd/safix-authorized
+    inventory >"$work/after"
+    diff -u "$work/before" "$work/after" || [[ $(comm -13 "$work/before" "$work/after") == "$state" ]]
+    [[ $(sudo find "$state" -mindepth 1 -print) == "$state/identity.txt" ]]
+fi
