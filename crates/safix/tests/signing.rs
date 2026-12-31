@@ -7,7 +7,7 @@
 )]
 mod harness;
 use harness::{Fixture, Run};
-use std::{fs, process::Command};
+use std::{fmt::Write as _, fs, process::Command};
 
 struct Project {
     fixture: Fixture,
@@ -296,7 +296,7 @@ fn raw_age_and_its_recipient_record_must_both_match() {
             "{}",
             run.stderr
         );
-        assert!(run.stdout.is_empty());
+        assert_eq!(run.stdout.len(), 0);
         fs::write(at, original).unwrap();
     }
 }
@@ -595,10 +595,7 @@ fn sharing_with_an_existing_reader_needs_explicit_approval() {
     let p = Project::new();
     let path = p.fixture.repo.join("safix.toml");
     let mut toml = fs::read_to_string(&path).unwrap();
-    toml.push_str(&format!(
-        "\n[users.bob]\nrecipient = \"{}\"\n",
-        p.fixture.bob
-    ));
+    writeln!(toml, "\n[users.bob]\nrecipient = \"{}\"", p.fixture.bob).unwrap();
     fs::write(&path, &toml).unwrap();
     p.fixture.git(&["commit", "-qam", "declare bob"]);
     let denied = p.run(
@@ -686,10 +683,12 @@ fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
     ]);
     let toml = f.repo.join("safix.toml");
     let mut declaration = fs::read_to_string(&toml).unwrap();
-    declaration.push_str(&format!(
-        "\n[vault]\nroot = 'vault'\nnaming_key = '{}'\n",
+    writeln!(
+        declaration,
+        "\n[vault]\nroot = 'vault'\nnaming_key = '{}'",
         "a".repeat(64)
-    ));
+    )
+    .unwrap();
     fs::write(toml, declaration).unwrap();
     let value = fs::read(f.repo.join(&old)).unwrap();
     f.make_sops_file(&old, &["api_token"]);
