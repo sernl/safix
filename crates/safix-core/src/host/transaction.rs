@@ -127,6 +127,21 @@ impl Host<'_> {
             }
             return Ok(());
         }
+        let pending = self.root.join("next.json");
+        if pending.try_exists().map_err(io(&pending))? {
+            let journal: Index = serde_json::from_slice(&fs::read(&pending).map_err(io(&pending))?)
+                .map_err(|_| fail("invalid deployment journal"))?;
+            let slot = journal
+                .current
+                .ok_or_else(|| fail("missing interrupted deployment"))?;
+            let candidate = Bundle::open(&self.slot(slot))?;
+            config.check_target(&candidate, self.user)?;
+            self.restore(config, &index, live.as_ref(), &candidate)?;
+            unlink(&pending)?;
+            if matches!(action, Action::Boot) {
+                return Ok(());
+            }
+        }
         let staging = index.staging()?;
         let (slot, incoming) = match action {
             Action::Boot => {
@@ -170,7 +185,7 @@ impl Host<'_> {
             clear_slot(&path)?;
             bundle.save(&path)?;
             let result = self.commit(config, &index, slot, live.as_ref());
-            if result.is_err() && self.index()?.current != Some(slot) {
+            if result.is_err() && self.index()?.current != Some(slot) && !pending.exists() {
                 clear_slot(&path)?;
             }
             return result;
@@ -188,24 +203,40 @@ impl Host<'_> {
         let next = self.root.join("next.json");
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
+        let manifests = self.prepare_bundle(config, &self.slot(slot), &mut bundle, true)?;
         let current = self.root.join("index.json");
-        unlink(&next)?;
+        let temporary = self.root.join("journal.tmp");
+        unlink(&temporary)?;
         write_new(
-            &next,
+            &temporary,
             &json(&Index {
                 current: Some(slot),
                 previous: index.current,
             })?,
             0o600,
         )?;
+        fs::rename(&temporary, &next).map_err(io(&next))?;
         sync(&self.root)?;
-        let mut hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, true)?;
-        fs::rename(&next, &current).map_err(io(&next))?;
+        let install = self
+            .publish(config, &self.slot(slot), manifests, true)
+            .and_then(|hooks| {
+                if let Some(old) = live {
+                    retire(old, &bundle, &runtime::directory(self, config)?)?;
+                }
+                fs::rename(&next, &current).map_err(io(&next))?;
+                Ok(hooks)
+            });
+        let mut hooks = match install {
+            Ok(hooks) => hooks,
+            Err(error) => {
+                self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
+                    "{error}; restoring the previous deployment also failed: {recovery}; run safix host boot after repair"
+                )))?;
+                unlink(&next)?;
+                return Err(error);
+            }
+        };
         sync(&self.root)?;
-        if let Some(old) = live {
-            let runtime = runtime::directory(self, config)?;
-            retire(old, &bundle, &runtime)?;
-        }
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
         }
@@ -215,6 +246,28 @@ impl Host<'_> {
             .hooks(&hooks.restart, &hooks.reload, self.user)
     }
 
+    fn restore(
+        &self,
+        config: &Config,
+        index: &Index,
+        live: Option<&Bundle>,
+        candidate: &Bundle,
+    ) -> Result<()> {
+        let runtime = runtime::directory(self, config)?;
+        if let Some((slot, previous)) = index.current.zip(live) {
+            let path = self.slot(slot);
+            self.install_bundle(config, &path, &mut Bundle::open(&path)?, true)?;
+            retire(candidate, previous, &runtime)?;
+        } else {
+            clean_bundle(candidate, &runtime)?;
+        }
+        if candidate.has(Phase::Bootloader) {
+            clean_loader(candidate, &runtime)?;
+        }
+        log(self.progress, "Restored the previous deployment.");
+        Ok(())
+    }
+
     fn install_bundle(
         &self,
         config: &Config,
@@ -222,6 +275,17 @@ impl Host<'_> {
         bundle: &mut Bundle,
         updating: bool,
     ) -> Result<Hooks> {
+        let manifests = self.prepare_bundle(config, path, bundle, updating)?;
+        self.publish(config, path, manifests, updating)
+    }
+
+    fn prepare_bundle(
+        &self,
+        config: &Config,
+        path: &Path,
+        bundle: &mut Bundle,
+        updating: bool,
+    ) -> Result<Vec<Manifest>> {
         runtime::check(self, bundle)?;
         bundle.manifest = runtime::identity(self, config.generated, bundle)?;
         let runtime = runtime::directory(self, config)?;
@@ -248,6 +312,16 @@ impl Host<'_> {
                 )?;
             }
         }
+        Ok(manifests)
+    }
+
+    fn publish(
+        &self,
+        config: &Config,
+        path: &Path,
+        manifests: Vec<Manifest>,
+        updating: bool,
+    ) -> Result<Hooks> {
         let mut hooks = Hooks::default();
         let mut bootloader = None;
         for manifest in manifests {
@@ -283,20 +357,46 @@ impl Host<'_> {
             let bundle = Bundle::open(&path)?;
             config.check_target(&bundle, self.user)?;
             let runtime = runtime::directory(self, config)?;
-            for mut manifest in bundle.phases(&path) {
-                if phase(&manifest) == Phase::Initrd {
-                    continue;
-                }
-                runtime::localize(&mut manifest, &runtime);
-                runtime::clean(&manifest)?;
+            clean_bundle(&bundle, &runtime)?;
+        }
+        let journal = self.root.join("next.json");
+        if journal.exists() {
+            let next: Index = serde_json::from_slice(&fs::read(&journal).map_err(io(&journal))?)
+                .map_err(|_| fail("invalid deployment journal"))?;
+            if let Some(slot) = next.current {
+                let bundle = Bundle::open(&self.slot(slot))?;
+                config.check_target(&bundle, self.user)?;
+                clean_bundle(&bundle, &runtime::directory(self, config)?)?;
             }
         }
+        unlink(&self.root.join("journal.tmp"))?;
+        unlink(&self.root.join("next.json"))?;
+        unlink(&self.root.join("index.json"))?;
         for slot in 0..3 {
             clear_slot(&self.slot(slot))?;
         }
-        unlink(&self.root.join("next.json"))?;
-        unlink(&self.root.join("index.json"))
+        Ok(())
     }
+}
+
+fn clean_bundle(bundle: &Bundle, runtime: &str) -> Result<()> {
+    for mut manifest in bundle.phases(Path::new("")) {
+        if phase(&manifest) != Phase::Initrd {
+            runtime::localize(&mut manifest, runtime);
+            runtime::clean(&manifest)?;
+        }
+    }
+    Ok(())
+}
+
+fn clean_loader(bundle: &Bundle, runtime: &str) -> Result<()> {
+    for mut manifest in bundle.phases(Path::new("")) {
+        if phase(&manifest) == Phase::Bootloader {
+            runtime::localize(&mut manifest, runtime);
+            return runtime::clean(&manifest);
+        }
+    }
+    Ok(())
 }
 
 fn manifests_need_preflight(bundle: &Bundle) -> bool {
