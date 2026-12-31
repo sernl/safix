@@ -1183,6 +1183,10 @@ pub(crate) fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSo
                 .extension()
                 .is_some_and(|extension| extension == "toml")
             {
+                let path = std::path::absolute(&path).map_err(|cause| Error::FileUnreadable {
+                    path: path.display().to_string(),
+                    cause,
+                })?;
                 DeclarationSource::DeclarationFile { path }
             } else {
                 DeclarationSource::NixEntry { path }
