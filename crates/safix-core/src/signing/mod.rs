@@ -414,7 +414,18 @@ impl Roster {
     /// # Errors
     /// Refuses unauthorized keys, invalid rosters and failed signatures.
     pub fn sign(&self, author: &Author, trusted: &Signers) -> Result<Vec<u8>> {
-        permitted(trusted, author.name(), None)?;
+        let previous = permitted(trusted, author.name(), None)?;
+        let successor = permitted(&self.signers, author.name(), None);
+        if !successor.is_ok_and(|key| {
+            key.split_ascii_whitespace()
+                .take(2)
+                .eq(previous.split_ascii_whitespace().take(2))
+        }) {
+            return Err(fail(format!(
+                "{} must remain an unrestricted signer with the same key in the new roster. Ask another unrestricted signer to remove or restrict them or replace their key.",
+                author.name()
+            )));
+        }
         let bytes = signed(self, author, ROSTER)?;
         Self::verify(&bytes, trusted)?;
         Ok(bytes)

@@ -140,19 +140,42 @@ fn revoked_signatures_need_review_without_resetting_serials() {
     let public = fs::read_to_string(new_key.with_extension("pub")).unwrap();
     let previous = fs::read_to_string(format!("{}.pub", p.key)).unwrap();
     let config = p.fixture.repo.join("safix.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace(previous.trim(), public.trim()),
-    )
-    .unwrap();
-    p.fixture.git(&["commit", "-qam", "replace signer"]);
+    let original = fs::read_to_string(&config).unwrap();
+    let both = format!(
+        "{original}\n[signing.signers.bob]\nkey = \"{}\"\n",
+        public.trim()
+    );
+    fs::write(&config, &both).unwrap();
+    p.fixture.git(&["commit", "-qam", "add second signer"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("add second signer");
+    let old_line = format!("signing_key = \"{}\"", previous.trim());
+    for change in [
+        original.replace(previous.trim(), public.trim()),
+        both.replace(
+            &old_line,
+            &format!("{old_line}\nsigning_directories = [\"secrets\"]"),
+        ),
+        both.replace(&old_line, ""),
+    ] {
+        fs::write(&config, change).unwrap();
+        p.fixture
+            .git(&["commit", "-qam", "change signing authority"]);
+        let head = p.fixture.git(&["rev-parse", "HEAD"]);
+        let refused = p.run(&["sign", "--roster"], Some("yes\n"));
+        assert!(
+            !refused.succeeded() && refused.stderr.contains("another unrestricted signer"),
+            "{}",
+            refused.stderr
+        );
+        assert_eq!(p.fixture.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(p.fixture.git(&["status", "--porcelain"]), "");
+    }
+    p.key = new_key.display().to_string();
     let changed = p
         .run(&["sign", "--roster"], Some("yes\n"))
         .expect_success("replace signer");
     assert!(format!("{}{}", changed.output(), changed.stderr).contains(&file));
-    p.key = new_key.display().to_string();
     assert!(!p.run(&["get", "alice", "api_token"], None).succeeded());
     p.run(&["sign", &file], Some("yes\n"))
         .expect_success("review");
@@ -565,7 +588,19 @@ fn independent_roster_updates_need_both_parents_and_approval() {
     fs::write(&trust, anchor).unwrap();
     update(&carol);
     merge_incoming(&p);
-    fs::write(path, format!("{common}{bob}{carol}")).unwrap();
+    let merged = format!("{common}{bob}{carol}");
+    let renamed = merged.replace("signing_key = ", "[signing.signers.delegate]\nkey = ");
+    fs::write(&path, renamed).unwrap();
+    p.fixture.git(&["add", "safix.toml"]);
+    let conflicts = p.fixture.git(&["ls-files", "-u"]);
+    let refused = p.run(&["merge"], Some("yes\n"));
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("another unrestricted signer"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(conflicts, p.fixture.git(&["ls-files", "-u"]));
+    fs::write(path, merged).unwrap();
     p.fixture.git(&["add", "safix.toml"]);
     let before = p.fixture.git(&["ls-files", "-u"]);
     let refused = p.run(&["merge"], Some("no\n"));
