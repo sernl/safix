@@ -31,6 +31,9 @@ It will not restore a recipient that either SOPS file removed from the base: if 
 Review remaining conflicts and the staged changes before running `git merge --continue`.
 Safix does not commit or continue for you.
 
+During a merge, safix, sops and age hold decrypted values in memory and write them to no file.
+As with any command that decrypts, the operating system can [page that memory out](../concepts/threat-model.md#hibernation-and-copies-of-memory).
+
 For a separate vault, run safix in the declarations repository with `SAFIX_VAULT_ROOT` pointing at the vault checkout.
 Inspect the staged ciphertext and continue Git in the vault.
 
