@@ -276,55 +276,40 @@ impl Credentials {
     /// so it reads as current. `None` when there is no PIN line at all.
     #[must_use]
     pub fn from_custody_record(bytes: &[u8]) -> Option<(Self, Applied)> {
-        let text = Zeroizing::new(String::from_utf8(bytes.to_vec()).ok()?);
+        let text = std::str::from_utf8(bytes).ok()?;
         let mut pin = None;
         let mut puk = None;
         let mut state = None;
-        let mut applied = None;
-        let mut generating = None;
+        let mut applied = Applied::default();
         for line in text.lines() {
             if let Some(value) = line.strip_prefix("PIN=") {
                 pin = Some(Zeroizing::new(value.to_owned()));
             } else if let Some(value) = line.strip_prefix("PUK=") {
                 puk = Some(Zeroizing::new(value.to_owned()));
             } else if let Some(value) = line.strip_prefix("STATE=") {
-                state = Some(value.to_owned());
+                state = Some(value);
             } else if let Some(value) = line.strip_prefix("APPLIED=") {
-                applied = Some(
-                    value
-                        .split_whitespace()
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>(),
-                );
+                for name in value.split_whitespace() {
+                    match name {
+                        "puk" => applied.puk = true,
+                        "pin" => applied.pin = true,
+                        _ => return None,
+                    }
+                }
             } else if let Some(value) = line.strip_prefix("GENERATING=") {
-                generating = Some(value.parse::<u8>().ok()?);
+                applied.generating = Some(value.parse::<u8>().ok()?);
             } else {
                 return None;
             }
         }
-        let mut applied = match (state.as_deref(), applied) {
-            (None | Some("current"), _) => Applied {
-                puk: true,
-                pin: true,
-                generating: None,
-            },
-            (Some("pending"), names) => {
-                let names = names.unwrap_or_default();
-                if names
-                    .iter()
-                    .any(|name| !matches!(name.as_str(), "puk" | "pin"))
-                {
-                    return None;
-                }
-                Applied {
-                    puk: names.iter().any(|name| name == "puk"),
-                    pin: names.iter().any(|name| name == "pin"),
-                    generating: None,
-                }
+        match state {
+            None | Some("current") => {
+                applied.puk = true;
+                applied.pin = true;
             }
-            (Some(_), _) => return None,
-        };
-        applied.generating = generating;
+            Some("pending") => {}
+            Some(_) => return None,
+        }
         Some((Self { pin: pin?, puk }, applied))
     }
 }
@@ -1078,6 +1063,12 @@ mod tests {
             text(both),
             b"PIN=11111111\nPUK=22222222\nSTATE=current\nAPPLIED=puk pin"
         );
+
+        for suffix in [" extra", "\nVERSION=2", "\nSTATE=future"] {
+            let mut future = text(both);
+            future.extend_from_slice(suffix.as_bytes());
+            assert!(Credentials::from_custody_record(&future).is_none());
+        }
 
         for (written, expected) in [
             (nothing, Applied::default()),
