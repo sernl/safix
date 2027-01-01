@@ -113,7 +113,9 @@ in
         diff -r deb/usr rpm/usr
         test -x deb/usr/bin/safix
         gzip -dc deb/usr/share/man/man1/safix.1.gz > manual
-        grep -Fq 'setup|trust|update' manual
+        for command in init rotate deploy host; do
+          grep -Eq "safix.* $command( |$)" manual
+        done
         ${pkgs.lib.concatStrings (
           pkgs.lib.mapAttrsToList (
             src: path:
