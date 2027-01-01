@@ -2269,7 +2269,7 @@ Move and sync
 Install on a machine
   safix upload       seed a machine's host identity
   safix bundle       write a ciphertext-only installation bundle
-  safix deploy       install a bundle over SSH
+  safix deploy       install bundles over SSH
   safix host         manage local installation at boot or login
   safix install      what an activation runs
 
