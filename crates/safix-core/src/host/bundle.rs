@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
 
-use super::{Result, fail, io, json, require, write_new};
+use super::{Result, fail, io, json, write_new};
 use crate::ciphertext::Format;
 use crate::declaration_file::MachineInstall;
 use crate::digest::sha256_hex;
@@ -600,50 +599,29 @@ impl Bundle {
         Ok(bundle)
     }
 
-    pub(super) fn send(&self, address: &str) -> Result<()> {
-        require("ssh")?;
-        if address.is_empty()
-            || address.starts_with('-')
-            || address.chars().any(char::is_whitespace)
-        {
-            return Err(fail("expected an SSH address, not options"));
+    pub(super) fn attach(&mut self, proof: super::proof::Proof) -> Result<()> {
+        self.verified = Some(proof.verify(self, &self.documents, false)?);
+        self.header.proof = Some(Box::new(proof));
+        Ok(())
+    }
+
+    pub(super) fn transfer(mut self) -> Result<Vec<Vec<u8>>> {
+        let mut files = vec![json(&self.header)?, json(&self.manifest)?];
+        for entry in &self.manifest.secrets {
+            let hash = entry
+                .sops_file
+                .to_str()
+                .ok_or_else(|| fail("invalid bundle file name"))?;
+            if let Some(document) = self.documents.remove(hash) {
+                files.push(document);
+            }
         }
-        let remote = if self.manifest.user_mode {
-            "safix host receive --user"
-        } else if address.starts_with("root@") {
-            "safix host receive"
-        } else {
-            "sudo -n safix host receive"
-        };
-        let mut child = Command::new("ssh")
-            .args([
-                "-T",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "--",
-                address,
-                remote,
-            ])
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(io(Path::new("ssh")))?;
-        let sent = {
-            let mut pipe = child
-                .stdin
-                .take()
-                .ok_or_else(|| fail("no SSH input pipe"))?;
-            self.files(|_, bytes| {
-                pipe.write_all(&(bytes.len() as u64).to_be_bytes())
-                    .and_then(|()| pipe.write_all(bytes))
-                    .map_err(io(Path::new("ssh")))
-            })
-        };
-        if !child.wait().map_err(io(Path::new("ssh")))?.success() {
-            return Err(fail(
-                "SSH deployment failed; check host status before retrying",
-            ));
-        }
-        sent
+        files.iter().try_fold(LIMIT, |remaining, bytes| {
+            remaining
+                .checked_sub(bytes.len() as u64)
+                .ok_or_else(|| fail("bundle exceeds 512 MiB"))
+        })?;
+        Ok(files)
     }
 }
 

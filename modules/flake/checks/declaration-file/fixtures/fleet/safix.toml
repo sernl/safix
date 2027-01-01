@@ -28,6 +28,7 @@ custody.offsite = { key = "age1office", note = "Office" }
 
 [machines.web]
 recipient = "age1web"
+deploy_to = "admin@web"
 recipient_note = "server"
 owner = "bob"
 tags = ["region", "production"]

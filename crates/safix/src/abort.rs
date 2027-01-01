@@ -50,6 +50,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 
+// SSH runs in separate process groups. The coordinator owns the wait and exit status.
+static DRAINING: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn drain_transfers() {
+    DRAINING.store(true, Ordering::SeqCst);
+}
+
 /// What the process exits with when interrupted at the keyboard.
 pub const INTERRUPTED: i32 = 130;
 
@@ -178,6 +185,10 @@ pub fn catch_signals() {
             let Some(signal) = caught.next() else {
                 return;
             };
+            if DRAINING.load(Ordering::SeqCst) {
+                safix_core::scratch::interrupt(status_for(signal));
+                continue;
+            }
             // A delivery child is reading what a sweep would remove, so its
             // run sweeps once it has been waited on; the signal is the child's.
             if let Some(pid) = claimed_by_child(

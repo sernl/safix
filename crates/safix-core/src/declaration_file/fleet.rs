@@ -27,6 +27,7 @@ pub(crate) struct Machine {
     pub recipient: Option<String>,
     pub recipient_note: Option<String>,
     pub pending: bool,
+    pub deploy_to: Option<String>,
     pub owner: Option<String>,
     pub tags: Vec<String>,
     pub(super) identity: super::machine::Identity,
@@ -105,11 +106,16 @@ impl Fleet {
             .machines
             .iter()
             .map(|(n, m)| {
-                let row = if m.pending {
-                    json!({"owner":m.owner,"tags":m.tags,"pending":true})
-                } else {
-                    json!({"owner":m.owner,"tags":m.tags})
-                };
+                let mut row = serde_json::Map::from_iter([
+                    ("owner".to_owned(), json!(m.owner)),
+                    ("tags".to_owned(), json!(m.tags)),
+                ]);
+                if m.pending {
+                    row.insert("pending".to_owned(), Value::Bool(true));
+                }
+                if let Some(address) = &m.deploy_to {
+                    row.insert("deployTo".to_owned(), json!(address));
+                }
                 (n.clone(), row)
             })
             .collect();
@@ -268,6 +274,12 @@ impl Registry {
             |name: &String| self.users.contains_key(name) || f.organizations.contains_key(name);
         for (n, m) in &f.machines {
             let at = format!("[machines.{n}]");
+            if m.deploy_to
+                .as_deref()
+                .is_some_and(|address| !crate::host::valid_address(address))
+            {
+                return Err(refuse.at(&at, "deploy_to must be an SSH host or user@host"));
+            }
             if m.pending && m.recipient.is_some() {
                 return Err(refuse.at(&at, "pending and recipient are mutually exclusive"));
             }

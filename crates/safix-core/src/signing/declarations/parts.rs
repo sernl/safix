@@ -142,6 +142,21 @@ impl Selection {
             };
             parts.insert("policy/vault".to_owned(), routing);
         }
+        if self.under("deploy/") {
+            for (name, machine) in &ws.subjects()?.machines {
+                let path = format!("deploy/{}", segment(name));
+                if self.includes(&path)
+                    && let Some(address) = &machine.deploy_to
+                {
+                    parts.insert(
+                        path,
+                        json!({
+                            "deployTo": address, "tags": machine.tags, "pending": machine.pending
+                        }),
+                    );
+                }
+            }
+        }
         if self.under("delivery/") || self.under("scope/") {
             self.delivery_rules(ws.signed_input(Attribute::Contract)?, &mut parts)?;
         }

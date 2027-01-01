@@ -154,7 +154,16 @@ pub(super) fn prepare(
     let target = bundle.target();
     let policy = project(ws, bundle)?;
     plans::approve(ws, &target, &policy, false, progress)?;
-    let proof = Proof::collect(&target, |vault, at| {
+    prepared(ws, session, &target, &policy)
+}
+
+pub(super) fn prepared(
+    ws: &Workspace,
+    session: &Session,
+    target: &MachineTarget,
+    policy: &Policy,
+) -> Result<Proof> {
+    let proof = Proof::collect(target, |vault, at| {
         plans::optional(if vault { ws.vault_root() } else { ws.root() }, at)
     })?;
     if Roster::parse(proof.roster.as_bytes())? != session.roster

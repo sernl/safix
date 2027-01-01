@@ -410,6 +410,16 @@ let
           owner = str;
           tags = list;
           pending = bool;
+          deploy_to =
+            at: key: v:
+            if
+              builtins.match
+                "([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|[[][a-fA-F0-9:.%]+[]])"
+                (str at key v) == null
+            then
+              invalid file at "deploy_to must be an SSH host or user@host"
+            else
+              v;
           identity = nested {
             key_file = path;
             gnupg_home = path;

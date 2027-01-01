@@ -57,6 +57,7 @@ The machine verifies the selected bundle offline at boot, including the early do
 
 Verify the server's SSH host key independently and add it to your known hosts before deploying.
 Use a trusted administrative account with noninteractive sudo, or `root@web`.
+SSH can ask for a passphrase, password or second factor when you deploy one machine.
 Treat permission to send a system bundle as root access: it controls file destinations, service actions and identity commands.
 Never install a bundle from an untrusted source.
 
@@ -71,6 +72,56 @@ On OpenRC add `need safix` to `depend()`.
 A consumer opening multiple files should open the generation directory once and read relative to that descriptor.
 A generation switch is atomic, but two independent opens can straddle a switch.
 The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
+
+## Deploy three servers
+
+Keep `web` as the first server to try and add two more, `api` and `worker`.
+On each new server run `sudo safix host setup api` or `sudo safix host setup worker`, then verify each SSH host key as above.
+Here all three services need the same token.
+Replace the machine and token declarations from the first example with these, using each server's own public recipient:
+
+```toml
+[machines.web]
+recipient = "ssh-ed25519 …"
+deploy_to = "admin@web"
+tags = ["production"]
+templates.env = { content = "TOKEN=<safix:token>" }
+
+[machines.api]
+recipient = "ssh-ed25519 …"
+deploy_to = "admin@api"
+tags = ["production"]
+templates.env = { content = "TOKEN=<safix:token>" }
+
+[machines.worker]
+recipient = "ssh-ed25519 …"
+deploy_to = "admin@worker"
+tags = ["production"]
+templates.env = { content = "TOKEN=<safix:token>" }
+
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web", "api", "worker"] }
+```
+
+Commit the declarations and run `safix fix --yes` so both new recipients can open the token.
+In a signed project, approve the new recipients and destinations with `safix sign --roster` and `safix sign --declarations` before fixing, then [establish trust](#trust-a-signed-project) on each new server.
+A deployment to several machines cannot prompt for SSH credentials.
+Load the key into your SSH agent first, or open shared SSH connections to the three servers if you use a second factor.
+Preview the production group, then name `web` first to choose which server goes alone:
+
+```sh
+safix deploy --tag production --dry-run
+safix deploy web api worker --jobs 2
+```
+
+The preview shows proposed paths and any plan changes, not the contents of the servers.
+Review all requested plans together before the first connection.
+If `web` refuses the installation, neither `api` nor `worker` receives a bundle.
+If `web` succeeds, the other two can install at the same time.
+If a server stops answering, the final summary distinguishes machines that installed the bundle from those that did not acknowledge it or never started.
+Run `safix host status` on any server with a missing reply: the installation might have succeeded.
+Check service health before retrying a failed server by name.
+Use `safix deploy --all` when any eligible machine can go first: automatic selection starts in name order, here `api`.
 
 ## Deploy from a flake
 
@@ -87,6 +138,9 @@ In the module that declares `flake.safix`, set the recipient to the public key f
   flake.safix.users.alice.sharedWith.web.token = { };
 }
 ```
+
+For the three-server example, set `deployTo = "admin@web";` and `tags = [ "production" ];` alongside `recipient`.
+Declare `api` and `worker` the same way with their own addresses and recipients, and grant the token with `sharedWith.api.token` and `sharedWith.worker.token` alongside `sharedWith.web.token`.
 
 Run the same commands from the flake on the operator's machine.
 Only that machine needs Nix; send a bundle, not a flake checkout.

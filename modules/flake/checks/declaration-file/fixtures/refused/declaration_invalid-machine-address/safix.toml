@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[machines.web]
+deploy_to = "-oProxyCommand=bad"

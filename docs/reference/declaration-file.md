@@ -73,6 +73,7 @@ custody.recovery = { key = "age1…", note = "Office safe" }
 owner = "alice"
 recipient = "age1…"
 recipient_note = "Production server"
+deploy_to = "admin@web"
 tags = ["production"]
 identity.key_file = "/var/lib/safix/key"
 installer.keep_generations = 2
@@ -101,6 +102,7 @@ type = "x509_certificate"
 ```
 
 Replace each `age1…` with a different public recipient.
+`deploy_to` sets the optional SSH address for [deploy](cli/hosts.md#deploy), as a host or `user@host`.
 A machine that has no key yet can declare `pending = true` instead of a recipient.
 A machine or service's `owner` names a user or an organization, not a Unix account.
 A service's `user` and `group` name the Unix accounts that own its installed entries.

@@ -178,7 +178,7 @@ fn a_cause_chain_carries_its_codes() {
 /// The committed schemas, embedded at compile time so a run of one test in a
 /// sandbox without the source tree still compares against the committed bytes.
 /// The registry's own unit test holds the command's list to the directory.
-const COMMITTED: [(&str, &[u8]); 10] = [
+const COMMITTED: [(&str, &[u8]); 11] = [
     (
         "access-log-record",
         include_bytes!("../../../schema/access-log-record.schema.json"),
@@ -188,6 +188,10 @@ const COMMITTED: [(&str, &[u8]); 10] = [
     (
         "declaration-file",
         include_bytes!("../../../schema/declaration-file.schema.json"),
+    ),
+    (
+        "deploy",
+        include_bytes!("../../../schema/deploy.schema.json"),
     ),
     ("list", include_bytes!("../../../schema/list.schema.json")),
     (
@@ -458,6 +462,64 @@ fn declared_in_toml() -> (Fixture, Vec<(String, String)>) {
     fixture.git(&["add", "-A"]);
     fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
     (fixture, no_nix)
+}
+
+#[test]
+fn deploy_previews_only_addressed_ready_machines_without_ssh() {
+    let (fixture, no_nix) = declared_in_toml();
+    let path = fixture.repo.join("safix.toml");
+    let mut declarations = std::fs::read_to_string(&path).unwrap();
+    declarations.push_str(
+        r#"
+[machines.web]
+deploy_to = "admin@web"
+tags = ["edge"]
+templates.welcome.content = "hello"
+
+[machines.db]
+deploy_to = "root@db"
+
+[machines.spare]
+pending = true
+deploy_to = "root@spare"
+
+[machines.local]
+"#,
+    );
+    std::fs::write(&path, &declarations).unwrap();
+    let (all, run) = both(&fixture, &["deploy", "--all", "--dry-run"], &no_nix);
+    assert_eq!(run.code, Some(0), "{}", run.combined());
+    assert_eq!(all["schema"], "deploy/1");
+    assert_eq!(all["summary"]["planned"], 2);
+    assert_eq!(all["summary"]["skipped"], 2);
+    assert_eq!(all["machines"][0]["name"], "db");
+    assert_eq!(all["machines"][1]["outputs"], json!(["/run/safix/welcome"]));
+    assert_eq!(all["machines"][2]["reason"], "no deploy_to address");
+    assert_eq!(all["machines"][3]["reason"], "pending");
+    let (edge, _) = both(&fixture, &["deploy", "--tag", "edge", "--dry-run"], &no_nix);
+    assert_eq!(edge["machines"][0]["address"], "admin@web");
+    assert_eq!(edge["summary"]["planned"], 1);
+    let (named, _) = both(&fixture, &["deploy", "web", "db", "--dry-run"], &no_nix);
+    assert_eq!(named["machines"][0]["name"], "web");
+    let (other, _) = both(
+        &fixture,
+        &["deploy", "web", "--to", "root@other", "--dry-run"],
+        &no_nix,
+    );
+    assert_eq!(other["machines"][0]["address"], "root@other");
+    for invalid in [
+        &["web", "db", "--to", "other"][..],
+        &["web", "local"],
+        &["web", "web"],
+        &["web", "--jobs", "0"],
+        &["web", "--to", "admin@-bad"],
+        &["--all", "web"],
+        &["--tag", "unknown"],
+    ] {
+        let mut args = vec!["deploy", "--dry-run"];
+        args.extend_from_slice(invalid);
+        with(&fixture, &args, &no_nix).expect_refusal("invalid deployment selection");
+    }
 }
 
 /// One entry of a document's `entries`, by name.

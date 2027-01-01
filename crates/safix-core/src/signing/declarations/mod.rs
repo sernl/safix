@@ -312,6 +312,10 @@ impl Session {
         self.review(ws, &Selection::prefix(""), None)
     }
 
+    pub(crate) fn check_deployments(&self, ws: &Workspace) -> Result<()> {
+        self.review(ws, &Selection::prefix("deploy/"), None)
+    }
+
     fn review(
         &self,
         ws: &Workspace,

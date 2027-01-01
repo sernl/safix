@@ -861,6 +861,13 @@ Overrides the rotation policy in this scope; `null` leaves the entry's policy st
 The age public key this machine's system scope already decrypts with, the `ssh-to-age` form of the host's ed25519 key, so declaring a machine mints no second identity.
 A host with only an RSA host key declares its `ssh-rsa` line, of 2048 bits or more, and derives from it with `safix.identity.deriveHostKeyTypes`; see [RSA host keys](../guides/migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
 
+#### `flake.safix.machines.<name>.deployTo`
+
+*Type:* null or string. *Default:* `null`.
+
+The SSH host or `user@host` for [deploy](cli/hosts.md#deploy).
+Leave it unset to exclude the machine from automatic deployments.
+
 #### `flake.safix.machines.<name>.pending`
 
 *Type:* boolean. *Default:* `false`.

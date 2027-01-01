@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/deploy.schema.json",
+  "title": "safix deployment or offline preview",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "machines", "summary"],
+  "properties": {
+    "schema": { "const": "deploy/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "machines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "address", "status", "reason", "outputs", "needsApproval", "changes"],
+        "properties": {
+          "name": { "type": "string" },
+          "address": { "type": ["string", "null"] },
+          "status": { "enum": ["planned", "installed", "unreachable", "failed", "notAcknowledged", "notStarted", "skipped"] },
+          "reason": { "type": ["string", "null"] },
+          "outputs": { "type": "array", "items": { "type": "string" } },
+          "needsApproval": { "type": "boolean" },
+          "changes": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["planned", "installed", "failed", "notAcknowledged", "notStarted", "skipped"],
+      "properties": {
+        "planned": { "type": "integer", "minimum": 0 },
+        "installed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "notAcknowledged": { "type": "integer", "minimum": 0 },
+        "notStarted": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
