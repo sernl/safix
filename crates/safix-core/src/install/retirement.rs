@@ -268,13 +268,14 @@ mod tests {
         let receipt = decode(old).expect("unversioned 0.9 receipt");
         let mut written = serde_json::to_value(receipt).expect("receipt");
         assert_eq!(written.get("version"), Some(&serde_json::json!(1)));
-        written["version"] = serde_json::json!(99);
-        for field in ["version", "future"] {
-            written[field] = serde_json::json!(99);
+        let object = written.as_object_mut().expect("receipt object");
+        for field in ["future", "version"] {
+            object.insert(field.into(), serde_json::json!(99));
             assert!(matches!(
-                decode(&serde_json::to_vec(&written).expect("receipt")),
+                decode(&serde_json::to_vec(object).expect("receipt")),
                 Err(crate::Error::RecordUnsupported { .. })
             ));
+            object.remove(field);
         }
     }
 }

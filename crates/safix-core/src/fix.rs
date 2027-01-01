@@ -128,6 +128,19 @@ pub fn run(
     Ok(status)
 }
 
+fn check_audiences(workspace: &Workspace, managed: &[String]) -> Result<()> {
+    let audiences = workspace.audiences()?;
+    for relative in managed {
+        if crate::ciphertext::Format::from_path(Path::new(relative))?
+            == crate::ciphertext::Format::Age
+            && let Some(audience) = file_audience(audiences, relative)
+        {
+            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`run`] without the closing report, for a caller that commits more after it.
 pub(crate) fn converge(
     workspace: &Workspace,
@@ -146,15 +159,7 @@ pub(crate) fn converge(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
-    let audiences = workspace.audiences()?;
-    for relative in &managed {
-        if crate::ciphertext::Format::from_path(Path::new(relative))?
-            == crate::ciphertext::Format::Age
-            && let Some(audience) = file_audience(audiences, relative)
-        {
-            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
-        }
-    }
+    check_audiences(workspace, &managed)?;
 
     check_records(workspace, rollback)?;
     let moves = planned_moves(workspace, rollback)?;

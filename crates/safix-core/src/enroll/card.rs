@@ -296,10 +296,8 @@ impl Credentials {
                         _ => return None,
                     }
                 }
-            } else if let Some(value) = line.strip_prefix("GENERATING=") {
-                applied.generating = Some(value.parse::<u8>().ok()?);
             } else {
-                return None;
+                applied.generating = Some(line.strip_prefix("GENERATING=")?.parse().ok()?);
             }
         }
         match state {
