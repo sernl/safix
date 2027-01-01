@@ -25,7 +25,7 @@ const REMEDY: &str = "Restore the declarations or review them with safix sign --
 
 fn malformed() -> crate::Error {
     fail(format!(
-        "{PATH}: invalid declaration record. Restore the signed record and retry."
+        "{PATH}: invalid declaration record. If a newer release wrote it, upgrade safix. Otherwise restore the signed record and retry."
     ))
 }
 

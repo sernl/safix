@@ -412,6 +412,19 @@ fn an_unsalted_record_is_honoured_and_replaced_only_by_a_run_that_writes() {
     }
 }
 
+#[test]
+fn a_newer_agreement_is_refused_even_when_values_agree() {
+    let fixture = converged();
+    record_every(&fixture, "safix-sync-v99 future");
+    let before = all(&fixture);
+    let run = sync(&fixture).expect_refusal("unknown agreement format");
+    assert_eq!(
+        run.combined().matches("upgrade safix").count(),
+        STORES.len()
+    );
+    assert_eq!(all(&fixture), before);
+}
+
 /// A record that does not read is refused by name rather than taken for an
 /// absent one, and nothing is written.
 #[test]

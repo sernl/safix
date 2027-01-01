@@ -98,9 +98,10 @@ pub fn drive(base: &Path, ours: &Path, theirs: &Path, path: &str) -> Result<()> 
     {
         return Err(decline());
     }
-    let layouts: BTreeMap<String, Layout> =
-        serde_json::from_slice(&repo.run(&["config", "--local", "--get", LAYOUT])?)
-            .map_err(|_| decline())?;
+    let layouts: BTreeMap<String, Layout> = serde_json::from_slice(
+        &repo.run(&["config", "--local", "--get", LAYOUT])?,
+    )
+    .map_err(|_| fail("Unsupported merge layout; upgrade safix and register the driver again."))?;
     let layout = layouts.get(path).ok_or_else(decline)?;
     for input in [base, ours, theirs] {
         if !input.symlink_metadata().is_ok_and(|m| m.is_file()) {

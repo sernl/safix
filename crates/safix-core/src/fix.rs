@@ -128,6 +128,19 @@ pub fn run(
     Ok(status)
 }
 
+fn check_audiences(workspace: &Workspace, managed: &[String]) -> Result<()> {
+    let audiences = workspace.audiences()?;
+    for relative in managed {
+        if crate::ciphertext::Format::from_path(Path::new(relative))?
+            == crate::ciphertext::Format::Age
+            && let Some(audience) = file_audience(audiences, relative)
+        {
+            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
+        }
+    }
+    Ok(())
+}
+
 /// [`run`] without the closing report, for a caller that commits more after it.
 pub(crate) fn converge(
     workspace: &Workspace,
@@ -146,16 +159,9 @@ pub(crate) fn converge(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
-    let audiences = workspace.audiences()?;
-    for relative in &managed {
-        if crate::ciphertext::Format::from_path(Path::new(relative))?
-            == crate::ciphertext::Format::Age
-            && let Some(audience) = file_audience(audiences, relative)
-        {
-            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
-        }
-    }
+    check_audiences(workspace, &managed)?;
 
+    check_records(workspace, rollback)?;
     let moves = planned_moves(workspace, rollback)?;
     if let Some(session) = &workspace.signed {
         use crate::signing::{Losses, Write};
@@ -464,6 +470,32 @@ fn rewrap_age(
     Ok(())
 }
 
+fn check_records(workspace: &Workspace, rollback: bool) -> Result<()> {
+    use crate::records::Sidecar;
+
+    let placements = workspace.placements()?;
+    for record in age_audience::records(placements) {
+        Sidecar::Audience.read(workspace, record)?;
+    }
+    if workspace.vault_root() != workspace.root() {
+        for (kind, leaves) in [
+            (Sidecar::Definition, relocation::record_leaves(placements)),
+            (Sidecar::Stamp, relocation::stamp_leaves(placements)),
+            (Sidecar::Audience, relocation::audience_leaves(placements)),
+        ] {
+            for leaf in leaves {
+                if let Some((source, dest)) = leaf_move(workspace, rollback, &leaf).map(owned) {
+                    kind.check(&bytes_at(&source.path)?)?;
+                    if dest.path.exists() {
+                        kind.check(&bytes_at(&dest.path)?)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether this record reads, names the declared audience and names the
 /// file's current bytes.
 fn already_wrapped(
@@ -472,7 +504,7 @@ fn already_wrapped(
     path: &Path,
     declared: &str,
 ) -> Result<bool> {
-    let Some(text) = workspace.read_vault_relative(record)? else {
+    let Some(text) = crate::records::Sidecar::Audience.read(workspace, record)? else {
         return Ok(false);
     };
     let Some((audience, ciphertext)) = age_audience::recorded(&text) else {

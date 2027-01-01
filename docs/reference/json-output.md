@@ -55,9 +55,15 @@ A declared `default` is a value, and no document carries it.
 
 ## Versions and stable fields
 
-The major stays the same across additive changes: a new optional field, a new finding code, a new outcome word.
-It increases when a field is removed, renamed or retyped, or when an existing code's meaning or its `fails` value changes.
-A consumer that checks the major and ignores fields it does not know keeps working across additive releases.
+The document major stays the same when a release adds an optional field.
+The lists of finding and refusal codes, target names and `outcome` words in `sync` and `audit` reports may grow.
+For an unfamiliar outcome, read `fails` rather than guessing whether the mapping succeeded.
+Other lists of allowed values, such as the `state` of a rotation in `list`, are closed.
+Removing, renaming or retyping a field, changing an existing code's meaning or `fails` value, or extending a closed list requires a new document major.
+
+Check the document major and ignore fields you do not know.
+For strict validation, use the schema that shipped with the command that produced the report.
+An older schema can reject new optional fields because it sets `additionalProperties` to `false`.
 
 The stable fields are the ones the schema requires: codes, names, keys, paths, outcome words, `fails`, `ok`, and the timestamps.
 `message`, `help` and `remedies` are prose for a person, and their wording may change between releases; branch on the code.

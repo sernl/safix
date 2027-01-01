@@ -44,6 +44,8 @@
 
 mod abort;
 mod access_log;
+#[cfg(test)]
+mod compatibility;
 mod complete;
 mod credential;
 mod delivery;

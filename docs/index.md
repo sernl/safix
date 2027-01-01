@@ -73,6 +73,7 @@ Follow each guide in order: [0.6.2 to 0.7](guides/upgrading-to-0-7.md), [0.7 to 
 
 ## Reference
 
+- [Compatibility](reference/compatibility.md): what stays compatible in 1.x and how to upgrade a team or a machine.
 - [What works where](reference/platforms.md): compare repository commands, service installation, user stores and recovery.
 - [CLI](reference/cli.md): one row per subcommand, the global options, and exit status. Each group of subcommands has its own page:
   - [Writing values](reference/cli/writing-values.md)

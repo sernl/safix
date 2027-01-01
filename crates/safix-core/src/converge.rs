@@ -589,14 +589,9 @@ fn decide(
         },
 
         Flow::TwoWay => {
-            let differ = matches!((ours.as_ref(), theirs), (Some(ours), Some(_)) if !agree(ours));
-            let remembered = if differ {
-                memory.or_else(|| endpoint.recall(&link.address))
-            } else {
-                None
-            };
-            // A record that does not read is not taken for an absent one: which
-            // side moved is what it says, and it cannot be asked.
+            // An agreement also survives a deletion or a stopped write. Check
+            // its format before a bootstrap can replace it.
+            let remembered = memory.or_else(|| endpoint.recall(&link.address));
             let remembered = match remembered.as_ref().map(Agreement::parse).transpose() {
                 Ok(remembered) => remembered,
                 Err(reason) => {

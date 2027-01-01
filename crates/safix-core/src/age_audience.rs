@@ -50,9 +50,7 @@ use crate::workspace::Workspace;
 /// The tag every audience record begins with, naming the canonical form the
 /// audience digest is computed over and the line's shape.
 ///
-/// A record with any other tag is unreadable and says nothing, by the rule
-/// [`crate::definition::FORMAT`] states: changing either canonical form means
-/// moving this tag in the same commit.
+/// Changing either canonical form requires a new tag.
 pub(crate) const FORMAT: &str = "safix-age-audience-v1";
 
 /// The digest of an audience: who a file is wrapped to, independent of the
@@ -94,10 +92,7 @@ pub(crate) fn line(audience: &str, ciphertext: &[u8]) -> String {
 /// The `(audience digest, ciphertext digest)` a record holds, or nothing when
 /// it is not the line [`line`] writes.
 ///
-/// Every deviation is nothing: another tag, a missing field, a field that is
-/// not sixty-four lowercase hexadecimal digits, a trailing field. A record this
-/// version cannot read says nothing, which for `fix` means a re-wrap as before
-/// and for `check` means no finding.
+/// Callers reading files first check the tag with [`crate::records::Sidecar`].
 #[must_use]
 pub(crate) fn recorded(text: &str) -> Option<(&str, &str)> {
     let mut fields = text.strip_suffix('\n').unwrap_or(text).split(' ');

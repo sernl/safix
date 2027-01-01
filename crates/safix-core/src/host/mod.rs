@@ -486,8 +486,9 @@ impl Host<'_> {
     fn config(&self) -> Result<Config> {
         let path = self.root.join("setup.json");
         let bytes = fs::read(&path).map_err(io(&path))?;
-        let config: Config = serde_json::from_slice(&bytes)
-            .map_err(|_| fail("invalid host setup record; check the safix version"))?;
+        let config: Config = serde_json::from_slice(&bytes).map_err(|_| {
+            fail("invalid host setup record; if a newer release wrote it, upgrade safix")
+        })?;
         tools::verify(&config.programs, self.user)?;
         Ok(config)
     }

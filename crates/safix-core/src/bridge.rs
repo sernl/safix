@@ -937,11 +937,14 @@ pub mod bridge_sync {
             Ok(held) => held,
             Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
         };
-        let remembered = match (&safix_value, &clan_value) {
-            (Some(safix), Some(clan)) if !safix.equals(clan) => {
-                remembered_agreement(workspace, mapping)
+        let remembered = match held_for_companion(workspace, mapping) {
+            Ok(Some(record)) if !valid_agreement(&record) => {
+                return Decision::Settled(Outcome::Refused(Error::RecordUnsupported {
+                    kind: "clan agreement",
+                }));
             }
-            _ => None,
+            Ok(record) => record,
+            Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
         };
 
         let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
@@ -971,14 +974,12 @@ pub mod bridge_sync {
         format!("{}{COMPANION_SUFFIX}", mapping.safix.name)
     }
 
-    /// The agreement the companion entry remembers, as the bytes it holds.
-    ///
-    /// A companion that will not read is treated as absent rather than as a
-    /// refusal, mirroring [`crate::sync`]'s own `recorded` exactly: the
-    /// memory is safix's own bookkeeping, and a run that stopped over it
-    /// would refuse a mapping whose two sides it can see perfectly well.
-    fn remembered_agreement(workspace: &Workspace, mapping: &Mapping) -> Option<Secret> {
-        held_for_companion(workspace, mapping).ok().flatten()
+    fn valid_agreement(record: &Secret) -> bool {
+        record
+            .expose()
+            .strip_prefix(FORMAT.as_bytes())
+            .and_then(|rest| rest.strip_prefix(b" "))
+            .is_some_and(|hash| hash.len() == 64 && hash.iter().all(u8::is_ascii_hexdigit))
     }
 
     /// The companion's own read, addressed the way [`held_for`] addresses
@@ -994,9 +995,7 @@ pub mod bridge_sync {
 
     /// Whether the remembered agreement is the one this value would have
     /// recorded, compared as bytes against the line a converging write would
-    /// have written: a memory written under a tag this version does not know
-    /// matches neither side, so every path that consults it reports a
-    /// conflict rather than guessing.
+    /// have written.
     fn agrees(remembered: &Secret, value: &Secret) -> bool {
         let line = memory_of(value);
         Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
@@ -1362,19 +1361,13 @@ pub mod bridge_sync {
             ));
         }
 
-        /// A memory written under another mechanism's format tag is no memory
-        /// at all, which is this target's own half of the shared decision:
-        /// `agrees` is what reads the tag, and `agrees` is what this target
-        /// passes in.
+        /// The two agreement formats are not interchangeable.
         #[test]
-        fn a_memory_written_under_syncs_own_tag_is_read_as_no_memory() {
+        fn a_memory_written_under_syncs_own_tag_is_refused() {
             let alpha = secret("alpha");
-            let beta = secret("beta");
+            assert!(super::valid_agreement(&agreement_of("alpha")));
             let foreign = crate::agreement::record(&alpha).unwrap();
-            assert!(matches!(
-                verdict(Some(&beta), Some(&alpha), Some(&foreign)),
-                Verdict::Conflict
-            ));
+            assert!(!super::valid_agreement(&foreign));
         }
 
         /// The interruption case: a companion write

@@ -5,16 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Versioning policy
 
-Two surfaces are versioned, and they are not versioned by the same thing.
-
-The `safix-core` library's public interface is what [semantic versioning](https://semver.org/spec/v2.0.0.html) governs.
-While the major version is `0`, a breaking change to that interface moves the minor version.
-
-The `safix` command's subcommands, exit behavior and stable refusal codes are governed by its behavioral tests, not by exact diagnostic wording.
-The retired differential harness established the original behavior; diagnostic prose and rendering may evolve without preserving wording-only snapshots.
-
-The nix half — `flake.safix.*`, the flake module, and the consumption modules — is the option surface consumers write against.
-A change to it is a breaking change whether or not any rust changed.
+Before 1.0, a breaking change to the command, declarations, Nix options or `safix-core` API requires a minor release.
+From 1.0, the [compatibility policy](docs/reference/compatibility.md) covers projects, commands, automation, stored files, migration plans and installations.
+It does not cover the Rust API.
 
 ## [Unreleased]
 
@@ -23,6 +16,7 @@ A change to it is a breaking change whether or not any rust changed.
 - [Deploy several servers over SSH](docs/guides/servers-without-nix.md#deploy-three-servers) with one plan review, a first installation on its own, bounded parallel transfers and an offline preview.
 - [Debian and RPM packages](docs/guides/install-linux-packages.md) for both Linux architectures and a [Homebrew tap](docs/guides/install-homebrew.md) for Linux and Apple silicon.
 - Releases can carry a separate [notarised macOS download](docs/guides/verifying-a-release.md) without changing the reproducible archive.
+- The [compatibility policy](docs/reference/compatibility.md) explains which versions can share a project or exchange bundles and how to upgrade a team.
 
 ### Changed
 
@@ -30,6 +24,12 @@ A change to it is a breaking change whether or not any rust changed.
 - [Store and share your first secret](docs/tutorials/start.md) covers Linux and macOS.
 - Creating a SOPS file without project rules now directs you to `safix fix` instead of searching a parent directory.
 - [Sync target coverage](docs/reference/cli/password-managers.md#the-targets-at-a-glance), guides and `safix sync --help` identify experimental targets.
+
+### Fixed
+
+- Safix now refuses unfamiliar generator, raw age audience, agreement and installation records instead of ignoring or replacing them.
+  Upgrade the reader before using a newer writer.
+- A machine that receives an unsupported bundle version reports `safix::bundle_version_unknown`.
 
 ## [0.9.1] — 2027-01-01
 

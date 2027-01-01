@@ -1581,13 +1581,13 @@ fn read_journal(path: &Path) -> Result<Option<Journal>> {
     let bytes = io_result(fs::read(path), "cannot read the migration journal")?;
     let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| {
         refused(format!(
-            "the migration journal at {} is not one this release can read; unknown fields are forbidden",
+            "the migration journal at {} is not one this release can read; unknown fields are forbidden; if a newer release wrote it, upgrade safix",
             path.display()
         ))
     })?;
     if journal.version != JOURNAL_VERSION {
         return Err(refused(format!(
-            "the migration journal at {} states version {}; this release writes and reads version {JOURNAL_VERSION}",
+            "the migration journal at {} states version {}; this release writes and reads version {JOURNAL_VERSION}; upgrade safix",
             path.display(),
             journal.version
         )));
@@ -1673,7 +1673,7 @@ fn read_plan(plan_path: &Path) -> Result<ReadPlan> {
     )?);
     let plan: Plan = serde_json::from_slice(&plan_bytes).map_err(|error| {
         refused(format!(
-            "invalid version 1 migration plan at line {}, column {}; unknown fields are forbidden",
+            "invalid version 1 migration plan at line {}, column {}; unknown fields are forbidden; if a newer release wrote it, upgrade safix",
             error.line(),
             error.column()
         ))
@@ -1682,7 +1682,7 @@ fn read_plan(plan_path: &Path) -> Result<ReadPlan> {
     drop(plan_bytes);
     if plan.version != 1 {
         return Err(refused(
-            "unsupported migration plan version; expected version 1",
+            "unsupported migration plan version; expected version 1; upgrade safix",
         ));
     }
     if plan.entries.is_empty() {

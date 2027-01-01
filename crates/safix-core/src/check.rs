@@ -1002,7 +1002,7 @@ fn raw_age(
     );
 
     if let Some(record) = age_audience::record_for(placements, file) {
-        let text = workspace.read_vault_relative(record)?;
+        let text = crate::records::Sidecar::Audience.read(workspace, record)?;
         let declared = age_audience::audience_digest(&audience.recipients);
         if workspace.signed.is_some()
             && text
@@ -1174,11 +1174,8 @@ fn by_tag(recipients: &[Tagged]) -> BTreeMap<(&str, &str), BTreeSet<&str>> {
 
 /// What a raw age file's audience record says about the file as it is now.
 ///
-/// Nothing for an absent record or one this version cannot read, because a
-/// record that cannot be read says nothing; nothing for a record naming other
-/// bytes, because it describes a file that is no longer there; and nothing
-/// when it names the declared audience. Only a record naming these exact bytes
-/// and another audience is a finding.
+/// The caller has already checked the format. Only a record naming these
+/// exact bytes and another audience is a finding.
 fn audience_changed(
     file: &str,
     record: &str,
@@ -2102,13 +2099,8 @@ fn public_finding(
 ///
 /// # Definition drift
 ///
-/// Three states are out of scope and produce nothing. An entry nothing generates
-/// has no definition to have drifted from. An entry with no record predates the
-/// record, and asserting drift over an absent record would report every value
-/// minted before this existed — a claim about when the tool changed rather than
-/// about the tree. And a record whose leading tag is not the one this version
-/// writes is a record this version cannot read, so it says nothing rather than
-/// reporting the whole tree as drifted the day the canonical form moves.
+/// A missing record predates drift checking. A v1 digest predates the
+/// network grant and cannot be compared to v2. Refuse other formats.
 ///
 /// One finding per record rather than per carrier. A shared entry is one value
 /// under one record, and reporting it once per person who holds it would be three
@@ -2212,7 +2204,7 @@ fn definition_drift(
     if !reported.insert(record.clone()) {
         return Ok(None);
     }
-    let Some(text) = workspace.read_vault_relative(&record)? else {
+    let Some(text) = crate::records::Sidecar::Definition.read(workspace, &record)? else {
         return Ok(None);
     };
     let Some(recorded) = definition::recorded(&text) else {

@@ -401,11 +401,8 @@ pub trait Endpoint {
     fn read(&self, address: &str, declared: &ResolvedFields) -> Result<Option<Reading>>;
 
     /// The agreement remembered for one address, when the store keeps it apart
-    /// from the item. Asked only of a two-way mapping whose two values differ.
-    ///
-    /// An unreadable memory is no memory: it is safix's own bookkeeping, and a
-    /// run that stopped over it would refuse a mapping whose two sides it can
-    /// see.
+    /// from the item. Every two-way mapping checks the format, including a
+    /// bootstrap that would otherwise overwrite the previous agreement.
     fn recall(&self, _address: &str) -> Option<Secret> {
         None
     }

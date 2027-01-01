@@ -61,7 +61,7 @@ fn read(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
 
 fn malformed() -> Error {
     fail(
-        "Invalid signed record. Restore the original statement or roster; use safix merge for a conflict.",
+        "Invalid signed record. If a newer release wrote it, upgrade safix. Otherwise restore the original statement or roster; use safix merge for a conflict.",
     )
 }
 
