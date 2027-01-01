@@ -682,6 +682,25 @@ fn one_password_needs_consent_but_a_timer_can_finish_pending_work() {
 }
 
 #[test]
+fn abandoned_rotation_survives_a_kill_during_verification_or_publication() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for step in 1..=4 {
+        let mut api = Api::new(false);
+        let f = api.project("");
+        api.run(&f, ROTATE, Some(1));
+        let stamp = fs::read(f.repo.join(STAMP)).unwrap();
+        api.execute(&f, ABANDON, Some(step), false, true);
+        api.run(&f, ABANDON, None);
+        assert!(token(&f, GET) == "original" && api.changes == 0);
+        assert_eq!(fs::read(f.repo.join(STAMP)).unwrap(), stamp);
+        assert!(!f.repo.join(RECORD).exists());
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+    }
+}
+
+#[test]
 fn abandon_only_when_the_service_accepts_the_old_credential_alone() {
     if !harness::envelope_or_skip() {
         return;
