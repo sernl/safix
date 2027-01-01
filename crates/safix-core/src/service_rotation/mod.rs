@@ -617,9 +617,9 @@ pub(crate) fn rotate(
         ws,
         guard,
         progress,
+        entry,
         user,
         name,
-        entry,
         scripts,
         service,
     }
