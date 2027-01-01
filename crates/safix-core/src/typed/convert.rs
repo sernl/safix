@@ -182,7 +182,10 @@ impl Conversion<'_> {
     /// and nothing OpenSSL prints about a private file reaches a log.
     fn openssl(&self, arguments: &[&str]) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let failed = |outcome| Tool::openssl().failed(self.generator, outcome);
-        let mut child = self
+        if crate::scratch::interrupted().is_some() {
+            return Err(crate::staging::interrupted(self.work));
+        }
+        let child = self
             .envelope
             .command(Some(self.root))
             .args(arguments)
@@ -191,18 +194,7 @@ impl Conversion<'_> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|cause| failed(format!("could not be started ({cause})")))?;
-        let output = match child.stdout.take() {
-            Some(mut stdout) => {
-                let (mut buffer, filled) = crate::secret::read_zeroizing(&mut stdout)
-                    .map_err(|cause| failed(format!("could not be read ({cause})")))?;
-                buffer.truncate(filled);
-                buffer
-            }
-            None => Zeroizing::new(Vec::new()),
-        };
-        let status = child
-            .wait()
-            .map_err(|cause| failed(format!("could not be waited on ({cause})")))?;
+        let (status, output) = tools::finish(child, None, failed)?;
         // Recorded for the caller, which ends an interrupted run as one.
         if crate::generate::stopped(status).is_some() || status.code().is_none() {
             return Err(failed("was stopped by a signal".to_owned()));

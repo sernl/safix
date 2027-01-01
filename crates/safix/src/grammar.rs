@@ -283,6 +283,9 @@ pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free
 pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
+pub(crate) const RETIRE: Flag = Flag::switch("--retire");
+pub(crate) const PENDING: Flag = Flag::switch("--pending");
+pub(crate) const PREVIOUS: Flag = Flag::switch("--previous");
 /// `--directory <dir>`.
 pub(crate) const DIRECTORY: Flag = Flag::valued("--directory", Kind::Path);
 /// `--identity <path>`.
@@ -424,9 +427,12 @@ pub(crate) const EDIT: Grammar = Grammar {
 /// `safix get`.
 pub(crate) const GET: Grammar = Grammar {
     name: "get",
-    form: "get [--no-fallback] [--reason <text>] [<user>] <name>",
+    form: "get [--pending | --previous] [--no-fallback] [--reason <text>] [<user>] <name>",
     summary: "decrypt one key to stdout",
-    forms: &[leading(&[NO_FALLBACK, REASON], USER_ENTRY)],
+    forms: &[leading(
+        &[PENDING, PREVIOUS, NO_FALLBACK, REASON],
+        USER_ENTRY,
+    )],
 };
 
 /// `safix view`.
@@ -843,10 +849,14 @@ pub(crate) const GROUP: Grammar = Grammar {
 pub(crate) const ROTATE: Grammar = Grammar {
     name: "rotate",
     form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
+           rotate --retire [<user>] <name> | \
+           rotate --abandon [<user>] <name> | \
            rotate --due [--yes] [--allow-disk-staging] [<user>] | \
            rotate --due --dry-run [--json] [<user>]",
     summary: "mint a new value for an aged one",
     forms: &[
+        leading(&[RETIRE], USER_ENTRY),
+        leading(&[ABANDON], USER_ENTRY),
         leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
         leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
@@ -977,7 +987,6 @@ pub(crate) const PROVIDER: Grammar = Grammar {
 };
 
 pub(crate) const MANAGED: Flag = Flag::switch("--managed");
-pub(crate) const RETIRE: Flag = Flag::switch("--retire");
 
 /// `safix install`.
 pub(crate) const INSTALL: Grammar = Grammar {

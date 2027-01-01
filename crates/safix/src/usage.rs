@@ -1026,7 +1026,10 @@ token from HEROKU_API_KEY itself.
 
 /// `safix get -h`.
 pub const GET: &str = "\
-safix get [--no-fallback] [--reason <text>] [<user>] <name>
+safix get [--pending | --previous] [--no-fallback] [--reason <text>] [<user>] <name>
+
+--pending reads the candidate during service rotation. --previous reads the
+retained credential until retirement. Neither reads a fallback store.
 
 Decrypt that one key to stdout. The output is plaintext by design and is meant
 for piping. It needs an identity that opens the file, which is the owner's or a
@@ -2289,11 +2292,19 @@ Global options
 /// `safix rotate -h`.
 pub const ROTATE: &str = "\
 safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
+safix rotate --retire [<user>] <name>
+safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
 entry now; --due rotates everything past the deadline its rotation policy set.
+For a service with one password, clients fail until redeployed. With two
+credentials, deploy and check all consumers before --retire revokes the old
+one. Retry interrupted work in the same checkout. --abandon removes a
+pending candidate only when the service accepts the old credential alone.
+--due never authorizes retirement. --due --yes starts a one-password change
+only with service.unattended = true; it can always resume pending work.
 
 The value travels exactly the path `safix generate` writes one on: the same
 sandbox, the same pipe, the same per-generator commit, the same definition and

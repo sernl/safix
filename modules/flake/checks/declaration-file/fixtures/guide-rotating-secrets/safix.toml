@@ -1,0 +1,46 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+# --8<-- [start:postgres]
+[profiles.default.DB_PASSWORD]
+held_by = "alice"
+type = "hex"
+[profiles.default.DB_PASSWORD.generate]
+bytes = 32
+[profiles.default.DB_PASSWORD.generate.service]
+network = true
+runtime_inputs = ["python3"]
+verify = '''python3 - <<'PY'
+import os, psycopg2 as pg
+def works(key):
+    try:
+        with open(os.environ[key]) as f:
+            pg.connect(host='127.0.0.1', dbname='postgres', user='blue',
+                       password=f.read(), connect_timeout=5).close()
+        return True
+    except pg.OperationalError as e:
+        if 'password authentication failed' in str(e): return False
+        raise SystemExit('cannot verify login') from None
+a, b = works('old'), works('new')
+if not (a or b): raise SystemExit(1)
+print('both' if a and b else 'old' if a else 'new')
+PY'''
+change = '''python3 - <<'PY'
+import os, psycopg2 as pg
+from psycopg2.extensions import encrypt_password
+with open(os.environ['old']) as f: old = f.read()
+with open(os.environ['new']) as f: new = f.read()
+def login():
+    return pg.connect(host='127.0.0.1', dbname='postgres', user='blue',
+                      password=old, connect_timeout=5)
+with login() as db, db.cursor() as cur:
+    cur.execute('SELECT pg_advisory_xact_lock(4071)')
+    login().close()
+    digest = encrypt_password(new, 'blue', db, 'scram-sha-256')
+    cur.execute('ALTER ROLE blue PASSWORD %s', (digest,))
+PY'''
+# --8<-- [end:postgres]

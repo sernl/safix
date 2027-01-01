@@ -13,6 +13,10 @@ It does not cover the Rust API.
 
 ### Added
 
+- `safix rotate` can change a generated credential at its service, verify it and resume interrupted changes.
+  With two valid credentials, deploy first and run `safix rotate --retire` when every client has switched.
+  With one password, the timer starts a change only if you set `unattended = true`.
+  `safix rotate --abandon` discards a pending candidate only when the service accepts just the old credential.
 - [Deploy several servers over SSH](docs/guides/servers-without-nix.md#deploy-three-servers) with one plan review, a first installation on its own, bounded parallel transfers and an offline preview.
 - [Debian and RPM packages](docs/guides/install-linux-packages.md) for both Linux architectures and a [Homebrew tap](docs/guides/install-homebrew.md) for Linux and Apple silicon.
 - Releases can carry a separate [notarised macOS download](docs/guides/verifying-a-release.md) without changing the reproducible archive.
@@ -27,6 +31,9 @@ It does not cover the Rust API.
 
 ### Fixed
 
+- Interrupting a write could leave a plaintext editor buffer, generator input or key in a `safix-stage-*` directory under the staging location.
+  Cleanup now waits for writers to finish and refuses new writes after an interrupt.
+- Interrupting `safix merge` could leave encrypted candidates in `.safix-merge-*` in the checkout.
 - Safix now refuses unfamiliar generator, raw age audience, agreement and installation records instead of ignoring or replacing them.
   Upgrade the reader before using a newer writer.
 - A machine that receives an unsupported bundle version reports `safix::bundle_version_unknown`.

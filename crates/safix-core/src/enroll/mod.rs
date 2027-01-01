@@ -205,6 +205,7 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
         workspace.verify_rules(|| crate::signing::declarations::Selection::one("hook/enroll"))?;
@@ -252,7 +253,9 @@ pub fn run(
     // Every check that can be made without changing the card, before anything
     // changes it.
     let plan = ceremony.preflight(&ykman)?;
-    let staging = staging::Staging::establish(options.allow_disk_staging)?;
+    // The nested repair sweeps registered staging roots. Check before changing
+    // custody, then give the proof a fresh root after repair.
+    drop(staging::Staging::establish(options.allow_disk_staging)?);
 
     let held = ceremony.provision(&ykman, operator, plan.custody)?;
     let captured = ceremony.obtain_identity(operator, held.as_ref(), plan.generation)?;
@@ -268,6 +271,7 @@ pub fn run(
     ceremony.register_with_clan(&captured.recipient)?;
     ceremony.run_hook(&captured.recipient)?;
 
+    let staging = staging::Staging::establish(options.allow_disk_staging)?;
     let outcome = ceremony.prove(&captured, &staging)?;
     let proof = proof_commands(
         proof::stub_of(&captured.block).as_deref(),
@@ -1165,6 +1169,7 @@ impl Ceremony<'_> {
                 written_vault.push(written.to_owned());
             }
         }
+        written_vault.extend(crate::service_rotation::companions(&self.workspace)?);
         let mut written_declaration = vec![relative.to_owned(), String::from(".sops.yaml")];
         if let Some(session) = &self.workspace.signed {
             session.publish_enrollment(&self.workspace, &mut written_declaration)?;

@@ -357,6 +357,14 @@ pub enum Finding {
         record: String,
     },
 
+    /// A service change is pending and clients may be unable to authenticate.
+    RotationPending {
+        /// The person who can resume the change.
+        user: String,
+        /// The entry being changed.
+        name: String,
+    },
+
     /// An entry whose rotation deadline has passed.
     ///
     /// Carries no value and no derivative of one: the two numbers it is
@@ -1691,6 +1699,9 @@ pub fn orphaned_files(workspace: &Workspace) -> Result<Vec<String>> {
             .map(|(_, p)| p)
         {
             named.insert(definition::record_path(placement));
+            if crate::service_rotation::declared(placement) {
+                named.insert(crate::service_rotation::path(placement));
+            }
             named.insert(placement.stamp_record.clone());
             named.extend(placement.public.iter().cloned());
             named.extend(placement.audience_record.iter().cloned());
@@ -2147,6 +2158,16 @@ fn entry_records(
         }
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             let producer = placements.producer_of(user, name);
+            if matches!(
+                crate::service_rotation::phase(workspace, placement)?,
+                Some(crate::service_rotation::Phase::Pending)
+            ) && dated.insert(placement.stamp_record.clone())
+            {
+                findings.push(Finding::RotationPending {
+                    user: placements.minted_by(user, name).unwrap_or(user).to_owned(),
+                    name: name.clone(),
+                });
+            }
 
             if placement.rotation.is_some() && dated.insert(placement.stamp_record.clone()) {
                 let recorded = stamps::read(workspace, placement)?;

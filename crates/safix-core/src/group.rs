@@ -84,6 +84,7 @@ pub fn run(
     group: &str,
     subject: &str,
 ) -> Result<()> {
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     refuse_undeclared(workspace, group, subject)?;
 
     let scope = delegation::over_group(workspace, group)?;

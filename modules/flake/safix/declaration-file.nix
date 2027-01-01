@@ -927,6 +927,7 @@ let
     let
       own = [
         "files"
+        "service"
         "runtime_inputs"
         "network"
         "tags"
@@ -1006,6 +1007,7 @@ let
         table = false;
         options = { };
         files = { };
+        service = null;
         runtimeInputs = null;
         network = null;
         tags = null;
@@ -1021,6 +1023,37 @@ let
         table = true;
         options = builtins.deepSeq options options;
         files = if value ? files then readGenerateFiles file at value.files else { };
+        service = optional value "service" (
+          s:
+          if
+            !(
+              builtins.isAttrs s
+              && s ? verify
+              && lib.all (
+                k:
+                builtins.elem k [
+                  "verify"
+                  "change"
+                  "retire"
+                  "unattended"
+                  "network"
+                  "runtime_inputs"
+                ]
+              ) (builtins.attrNames s)
+            )
+          then
+            invalid file at
+              "generate.service expects verify and optional change, retire, unattended, network and runtime_inputs"
+          else
+            {
+              verify = string file at "generate.service.verify" s.verify;
+              change = optional s "change" (string file at "generate.service.change");
+              retire = optional s "retire" (string file at "generate.service.retire");
+              unattended = flag file at "generate.service.unattended" (s.unattended or false);
+              network = flag file at "generate.service.network" (s.network or false);
+              runtimeInputs = strings file at "generate.service.runtime_inputs" (s.runtime_inputs or [ ]);
+            }
+        );
         runtimeInputs = optional value "runtime_inputs" (
           v:
           if builtins.isList v then map input v else invalid file at "generate.runtime_inputs expects a list"
@@ -2297,7 +2330,14 @@ let
           )
         ) e.generate.files;
       }
-      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network tags; };
+      // lib.filterAttrs (_: v: v != null) {
+        inherit (e.generate)
+          runtimeInputs
+          network
+          tags
+          service
+          ;
+      };
 
   records =
     judged:

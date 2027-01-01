@@ -52,6 +52,8 @@ let
     [
       age
       pkgs.coreutils
+      # The loopback token service tests use the real HTTP client in confinement.
+      pkgs.curl
       pkgs.git
       pkgs.gnupg
       # The envelope every generator fragment runs inside. The runtime resolves it

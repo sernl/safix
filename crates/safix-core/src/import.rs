@@ -493,6 +493,7 @@ pub fn declare(
     source: &Source,
     only: &[String],
 ) -> Result<Option<Workspace>> {
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     let DeclarationSource::DeclarationFile { path } = workspace.declaration_source() else {
         return Err(Error::ImportDeclareNeedsFile);
     };

@@ -212,9 +212,13 @@ pub(crate) struct Operation {
 pub(super) struct Scratch(pub PathBuf);
 
 impl Scratch {
+    pub(super) fn writing() -> Result<scratch::Quiet> {
+        scratch::writing().ok_or_else(|| fail("Interrupted before writing merge candidates."))
+    }
+
     pub fn new(root: &Path) -> Result<Self> {
         let path = root.join(format!(".safix-merge-{}", std::process::id()));
-        let _quiet = scratch::quiet();
+        let _quiet = Self::writing()?;
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
@@ -226,6 +230,7 @@ impl Scratch {
     pub fn file(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
         let path = self.0.join(name);
         let error = || fail("Cannot write and verify merge candidate.");
+        let _quiet = Self::writing()?;
         fs::File::create_new(&path)
             .and_then(|mut f| f.write_all(bytes))
             .map_err(|_| error())?;
@@ -238,6 +243,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        let _quiet = scratch::quiet();
         scratch::sweep_tree(&self.0);
     }
 }

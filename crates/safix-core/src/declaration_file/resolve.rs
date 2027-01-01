@@ -757,6 +757,31 @@ fn script_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Resul
 
 fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
     let at = format!("'{name}'");
+    if let Some(service) = &generator.service {
+        let local = matches!(
+            generator.kind,
+            Some(
+                TypedKind::Password
+                    | TypedKind::Passphrase
+                    | TypedKind::Hex
+                    | TypedKind::Base64
+                    | TypedKind::Uuid
+            )
+        );
+        if (!local && generator.kind != Some(TypedKind::Command))
+            || !generator.files.is_empty()
+            || !generator.prompts.is_empty()
+            || !generator.dependencies.is_empty()
+            || (generator.network && service.retire.is_none())
+            || (!generator.network && service.change.is_none())
+            || service.verify.is_empty()
+            || service.change.as_ref().is_some_and(String::is_empty)
+            || service.retire.as_ref().is_some_and(String::is_empty)
+            || service.runtime_inputs.iter().any(String::is_empty)
+        {
+            return Err(refuse.at(&at, "service rotation needs one password, passphrase, hex, base64, uuid or command output, nonempty scripts and tool names, verify and change; a network command needs retire and may omit change"));
+        }
+    }
     let Some(typed) = generator.kind else {
         script_shape(refuse, name, generator)?;
         return Ok(Options::new());
@@ -1079,7 +1104,7 @@ impl Resolved<'_> {
                 )
             })
             .collect();
-        json!({
+        let mut projected = json!({
             "dependencies": generator.dependencies(),
             "description": null,
             "files": files,
@@ -1092,7 +1117,11 @@ impl Resolved<'_> {
             "share": share,
             "type": generator.kind.map(TypedKind::as_str),
             "validation": generator.validation,
-        })
+        });
+        if let (Some(service), Value::Object(fields)) = (&generator.service, &mut projected) {
+            fields.insert("service".to_owned(), json!(service));
+        }
+        projected
     }
 
     fn placement(
@@ -1531,6 +1560,30 @@ mod tests {
         let generator = placement(&projection, "alice", "x").generator.unwrap();
         assert!(generator.runs_a_fragment());
         assert!(!generator.network);
+    }
+
+    #[test]
+    fn service_rotation_requires_overlap_for_network_issuance() {
+        let issuer = r#"[profiles.default.X]
+held_by = "alice"
+type = "command"
+[profiles.default.X.generate]
+command = "issue"
+network = true
+[profiles.default.X.generate.service]
+verify = "inspect"
+network = true
+"#;
+        assert!(projection(issuer).is_err());
+        let with_overlap = format!("{issuer}retire = \"revoke\"\n");
+        let resolved = projection(&with_overlap).unwrap();
+        let original = placement(&resolved, "alice", "x").generator.unwrap();
+        let changed = projection(&with_overlap.replace("inspect", "probe")).unwrap();
+        let edited = placement(&changed, "alice", "x").generator.unwrap();
+        assert_ne!(
+            crate::definition::digest(&original),
+            crate::definition::digest(&edited)
+        );
     }
 
     #[test]

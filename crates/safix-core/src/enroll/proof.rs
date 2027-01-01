@@ -95,6 +95,7 @@ pub fn write_isolated_source(directory: &Path, stub: &str) -> Result<PathBuf> {
     let path = directory.join(ISOLATED_FILE);
     let mut text = String::from(stub.trim_end());
     text.push('\n');
+    let _writing = crate::staging::writing(&path)?;
     std::fs::write(&path, &text).map_err(|cause| Error::FileUnwritable {
         path: path.display().to_string(),
         cause,

@@ -124,10 +124,23 @@ impl Redactor {
     /// together, naming the entries whose forms are largest until what remains
     /// fits.
     pub fn new<'a>(values: impl IntoIterator<Item = (&'a str, &'a Secret)>) -> Result<Self> {
+        Self::compile(values, MINIMUM)
+    }
+
+    // Service diagnostics may include short passwords: masking too much here
+    // is preferable to disclosing even a short credential to the terminal.
+    pub(crate) fn credentials(old: &Secret, new: &Secret) -> Result<Self> {
+        Self::compile([("old", old), ("new", new)], 1)
+    }
+
+    fn compile<'a>(
+        values: impl IntoIterator<Item = (&'a str, &'a Secret)>,
+        minimum: usize,
+    ) -> Result<Self> {
         let mut forms: Vec<Zeroizing<Vec<u8>>> = Vec::new();
         let mut sizes: Vec<(usize, &str)> = Vec::new();
         for (entry, value) in values {
-            let own = forms_of(value.expose());
+            let own = forms_of(value.expose(), minimum);
             sizes.push((
                 own.iter()
                     .map(|form| form.len())
@@ -451,13 +464,13 @@ impl Stream<'_> {
 }
 
 /// Every form of one value that is masked.
-fn forms_of(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {
+fn forms_of(value: &[u8], minimum: usize) -> Vec<Zeroizing<Vec<u8>>> {
     let mut forms = Vec::new();
     let trimmed = value
         .strip_suffix(b"\r\n")
         .or_else(|| value.strip_suffix(b"\n"));
     for base in std::iter::once(value).chain(trimmed) {
-        if base.len() < MINIMUM {
+        if base.len() < minimum {
             continue;
         }
         forms.push(Zeroizing::new(base.to_vec()));
@@ -476,7 +489,7 @@ fn forms_of(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {
             forms.push(json_escaped(base));
         }
     }
-    forms.retain(|form| form.len() >= MINIMUM);
+    forms.retain(|form| form.len() >= minimum);
     forms
 }
 
@@ -936,7 +949,7 @@ mod tests {
     fn reference(input: &[u8], values: &[&[u8]]) -> Vec<u8> {
         let forms: Vec<Vec<u8>> = values
             .iter()
-            .flat_map(|value| forms_of(value))
+            .flat_map(|value| forms_of(value, MINIMUM))
             .map(|form| form.to_vec())
             .collect();
         let mut intervals = Vec::new();

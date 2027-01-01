@@ -238,6 +238,59 @@ fn a_failed_gitlink_update_names_the_remaining_commit() {
 }
 
 #[test]
+fn service_rotation_recovers_the_opaque_vault_pointer() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for submodule in [false, true] {
+        recover_opaque_pointer(submodule);
+    }
+}
+
+fn recover_opaque_pointer(submodule: bool) {
+    let f = configured(submodule);
+    f.run(&["fix", "--yes"]).expect_success("create policy");
+    f.run_env(&["set", "alice", "hidden_label"], Some("original"), &[])
+        .expect_success("seed");
+    let file = f.repo.join("safix.toml");
+    let edit = fs::read_to_string(&file).unwrap().replace("HIDDEN_LABEL = {}",r#"HIDDEN_LABEL = { type = "hex", generate.service = {verify = "exit 1", change = "exit 1"} }"#);
+    fs::write(file, edit).unwrap();
+    f.git(&["commit", "-qam", "enable service rotation"]);
+    let before = vault_head(&f);
+    let lock = f.repo.join(".git/index.lock");
+    if submodule {
+        fs::write(&lock, "held").unwrap();
+    }
+    let rotate = &["rotate", "alice", "hidden_label"];
+    f.run(rotate).expect_refusal("cannot advance vault pointer");
+    let pending = vault_head(&f);
+    assert_ne!(pending, before);
+    let files = f.git(&["-C", "vault", "ls-files"]);
+    assert!(files.contains(".safix-rotation") && !files.contains("hidden_label"));
+    if submodule {
+        fs::remove_file(lock).unwrap();
+        f.git(&[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "unrelated declaration change",
+        ]);
+    }
+    f.run(rotate)
+        .expect_refusal("service unreachable")
+        .says("Unknown service state");
+    assert_eq!(vault_head(&f), pending);
+    if submodule {
+        assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), pending);
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+    }
+    let saved = f
+        .run(&["get", "--pending", "alice", "hidden_label"])
+        .expect_success("opaque pending credential");
+    assert!(!saved.stdout.is_empty() && saved.stdout != b"original");
+}
+
+#[test]
 fn an_unborn_vault_is_not_a_populated_clone() {
     let f = configured(false);
     fs::rename(f.repo.join("vault"), f.work.join("outside")).unwrap();

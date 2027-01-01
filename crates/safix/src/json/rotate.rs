@@ -127,6 +127,10 @@ pub fn prose(plan: &Plan) -> String {
             out.push('\n');
         }
     }
+    for entry in plan.manual() {
+        out.push_str(&entry.manual_command());
+        out.push('\n');
+    }
     let document = Document::new(plan);
     if !document.typed.is_empty() {
         out.push_str(

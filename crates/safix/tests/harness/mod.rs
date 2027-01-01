@@ -4911,7 +4911,10 @@ fn rules_block(shared_anchors: &[&str]) -> String {
 fn acknowledged(arguments: &[&str]) -> Vec<String> {
     let given: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
     let stages = matches!(arguments.first(), Some(&"edit" | &"generate" | &"enroll"))
-        || (arguments.first() == Some(&"rotate") && !arguments.contains(&"--dry-run"))
+        || (arguments.first() == Some(&"rotate")
+            && !arguments.contains(&"--dry-run")
+            && !arguments.contains(&"--retire")
+            && !arguments.contains(&"--abandon"))
         || (arguments.first() == Some(&"upload") && arguments.contains(&"--to"));
     if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_none()
         || !stages

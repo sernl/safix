@@ -1105,6 +1105,22 @@
             }
           }
         },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verify"],
+          "properties": {
+            "verify": { "type": "string", "minLength": 1 },
+            "change": { "type": "string", "minLength": 1 },
+            "retire": { "type": "string", "minLength": 1 },
+            "unattended": { "type": "boolean" },
+            "network": { "type": "boolean" },
+            "runtime_inputs": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "runtime_inputs": {
           "type": "array",
           "items": {

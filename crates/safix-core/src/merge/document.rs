@@ -74,6 +74,7 @@ impl Layout {
         ids: &Identities,
     ) -> Result<()> {
         let source = self.source(path);
+        let writing = super::Scratch::writing()?;
         if let Some(whole) = entries.get("") {
             ciphertext::write(&source, whole, audience, ids)?;
         } else {
@@ -96,6 +97,7 @@ impl Layout {
             }
             ciphertext::write_json_document(&source, &document.0, audience, ids)?;
         }
+        drop(writing);
         if self.format != Format::Age && !document::drift(&recipients(path)?, audience).is_empty() {
             return Err(fail("Merged document has unexpected recipients."));
         }

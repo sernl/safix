@@ -240,6 +240,12 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::DefinitionDrift { .. } => push_definition(out, finding, declared),
         Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
+        Finding::RotationPending { user, name } => {
+            headline(
+                out,
+                &safix_core::service_rotation::Phase::Pending.notice(user, name),
+            );
+        }
         Finding::ValuelessOptional { .. }
         | Finding::RestsOnFallback { .. }
         | Finding::PresenceUnsatisfied { .. }

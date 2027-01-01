@@ -82,12 +82,21 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 
 ```text
 safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
+safix rotate --retire [<user>] <name>
+safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 ```
 
 Mints a new value because the one there is too old.
 The named form rotates one entry now; `--due` rotates every entry past the deadline its rotation policy sets, for one person or for all.
+With [service rotation](../../guides/rotating-secrets.md#change-a-password-at-the-service), `--due` also resumes unfinished work.
+The candidate is committed under encryption before changing the service and promoted only after verification.
+With one password, clients cannot reconnect until deployment.
+`--due` reports a single password for manual rotation unless `service.unattended` is true.
+With two, deploy and check every client before `--retire` invalidates the previous credential.
+The timer can complete that decision but cannot make it.
+`--abandon` removes a pending candidate only when verification confirms that just the old credential works.
 
 The value travels the path `generate` writes one on: the same sandbox, the same per-generator commit and the same records.
 Every generator reading a rotated value re-runs in the plan's order, and `--due` merges the cascades of everything due into one ordered set, announced and confirmed before the first commit; `--yes` answers in advance.
@@ -107,6 +116,8 @@ See the revocation rule in [Custody](../../concepts/custody.md).
 
 ```text
 --due                 rotate every entry past its deadline
+--retire              authorize retiring the previous credential for one entry
+--abandon             discard an unaccepted candidate for one entry
 --yes                 answer the cascade confirmation in advance
 --allow-disk-staging  accept a disk-backed staging filesystem
 --dry-run             with --due, list what would run and change nothing

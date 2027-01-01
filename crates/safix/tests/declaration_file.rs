@@ -1421,6 +1421,10 @@ fn levels() -> Vec<Level> {
                     declaring("generate = { runtime_inputs = [] }"),
                 ),
                 ("network", declaring("generate = { network = false }")),
+                (
+                    "service",
+                    declaring("generate = { service = { verify = 'echo old', change = 'true' } }"),
+                ),
                 ("tags", declaring("generate = { tags = [\"tls\"] }")),
                 (
                     "script",
@@ -1443,6 +1447,29 @@ fn levels() -> Vec<Level> {
             // Any other key is one of the type's options, so what this level does
             // not read is an option whose value no option takes.
             unknown: declaring("generate = { length = { a = 1 } }"),
+        },
+        Level {
+            name: "service",
+            properties: "/$defs/generate/properties/service/properties",
+            read: [
+                ("verify", ""),
+                ("change", ", change = 'true'"),
+                ("retire", ", retire = 'true'"),
+                ("unattended", ", unattended = true"),
+                ("network", ", network = true"),
+                ("runtime_inputs", ", runtime_inputs = ['curl']"),
+            ]
+            .map(|(name, extra)| {
+                (
+                    name,
+                    declaring(&format!(
+                        "generate = {{ service = {{ verify = 'echo old'{extra} }} }}"
+                    )),
+                )
+            })
+            .into(),
+            refused: Vec::new(),
+            unknown: declaring("generate = { service = { verify = 'echo old', typo = true } }"),
         },
         Level {
             name: "generate-file",

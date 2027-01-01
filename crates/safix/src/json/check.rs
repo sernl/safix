@@ -257,6 +257,7 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "dependency": dependency,
             "record": record,
         }),
+        Finding::RotationPending { user, name } => json!({ "user": user, "name": name }),
         Finding::RotationDue {
             user,
             name,
@@ -504,6 +505,10 @@ mod tests {
                 policy: text("monthly"),
                 overdue_seconds: 86_400,
                 generator: false,
+            },
+            Finding::RotationPending {
+                user: text("alice"),
+                name: text("api-token"),
             },
             Finding::SignatureInvalid {
                 reason: text("Restore secrets/db.yaml."),

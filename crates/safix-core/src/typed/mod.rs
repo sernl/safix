@@ -195,6 +195,7 @@ pub(crate) fn mint(
     let staged = |run: &dyn Fn(&Path) -> Result<Minted>| -> Result<Minted> {
         let staging = Staging::establish(allow_disk_staging)?;
         let work = staging.directory(Path::new("work"))?;
+        let _writing = crate::staging::writing(&work)?;
         run(&work)
     };
     let minted = match spec {
@@ -331,6 +332,7 @@ pub(crate) fn convert(
         })
         .collect::<Result<Vec<_>>>()?;
     let work = tree.directory("work")?;
+    let _writing = crate::staging::writing(&work)?;
     let minted = convert::Conversion {
         envelope,
         generator,

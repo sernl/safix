@@ -49,6 +49,15 @@ pub struct Due {
 }
 
 impl Due {
+    /// How to start a single-password rotation skipped by the timer.
+    #[must_use]
+    pub fn manual_command(&self) -> String {
+        format!(
+            "One password is due and needs a person. Run safix rotate {} {}.",
+            self.user, self.name
+        )
+    }
+
     /// The command that replaces a value [`Plan::runs`] does not: the owner's
     /// generator for one granted to `user`, and `safix set` for a typed one.
     #[must_use]
@@ -90,15 +99,19 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             continue;
         }
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
-            let Some(rotation) = placement.rotation.as_ref() else {
+            let open = crate::service_rotation::declared(placement)
+                && workspace.vault_exists(&crate::service_rotation::path(placement))?;
+            if !open && placement.rotation.is_none() {
                 continue;
-            };
+            }
             if !seen.insert(placement.stamp_record.clone()) {
                 continue;
             }
             let recorded = stamps::read(workspace, placement)?;
-            let Some(overdue) = Deadline::at(recorded, placement, now).overdue() else {
-                continue;
+            let overdue = match Deadline::at(recorded, placement, now).overdue() {
+                Some(seconds) => seconds,
+                None if open => 0,
+                None => continue,
             };
             let elsewhere = placements
                 .minted_by(user, name)
@@ -110,7 +123,10 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             found.push(Due {
                 user: holder.to_owned(),
                 name: name.clone(),
-                policy: rotation.policy.clone(),
+                policy: placement
+                    .rotation
+                    .as_ref()
+                    .map_or_else(|| "service".to_owned(), |r| r.policy.clone()),
                 overdue_seconds: overdue,
                 minted_by,
                 producer: plan
@@ -176,6 +192,20 @@ pub struct Plan {
     pub runs: Vec<Run>,
 }
 
+impl Plan {
+    /// Service entries that need a person to start the change.
+    pub fn manual(&self) -> impl Iterator<Item = &Due> {
+        self.due.iter().filter(|entry| {
+            entry.producer.as_ref().is_some_and(|producer| {
+                !self
+                    .runs
+                    .iter()
+                    .any(|run| run.user == entry.user && run.order.contains(producer))
+            })
+        })
+    }
+}
+
 /// Everything past its deadline and the generators a rotation of it runs.
 ///
 /// [`all`] executes exactly this, so a listing of it is the order a rotation
@@ -195,7 +225,7 @@ fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
             runs: Vec::new(),
         });
     }
-    let runs = runs(&overdue, workspace.generator_plan()?)?;
+    let runs = select_runs(Some(workspace), &overdue, workspace.generator_plan()?)?;
     Ok(Plan { due: overdue, runs })
 }
 
@@ -211,6 +241,14 @@ fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
 /// [`Error::GeneratorCycle`] for a holder whose generator plan has a cycle,
 /// before any holder's run is returned.
 pub fn runs(overdue: &[Due], generators: &GeneratorPlan) -> Result<Vec<Run>> {
+    select_runs(None, overdue, generators)
+}
+
+fn select_runs(
+    workspace: Option<&Workspace>,
+    overdue: &[Due],
+    generators: &GeneratorPlan,
+) -> Result<Vec<Run>> {
     let mut users: Vec<&str> = Vec::new();
     for entry in overdue {
         if !users.contains(&entry.user.as_str()) {
@@ -229,21 +267,21 @@ pub fn runs(overdue: &[Due], generators: &GeneratorPlan) -> Result<Vec<Run>> {
                 cycle,
             });
         }
-        let marked: Vec<String> = overdue
-            .iter()
-            .filter(|entry| entry.user == user)
-            .filter_map(|entry| entry.producer.as_deref())
-            .flat_map(|producer| mine.cascade(producer))
-            .collect();
-        if marked.is_empty() {
+        let mut selected = Vec::new();
+        for entry in overdue.iter().filter(|entry| entry.user == user) {
+            if let Some(generator) = &entry.producer {
+                if let Some(ws) = workspace
+                    && crate::service_rotation::needs_operator(ws, ws.resolve(user, generator)?)?
+                {
+                    continue;
+                }
+                selected.push(generator.clone());
+            }
+        }
+        if selected.is_empty() {
             continue;
         }
-        let order: Vec<String> = mine
-            .order
-            .iter()
-            .filter(|name| marked.contains(name))
-            .cloned()
-            .collect();
+        let order = generate::rotation_order(workspace, user, Some(mine), &selected)?;
         runs.push(Run {
             user: user.to_owned(),
             order,
@@ -319,7 +357,36 @@ pub fn all(
     }
 
     report_typed(progress, &plan.due);
+    for item in plan.manual() {
+        note(progress, &item.manual_command());
+    }
     Ok(status)
+}
+
+/// Return normal deployment overlaps separately from failures.
+///
+/// # Errors
+/// Refuses an unreadable or unverified service record.
+pub fn overlaps(workspace: &Workspace, only: Option<&str>) -> Result<Vec<String>> {
+    let placements = workspace.placements()?;
+    let mut notes = Vec::new();
+    for user in placements
+        .users()
+        .filter(|user| only.is_none_or(|wanted| wanted == *user))
+    {
+        for (name, entry) in placements.held_by(user).into_iter().flatten() {
+            let owner = placements.minted_by(user, name).unwrap_or(user);
+            if (only.is_some() || user == owner)
+                && let Some(
+                    phase @ (crate::service_rotation::Phase::Previous
+                    | crate::service_rotation::Phase::Retiring),
+                ) = crate::service_rotation::phase(workspace, entry)?
+            {
+                notes.push(phase.notice(owner, name));
+            }
+        }
+    }
+    Ok(notes)
 }
 
 /// The due entries no generator can mint, with the command each of them needs.
@@ -360,6 +427,13 @@ pub enum Act {
 }
 
 impl Act {
+    fn policy(&self) -> Option<&str> {
+        match self {
+            Self::Set(policy) => Some(policy),
+            Self::Unset => None,
+        }
+    }
+
     /// The word the report and the commit use.
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
@@ -409,6 +483,7 @@ pub fn scaffold(
     name: &str,
 ) -> Result<()> {
     use crate::declaration_file::edit;
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     let placement = workspace.placement_name(name)?;
     refuse_undeclared(workspace, act, user, &placement)?;
 
@@ -435,10 +510,7 @@ pub fn scaffold(
                 file: relative.clone(),
             })?;
 
-    let policy = match act {
-        Act::Set(policy) => Some(policy.as_str()),
-        Act::Unset => None,
-    };
+    let policy = act.policy();
     let edited = if let Some((profile, key)) = entry {
         let edited = edit::rotation(&original, &profile, &key, policy)?;
         if edited.is_none() {

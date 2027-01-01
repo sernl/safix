@@ -37,6 +37,7 @@
           { "$ref": "#/$defs/definitionDrift" },
           { "$ref": "#/$defs/derivedValueStale" },
           { "$ref": "#/$defs/rotationDue" },
+          { "$ref": "#/$defs/rotationPending" },
           { "$ref": "#/$defs/signatureInvalid" },
           { "$ref": "#/$defs/vaultGitignoreMissing" },
           { "$ref": "#/$defs/vaultCommitDiffers" },
@@ -508,6 +509,18 @@
         "record": { "type": "string" }
       }
     },
+    "rotationPending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name"],
+      "properties": {
+        "code": { "const": "safix::check::rotation_pending" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
     "rotationDue": {
       "type": "object",
       "additionalProperties": false,
@@ -595,6 +608,7 @@
               "safix::check::definition_drift",
               "safix::check::derived_value_stale",
               "safix::check::rotation_due",
+              "safix::check::rotation_pending",
               "safix::check::signature_invalid",
               "safix::check::vault_gitignore_missing",
     "safix::check::vault_commit_differs",

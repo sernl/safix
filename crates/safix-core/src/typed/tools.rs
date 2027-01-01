@@ -103,28 +103,13 @@ impl Tool {
         if let Some(directory) = directory {
             command.current_dir(directory);
         }
-        let mut child = command
+        if crate::scratch::interrupted().is_some() {
+            return Err(self.failed(generator, "was stopped by a signal".to_owned()));
+        }
+        let child = command
             .spawn()
             .map_err(|cause| self.failed(generator, format!("could not be started ({cause})")))?;
-        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
-            stdin
-                .write_all(bytes)
-                .map_err(|cause| self.failed(generator, format!("refused its input ({cause})")))?;
-        }
-        let output = match child.stdout.take() {
-            Some(mut stdout) => {
-                let (mut buffer, filled) =
-                    crate::secret::read_zeroizing(&mut stdout).map_err(|cause| {
-                        self.failed(generator, format!("could not be read ({cause})"))
-                    })?;
-                buffer.truncate(filled);
-                buffer
-            }
-            None => Zeroizing::new(Vec::new()),
-        };
-        let status = child
-            .wait()
-            .map_err(|cause| self.failed(generator, format!("could not be waited on ({cause})")))?;
+        let (status, output) = finish(child, input, |reason| self.failed(generator, reason))?;
         if !status.success() {
             return Err(self.failed(
                 generator,
@@ -136,6 +121,35 @@ impl Tool {
         }
         Ok(output)
     }
+}
+
+/// A short write or failed read must not let a tool outlive its staging guard.
+pub(super) fn finish(
+    mut child: std::process::Child,
+    input: Option<&[u8]>,
+    failed: impl Fn(String) -> Error,
+) -> Result<(std::process::ExitStatus, Zeroizing<Vec<u8>>)> {
+    let output = (|| {
+        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin
+                .write_all(bytes)
+                .map_err(|cause| failed(format!("refused its input ({cause})")))?;
+        }
+        let Some(mut stdout) = child.stdout.take() else {
+            return Ok(Zeroizing::new(Vec::new()));
+        };
+        let (mut buffer, filled) = crate::secret::read_zeroizing(&mut stdout)
+            .map_err(|cause| failed(format!("could not be read ({cause})")))?;
+        buffer.truncate(filled);
+        Ok::<_, Error>(buffer)
+    })();
+    if output.is_err() {
+        let _ = child.kill();
+    }
+    let status = child
+        .wait()
+        .map_err(|cause| failed(format!("could not be waited on ({cause})")))?;
+    Ok((status, output?))
 }
 
 /// A file a tool wrote, in a buffer zeroed on drop.

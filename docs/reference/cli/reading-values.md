@@ -18,13 +18,15 @@ These refusals belong to every verb that reveals a value and are not repeated be
 ## get
 
 ```text
-safix get [--no-fallback] [--reason <text>] [<user>] <name>
+safix get [--pending | --previous] [--no-fallback] [--reason <text>] [<user>] <name>
 ```
 
 Decrypts one value to standard output.
 A public output is printed from its plaintext file.
 The output is plaintext and is meant for a pipe; where standard output is a terminal, the value is on the screen and in its scrollback.
 It needs an identity that opens the file: the owner's, or a recovery identity the owner's record names.
+During [service rotation](../../guides/rotating-secrets.md#recover-after-an-interruption), `--pending` reads the candidate and `--previous` reads the retained credential until retirement.
+Neither option uses fallback stores or bypasses logging and reason requirements.
 
 Under a `safix.toml`, `<name>` is the entry name (`DATABASE_URL` is `database_url`), read in the profile `--profile` selects.
 `get` prints the value as stored: a declaration's `encoding`, `extract` and `as_path` take effect in `run` and `env`, not here.

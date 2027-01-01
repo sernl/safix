@@ -155,6 +155,9 @@ pub(super) fn inventory(ws: &Workspace) -> Result<Inventory> {
                 .filter(|p| !p.is_empty())
                 .cloned(),
             );
+            if crate::service_rotation::declared(placement) {
+                doc.records.insert(crate::service_rotation::path(placement));
+            }
             doc.paths.extend(
                 [Some(file), placement.public.as_ref()]
                     .into_iter()

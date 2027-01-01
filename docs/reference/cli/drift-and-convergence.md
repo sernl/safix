@@ -40,6 +40,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::definition_drift` | A generated value minted under a generator definition that has changed since |
 | `safix::check::derived_value_stale` | A generated value one of whose dependencies was written after it, naming `safix generate --regenerate <user> <entry>` for the dependent entry |
 | `safix::check::rotation_due` | A value past the deadline its rotation policy sets |
+| `safix::check::rotation_pending` | A service change is incomplete and clients may be unable to authenticate; retry `safix rotate <user> <name>` |
 | `safix::check::vault_gitignore_missing` | A vault is declared and its `.gitignore` does not cover `.sops-vault-rules.yaml` |
 | `safix::check::vault_commit_differs` | The vault submodule is not at the commit recorded by the declaration repository |
 | `safix::check::vault_relocation_pending` | A vault is declared and a document, public output or definition record still sits at the declaration root |
@@ -195,6 +196,9 @@ See [Merging encrypted files](../../guides/merging.md) for the driver, examples 
 During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
 Choices apply to the entire group of outputs of a generator.
 Named choices override independent edits, but blanket choices do not.
+An [open service rotation](../../guides/rotating-secrets.md#recover-after-an-interruption) is an exception: no choice can discard or split it.
+If only one branch changed the credential, its saved alternative, definition or timestamp, `merge` takes all four from that branch.
+If both branches changed that group, reconcile the credentials at the service before merging.
 Without approval, new SOPS recipients prevent staging even if all entries merged automatically.
 
 ### What it writes
@@ -206,7 +210,7 @@ For a conflicted `safix.toml` vault submodule pointer, it starts or resumes a me
 Run safix in the declaration repository, finish the merge in the vault and then [stage the new pointer](../../guides/merging.md#merge-a-vault).
 
 `--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
-For signed files it leaves the conflict for an explicit `safix merge` and review.
+For signed files and files with service rotations it leaves the conflict for an explicit `safix merge` and review.
 `--driver` replaces only the temporary file Git supplies for the current side, and only after verification.
 
 ### Exit status

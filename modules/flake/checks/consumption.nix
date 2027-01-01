@@ -689,19 +689,29 @@ in
               # evaluate.
               userScopeRefusesOwnership = fires bobUserProfile;
 
-              # The rotation timer's options say the three things a person
-              # deciding whether to enable it has to know and cannot infer:
-              # that the identity must open without being asked, that nothing
-              # leaves this machine, and when the values reach the machines
-              # that use them.
+              # Local Git commits do not imply that a scheduled rotation is offline.
               rotationDocumented = {
                 identityWithoutPrompt =
                   lib.hasInfix "without a prompt" rotationOptions.enable.description
                   && lib.hasInfix "without a card" rotationOptions.enable.description;
                 pushesNothing = lib.hasInfix "pushes nothing" rotationOptions.enable.description;
                 machinesRebuild = lib.hasInfix "next rebuild" rotationOptions.enable.description;
+                serviceChange = lib.hasInfix "before deployment" rotationOptions.enable.description;
                 environmentNamesNoValue = lib.hasInfix "names no secret value" rotationOptions.environment.description;
               };
+            }
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              rotationAgent =
+                let
+                  agent = rotationProfile.config.launchd.agents.safix-rotate.config;
+                in
+                {
+                  command =
+                    builtins.match ".*/bin/safix rotate --due --yes" (lib.concatStringsSep " " agent.ProgramArguments)
+                    != null;
+                  inherit (agent) WorkingDirectory EnvironmentVariables StartCalendarInterval;
+                  disabled = inertProfile.config.launchd.agents ? safix-rotate;
+                };
             }
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
               # The units themselves. Linux only, for the reason
@@ -793,7 +803,20 @@ in
                 identityWithoutPrompt = true;
                 pushesNothing = true;
                 machinesRebuild = true;
+                serviceChange = true;
                 environmentNamesNoValue = true;
+              };
+            }
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+              rotationAgent = {
+                command = true;
+                WorkingDirectory = "/home/alice/fleet";
+                EnvironmentVariables.SOPS_AGE_KEY_FILE = "/home/alice/.config/sops/age/keys.txt";
+                StartCalendarInterval = {
+                  Hour = 0;
+                  Minute = 0;
+                };
+                disabled = false;
               };
             }
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {

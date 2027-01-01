@@ -52,7 +52,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -426,16 +426,8 @@ fn write_transport(
     let staging = Staging::establish(allow_disk_staging)?;
 
     let private = read_identity(identity)?;
-    let key_path = staging.write(Path::new(&declared.key.key_name()), &private)?;
-    // Mode 0400: staging.write leaves 0600, which the local
-    // --directory tree keeps; the tarball this builds carries the narrower
-    // mode clan's own transport uses.
-    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o400)).map_err(
-        |cause| Error::StagingUnusable {
-            path: key_path.display().to_string(),
-            cause,
-        },
-    )?;
+    staging.write_read_only(Path::new(&declared.key.key_name()), &private)?;
+    let writing = crate::staging::writing(staging.root())?;
     write_plain(
         &staging.root().join(declared.key.pub_name()),
         format!("{public}\n").as_bytes(),
@@ -444,6 +436,10 @@ fn write_transport(
 
     let tarball = staging.root().join(TARBALL_NAME);
     build_tarball(&tarball, staging.root(), declared.key)?;
+    drop(writing);
+    if crate::scratch::interrupted().is_some() {
+        return Err(crate::staging::interrupted(&tarball));
+    }
     host.write(&tarball)?;
 
     log(

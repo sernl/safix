@@ -119,6 +119,7 @@ pub(crate) struct Generate {
     /// Entry name to the further output it receives.
     pub(crate) files: BTreeMap<String, GenerateFile>,
     pub(crate) runtime_inputs: Option<Vec<String>>,
+    pub(crate) service: Option<crate::model::Service>,
     pub(crate) script: String,
     pub(crate) dependencies: Vec<String>,
     pub(crate) prompts: BTreeMap<String, super::expand::Prompt>,
@@ -1132,6 +1133,15 @@ impl Reader<'_> {
         for (key, item) in table.iter() {
             match key {
                 "files" => generate.files = self.generate_files(item, at)?,
+                "service" => {
+                    if item
+                        .as_table_like()
+                        .is_some_and(|table| table.contains_key("runtimeInputs"))
+                    {
+                        return Err(self.invalid(at, "use generate.service.runtime_inputs"));
+                    }
+                    generate.service = Some(self.decode(item, at, "generate.service")?);
+                }
                 "runtime_inputs" => {
                     let inputs: Vec<RuntimeInput> =
                         self.decode(item, at, "generate.runtime_inputs")?;

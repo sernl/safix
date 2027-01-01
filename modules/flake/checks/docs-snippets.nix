@@ -58,6 +58,7 @@
         "process-delivery"
         "proton-pass"
         "recovery-keys"
+        "rotating-secrets"
         "secret-servers"
         "secret-service"
         "setec"

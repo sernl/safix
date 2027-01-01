@@ -194,7 +194,8 @@ pub fn run(
             // derived from a value that no longer exists, and the bulk form already
             // walks every generator in this same order.
             if options.regenerate {
-                let cascade = mine.map(|mine| mine.cascade(&producer)).unwrap_or_default();
+                let cascade =
+                    rotation_order(Some(workspace), user, mine, std::slice::from_ref(&producer))?;
                 confirm_cascade(
                     progress,
                     interaction,
@@ -210,9 +211,7 @@ pub fn run(
         Select::Tags(tags) => {
             let tagged = tagged(workspace, user, mine, tags)?;
             if options.regenerate {
-                let order = mine
-                    .map(|mine| mine.cascade_all(&tagged))
-                    .unwrap_or_default();
+                let order = rotation_order(Some(workspace), user, mine, &tagged)?;
                 confirm_tagged(progress, interaction, tags, &order, options.assume_yes)?;
                 order
             } else {
@@ -694,22 +693,16 @@ fn run_one(
     options: Options,
 ) -> Result<Outcome> {
     let plan = workspace.generator_plan()?;
-    let mine = plan.for_user(user).ok_or_else(|| Error::NoGenerator {
+    let missing_generator = || Error::NoGenerator {
         user: user.to_owned(),
         name: generator.to_owned(),
         minted_by: None,
-    })?;
+    };
+    let mine = plan.for_user(user).ok_or_else(missing_generator)?;
     let outputs = mine.outputs.get(generator).cloned().unwrap_or_default();
 
-    let record = workspace
-        .resolve(user, generator)?
-        .generator
-        .as_ref()
-        .ok_or_else(|| Error::NoGenerator {
-            user: user.to_owned(),
-            name: generator.to_owned(),
-            minted_by: None,
-        })?;
+    let placement = workspace.resolve(user, generator)?;
+    let record = placement.generator.as_ref().ok_or_else(missing_generator)?;
 
     let mut targets = Vec::with_capacity(outputs.len());
     let mut records = Records {
@@ -744,6 +737,17 @@ fn run_one(
         );
         return Ok(Outcome::Skipped);
     }
+
+    if record.service.is_some() {
+        let promoted =
+            crate::service_rotation::rotate(workspace, progress, user, generator, placement, None)?;
+        return Ok(if promoted {
+            Outcome::Ran
+        } else {
+            Outcome::Skipped
+        });
+    }
+    crate::service_rotation::refuse_replacement(workspace, placement)?;
 
     let distinct = preflight(workspace, &targets, &records)?;
 
@@ -1172,7 +1176,7 @@ pub(crate) fn prepare_fragments<'a>(
             .resolve(user, name)?
             .generator
             .as_ref()
-            .filter(|record| record.runs_a_fragment())
+            .filter(|record| record.service.is_none() && record.runs_a_fragment())
         else {
             continue;
         };
@@ -1282,7 +1286,7 @@ fn run_fragment(
     command: &mut std::process::Command,
     candidate: Option<&Secret>,
 ) -> std::io::Result<std::process::ExitStatus> {
-    let _quiet = scratch::quiet();
+    let _quiet = scratch::writing().ok_or(std::io::ErrorKind::Interrupted)?;
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::process::CommandExt as _;
@@ -1682,4 +1686,38 @@ fn stage_records(workspace: &Workspace, records: &Records<'_>) -> Result<Vec<Pat
         staged.push(candidate);
     }
     Ok(staged)
+}
+
+// Retaining or retiring a previous credential never changes a generator input.
+pub(crate) fn rotation_order(
+    workspace: Option<&Workspace>,
+    user: &str,
+    plan: Option<&UserPlan>,
+    selected: &[String],
+) -> Result<Vec<String>> {
+    let Some(plan) = plan else {
+        return Ok(Vec::new());
+    };
+    let Some(ws) = workspace else {
+        return Ok(plan.cascade_all(selected));
+    };
+    let mut changing = None;
+    for (index, name) in selected.iter().enumerate() {
+        if crate::service_rotation::retiring(ws, ws.resolve(user, name)?)? {
+            changing
+                .get_or_insert_with(|| selected.iter().take(index).cloned().collect::<Vec<_>>());
+        } else if let Some(names) = &mut changing {
+            names.push(name.clone());
+        }
+    }
+    let Some(changing) = changing else {
+        return Ok(plan.cascade_all(selected));
+    };
+    let affected = plan.cascade_all(&changing);
+    Ok(plan
+        .order
+        .iter()
+        .filter(|name| selected.contains(name) || affected.contains(name))
+        .cloned()
+        .collect())
 }

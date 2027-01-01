@@ -3,6 +3,7 @@
 mod document;
 mod driver;
 mod repository;
+mod rotation;
 mod vault;
 
 pub(crate) use vault::check_pointer;
@@ -588,6 +589,7 @@ impl Resolution<'_> {
 
     fn resolve(
         &mut self,
+        ws: &Workspace,
         placements: &Placements,
         choices: &Choices,
         ask: &mut impl FnMut(&Conflict<'_>) -> Option<Side>,
@@ -600,12 +602,15 @@ impl Resolution<'_> {
             unresolved: Vec::new(),
         };
         for group in groups(placements).into_values() {
-            if !group.iter().any(|e| {
-                e.version(&self.docs).is_some()
-                    || self.index.contains_key(e.placement.stored_file())
-                    || self.index.contains_key(&e.placement.stamp_record)
-                    || self.index.contains_key(&e.placement.definition_record)
-            }) {
+            let rotation = self.rotation(ws, &group, &mut answers)?;
+            if rotation.is_none()
+                && !group.iter().any(|e| {
+                    e.version(&self.docs).is_some()
+                        || self.index.contains_key(e.placement.stored_file())
+                        || self.index.contains_key(&e.placement.stamp_record)
+                        || self.index.contains_key(&e.placement.definition_record)
+                })
+            {
                 continue;
             }
             for entry in &group {
@@ -622,7 +627,9 @@ impl Resolution<'_> {
                     }
                 }
             }
-            let selected = if group.iter().any(|e| e.version(&self.docs).is_some()) {
+            let selected = if rotation.is_some() {
+                rotation
+            } else if group.iter().any(|e| e.version(&self.docs).is_some()) {
                 self.choose(&group, &mut answers, ask)?
             } else if self.compatible(&group, Side::Ours)? {
                 Some(Side::Ours)
@@ -657,11 +664,14 @@ impl Resolution<'_> {
                         present = false;
                     }
                 }
+                if rotation.is_some() {
+                    self.companion(&crate::service_rotation::path(p), side, present, &mut files)?;
+                }
                 for path in [&p.stamp_record, &p.definition_record]
                     .into_iter()
                     .chain(&p.public)
                 {
-                    if changed || self.index.contains_key(path) {
+                    if rotation.is_some() || changed || self.index.contains_key(path) {
                         self.companion(path, side, present, &mut files)?;
                     }
                 }
@@ -851,6 +861,7 @@ pub fn run(
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
+    crate::service_rotation::refuse_interrupted(&repo)?;
     let outer_rules = merge_outer_rules(workspace)?;
     let (merging_pointer, author) = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;
@@ -906,7 +917,7 @@ pub fn run(
             resolution.docs.insert(path.clone(), values);
         }
     }
-    let (documents, mut files) = resolution.resolve(placements, choices, &mut ask)?;
+    let (documents, mut files) = resolution.resolve(workspace, placements, choices, &mut ask)?;
     for (path, (ours, theirs)) in current {
         if documents.get(path).is_some_and(|d| !d.is_empty()) {
             additions |= review_recipients(

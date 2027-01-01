@@ -124,10 +124,16 @@ let
     in
     lib.concatMap (
       g:
-      map (
-        spec:
-        "flake.safix.users.${g.user}'s generator on '${g.name}' names runtimeInputs '${spec}', which is not an attribute of nixpkgs"
-      ) (lib.filter (spec: !(resolves spec)) g.generator.runtimeInputs)
+      map
+        (
+          spec:
+          "flake.safix.users.${g.user}'s generator on '${g.name}' names runtimeInputs '${spec}', which is not an attribute of nixpkgs"
+        )
+        (
+          lib.filter (spec: !(resolves spec)) (
+            g.generator.runtimeInputs ++ (g.generator.service.runtimeInputs or [ ])
+          )
+        )
     ) (generatorsDeclaredIn registry);
 
   mkGeneratorToolCheck =

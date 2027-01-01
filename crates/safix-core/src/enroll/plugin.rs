@@ -143,13 +143,16 @@ pub(super) fn run(
             reason: "already names another recipient there",
         });
     }
-    let staging = staging::Staging::establish(options.allow_disk_staging)?;
+    // The nested repair sweeps registered staging roots. Check before changing
+    // custody, then give the proof a fresh root after repair.
+    drop(staging::Staging::establish(options.allow_disk_staging)?);
 
     append_block(progress, name, user, &anchor, &obtained)?;
     wire(&mut ceremony, name, &relative, &anchor, &obtained.recipient)?;
     ceremony.workspace = reload(&ceremony.workspace)?;
     ceremony.register_with_clan(&obtained.recipient)?;
     ceremony.run_hook(&obtained.recipient)?;
+    let staging = staging::Staging::establish(options.allow_disk_staging)?;
     prove(&ceremony, &staging, name, &anchor, &obtained)
 }
 

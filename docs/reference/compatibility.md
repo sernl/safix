@@ -44,6 +44,7 @@ Both can overlook a generator definition with an unfamiliar tag or rewrap raw ag
 Merge can carry an unfamiliar definition or report no timestamp instead of refusing it.
 Two-way sync checks an agreement only when the values differ, so a bootstrap can overwrite it.
 Clan can report a conflict rather than identify an unfamiliar agreement.
+Merge does not know the saved credentials of a [service rotation](../guides/rotating-secrets.md#change-a-password-at-the-service) and can separate them from their entry.
 An unfamiliar card custody field can be ignored and a new state mistaken for a pending change.
 A registered Git merge driver can ignore additional layout fields.
 The 0.9.0 installer can ignore additional fields in a retirement receipt, including a version.
@@ -58,6 +59,7 @@ Upgrade everyone before [requiring signatures](../guides/signing.md).
 | Generator definitions and raw age audiences | Check, generation, repair and merge refuse unsupported records they use with `safix::record_unsupported`. The old v1 definition cannot establish drift. |
 | Creation and update times | Reads refuse with `safix::stamp_record_unparsable`; moving or merging an unfamiliar format stops with `safix::record_unsupported`. |
 | Sync and clan agreements | Two-way sync refuses an unfamiliar agreement with `safix::sync_memory_unreadable` or, for clan, `safix::record_unsupported`. |
+| Service rotations in progress | Every command that reads one refuses an unsupported version with `safix::record_unsupported`. |
 | Card custody | Enrollment stops with `safix::card_record_unreadable` before changing the card. |
 | Roster, statements, signed declarations and machine plans, clone trust | Signature checks reject unsupported versions or unexpected fields with `safix::signing_refused`. |
 | Bundles and installer manifests | The machine refuses with `safix::bundle_version_unknown` or `safix::manifest_version_unknown`. |

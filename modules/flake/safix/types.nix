@@ -301,6 +301,38 @@ let
           declaration reopens the filesystem.
         '';
       };
+      service = lib.mkOption {
+        default = null;
+        description = "How to change and verify a credential, and optionally retire it after deployment.";
+        type = lib.types.nullOr (
+          lib.types.submodule {
+            options = {
+              verify = lib.mkOption { type = lib.types.nonEmptyStr; };
+              change = lib.mkOption {
+                type = lib.types.nullOr lib.types.nonEmptyStr;
+                default = null;
+              };
+              retire = lib.mkOption {
+                type = lib.types.nullOr lib.types.nonEmptyStr;
+                default = null;
+              };
+              unattended = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "Allow rotate --due --yes to change the only password before clients are deployed.";
+              };
+              network = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+              };
+              runtimeInputs = lib.mkOption {
+                type = lib.types.listOf lib.types.nonEmptyStr;
+                default = [ ];
+              };
+            };
+          }
+        );
+      };
       runtimeInputs = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ "coreutils" ];

@@ -173,6 +173,9 @@ in
               The timer commits locally and pushes nothing. Reviewing and
               pushing are yours; machines receive the rotated values on their
               next rebuild.
+              With service rotation the timer can change a password at the
+              service before deployment. Single-password clients cannot
+              reconnect until deployed. The timer never authorizes retirement.
             '';
           };
 
