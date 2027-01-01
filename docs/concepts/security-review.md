@@ -12,7 +12,7 @@ Report what you find [privately](../../SECURITY.md).
 ## What to read first
 
 1. [Threat model](threat-model.md): what is protected, against whom, and what is not.
-2. [Signing secret files](../guides/signing.md), with its design in the [`file-signing` specification](../../openspec/specs/file-signing/spec.md).
+2. [Signing secret files](../guides/signing.md), with its design in the [`signed-files` specification](../../openspec/specs/signed-files/spec.md).
 3. [A Linux server without Nix](../guides/servers-without-nix.md).
 
 safix contains no cryptography of its own.
