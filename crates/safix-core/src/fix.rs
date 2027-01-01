@@ -140,7 +140,7 @@ pub(crate) fn converge(
     let _guard = scratch::Guard;
 
     workspace.refuse_unwalkable_storage()?;
-    crate::service_rotation::refuse_open(workspace)?;
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     let managed = workspace.governed_files()?.managed.clone();
     let touches: Vec<(&Path, &str)> = managed
         .iter()
@@ -210,6 +210,7 @@ pub(crate) fn converge(
         if status != 0 {
             return Ok(status);
         }
+        crate::service_rotation::rewrap(workspace, progress)?;
     }
 
     // After the re-wrap, because a value is written into a document only while

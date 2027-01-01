@@ -1455,6 +1455,7 @@ fn levels() -> Vec<Level> {
                 ("verify", ""),
                 ("change", ", change = 'true'"),
                 ("retire", ", retire = 'true'"),
+                ("unattended", ", unattended = true"),
                 ("network", ", network = true"),
                 ("runtime_inputs", ", runtime_inputs = ['curl']"),
             ]

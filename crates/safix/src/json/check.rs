@@ -257,6 +257,7 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "dependency": dependency,
             "record": record,
         }),
+        Finding::RotationPending { user, name } => json!({ "user": user, "name": name }),
         Finding::RotationDue {
             user,
             name,
@@ -497,6 +498,10 @@ mod tests {
                 generator: text("db-hash"),
                 dependency: text("db-password"),
                 record: text("state/safix/definitions/alice/db-password.stamps"),
+            },
+            Finding::RotationPending {
+                user: text("alice"),
+                name: text("api-token"),
             },
             Finding::RotationDue {
                 user: text("alice"),

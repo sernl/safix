@@ -194,6 +194,7 @@ command = '''{username}
 printf %s "$(openssl rand -hex 24)"'''
 [profiles.default.TOKEN.generate.service]
 network = true
+unattended = true
 runtime_inputs = ["python3", "curl"]
 verify = '''{}'''
 change = '''{}'''
@@ -225,7 +226,7 @@ fn exercise(pg: bool) {
             );
         seed(&root, pg, port);
         let f = project(&config, "initial", "");
-        api.run(&f, TIMER, None);
+        api.run(&f, ROTATE, None);
         let first = token(&f, GET);
         api.run(&f, ROTATE, None);
         assert!(first != "initial" && token(&f, GET) != first);

@@ -23,8 +23,6 @@ pub(crate) struct Guard {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
-    branch: String,
-    parent: String,
     outer: Option<String>,
     changes: BTreeMap<String, Change>,
     finished: Option<String>,
@@ -43,8 +41,14 @@ fn disk(_: io::Error) -> Error {
 }
 fn conflict() -> Error {
     fail(
-        "A rotation path, branch or index has unrelated changes. Preserve your edits and restore the original checkout before retrying.",
+        "A rotation file or the vault pointer has unrelated changes. Preserve your edits and restore the named paths from Git before retrying.",
     )
+}
+fn changed(path: &str) -> Error {
+    fail(format!(
+        "Unrelated changes in {}. Preserve your edits and restore this rotation file and its index entry from Git before retrying.",
+        crate::terminal::inline(path)
+    ))
 }
 fn sync(dir: &Path) -> Result<()> {
     File::open(dir).and_then(|f| f.sync_all()).map_err(disk)
@@ -105,7 +109,10 @@ pub(super) fn require_committed(ws: &Workspace, path: &str) -> Result<()> {
     let repo = Repo::vault(ws);
     let bytes = committed(&repo, path)?;
     if bytes != optional(&ws.vault_absolute(path)?)? || bytes != repo.staged(path)? {
-        return Err(conflict());
+        return Err(fail(format!(
+            "Review and commit {} with the other rotation files, then retry.",
+            crate::terminal::inline(path)
+        )));
     }
     Ok(())
 }
@@ -176,12 +183,11 @@ impl Guard {
             return Err(conflict());
         }
         let journal = Journal {
-            branch: repo.text(&["rev-parse", "--symbolic-full-name", "HEAD"])?,
-            parent: repo.git.head_oid(repo.root)?,
             outer: ws
                 .portable_vault()
-                .map(|_| repo.git.head_oid(ws.root()))
-                .transpose()?,
+                .map(|path| repo.git.gitlink(ws.root(), path))
+                .transpose()?
+                .flatten(),
             changes,
             finished,
         };
@@ -241,48 +247,46 @@ impl Guard {
         recovering: bool,
     ) -> Result<bool> {
         let repo = Repo::vault(ws);
-        let landed = repo.git.head_oid(repo.root)? != journal.parent;
-        if repo.text(&["rev-parse", "--symbolic-full-name", "HEAD"])? != journal.branch
-            || (landed && repo.text(&["rev-parse", "HEAD^"])? != journal.parent)
-            || (!landed && !recovering)
-        {
-            return Err(conflict());
-        }
-        if let Some(parent) = &journal.outer
-            && repo.git.head_oid(ws.root())? != *parent
-        {
-            let outer = Repo {
-                git: repo.git,
-                root: ws.root(),
-            };
-            if !landed
-                || outer.text(&["rev-parse", "HEAD^"])? != *parent
-                || ws.changed_gitlink()?.is_some()
-            {
-                return Err(conflict());
-            }
-        }
+        let mut landed = None;
         let mut restore = Files::new();
         for (path, change) in &journal.changes {
             let head = committed(&repo, path)?;
-            let target = if landed {
-                &change.after
-            } else {
-                &change.before
-            };
+            let observed = digest(head.as_deref());
+            let after = observed == change.after;
+            if (!after && observed != change.before)
+                || landed.replace(after).is_some_and(|other| other != after)
+                || (!after && !recovering)
+            {
+                return Err(changed(path));
+            }
             let file = optional(&beneath(repo.root, path, false)?)?;
             let staged = repo.staged(path)?;
-            if digest(head.as_deref()) != *target {
-                return Err(conflict());
-            }
             for bytes in [&file, &staged] {
                 let found = digest(bytes.as_deref());
                 if found != change.before && found != change.after {
-                    return Err(conflict());
+                    return Err(changed(path));
                 }
             }
             if head != file || head != staged {
                 restore.insert(path.clone(), head);
+            }
+        }
+        let landed = landed.ok_or_else(conflict)?;
+        if let Some(path) = ws.portable_vault() {
+            let recorded = repo.git.gitlink(ws.root(), path)?;
+            let head = repo.git.head_oid(repo.root)?;
+            if recorded != journal.outer && !(landed && recorded.as_ref() == Some(&head)) {
+                return Err(changed(path));
+            }
+            if let Some(before) = &journal.outer {
+                let outer = Repo {
+                    git: repo.git,
+                    root: ws.root(),
+                };
+                let staged = outer.text(&["rev-parse", &format!(":{path}")])?;
+                if staged != *before && !(landed && staged == head) {
+                    return Err(changed(path));
+                }
             }
         }
         if !restore.is_empty() {

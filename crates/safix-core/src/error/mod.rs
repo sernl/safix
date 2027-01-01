@@ -659,7 +659,7 @@ pub enum Error {
     #[error("Service rotation stopped. {reason}")]
     ServiceRotation {
         /// What the operator needs to resolve before trying again.
-        reason: &'static str,
+        reason: String,
     },
 
     /// The name resolves to an entry nothing mints.

@@ -269,6 +269,12 @@ fn recover_opaque_pointer(submodule: bool) {
     assert!(files.contains(".safix-rotation") && !files.contains("hidden_label"));
     if submodule {
         fs::remove_file(lock).unwrap();
+        f.git(&[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "unrelated declaration change",
+        ]);
     }
     f.run(rotate)
         .expect_refusal("service unreachable")

@@ -767,6 +767,15 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
         crate::output::outln!("{} holds no secret.", workspace.declared().user(&user));
     } else {
         crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
+        for (name, entry) in held {
+            if let Some(phase) = safix_core::service_rotation::phase(&workspace, entry)? {
+                let owner = workspace
+                    .placements()?
+                    .minted_by(&user, name)
+                    .unwrap_or(&user);
+                crate::output::outln!("{}", phase.notice(owner, name));
+            }
+        }
     }
     // A flake's contract is an evaluation of its own, which a listing that needs
     // nothing else from it does not make.
@@ -878,7 +887,7 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
     )?;
     let (value, status) = if let Some(which) = alternate {
         (
-            safix_core::service_rotation::read(&workspace, placement, which)?,
+            safix_core::service_rotation::read(&workspace, &user, name, which)?,
             0,
         )
     } else {
@@ -1410,6 +1419,11 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     } else {
         crate::output::err!("{}", render::report(&findings, &workspace.declared()));
         crate::output::err!("{}", render::recovery_keys(&opened));
+    }
+    if !json::requested() {
+        for entry in rotate::overlaps(&workspace, only.as_deref())? {
+            crate::output::errln!("{entry}");
+        }
     }
     Ok(if findings.iter().any(check::Finding::fails) {
         ExitCode::from(1)
@@ -2295,12 +2309,18 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;
-    let mut retire = false;
+    use safix_core::service_rotation::Decision;
+    let mut decision = None;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DUE.spelling => bulk = true,
-            word if word == grammar::RETIRE.spelling && !retire => retire = true,
+            word if word == grammar::RETIRE.spelling && decision.is_none() => {
+                decision = Some(Decision::Retire);
+            }
+            word if word == grammar::ABANDON.spelling && decision.is_none() => {
+                decision = Some(Decision::Abandon);
+            }
             word if word == grammar::DRY_RUN.spelling => dry_run = true,
             word if word == grammar::YES.spelling => options.assume_yes = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
@@ -2312,7 +2332,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         rest = tail;
     }
 
-    if retire && (bulk || dry_run || options.assume_yes || options.allow_disk_staging) {
+    if decision.is_some() && (bulk || dry_run || options.assume_yes || options.allow_disk_staging) {
         return Err(Refusal::Usage { form: FORM });
     }
     // A listing takes none of a minting run's flags, and a minting run prints
@@ -2363,8 +2383,8 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
-    if retire {
-        safix_core::service_rotation::retire(&workspace, &Terminal, &user, &name)?;
+    if let Some(action) = decision {
+        safix_core::service_rotation::decide(&workspace, &Terminal, &user, &name, action)?;
         return Ok(ExitCode::SUCCESS);
     }
     let status = rotate::one(

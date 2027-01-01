@@ -850,11 +850,13 @@ pub(crate) const ROTATE: Grammar = Grammar {
     name: "rotate",
     form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
            rotate --retire [<user>] <name> | \
+           rotate --abandon [<user>] <name> | \
            rotate --due [--yes] [--allow-disk-staging] [<user>] | \
            rotate --due --dry-run [--json] [<user>]",
     summary: "mint a new value for an aged one",
     forms: &[
         leading(&[RETIRE], USER_ENTRY),
+        leading(&[ABANDON], USER_ENTRY),
         leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
         leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),

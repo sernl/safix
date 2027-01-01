@@ -141,8 +141,8 @@ impl Workspace {
             .any(|entries| entries.values().any(crate::service_rotation::declared))
         {
             ws.rotation_guard = Some(crate::service_rotation::acquire(&ws)?);
-            crate::service_rotation::check_paths(&ws)?;
         }
+        crate::service_rotation::check_paths(&ws)?;
         ws.signed = crate::signing::Session::open(&ws, options)?;
         ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
         Ok(ws)

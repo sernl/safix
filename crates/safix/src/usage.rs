@@ -2420,6 +2420,7 @@ of the three alone is sufficient, and none of them expires.
 pub const ROTATE: &str = "\
 safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
 safix rotate --retire [<user>] <name>
+safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
@@ -2427,8 +2428,10 @@ Mint a new value because the one there is too old. The named form rotates one
 entry now; --due rotates everything past the deadline its rotation policy set.
 For a service with one password, clients fail until redeployed. With two
 credentials, deploy and check all consumers before --retire revokes the old
-one. Retry interrupted work in the same checkout. --due never authorizes
-retirement.
+one. Retry interrupted work in the same checkout. --abandon removes a
+pending candidate only when the service accepts the old credential alone.
+--due never authorizes retirement. --due --yes starts a one-password change
+only with service.unattended = true; it can always resume pending work.
 
 The value travels exactly the path `safix generate` writes one on: the same
 sandbox, the same pipe, the same per-generator commit, the same definition and

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const ROTATE: &[&str] = &["rotate", "alice", "token"];
 const TIMER: &[&str] = &["rotate", "--due", "--yes"];
 const RETIRE: &[&str] = &["rotate", "--retire", "alice", "token"];
+const ABANDON: &[&str] = &["rotate", "--abandon", "alice", "token"];
 const GET: &[&str] = &["get", "alice", "token"];
 const PENDING: &[&str] = &["get", "--pending", "alice", "token"];
 const PREVIOUS: &[&str] = &["get", "--previous", "alice", "token"];
@@ -77,6 +78,7 @@ fn http(endpoint: &str, overlap: bool, network: bool) -> String {
 bytes = 32
 [profiles.default.TOKEN.generate.service]
 network = {network}
+unattended = true
 runtime_inputs = ["curl", "coreutils"]
 verify = '''{}'''
 change = '''{}'''
@@ -270,7 +272,7 @@ fn token_change_resumes_at_every_service_observation() {
             let pending = token(&f, PENDING);
             assert!(api.active.contains(&token(&f, GET)) || api.active.contains(&pending));
             f.run(&["fix", "--yes"])
-                .expect_refusal("pending custody change");
+                .expect_success("unchanged audience");
             f.run(RETIRE).expect_refusal("premature retirement");
             api.run(&f, TIMER, None);
             assert!(token(&f, GET) == pending && api.active.contains(&pending));
@@ -304,6 +306,7 @@ fn missing_service_tool_stops_before_preparing_a_credential() {
     let f = project(
         r#"type = "hex"
 [profiles.default.TOKEN.generate.service]
+unattended = true
 verify = "echo old"
 change = "exit 1"
 runtime_inputs = ["safix-absent-service-tool"]
@@ -406,6 +409,7 @@ fn failed_commit_keeps_local_edits_and_retries_only_the_pending_value() {
     api.run_refused(&f, TIMER);
     assert!(f.repo.join(".git/safix-rotation.json").exists());
     fs::remove_file(lock).unwrap();
+    f.git(&["commit", "--allow-empty", "-qm", "unrelated change"]);
     let stamp = f.repo.join(STAMP);
     let partial = fs::read(&stamp).unwrap();
     fs::write(&stamp, "unrelated edit").unwrap();
@@ -503,6 +507,7 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
                 api.project("")
             };
             api.execute(&f, TIMER, Some(step), false, true);
+            f.git(&["commit", "--allow-empty", "-qm", "another commit", "--only"]);
             let committed = api.active.clone();
             api.run(&f, TIMER, None);
             let current = token(&f, GET);
@@ -602,7 +607,7 @@ fn flake_cascades_once_and_only_after_promotion() {
 }
 
 #[test]
-fn pending_credentials_block_replacement_and_reader_changes() {
+fn pending_credentials_block_replacement_and_changed_placement() {
     if !harness::envelope_or_skip() {
         return;
     }
@@ -613,20 +618,24 @@ fn pending_credentials_block_replacement_and_reader_changes() {
     let source = f.scratch("replacement.env");
     fs::write(&source, "TOKEN=replacement\n").unwrap();
     f.run(&["import", "alice", source.to_str().unwrap(), "--declare"])
-        .expect_refusal("import")
-        .says("unfinished service rotation");
+        .expect_refusal("import");
     f.set("alice", "token", "replacement").expect_refusal("set");
-    for args in [
-        &["fix", "--yes"][..],
-        &["prune", "--yes"],
-        &["rotation", "unset", "alice", "token"],
-    ] {
-        f.run(args)
-            .expect_refusal("conflicting writer")
-            .says("unfinished service rotation");
-    }
+    f.run(&["prune", "--yes"]).expect_success("unrelated prune");
     let config = f.repo.join("safix.toml");
     let original = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        original
+            .split_once("[profiles.default.TOKEN.generate.service]")
+            .unwrap()
+            .0,
+    )
+    .unwrap();
+    commit(&f);
+    f.run(ROTATE)
+        .expect_refusal("removed service")
+        .says("generate.service")
+        .says("alice token");
     fs::write(&config, original.replace(&f.alice, &f.bob)).unwrap();
     commit(&f);
     f.run(ROTATE).expect_refusal("changed readers");
@@ -641,4 +650,105 @@ fn pending_credentials_block_replacement_and_reader_changes() {
     commit(&f);
     api.run(&f, TIMER, None);
     assert!(api.active == [pending] && api.changes == 1);
+}
+
+#[test]
+fn one_password_needs_consent_but_a_timer_can_finish_pending_work() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(false);
+    let script = http(&api.socket.local_addr().unwrap().to_string(), false, true)
+        .replace("unattended = true\n", "");
+    let f = project(&script, "original", "");
+    f.run(TIMER)
+        .expect_success("skip unattended change")
+        .says("safix rotate alice token");
+    assert!(!f.repo.join(RECORD).exists() && api.socket.accept().is_err());
+    api.run(&f, ROTATE, Some(2));
+    let pending = token(&f, PENDING);
+    api.run(&f, TIMER, None);
+    assert!(api.active == [pending] && api.changes == 1);
+}
+
+#[test]
+fn abandon_only_when_the_service_accepts_the_old_credential_alone() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for overlap in [false, true] {
+        let mut api = Api::new(overlap);
+        let f = api.project("");
+        api.run(&f, ROTATE, Some(1));
+        let stamp = fs::read(f.repo.join(STAMP)).unwrap();
+        f.run(&["list", "alice"])
+            .expect_success("list pending")
+            .says("safix rotate alice token");
+        f.run(&["check"])
+            .expect_refusal("incomplete change")
+            .says("pending")
+            .says("safix rotate alice token");
+        api.run(&f, ABANDON, None);
+        assert!(token(&f, GET) == "original" && api.changes == 0);
+        assert_eq!(fs::read(f.repo.join(STAMP)).unwrap(), stamp);
+        f.run(PENDING).expect_refusal("abandoned");
+        api.run(&f, ROTATE, Some(2));
+        let pending = token(&f, PENDING);
+        api.run_refused(&f, ABANDON);
+        assert!(token(&f, PENDING) == pending);
+        api.run(&f, TIMER, None);
+        if overlap {
+            f.run(&["check"])
+                .expect_success("normal overlap")
+                .says("safix rotate --retire alice token");
+            f.run(&["list", "alice"])
+                .expect_success("list previous")
+                .says("safix rotate --retire alice token");
+            f.run(ABANDON)
+                .expect_refusal("cannot abandon a previous credential");
+            api.run(&f, RETIRE, None);
+        }
+    }
+}
+
+#[test]
+fn fix_changes_both_audiences_and_partial_commits_name_the_missing_file() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for format in ["", r#"format = "age""#] {
+        let mut api = Api::new(true);
+        let f = api.project(format);
+        api.run(&f, ROTATE, None);
+        let previous = token(&f, PREVIOUS);
+        let config = f.repo.join("safix.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            &config,
+            format!(
+                "{original}\n[users.alice.recovery_recipients.paper]\nkey = '{}'\n",
+                f.bob
+            ),
+        )
+        .unwrap();
+        commit(&f);
+        f.run(&["fix", "--yes"])
+            .expect_success("change both audiences");
+        let changed = f.git(&["diff", "--name-only"]);
+        let entry = changed
+            .lines()
+            .find(|p| p.ends_with(".age") || p.ends_with(".yaml") && *p != ".sops.yaml")
+            .unwrap();
+        assert!(changed.lines().any(|p| p == RECORD));
+        let (first, second) = if format.is_empty() {
+            (entry, RECORD)
+        } else {
+            (RECORD, entry)
+        };
+        f.git(&["commit", "-qm", "partial review", "--", first]);
+        f.run(RETIRE).expect_refusal("partial rewrap").says(second);
+        commit(&f);
+        assert!(token(&f, PREVIOUS) == previous);
+        api.run(&f, RETIRE, None);
+    }
 }

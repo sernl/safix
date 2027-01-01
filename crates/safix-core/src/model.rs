@@ -298,6 +298,9 @@ pub struct Service {
     pub verify: String,
     /// Revoke the previous credential after consumers have switched.
     pub retire: Option<String>,
+    /// Allow a timer to start changing a service's only password.
+    #[serde(default)]
+    pub unattended: bool,
     /// Permit the service scripts to reach the network.
     #[serde(default)]
     pub network: bool,

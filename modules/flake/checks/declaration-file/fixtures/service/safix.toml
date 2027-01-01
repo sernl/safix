@@ -12,5 +12,6 @@ type = "hex"
 verify = "echo old"
 change = "cat > /dev/null < \"$new\""
 retire = "true"
+unattended = true
 network = true
 runtime_inputs = ["curl"]

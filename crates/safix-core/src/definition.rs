@@ -191,6 +191,11 @@ fn canonical(record: &Generator) -> String {
         );
         field(
             &mut out,
+            "service.unattended",
+            if service.unattended { "1" } else { "0" },
+        );
+        field(
+            &mut out,
             "service.network",
             if service.network { "1" } else { "0" },
         );

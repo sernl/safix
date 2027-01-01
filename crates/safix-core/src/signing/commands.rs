@@ -588,6 +588,7 @@ fn one(
     let doc = files
         .remove(file)
         .ok_or_else(|| fail("Name a declared ciphertext path, relative to the document root."))?;
+    crate::service_rotation::refuse_signing(ws, file)?;
     let root = ws.vault_root();
     let path = statement_path(file);
     let directory = super::ssh::Directory::new()?;
@@ -722,7 +723,7 @@ pub fn manage(
         ));
     }
     if !matches!(action, Action::Trust) {
-        crate::service_rotation::refuse_open(&ws)?;
+        crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(&ws))?;
     }
     if matches!(action, Action::Adopt | Action::NewRoster) {
         if matches!(action, Action::Adopt)

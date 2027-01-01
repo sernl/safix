@@ -735,16 +735,16 @@ fn run_one(
         return Ok(Outcome::Skipped);
     }
 
-    if let Some(service) = &record.service {
-        let promoted = crate::service_rotation::rotate(
-            workspace, progress, generator, placement, record, service, false,
-        )?;
+    if record.service.is_some() {
+        let promoted =
+            crate::service_rotation::rotate(workspace, progress, user, generator, placement, None)?;
         return Ok(if promoted {
             Outcome::Ran
         } else {
             Outcome::Skipped
         });
     }
+    crate::service_rotation::refuse_replacement(workspace, placement)?;
 
     let distinct = preflight(workspace, &targets, &records)?;
 

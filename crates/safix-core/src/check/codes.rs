@@ -72,6 +72,7 @@ finding_codes! {
     DefinitionDrift => "safix::check::definition_drift",
     DerivedValueStale => "safix::check::derived_value_stale",
     RotationDue => "safix::check::rotation_due",
+    RotationPending => "safix::check::rotation_pending",
     SignatureInvalid => "safix::check::signature_invalid",
     VaultGitignoreMissing => "safix::check::vault_gitignore_missing",
     VaultCommitDiffers => "safix::check::vault_commit_differs",

@@ -905,9 +905,31 @@ fn service_rotation_authenticates_scripts_and_saved_values() {
     p.run(rotate, None)
         .expect_refusal("unknown service state")
         .says("Unknown service state");
-    p.run(&["sign", "--declarations"], None)
-        .expect_refusal("cannot authorize new rules mid-rotation")
-        .says("unfinished service rotation");
+    let corrected = fs::read_to_string(&file)
+        .unwrap()
+        .replace("verify = \"exit 1\"", "verify = \"echo old\"");
+    fs::write(&file, &corrected).unwrap();
+    p.fixture.git(&["commit", "-qam", "correct verify"]);
+    let abandon = &["rotate", "--abandon", "alice", "api_token"];
+    p.run(abandon, None).expect_refusal("unapproved correction");
+    p.approve_rules();
+    fs::write(
+        &file,
+        format!(
+            "{corrected}\n[users.alice.recovery_recipients.paper]\nkey = '{}'\n",
+            p.fixture.bob
+        ),
+    )
+    .unwrap();
+    p.fixture.git(&["commit", "-qam", "declare recovery"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("approve recovery");
+    p.run(&["--accept-recipients", "fix"], None)
+        .expect_success("signed rewrap");
+    let changed = p.fixture.paths_in("HEAD");
+    assert!(
+        changed.contains(&p.document()) && changed.iter().any(|s| s.ends_with(".safix-rotation"))
+    );
     let pending = p
         .run(read, None)
         .expect_success("authenticated pending value");
@@ -916,6 +938,10 @@ fn service_rotation_authenticates_scripts_and_saved_values() {
     fs::write(&path, format!("{original} ")).unwrap();
     let refused = p.run(read, None);
     assert!(!refused.succeeded() && refused.stdout.is_empty());
+    fs::write(&path, original).unwrap();
+    p.run(abandon, None)
+        .expect_success("corrected script verifies old only");
+    assert!(!path.exists());
 }
 
 #[test]

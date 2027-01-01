@@ -1109,6 +1109,7 @@
             "verify": { "type": "string", "minLength": 1 },
             "change": { "type": "string", "minLength": 1 },
             "retire": { "type": "string", "minLength": 1 },
+            "unattended": { "type": "boolean" },
             "network": { "type": "boolean" },
             "runtime_inputs": {
               "type": "array",

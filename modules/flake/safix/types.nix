@@ -316,6 +316,11 @@ let
                 type = lib.types.nullOr lib.types.nonEmptyStr;
                 default = null;
               };
+              unattended = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = "Allow rotate --due --yes to change the only password before clients are deployed.";
+              };
               network = lib.mkOption {
                 type = lib.types.bool;
                 default = false;

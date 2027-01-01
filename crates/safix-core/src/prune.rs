@@ -34,7 +34,7 @@ pub fn run(
     interaction: &mut dyn Interaction,
     assume_yes: bool,
 ) -> Result<usize> {
-    crate::service_rotation::refuse_open(workspace)?;
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     let mut orphans = crate::check::orphaned_files(workspace)?;
     let mut separate = Vec::new();
     if let Some(session) = &workspace.signed {
@@ -47,6 +47,11 @@ pub fn run(
         if !orphans.is_empty() || !separate.is_empty() {
             session.author(workspace)?;
         }
+    }
+    if orphans.iter().any(|file| file.ends_with(".safix-rotation")) {
+        return Err(crate::service_rotation::fail(
+            "Restore generate.service and finish or abandon its rotation before pruning the record.",
+        ));
     }
     if orphans.is_empty() && separate.is_empty() {
         log(

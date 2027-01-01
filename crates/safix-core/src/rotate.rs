@@ -283,7 +283,29 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
+    let mut due = collect_due(workspace, only)?;
+    if !due.is_empty() {
+        let mut approved = Vec::with_capacity(due.len());
+        for item in due {
+            let entry = workspace.resolve(&item.user, &item.name)?;
+            if crate::service_rotation::needs_operator(workspace, entry)? {
+                note(
+                    progress,
+                    &format!(
+                        "One password is due and needs a person. Run safix rotate {} {}.",
+                        item.user, item.name
+                    ),
+                );
+            } else {
+                approved.push(item);
+            }
+        }
+        if approved.is_empty() {
+            return Ok(0);
+        }
+        due = approved;
+    }
+    let plan = plan_for(workspace, due)?;
     if workspace.signed.is_some() {
         let mut files = Vec::new();
         for run in &plan.runs {
@@ -329,6 +351,30 @@ pub fn all(
 
     report_typed(progress, &plan.due);
     Ok(status)
+}
+
+/// Return normal deployment overlaps separately from failures.
+///
+/// # Errors
+/// Refuses an unreadable or unverified service record.
+pub fn overlaps(workspace: &Workspace, only: Option<&str>) -> Result<Vec<String>> {
+    let placements = workspace.placements()?;
+    let mut notes = Vec::new();
+    for user in placements
+        .users()
+        .filter(|user| only.is_none_or(|wanted| wanted == *user))
+    {
+        for (name, entry) in placements.held_by(user).into_iter().flatten() {
+            let owner = placements.minted_by(user, name).unwrap_or(user);
+            if (only.is_some() || user == owner)
+                && let Some(phase @ crate::service_rotation::Phase::Previous) =
+                    crate::service_rotation::phase(workspace, entry)?
+            {
+                notes.push(phase.notice(owner, name));
+            }
+        }
+    }
+    Ok(notes)
 }
 
 /// The due entries no generator can mint, with the command each of them needs.
@@ -425,7 +471,7 @@ pub fn scaffold(
     name: &str,
 ) -> Result<()> {
     use crate::declaration_file::edit;
-    crate::service_rotation::refuse_open(workspace)?;
+    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(workspace))?;
     let placement = workspace.placement_name(name)?;
     refuse_undeclared(workspace, act, user, &placement)?;
 
