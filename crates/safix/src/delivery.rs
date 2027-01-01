@@ -184,14 +184,10 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if redactor.is_some() {
         child.pipe_output();
     }
-    // Announced before the spawn, because the child runs before the spawn
-    // returns it, and a signal caught in between is the child's.
-    let quiet = scratch::quiet();
-    if let Some(status) = scratch::interrupted() {
-        return Ok(crate::abort::exit_code(status));
-    }
-    let starting = scratch::delivering();
-    drop(quiet);
+    let starting = match announce() {
+        Ok(starting) => starting,
+        Err(status) => return Ok(crate::abort::exit_code(status)),
+    };
     crate::core_limit(true);
     let spawned = child.spawn();
     crate::core_limit(false);
@@ -215,6 +211,13 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         cause,
     })?;
     Ok(crate::abort::exit_code(deliver::exit_status(status)))
+}
+
+/// Announced before the spawn, because the child runs before the spawn
+/// returns it, and a signal caught in between is the child's.
+fn announce() -> Result<scratch::Starting<'static>, i32> {
+    let _quiet = scratch::quiet();
+    scratch::interrupted().map_or_else(|| Ok(scratch::delivering()), Err)
 }
 
 /// Take `said` as the run's answer to a question two flags answer; both
