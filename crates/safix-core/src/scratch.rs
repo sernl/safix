@@ -125,6 +125,13 @@ pub fn quiet() -> Quiet {
     ))
 }
 
+/// A sweep can finish before a waiting writer gets the lock. Check for the
+/// interrupt *inside* the critical section, before creating any more files.
+pub(crate) fn writing() -> Option<Quiet> {
+    let guard = quiet();
+    interrupted().is_none().then_some(guard)
+}
+
 /// The guard [`quiet`] returns.
 pub struct Quiet(Option<std::sync::MutexGuard<'static, ()>>);
 
