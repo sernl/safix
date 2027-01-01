@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- [Debian and RPM packages](docs/guides/install-linux-packages.md) for both Linux architectures and a [Homebrew tap](docs/guides/install-homebrew.md) for Linux and Apple silicon.
+- Releases can carry a separate [notarised macOS download](docs/guides/verifying-a-release.md) without changing the reproducible archive.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

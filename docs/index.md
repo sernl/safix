@@ -31,6 +31,8 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 
 ## Guides
 
+- [Install on Debian, Ubuntu or Fedora](guides/install-linux-packages.md): choose a package, verify it and install SOPS.
+- [Install with Homebrew](guides/install-homebrew.md): install and upgrade the command on Apple silicon or Linux.
 - [Upgrading to 0.9](guides/upgrading-to-0-9.md): check declaration paths and generator tools before changing versions.
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
 - [Signing secret files](guides/signing.md): reject replacements, review new recipients and set up a check without a decryption identity.

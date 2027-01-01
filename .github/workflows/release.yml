@@ -79,11 +79,16 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      nixpkgs: ${{ steps.pins.outputs.nixpkgs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - id: pins
+        run: echo "nixpkgs=$(jq -er '.nodes.nixpkgs.locked.rev' flake.lock)" >> "$GITHUB_OUTPUT"
 
       - name: the tag's version is Cargo.toml's and its commit is on main
         env:
@@ -178,6 +183,10 @@ jobs:
           nix build --print-build-logs --no-link \
             ".#checks.$SYSTEM.safix-release-archive" \
             ".#checks.$SYSTEM.$LINKAGE"
+          if [[ $RUNNER_OS == Linux ]]; then
+            nix build -L --out-link packages ".#packages.$SYSTEM.safix-release-packages"
+            nix build -L --no-link ".#checks.$SYSTEM.safix-release-packages"
+          fi
           ls -l archive/
 
       # `ultimate` is the store's record that a path was built here rather
@@ -186,8 +195,10 @@ jobs:
       - name: this runner compiled safix itself
         run: |
           set -euo pipefail
-          for part in "" .standalone .cargoArtifacts; do
-            path=$(nix eval --raw ".#packages.$SYSTEM.safix-release-archive$part.outPath")
+          parts=(safix-release-archive{,.standalone,.cargoArtifacts})
+          if [[ $RUNNER_OS == Linux ]]; then parts+=(safix-release-packages); fi
+          for part in "${parts[@]}"; do
+            path=$(nix eval --raw ".#packages.$SYSTEM.$part.outPath")
             built=$(nix path-info --json "$path" 2>/dev/null \
               | jq -r '[.. | objects | select(has("ultimate")) | .ultimate][0]')
             if [ "$built" != true ]; then
@@ -235,16 +246,14 @@ jobs:
           (cd "$scratch" && find . -type f | sort)
           echo "$stem.tar.gz: $reported"
 
-      # What `compare` reads: this build's archive, its digest, and the runner
-      # image that made it, as the image reports itself.
+      # Compare hashes of the actual downloads rather than trusting build logs.
       - name: record this build
         run: |
           set -euo pipefail
           mkdir upload
           cp archive/*.tar.gz upload/
-          digest=$(cd upload && shasum -a 256 -- *.tar.gz | cut -d ' ' -f 1)
-          printf '%s\t%s\t%s\t%s\n' "$TARGET" "$RUNNER_LABEL" \
-            "${ImageOS:-unknown}-${ImageVersion:-unknown}" "$digest" > upload/build.tsv
+          if [[ $RUNNER_OS == Linux ]]; then cp packages/*.{deb,rpm} upload/; fi
+          printf '%s\t%s\n' "$RUNNER_LABEL" "${ImageOS:-unknown}-${ImageVersion:-unknown}" > upload/build.tsv
           cat upload/build.tsv
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -290,33 +299,41 @@ jobs:
             echo "| Verdict | Target | First build | Second build |"
             echo "| --- | --- | --- | --- |"
           } >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-            mapfile -t records < <(cat builds/build-"$target"-*/build.tsv | sort -t $'\t' -k2,2)
-            if [ "${#records[@]}" != 2 ]; then
-              echo "::error::expected two builds of $target, found ${#records[@]}"
-              exit 1
-            fi
-            IFS=$'\t' read -r _ runner_a image_a digest_a <<< "${records[0]}"
-            IFS=$'\t' read -r _ runner_b image_b digest_b <<< "${records[1]}"
-            if [ "$digest_a" = "$digest_b" ]; then
-              verdict=REPRODUCED
-              cp builds/build-"$target"-"$runner_a"/*.tar.gz release/
-            else
-              verdict=DIFFERS
-              mismatched=true
-              for runner in "$runner_a" "$runner_b"; do
-                mkdir -p "mismatch/$target/$runner"
-                cp builds/build-"$target"-"$runner"/*.tar.gz "mismatch/$target/$runner/"
-              done
-              echo "::error::the two builds of $target differ: $runner_a $digest_a, $runner_b $digest_b"
-            fi
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verdict" "$target" \
-              "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
-              >> release/REPRODUCIBILITY
-            printf '| %s | %s | %s %s %s | %s %s %s |\n' "$verdict" "$target" \
-              "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
-              >> "$GITHUB_STEP_SUMMARY"
-            echo "$verdict $target $runner_a $digest_a $runner_b $digest_b"
+            dirs=(builds/build-"$target"-*)
+            [[ ${#dirs[@]} == 2 ]]
+            read -r runner_a image_a < "${dirs[0]}/build.tsv"
+            read -r runner_b image_b < "${dirs[1]}/build.tsv"
+            [[ $runner_a != "$runner_b" ]]
+            formats=(tar.gz)
+            if [[ $target == *linux* ]]; then formats+=(deb rpm); fi
+            for format in "${formats[@]}"; do
+              first=("${dirs[0]}"/*."$format")
+              second=("${dirs[1]}"/*."$format")
+              [[ ${#first[@]} == 1 && ${#second[@]} == 1 && ${first[0]##*/} == "${second[0]##*/}" ]]
+              product=$target
+              if [[ $format != tar.gz ]]; then product+=.$format; fi
+              digest_a=$(sha256sum "${first[0]}" | cut -d ' ' -f1)
+              digest_b=$(sha256sum "${second[0]}" | cut -d ' ' -f1)
+              if [[ $digest_a == "$digest_b" ]]; then
+                verdict=REPRODUCED
+                cp "${first[0]}" release/
+              else
+                verdict=DIFFERS
+                mismatched=true
+                mkdir -p "mismatch/$target/$runner_a" "mismatch/$target/$runner_b"
+                cp "${first[0]}" "mismatch/$target/$runner_a/"
+                cp "${second[0]}" "mismatch/$target/$runner_b/"
+                echo "::error::the two builds of $product differ"
+              fi
+              printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verdict" "$product" \
+                "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
+                >> release/REPRODUCIBILITY
+              printf '| %s | %s | %s %s %s | %s %s %s |\n' "$verdict" "$product" \
+                "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
+                >> "$GITHUB_STEP_SUMMARY"
+            done
           done
           echo "mismatched=$mismatched" >> "$GITHUB_OUTPUT"
 
@@ -342,6 +359,82 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  notarise:
+    needs: [gate, compare]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    environment: apple-notarisation
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.credentials.outputs.enabled }}
+    steps:
+      - name: Check signing configuration
+        id: credentials
+        env:
+          COMPLETE: ${{ secrets.APPLE_P12_BASE64 != '' && secrets.APPLE_P12_PASSWORD != '' && secrets.APPLE_API_KEY_BASE64 != '' && secrets.APPLE_KEY_ID != '' && secrets.APPLE_ISSUER_ID != '' }}
+          EMPTY: ${{ secrets.APPLE_P12_BASE64 == '' && secrets.APPLE_P12_PASSWORD == '' && secrets.APPLE_API_KEY_BASE64 == '' && secrets.APPLE_KEY_ID == '' && secrets.APPLE_ISSUER_ID == '' }}
+        run: |
+          if [[ $EMPTY == true ]]; then
+            echo '::notice::No Apple credentials; skipping Developer ID signing and notarisation.'
+            echo 'Skipped notarisation: no Apple credentials.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ $COMPLETE != true ]]; then
+            echo '::error::Incomplete apple-notarisation environment; see CONTRIBUTING.md.'
+            exit 1
+          fi
+          echo "enabled=$COMPLETE" >> "$GITHUB_OUTPUT"
+      - if: steps.credentials.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - if: steps.credentials.outputs.enabled == 'true'
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - name: Prepare the signing tool and a copy of the compared executable
+        if: steps.credentials.outputs.enabled == 'true'
+        env:
+          NIXPKGS: ${{ needs.gate.outputs.nixpkgs }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ $NIXPKGS =~ ^[a-f0-9]{40}$ ]]
+          nix build --out-link signer "github:NixOS/nixpkgs/$NIXPKGS#rcodesign"
+          stem="safix-${TAG#v}-aarch64-apple-darwin"
+          tar -xzf "$stem.tar.gz" --strip-components=1 "$stem/safix"
+          echo "ZIP=$stem-notarised.zip" >> "$GITHUB_ENV"
+      - name: Sign with Developer ID and require Apple acceptance
+        if: steps.credentials.outputs.enabled == 'true'
+        env:
+          P12: ${{ secrets.APPLE_P12_BASE64 }}
+          PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export -n P12 PASSWORD API_KEY KEY_ID ISSUER
+          private=$(mktemp -d)
+          sudo /sbin/mount_tmpfs -o nodev,nosuid,noexec -s 8m "$private"
+          trap 'sudo umount "$private"' EXIT
+          sudo chown "$(id -u)" "$private"
+          chmod 700 "$private"
+          printf '%s' "$P12" | base64 -D > "$private/sign.p12"
+          printf '%s' "$PASSWORD" > "$private/password"
+          printf '%s' "$API_KEY" | base64 -D > "$private/key.p8"
+          signer/bin/rcodesign sign --for-notarization --binary-identifier org.safix.cli \
+            --p12-file "$private/sign.p12" --p12-password-file "$private/password" safix
+          codesign --verify --strict safix
+          ditto -c -k --keepParent safix "$ZIP"
+          xcrun notarytool submit "$ZIP" --key "$private/key.p8" --key-id "$KEY_ID" \
+            --issuer "$ISSUER" --wait --output-format json | jq -e '.status == "Accepted"'
+      - if: steps.credentials.outputs.enabled == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: notarised
+          path: "*-notarised.zip"
+          if-no-files-found: error
+
   # The only job that can write, and it runs no code from the repository: it
   # has no checkout, only what `compare` handed on and `gh`.
   publish:
@@ -350,6 +443,7 @@ jobs:
       - gate
       - build
       - compare
+      - notarise
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -367,35 +461,62 @@ jobs:
           name: release
           path: dist
 
-      - name: one archive per target, each named for the tag, and the comparison record
+      - if: needs.notarise.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notarised
+          path: dist
+
+      - name: Require every release file and its comparison record
+        env:
+          SIGNED: ${{ needs.notarise.outputs.enabled }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
+          cd dist
+          check() {
+            local digest
+            digest=$(sha256sum "$2" | cut -d ' ' -f1)
+            awk -v target="$1" -v hash="$digest" \
+              '$1=="REPRODUCED" && $2==target && $5==hash && $8==hash { n++ } END { exit n!=1 }' REPRODUCIBILITY
+          }
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-            [ -f "dist/safix-$version-$target.tar.gz" ] \
-              || { echo "::error::no archive for $target at version $version"; exit 1; }
-            grep -q "^REPRODUCED"$'\t'"$target"$'\t' dist/REPRODUCIBILITY \
-              || { echo "::error::REPRODUCIBILITY does not record $target as reproduced"; exit 1; }
+            check "$target" "safix-$version-$target.tar.gz"
+            if [[ $target == *linux* ]]; then
+              arch=amd64
+              if [[ $target == aarch64-* ]]; then arch=arm64; fi
+              check "$target.deb" "safix_${version}-1_$arch.deb"
+              check "$target.rpm" "safix-$version-1.${target%%-*}.rpm"
+            fi
           done
-          count=$(find dist -type f | wc -l | tr -d ' ')
-          [ "$count" = 4 ] || { echo "::error::expected three archives and REPRODUCIBILITY, found $count files"; exit 1; }
-          (cd dist && sha256sum -- *.tar.gz REPRODUCIBILITY > SHA256SUMS && cat SHA256SUMS REPRODUCIBILITY)
+          count=8
+          if [[ $SIGNED == true ]]; then
+            test -f "safix-$version-aarch64-apple-darwin-notarised.zip"
+            count=9
+          fi
+          [[ $(find . -type f | wc -l) == "$count" ]]
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS REPRODUCIBILITY
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            dist/*.tar.gz
-            dist/REPRODUCIBILITY
-            dist/SHA256SUMS
+            dist/*
 
       - name: create the release, or add to the one that exists
         run: |
           set -euo pipefail
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          elif ! gh release create "$TAG" dist/* --verify-tag --title "$TAG" \
+          if ! gh release view "$TAG" > /dev/null 2>&1 && gh release create "$TAG" dist/* --verify-tag --title "$TAG" \
               --notes "The release notes for $TAG are written by hand and have not been added yet."; then
-            # Created by hand between the two commands above.
+            echo "Created release $TAG"
+          else
+            # A rerun without credentials must not strand an earlier ZIP outside SHA256SUMS.
+            zip="safix-${TAG#v}-aarch64-apple-darwin-notarised.zip"
+            listed=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            if [[ ! -f dist/$zip ]] && grep -Fxq "$zip" <<< "$listed"; then
+              echo "::error::Restore Apple credentials before replacing a notarised release."
+              exit 1
+            fi
             gh release upload "$TAG" dist/* --clobber
           fi
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'

@@ -4,7 +4,8 @@ title: "A Mac without Nix"
 
 ## Install for the machine
 
-Install the [release](../../README.md), `age`, `age-keygen` and `sops` in a stable directory under administrator control.
+For your own account you can [install with Homebrew](install-homebrew.md).
+For the machine install the [verified release](verifying-a-release.md), `age`, `age-keygen` and `sops` in a stable directory under administrator control.
 Do not give a root daemon a PATH containing software another account can replace.
 Verify the downloaded executables first, then put standalone copies in the machine tool directory.
 Do not link to Homebrew: its prefix and sometimes `/usr/local/bin` belong to a login account.
