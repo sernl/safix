@@ -709,7 +709,8 @@ in
                   command =
                     builtins.match ".*/bin/safix rotate --due --yes" (lib.concatStringsSep " " agent.ProgramArguments)
                     != null;
-                  inherit (agent) WorkingDirectory EnvironmentVariables StartCalendarInterval;
+                  inherit (agent) WorkingDirectory EnvironmentVariables;
+                  StartCalendarInterval = lib.filterAttrs (_: value: value != null) agent.StartCalendarInterval;
                   disabled = inertProfile.config.launchd.agents ? safix-rotate;
                 };
             }

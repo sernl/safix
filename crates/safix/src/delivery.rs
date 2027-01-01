@@ -184,24 +184,9 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if redactor.is_some() {
         child.pipe_output();
     }
-    let starting = match announce() {
-        Ok(starting) => starting,
-        Err(status) => return Ok(crate::abort::exit_code(status)),
-    };
-    crate::core_limit(true);
-    let spawned = child.spawn();
-    crate::core_limit(false);
-    match &spawned {
-        Ok(spawned) => starting.started(spawned.id()),
-        Err(_) => drop(starting),
-    }
-    let spawned = match spawned {
+    let spawned = match start(child)? {
         Ok(spawned) => spawned,
-        Err(error @ Error::CommandUnavailable { status, .. }) => {
-            reporter::report(&error.into());
-            return Ok(crate::abort::exit_code(status));
-        }
-        Err(error) => return Err(error.into()),
+        Err(status) => return Ok(crate::abort::exit_code(status)),
     };
     let waited = waited(redactor.as_ref(), spawned);
     drop(redactor);
@@ -213,11 +198,33 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(crate::abort::exit_code(deliver::exit_status(status)))
 }
 
-/// Announced before the spawn, because the child runs before the spawn
-/// returns it, and a signal caught in between is the child's.
-fn announce() -> Result<scratch::Starting<'static>, i32> {
-    let _quiet = scratch::quiet();
-    scratch::interrupted().map_or_else(|| Ok(scratch::delivering()), Err)
+/// Start the command, or give the status to exit with when it cannot be.
+fn start(child: Child) -> Result<Result<std::process::Child, i32>, Refusal> {
+    // Announced before the spawn, because the child runs before the spawn
+    // returns it, and a signal caught in between is the child's.
+    let quiet = scratch::quiet();
+    if let Some(status) = scratch::interrupted() {
+        return Ok(Err(status));
+    }
+    let starting = scratch::delivering();
+    drop(quiet);
+    crate::core_limit(true);
+    let spawned = child.spawn();
+    crate::core_limit(false);
+    match spawned {
+        Ok(spawned) => {
+            starting.started(spawned.id());
+            Ok(Ok(spawned))
+        }
+        Err(error) => {
+            drop(starting);
+            let Error::CommandUnavailable { status, .. } = error else {
+                return Err(error.into());
+            };
+            reporter::report(&error.into());
+            Ok(Err(status))
+        }
+    }
 }
 
 /// Take `said` as the run's answer to a question two flags answer; both
