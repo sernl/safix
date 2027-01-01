@@ -20,6 +20,22 @@ def shape(node):
     return result
 
 
+# Inputs may gain choices. A report reader needs explicit notice that a
+# vocabulary is open. Keep these exceptions in step with json-output.md.
+def open_choices(path):
+    schema = path.partition("/")[0]
+    return (
+        not schema.endswith(".schema.json")
+        or schema in ("declaration-file.schema.json", "migration-plan.schema.json")
+        or path in {
+            "check.schema.json/properties/findings/items/anyOf",
+            "check.schema.json/$defs/unknownFinding/properties/code/not/enum",
+            "audit.schema.json/properties/targets/propertyNames/enum",
+            "sync.schema.json/properties/targets/propertyNames/enum",
+        }
+    )
+
+
 def changed(old, new, path, keyword=None):
     if type(old) is not type(new):
         return path
@@ -36,11 +52,15 @@ def changed(old, new, path, keyword=None):
             if problem := changed(value, new[key], child, None if names else key):
                 return problem
     elif keyword in ("oneOf", "anyOf"):
+        if len(old) != len(new) and not open_choices(path):
+            return path
         for i, branch in enumerate(old):
             if not any(changed(branch, candidate, path) is None for candidate in new):
                 return f"{path}/{i}"
     elif keyword in ("enum", "required"):
-        if any(item not in new for item in old) or (keyword == "required" and len(old) != len(new)):
+        if len(old) != len(new) and (keyword == "required" or not open_choices(path)):
+            return path
+        if any(item not in new for item in old):
             return path
     elif old != new:
         return path
@@ -63,6 +83,11 @@ def controls():
     assert changed(old, {"properties": {}}, "schema")
     assert changed(old, {"properties": {"description": {"type": "number"}}}, "schema")
     assert changed(old, {**old, "required": ["description"]}, "schema")
+    more = {"enum": ["remaining", "due"]}
+    assert changed({"enum": ["due"]}, more, "list.schema.json/properties/state")
+    assert changed({"enum": ["due"]}, more, "declaration-file.schema.json/properties/state") is None
+    targets = "sync.schema.json/properties/targets/propertyNames"
+    assert changed({"enum": ["pass"]}, {"enum": ["pass", "clan"]}, targets) is None
     assert changed({"default": False}, {"default": 0}, "option")
     assert changed(option({"type": 'one of "a", "b"'}), option({"type": 'one of "b"'}), "option")
     assert changed(option({"type": 'one of "a"'}), option({"type": 'one of "a", "b"'}), "option") is None

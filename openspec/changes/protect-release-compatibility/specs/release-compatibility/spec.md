@@ -11,6 +11,11 @@ Deprecation SHALL name a replacement and retain the old behavior throughout 1.x.
 - **WHEN** an optional flag is added without changing existing forms
 - **THEN** the recorded command forms still pass
 
+#### Scenario: A JSON report gains a field or value
+
+- **WHEN** a report adds an optional field or extends a list of values documented as open
+- **THEN** the comparison accepts the addition but rejects a new value in a closed list
+
 #### Scenario: A recorded interface changes meaning
 
 - **WHEN** a flag changes arity, a refusal is renamed, an option changes default or a schema changes an existing field type

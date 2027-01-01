@@ -14,8 +14,10 @@ For those releases, check the [changelog](../../CHANGELOG.md) and the [upgrade g
 - **Commands.** Existing [commands, flags and exit statuses](cli.md) keep their meaning, as do [refusal codes](refusals.md) and finding codes.
   Branch on the code, not the message.
 - **Automation.** Existing [JSON reports and schemas](json-output.md) keep their fields, types and meanings.
-  Check `schema` before reading a document, allow new optional fields and handle unfamiliar codes explicitly.
-  If you validate every field, use the schema shipped with the command producing the report.
+  A published schema describes the release it ships with.
+  When reading a later 1.x report, check `schema` and ignore unknown fields instead of validating against an older schema.
+  New optional fields are compatible additions.
+  A new value for an existing field such as a status counts as an addition only where the [JSON reference](json-output.md#versions-and-stable-fields) says the list can grow.
 - **Stored files.** Every later 1.x reads what earlier 1.x releases wrote.
   This includes the secrets layout, SOPS and raw age files, public outputs, generator definitions, timestamps, audience records, vault names, `.sops.yaml` rules and the signed records in `.safix/`.
   Reading a project does not convert it.
