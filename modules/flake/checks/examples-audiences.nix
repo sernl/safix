@@ -422,6 +422,9 @@ in
               cd "$work/myapp"
               bash "$harness" "$walk/walk.sh"
               touch "$out"
+              mkdir "$work/start"
+              cd "$work/start"
+              bash "$harness" "$walk/first-steps.sh"
             '';
       }
       # The two NixOS walks evaluate a NixOS host and run nothing a Mac user

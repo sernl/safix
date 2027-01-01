@@ -23,6 +23,13 @@ A change to it is a breaking change whether or not any rust changed.
 - [Debian and RPM packages](docs/guides/install-linux-packages.md) for both Linux architectures and a [Homebrew tap](docs/guides/install-homebrew.md) for Linux and Apple silicon.
 - Releases can carry a separate [notarised macOS download](docs/guides/verifying-a-release.md) without changing the reproducible archive.
 
+### Changed
+
+- Help starts with everyday commands, and running `safix` alone suggests a next step.
+- [Store and share your first secret](docs/tutorials/start.md) covers Linux and macOS.
+- Creating a SOPS file without project rules now directs you to `safix fix` instead of searching a parent directory.
+- [Sync target coverage](docs/reference/cli/password-managers.md#the-targets-at-a-glance), guides and `safix sync --help` identify experimental targets.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

@@ -328,10 +328,9 @@ impl Surroundings<'_> {
             );
         }
         text.push_str(
-            "\n\nName an identity file in SOPS_AGE_KEY_FILE or SAFIX_AGE_KEY_FILE, SSH private \
-             keys in SAFIX_AGE_SSH_KEY_PATHS with ':' between them, or a GnuPG keyring in \
-             GNUPGHOME or SAFIX_GNUPGHOME. Where you hold no identity that opens it, someone \
-             who does has to add your recipient to its audience and run safix fix.",
+            "\n\nRestore your key or ask a holder to add your public recipient and run safix fix.\n\
+             Identity locations: SOPS_AGE_KEY_FILE or SAFIX_AGE_KEY_FILE (age), \
+             SAFIX_AGE_SSH_KEY_PATHS (SSH), GNUPGHOME or SAFIX_GNUPGHOME (GnuPG).",
         );
         text
     }

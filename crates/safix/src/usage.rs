@@ -1,7 +1,7 @@
 //! What `-h` prints, for the subcommands this binary implements.
 //!
 //! Help that was asked for goes to standard output and exits successfully; a
-//! bare `safix` prints [`SCAFFOLD`] to standard error and exits 1. Diagnostic
+//! bare `safix` prints a next step to standard error and exits 1. Diagnostic
 //! prose may evolve; stable refusal codes, not exact terminal wording, are the
 //! contract.
 
@@ -455,50 +455,53 @@ one spelling for everything.
 instead, with the same exit status. A refusal part-way through reports the
 refusal alone, in both modes.
 
+[experimental] means not tested against the named service or current local
+store. These targets may change in a minor release. Please report problems.
+
 \u{2500}\u{2500} the targets \u{2500}\u{2500}
-  clan             a clan var
+  clan             a clan var [experimental]
   keepassxc        an entry of a KeePassXC database
   pass             an entry of a pass store
-  bitwarden        an item of a Bitwarden vault
-  1password        an item of a 1Password vault
+  bitwarden        an item of a Bitwarden vault [experimental]
+  1password        an item of a 1Password vault [experimental]
   secret-service   an item of the desktop keyring
-  lastpass         an account of a LastPass vault
-  protonpass       a login item of a Proton Pass vault
-  dashlane         a credential of a Dashlane vault, read and never written
-  bws              a Bitwarden Secrets Manager secret, read and never written
-  passbolt         a Passbolt resource, read and never written
-  keeper           a Keeper record, read and never written
+  lastpass         an account of a LastPass vault [experimental]
+  protonpass       a login item of a Proton Pass vault [experimental]
+  dashlane         a credential of a Dashlane vault, read and never written [experimental]
+  bws              a Bitwarden Secrets Manager secret, read and never written [experimental]
+  passbolt         a Passbolt resource, read and never written [experimental]
+  keeper           a Keeper record, read and never written [experimental]
   sops-file        a value in a SOPS file safix does not govern
   age-dotenv       a line of a dotenv file encrypted with age
   gopass           an entry of a gopass store
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
-  kubernetes       a key of a Kubernetes Secret
-  macos-keychain   an item of a macOS keychain
-  setec            a secret on a setec server
+  kubernetes       a key of a Kubernetes Secret [experimental]
+  macos-keychain   an item of a macOS keychain [experimental]
+  setec            a secret on a setec server [experimental]
   openbao          a key of a secret on an OpenBao server
-  hashicorp-vault  a key of a secret on a HashiCorp Vault server
-  aws-secrets-manager
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server [experimental]
+  aws-secrets-manager [experimental]
                    a secret in AWS Secrets Manager
-  aws-parameter-store
+  aws-parameter-store [experimental]
                    a parameter in AWS Systems Manager Parameter Store
-  google-secret-manager
+  google-secret-manager [experimental]
                    a secret in Google Secret Manager
-  azure-key-vault  a secret in an Azure key vault
-  scaleway-secret-manager
+  azure-key-vault  a secret in an Azure key vault [experimental]
+  scaleway-secret-manager [experimental]
                    a secret in Scaleway Secret Manager
-  doppler          a secret of a Doppler config
-  infisical        a secret of an Infisical folder
-  fly              a Fly.io app secret, created where absent and never read
-  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+  doppler          a secret of a Doppler config [experimental]
+  infisical        a secret of an Infisical folder [experimental]
+  fly              a Fly.io app secret, created where absent and never read [experimental]
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and [experimental]
                    never read
-  cloudflare-worker
+  cloudflare-worker [experimental]
                    a secret of one Cloudflare Worker, added to a new version
                    and left undeployed
-  vercel           a sensitive Vercel environment variable, created where
+  vercel           a sensitive Vercel environment variable, created where [experimental]
                    absent and never read
-  gitlab           a GitLab CI/CD variable, created where absent and read
-  heroku           a config var of a Heroku app, restarted by every change
+  gitlab           a GitLab CI/CD variable, created where absent and read [experimental]
+  heroku           a config var of a Heroku app, restarted by every change [experimental]
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -2211,206 +2214,67 @@ binary, so it needs no repository, no nix and no identity.
 ";
 
 pub const SCAFFOLD: &str = "\
-safix \u{2014} secrets by declaration name, with explicit migration and key custody.
+safix — store secrets encrypted in Git and choose who can read them.
 
-  safix init     [--from <dotenv>] [...]            declare a project in safix.toml
-  safix set      [<user>] <name>                    write a value you type
-  safix set      --missing [<user>]                 every required entry without a value
-  safix import   [--only <key>]... [<user>] <file>|-
-                                                    bring a dotenv or JSON file into custody
-  safix edit     [<user>] [<name>]                  author a value in your editor
-  safix get      [<user>] <name>                    decrypt one key to stdout
-  safix view     [<user>] [<name>]                  browse and read, with a preview
-  safix run      --scope <s>|--only <n>...|--all [<user>] -- <command>
-                                                    start a command with entries in its environment
-  safix env      --scope <s>|--only <n>...|--all --format <f> [<user>]
-                                                    print entries for another program to read
-  safix credential aws|cargo|terraform --scope <s>|--only <n>...|--all
-                                                    answer a tool's credential helper protocol
-  safix list     [<user>]                           every name a user holds
-  safix log      [--name <n>] [--verb <v>] [-n <c>] what was revealed, when and why
-  safix generate [--regenerate] [--yes] [<user>] [<name>]
-                                                    mint values from generators
-  safix check    [<user>]                           report drift, change nothing
-  safix sign     <file> | --adopt | --roster | --declarations | --new-roster  review and sign files, declarations or the roster
-                 --machine NAME | --user PERSON [--machine NAME]  review an installation plan
-  safix trust    [--show | --forget]                compare and remember signer fingerprints
-  safix fix      [--yes]                            converge policy and ciphertext
-  safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts
-  safix merge    --ours-all [--accept-recipients] | --theirs-all [--accept-recipients] | --setup
-  safix prune    [--yes]                            remove generated files no declaration names
-  safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
-  safix sync     [<target>] [<mapping>...]          converge declared relationships
-                 <target> is clan, keepassxc, pass, bitwarden, 1password or
-                 another store; safix sync -h lists them
-  safix keygen   [--kind age [--classic]|pgp] [...] create a protected local identity
-  safix migrate [--abandon] <plan.json>            convert and verify before publishing
-  safix migrate plan --from <tool> --out <dir> [...]
-                                                    write a plan from another tool
-  safix identity backup|restore [...]              verified independent recovery
-  safix adduser  <name> <recipient> [...]           declare a person who holds none
-  safix enroll   [<user>] [--serial <n>] [...]      a hardware key, proven
-  safix group    add|remove <group> <subject>       edit a group's membership
-  safix rotate   [--due] [--yes] [<user>] [<name>]  mint a new value for an aged one
-  safix rotation set|unset <user> <name> [<policy>]
-                                                    declare how long a value lives
-  safix upload   <machine> --directory DIR | --to ADDRESS
-                                                    seed a machine's host identity
-  safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
-  safix deploy   <name> --to ADDRESS                install a bundle over SSH
-  safix host     setup|trust|update|rollback|status|remove manage local installation at boot or login
-  safix completions bash|zsh|fish|nushell
-                                                    print a shell's completion script
-  safix schema   [<name>]                           print a published JSON Schema
-  safix provider [register | allow|revoke <directory>]
-                                                    serve secretspec's safix:// provider
-  safix install  <manifest> [--check-mode=...] [--dry-run]
-                                                    what an activation runs
+Everyday commands
+  safix init         start a project in safix.toml
+  safix fix          update encryption rules after changing who can read a secret
+  safix set          store or replace a value without echoing it
+  safix list         show the names you can use
+  safix run          give a command only the secrets it needs
 
-\u{2500}\u{2500} global options \u{2500}\u{2500}
-  --entry <file>          evaluate <file> instead of the repository's flake
-  --nixpkgs <flake-ref>   generate's sandbox resolves its tools against this
-                          flake reference instead of the declaring one
-  --profile <name>        read the names of a declaration file's <name>
-                          profile rather than its default one
+Example: safix run --only api_token -- ./my-app
+Use safix <command> --help for options and examples.
+
+Read and write
+  safix import       bring a dotenv or JSON file into custody
+  safix edit         author a value in your editor
+  safix get          decrypt one key to stdout
+  safix view         browse and read, with a preview
+  safix env          print entries for another program to read
+  safix credential   answer a tool's credential helper protocol
+  safix generate     mint values from generators
+  safix log          what was revealed, when and why
+
+Review and repair
+  safix check        report drift, change nothing
+  safix merge        resolve encrypted Git conflicts
+  safix prune        remove generated files no declaration names
+  safix sign         review and sign files, declarations or the roster
+  safix trust        compare and remember signer fingerprints
+
+Share and recover
+  safix keygen       create a protected local identity
+  safix identity     verified independent recovery
+  safix adduser      declare a person who holds none
+  safix group        edit a group's membership
+  safix enroll       a hardware key, proven
+  safix rotate       mint a new value for an aged one
+  safix rotation     declare how long a value lives
+
+Move and sync
+  safix migrate      convert and verify before publishing
+  safix audit        report bridge or mirror drift
+  safix sync         converge declared relationships
+
+Install on a machine
+  safix upload       seed a machine's host identity
+  safix bundle       write a ciphertext-only installation bundle
+  safix deploy       install a bundle over SSH
+  safix host         manage local installation at boot or login
+  safix install      what an activation runs
+
+Tools
+  safix completions  print a shell's completion script
+  safix schema       print a published JSON Schema
+  safix provider     serve secretspec's safix:// provider
+
+Global options
+  --entry <file>          use this declaration file or Nix entry
+  --nixpkgs <flake-ref>   resolve sandbox tools for generate
+  --profile <name>        select a profile in the declaration file
   --allow-older           accept and report older signed files for this run
   --accept-recipients     approve only a list of new recipients you just read
-
-SAFIX_ENTRY, SAFIX_NIXPKGS and SAFIX_PROFILE set the same three, and the flag
-wins when both a flag and its variable are given. An --entry ending in .toml
-is a declaration file, resolved without nix; without --entry, a safix.toml at
-the repository root is one. adduser, enroll, group and rotation edit TOML
-or nix declarations. upload reads a machine from either form.
-Every subcommand but generate
-behaves identically under --entry as against a flake; generate is
-the exception and, for a generator that runs in the sandbox, refuses under
---entry with neither --nixpkgs nor SAFIX_NIXPKGS set, naming both remedies.
-Neither option changes where a run
-stages or commits: that root is still the one git reports for the current
-directory, or the one SAFIX_REPO_ROOT names instead.
-
-SAFIX_VAULT_ROOT names a second, mutable working tree for a declared
-flake.safix.vault: unset and unread when no vault is declared, and
-required whenever one is \u{2014} every ciphertext write, public output and
-generator definition record lands there instead of the declaration root.
-
-<user> defaults to $USER when flake.safix.users declares them, and otherwise to
-the sole declared holder when there is exactly one.
-
-The file, the key inside it and the recipients all come from
-flake.safix.lib.placements. A name no declaration covers is refused rather than
-given a destination.
-
-`safix <subcommand> -h` explains one of them.
-
-\u{2500}\u{2500} narrowing an audience is not revocation \u{2500}\u{2500}
-Removing someone from an audience stops future encryptions reaching them. It
-takes nothing back: they have already read every value in every file they could
-open, and only minting a new value revokes it. `safix fix` re-wraps each
-governed file's data key to the audience now declared, which aligns ciphertext
-with policy and is explicitly not revocation; a file it takes someone out of
-also gets a new data key, so a value written into it afterwards is out of
-their reach.
-
-\u{2500}\u{2500} who may scaffold for whom \u{2500}\u{2500}
-`flake.safix.organizations.<o>.managers` names the people who scaffold for an
-organization, and a person's own `flake.safix.users.<u>.managedBy` consents to
-that. Where both are declared, `safix enroll`, `safix group` and `safix rotation`
-accept those managers and refuse anybody else, judged against the identity the
-resulting commit will carry — there is no flag naming somebody else, because a
-scaffold and its attribution must not be able to disagree.
-
-Those refusals bind the cooperative path and are not authorization. The tree is
-the authorization: anyone who can commit can edit these declarations by hand,
-evaluation refuses structure rather than people, and no delegation record places a
-key in any audience. A person no organization manages is scaffolded by whoever can
-commit, exactly as before.
-
-\u{2500}\u{2500} what sync's clan target is, and is not \u{2500}\u{2500}
-`sync clan` moves values across the clan boundary, one declared mapping at a
-time, each in its own declared direction. It is not a plaintext dump and
-restore: clan's own `vars export` writes every machine's vars, secret ones
-included, to plaintext on disk, and that tree outlives the migration that
-justified it, on a disk \u{2014} the shape this command exists to avoid. There
-is nothing here that writes one.
-
-`safix audit` is the report over the same declarations: it compares both
-sides of every mapping, on every target, and writes nothing. It is separate
-from `check` because it needs what `check` refuses \u{2014} a decryption of the
-safix side, and the other store's own password, session or credentials.
-
-\u{2500}\u{2500} what sync's keepassxc target is, and how it differs from the clan target \u{2500}\u{2500}
-`sync keepassxc` converges declared safix entries with entries in your
-password database, which is where a credential a person types goes. Each
-mapping declares its own mode \u{2014} one-way in either direction, two-way, or
-backup \u{2014} so one run can push some entries and pull others. No mode deletes
-anything on either side.
-
-It is not a second bridge with a different far end. The clan target moves
-values between two tools that both hold them for programs; this target ends
-the drift between a value a program reads and the same value a person reads.
-Its report is the same `audit`/`sync` verbs' own, over the second target,
-rather than more rows in `check`.
-
-\u{2500}\u{2500} what sync's bitwarden target is \u{2500}\u{2500}
-`sync bitwarden` converges declared safix entries with items in the vault your
-people read on a phone. Each mapping declares its own folder, item name, mode
-and fields, so one run can push some items and pull others; no mode deletes an
-item, a folder or a field.
-
-The client is unlocked and never logged in: a client that is not logged in
-refuses, naming logging in as your own act. The master password travels standard
-input alone, and the session key the unlock returns travels the environment of
-the children that need it and nothing else \u{2014} a deliberate narrowing, because
-this client offers no third channel and an argument vector is the worse of the
-two exposures. Exactly one refresh precedes the first read, and a failed one
-refuses every mapping rather than comparing against a copy that may predate
-another device's change.
-
-An item is addressed by folder and name, never by the vault's own identifier, and
-an address matching two items is refused rather than resolved. The two-way memory
-is a hidden custom field of the mapped item itself, written in the same item
-write as the value, so nothing is reserved and any item name is yours to declare.
-Tags are refused at evaluation: this vault has no tag concept.
-
-No check of this repository drives a real `bw`. The client cannot authenticate
-without a network and a nix build has none, and that absence is recorded where
-this target's checks live rather than left silent.
-
-\u{2500}\u{2500} what sync's 1password target is \u{2500}\u{2500}
-`sync 1password` converges declared safix entries with items in your 1Password
-vaults \u{2014} the other place a person-read credential lives. Each mapping declares
-its own vault, item, mode and fields, so one run can push some items and pull
-others; no mode deletes an item, a field or a vault.
-
-The value and all four fields travel standard input as one item payload, never
-an argument vector. The two-way memory is a concealed field of the mapped item
-itself, so nothing is reserved and any item name is yours to declare. The
-session is the operator's: safix signs nothing in. A failure against the service
-refuses its own mapping and does not end the run.
-
-No check of this repository drives a real `op`. The package is unfree, there is
-no self-hostable server, and every authentication path needs the network; each
-of the three alone is sufficient, and none of them expires.
-
-\u{2500}\u{2500} verbs retired, reserved, or narrower here than in clan \u{2500}\u{2500}
-  export   retired permanently. clan's own vars export writes every machine's
-           vars to plaintext on disk, which is the bulk dump safix's
-           design refuses to build on either side of the boundary; sync clan
-           moves one declared mapping at a time, encrypted, and always did.
-           env prints a chosen selection to standard output for one program
-           to read, and run hands one to a child process; neither writes a
-           file a run leaves behind.
-  import   built, and narrower than a bulk restore: it reads a dotenv or JSON
-           source into memory and writes each key under the entry that
-           delivers it, one commit per entry, never replacing a held value.
-           Its inverse is run or env, not a file; export stays retired.
-  upload   moves only a machine's own host identity, once, before that
-           machine's first activation \u{2014} not clan's ongoing vars-delivery verb
-           of the same name. No verb here delivers a secret's value to a
-           machine on an ongoing basis: activation already does, through `safix install`
-           reading the manifest safix's own nix half built, once a machine
-           holds the identity this verb seeds.
 ";
 
 /// `safix rotate -h`.

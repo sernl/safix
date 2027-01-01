@@ -18,9 +18,10 @@ $ safix import .env --delete-source
 $ safix run --all -- printenv DATABASE_URL API_TOKEN
 ```
 
-Put your own name after `--user`, and your own command after `--`.
+The example prints made-up values only.
+For a real file, put your own name after `--user` and replace `printenv DATABASE_URL API_TOKEN` with your program before running anything.
 In a coding agent's session the last command also needs `--reason "<why>"`; see [The access log](../concepts/access-log.md#reasons).
-The [tutorial without Nix](../tutorials/first-secret-without-nix.md) runs these three commands step by step and shows what each prints.
+[Inspect the import](../tutorials/first-secret-without-nix.md) to check what was written and read the access log.
 
 ## Declaring the names
 
@@ -117,7 +118,7 @@ It also warns when the file is staged, or neither tracked nor ignored.
 
 ## Adding a teammate
 
-Ask Bob to run `safix keygen` on his own machine and send you only the public recipient.
+Ask Bob to run `safix keygen --kind age` on his own machine and send you only the public recipient.
 Check it with him over a second channel, then run `safix adduser bob <recipient>` with that recipient.
 Review the path in the plan before confirming.
 

@@ -195,11 +195,8 @@ impl Sops {
     /// beside the others. The document holds a missing-value placeholder;
     /// format-aware candidate writing replaces it with the secret.
     ///
-    /// `config` names a rendering to read creation rules from in place of the
-    /// upward search from `root` — the disposable rules for a
-    /// vault-rooted document, whose vault working tree carries no committed
-    /// `.sops.yaml` at all. `None` for a declaration-rooted document, which
-    /// still has one to be found upward from `root`.
+    /// A vault uses disposable rules. Otherwise only the project's policy
+    /// may supply recipients, never an ancestor's policy.
     ///
     /// sops's standard error is captured rather than inherited, because one line
     /// of it is a refusal this runtime intercepts and rewords. The rest is
@@ -219,6 +216,13 @@ impl Sops {
         destination: &Path,
         config: Option<&Path>,
     ) -> Result<()> {
+        let policy = root.join(".sops.yaml");
+        let config = config.unwrap_or(&policy);
+        if !config.is_file() {
+            return Err(Error::NoCreationRule {
+                file: relative.to_owned(),
+            });
+        }
         let document = serde_json::to_vec(&BTreeMap::from([(key, "")])).map_err(|cause| {
             Error::SopsKeyIndex {
                 key: key.to_owned(),
@@ -236,9 +240,7 @@ impl Sops {
 
         let mut command =
             self.command_for(None, &crate::ciphertext::Identities::from_environment()?);
-        if let Some(config) = config {
-            command.arg("--config").arg(config);
-        }
+        command.arg("--config").arg(config);
         let mut child = command
             .arg("encrypt")
             .arg("--filename-override")

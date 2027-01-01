@@ -2,6 +2,10 @@
 title: "Syncing to password managers"
 ---
 
+> **Experimental:** `clan`, `bitwarden`, `1password`.
+> These targets may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to keep a declared entry and one entry in another store from drifting apart.
@@ -420,33 +424,7 @@ No verb this target issues deletes anything.
 
 ### The other targets
 
-Each has a page of its own, and [the table of every target](../reference/cli/password-managers.md#the-targets-at-a-glance) says which tool each runs, how a value travels and what was observed; the modes, the conflict rule and the shared refusals above hold for all of them.
-
-| Target | Modes | Page |
-| --- | --- | --- |
-| `lastpass` | all four | [Syncing with LastPass](lastpass.md) |
-| `protonpass` | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; an existing item is never changed | [Syncing with Proton Pass](proton-pass.md) |
-| `dashlane` | `dashlane-to-safix` | [Reading from Dashlane](dashlane.md) |
-| `bws` | `bws-to-safix` | [Reading from Bitwarden Secrets Manager](bitwarden-secrets-manager.md) |
-| `passbolt` | `passbolt-to-safix` | [Reading from Passbolt](passbolt.md) |
-| `keeper` | `keeper-to-safix` | [Reading from Keeper](keeper.md) |
-| `secret-service` | all four | [Syncing with the desktop keyring](secret-service.md) |
-| `macos-keychain` | all four | [Syncing with the macOS keychain](macos-keychain.md) |
-| `gopass`, `passage` | all four | [Syncing with gopass and passage](gopass-and-passage.md) |
-| `sops-file` | all four | [Syncing with a SOPS file safix does not govern](sops-files.md) |
-| `age-dotenv` | all four; the three that write need the file's recipient list | [Syncing with an age-encrypted dotenv file](age-dotenv.md) |
-| `ejson` | `ejson-to-safix` | [Reading an EJSON file](ejson.md) |
-| `kubernetes` | all four | [Syncing with a Kubernetes Secret](kubernetes.md) |
-| `setec` | all four | [Syncing with setec](setec.md) |
-| `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store` | all four | [Syncing to secret servers and cloud secret stores](secret-servers.md) |
-| `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager` | all four | [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md) |
-| `doppler`, `infisical` | all four | [Syncing to Doppler and Infisical](doppler-and-infisical.md) |
-| `fly` | `backup` | [Copying a value into Fly.io app secrets](fly-secrets.md) |
-| `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
-| `cloudflare-worker` | `backup` | [Staging a Cloudflare Worker's secret](cloudflare-worker-secrets.md) |
-| `vercel` | `backup` | [Copying a value into Vercel environment variables](vercel-environment-variables.md) |
-| `gitlab` | `backup`, `gitlab-to-safix` | [Syncing with GitLab CI/CD variables](gitlab-variables.md) |
-| `heroku` | all four; a sync that writes restarts the app | [Syncing with Heroku config vars](heroku-config-vars.md) |
+[Compare every target](../reference/cli/password-managers.md#the-targets-at-a-glance) for its guide, modes, data transfer and test coverage.
 
 ## `audit` against `check`
 

@@ -505,13 +505,7 @@ pub enum Error {
 
     /// The target file has changes a commit here would sweep up.
     #[error(
-        "{file} already has uncommitted changes:\n\
-        \n\
-        {status}\n\
-        \n\
-        This commits the file it writes, so committing it now would carry that\n\
-        change under a message naming only one secret. Commit or discard it\n\
-        first, then re-run."
+        "{file} already has uncommitted changes; review and commit or discard them before retrying.\n{status}"
     )]
     UncommittedChanges {
         /// The repository-relative path.
@@ -597,16 +591,7 @@ pub enum Error {
 
     /// No creation rule covers the path a new file would occupy.
     #[error(
-        ".sops.yaml has no creation rule for {file}\n\
-        \n\
-        The recipient policy is generated from the declarations, and a file with\n\
-        no rule must fail closed rather than acquire a default recipient set:\n\
-        there is deliberately no catch-all rule to fall back on.\n\
-        \n\
-        Regenerate it, review the diff, then re-run:\n\
-        \n\
-        \x20   safix fix\n\
-        \x20   git diff .sops.yaml"
+        ".sops.yaml has no creation rule for {file}; run safix fix, review and commit the policy, then retry."
     )]
     NoCreationRule {
         /// The repository-relative path the file would occupy.
@@ -629,7 +614,9 @@ pub enum Error {
     /// The reason is sops's own text, carried rather than summarized: this is
     /// the one sops failure the runtime intercepts instead of letting through,
     /// and intercepting it must not cost the operator what sops said.
-    #[error("sops could not create {file}:\n{output}")]
+    #[error(
+        "sops could not create {file}; check the recipients and run safix fix before retrying:\n{output}"
+    )]
     SopsCreateFailed {
         /// The repository-relative path.
         file: String,
@@ -3908,10 +3895,8 @@ mod tests {
             declarations: Declared::Flake,
         };
         let rendered = refusal.to_string();
-        assert!(rendered.contains(
-            "  3. flake.safix.users.<owner>.sharedWith.carol.api-token — granted from outside\n"
-        ));
-        assert!(rendered.ends_with("Names flake.safix.users.carol holds:"));
+        assert!(rendered.contains("flake.safix.users.<owner>.sharedWith.carol.api-token"));
+        assert!(rendered.contains("safix list"));
     }
 
     #[test]

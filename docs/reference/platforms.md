@@ -14,7 +14,7 @@ The two machines need not use the same installer.
 | [macOS without Nix](../guides/macs-without-nix.md) | `safix.toml`, or a bundle built elsewhere from a flake | A launchd daemon at boot or an agent at login |
 | [NixOS](../tutorials/first-secret.md) | A flake with Nix declarations or `safix.toml` | Activation scripts or systemd units |
 | [nix-darwin](../guides/nix-darwin.md) | The same flake forms | Activation and a launchd daemon |
-| [home-manager](../../README.md#home-manager) | The same flake forms | A personal activation on Linux or macOS |
+| [home-manager](../../examples/home-manager) | The same flake forms | A personal activation on Linux or macOS |
 | [System Manager](../guides/system-manager.md) | The same flake forms | System units on a Linux distribution with systemd |
 | [Repository only](../tutorials/first-secret-without-nix.md) | `safix.toml`, or a flake with Nix installed | No service or permanent store |
 
@@ -51,7 +51,7 @@ A link to another column points to the installer to use instead.
 | Task | NixOS | nix-darwin | home-manager | System Manager | Linux without Nix | macOS without Nix | Repository only |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Install for a service at boot | Yes | Yes | [Use a machine installer](#choose-where-the-value-should-appear) | Yes | Yes | Yes | [Deploy to a host](cli/hosts.md#deploy) |
-| Install for one account | [home-manager](../../README.md#home-manager) | [home-manager](../../README.md#home-manager) | Yes | [home-manager](../../README.md#home-manager) | [systemd user manager](../guides/servers-without-nix.md#one-person) | [Login agent](../guides/macs-without-nix.md#install-for-one-account) | [One process](../guides/process-delivery.md) |
+| Install for one account | [home-manager](../../examples/home-manager) | [home-manager](../../examples/home-manager) | Yes | [home-manager](../../examples/home-manager) | [systemd user manager](../guides/servers-without-nix.md#one-person) | [Login agent](../guides/macs-without-nix.md#install-for-one-account) | [One process](../guides/process-delivery.md) |
 | Render [templates](profile-options.md#templates) and place links or copies | Yes | Yes | Yes | Yes | Yes | Yes | [Process files only](../guides/process-delivery.md) |
 | [Extract certificates and keys](../guides/certificates-and-keys.md) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | [Refuse unsigned or older files](../guides/signing.md) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [Installing and booting](../guides/signing.md#sign-an-installation-plan) | [Installing and booting](../guides/signing.md#sign-an-installation-plan) | [Every read](../guides/signing.md) |

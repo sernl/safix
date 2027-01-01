@@ -146,7 +146,13 @@ fn help_of(error: &Error) -> Option<&'static str> {
             Some("nix has already said why on its own standard error, above this.")
         }
         Error::NotInsideRepository => {
-            Some("run this inside the repository holding the declarations, or set SAFIX_REPO_ROOT.")
+            Some("change to your project's Git directory or run git init to start one here.")
+        }
+        Error::GitCommandFailed { arguments } if arguments == "rev-parse --show-toplevel" => {
+            Some("change to your project's Git directory or run git init to start one here.")
+        }
+        Error::GitCommandFailed { arguments } if arguments == "var GIT_AUTHOR_IDENT" => {
+            Some("configure your Git user.name and user.email before committing.")
         }
         _ => None,
     }

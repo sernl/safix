@@ -1,29 +1,14 @@
 ---
-title: "Your first secret without Nix"
+title: "Inspect an import and its access log"
 ---
 
-To install a value at boot, start with [a Linux server](../guides/servers-without-nix.md) or [a Mac](../guides/macs-without-nix.md).
-If you do not yet have an encrypted project, start here and use the same project for either machine.
-For a NixOS flake, follow [Your first secret](first-secret.md).
+For a new project, [store and share your first secret](start.md).
+Here you will inspect a project after [importing a dotenv file](../guides/onboarding-an-existing-project.md), then restrict what a program can see.
+Use only made-up values: this exercise displays them.
 
-## What you will have at the end
+## Import the sample
 
-This lesson takes a project whose secrets sit in a plaintext `.env` file to one whose values are encrypted in git and handed to a process by `safix run`.
-It uses no Nix: the declarations are a `safix.toml` file at the root of the repository.
-
-You will declare one person, `alice`, and three entries: two brought in from `.env` and one typed by hand.
-Every command below is a line of [`examples/without-nix/walk.sh`](../../examples/without-nix/walk.sh), which this repository runs against the built command.
-The output is from one such run, with the scratch home directory shown as `~`; commit hashes, times and the recipient differ on every run.
-
-## Before you start
-
-You need `safix`, `sops`, `age` and `git` on your `PATH`; [Installing without Nix](../../README.md#installing-without-nix) says how to get them and which versions.
-You need a git repository with a commit identity, and a `.env` file that git ignores.
-To mint the default hybrid identity, use age 1.3.0 or later and sops 3.12.0 or later.
-If your distribution ships an older age, such as 1.2.1, run `safix init --classic --from .env --user alice` in step 1 to mint a classic X25519 identity instead.
-Without `--classic`, an older `age-keygen` produces the wrong kind and safix stops with `safix::keygen_kind_mismatch` without appending it.
-
-The project in this lesson starts like this:
+Start in a Git project with the following ignored file:
 
 ```console title="examples/without-nix/walk.sh#start"
 $ cat .gitignore
@@ -33,76 +18,11 @@ DATABASE_URL=postgres://app:s3cret@localhost/app
 API_TOKEN=tok_3f9a1c
 ```
 
-If `.env` is neither ignored nor tracked, `safix init` warns that a later `git add` would commit every value in it.
+Follow [the three import commands](../guides/onboarding-an-existing-project.md#the-three-commands) as Alice.
+The sample uses `printenv` to display both variables.
+In a real project use your application instead: printed values remain in terminal history.
 
-## Step 1: declare the names
-
-```console title="examples/without-nix/walk.sh#init"
-$ safix init --from .env --user alice
-safix: init writes safix.toml and .sops.yaml and commits them, declaring
-  alice, with a new age identity minted on this machine
-and 2 entries in the default profile, by name only:
-  DATABASE_URL (line 1)
-  API_TOKEN (line 2)
-  write these? [y/N] y
-safix: minted an identity for alice and appended it to ~/.config/sops/age/keys.txt; the private half stays there and is not printed
-  committed b57e76d — the value is not in the message.
-
-Next, bring the values into custody and remove the plaintext, then run with them:
-
-    safix import .env --delete-source
-    safix run --all -- <command>
-```
-
-`init` read `.env` only to find the names, and wrote no value anywhere.
-`--user alice` names the person; without it, `init` uses your login name.
-The project is named for the repository's directory unless `--project` names another.
-This machine held no identity yet, so `init` minted one and appended it to the identity file, which it never truncates.
-
-The hybrid recipient begins `age1pq1` and runs to about 2,000 characters.
-Use `--classic` if you plan to share a raw age file with a machine that uses a classic recipient.
-
-## Step 2: bring the values in
-
-```console title="examples/without-nix/walk.sh#import"
-$ safix import .env --delete-source
-  DATABASE_URL -> database_url in secrets/safix/users/alice/secrets.yaml [database_url]: import
-  API_TOKEN -> api_token in secrets/safix/users/alice/secrets.yaml [api_token]: import
-safix: database_url (private, owner alice) -> secrets/safix/users/alice/secrets.yaml [database_url]
-  secrets/safix/users/alice/secrets.yaml does not exist yet; creating it through sops so the creation rules apply.
-  committed 3f54f15 — the value is not in the message.
-safix: api_token (private, owner alice) -> secrets/safix/users/alice/secrets.yaml [api_token]
-  committed 4c78cea — the value is not in the message.
-safix: 2 imported, 0 already held, 0 held with a different value, 0 empty
-  every one of its 2 key(s) is in custody; delete .env? [y/N] y
-safix: deleted .env. It was unlinked, not overwritten: copies in backups, in an editor's history, and in the disk blocks it used are outside what this removed.
-```
-
-The first two lines are the plan: each key, the entry and file it goes to, and what will happen to it.
-No value is printed.
-
-`--delete-source` removed `.env` only after decrypting each committed value and comparing it with the file, and only after asking.
-As the last line says, removing a file does not erase it from backups or from the disk.
-A `.env` that was ever committed is still in the repository's history and in every clone; its values have to be replaced where they were issued and set again, as [Onboarding an existing project](../guides/onboarding-an-existing-project.md#when-the-file-was-committed) describes.
-
-## Step 3: run a program with the values
-
-```console title="examples/without-nix/walk.sh#run"
-$ safix run --all -- printenv DATABASE_URL API_TOKEN
-safix: recording each value revealed in ~/.local/state/safix/access.jsonl; read it with safix log. [access_log] in ~/.config/safix/config.toml turns it off.
-postgres://app:s3cret@localhost/app
-tok_3f9a1c
-```
-
-`run` decrypted both values and started `printenv` with them in its environment, under the variables `.env` used.
-The first line appears once, the first time anything reveals a value; Step 6 reads that log.
-
-`printenv` printed the values, so they are now on your terminal and in its scrollback.
-In normal use the command is your program, and the values stay in its environment for as long as it runs.
-There they are readable by the program, by every process it starts, by other processes running as you through `/proc/<pid>/environ`, and by root.
-safix itself writes no value to its own output.
-
-## Step 4: read what was written
+## Read what was written
 
 ```console title="examples/without-nix/walk.sh#written"
 $ cat safix.toml
@@ -150,7 +70,7 @@ $ safix run --only api_token -- sh -c 'echo "${DATABASE_URL:-unset} ${API_TOKEN:
 unset set
 ```
 
-## Step 5: a value that was never in a file
+## Add a value that was never in a file
 
 Declare a new entry by adding a line to `safix.toml` and committing it:
 
@@ -197,7 +117,7 @@ It committed the encrypted file and the timestamp record, and nothing else.
 
 A value safix can mint itself, such as a random password or an SSH key, needs no typing; [Generators](../guides/generators.md#typed-generators) shows the `safix.toml` form.
 
-## Step 6: read the access log
+## Read the access log
 
 Every command that reveals a value, `run`, `env`, `get` and `view` among them, writes a record before it decrypts anything.
 
@@ -232,7 +152,7 @@ TIME                  VERB  MODE   HOLDER  ENTRY                                
 2026-12-14T13:43:39Z  run   named  alice   api_token,database_url,session_secret  allowed                           claude-code  reproduce the login bug
 ```
 
-The second run printed the value typed in Step 5.
+The second run printed the value you typed.
 The log is a record, not a lock.
 It lives in a file you own, and anyone who holds your identity can decrypt the files with sops directly and leave no record; [The access log](../concepts/access-log.md) says what it does and does not show.
 

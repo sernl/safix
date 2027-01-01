@@ -2,6 +2,10 @@
 title: "Syncing to Google, Azure and Scaleway secret stores"
 ---
 
+> **Experimental:** `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`.
+> These targets may change in a minor release.
+> Please report problems after checking [what was tested](../reference/cli/password-managers.md#the-targets-at-a-glance).
+
 ## What you will have
 
 This page shows you how to keep a declared entry and a secret in Google Secret Manager, Azure Key Vault or Scaleway Secret Manager from drifting apart.

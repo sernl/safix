@@ -311,7 +311,7 @@ fn the_card_session_word_is_offered_nowhere() {
 
 /// Help that was asked for is the run's output: on standard output, alone,
 /// with status 0, so `safix -h | less` pages it. A bare `safix` asked for
-/// nothing and is refused, so its list stays on standard error with status 1,
+/// nothing and is refused, so its hint stays on standard error with status 1,
 /// as does a word that names no subcommand.
 #[test]
 fn requested_help_is_on_standard_output_and_a_bare_run_is_not() {
@@ -379,11 +379,38 @@ fn requested_help_is_on_standard_output_and_a_bare_run_is_not() {
             arguments.join(" ")
         );
     }
-    assert_eq!(
-        run(&[]).stderr,
-        general.stdout,
-        "a bare `safix` and `safix --help` print different lists"
-    );
+    let help = String::from_utf8_lossy(&general.stdout);
+    let first = help.split_once("Example:").expect("missing example").0;
+    for command in ["init", "fix", "set", "list", "run"] {
+        assert!(first.contains(&format!("safix {command} ")), "{first}");
+    }
+    assert!(!first.contains("safix deploy"));
+}
+
+#[test]
+fn bare_invocation_offers_one_step_without_evaluating_the_project() {
+    let project = Project::new("hint").unwrap();
+    let hint = |directory: &Path, expected: &str| {
+        let output = harness::confined(harness::safix())
+            .env_clear()
+            .env("HOME", &project.directory)
+            .env("SAFIX_NIX", project.directory.join("nix"))
+            .current_dir(directory)
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(message.lines().count(), 1, "{message}");
+        assert!(message.contains(expected), "{message}");
+    };
+    hint(&project.directory, "git init");
+    hint(&project.repository, "safix init");
+    std::fs::write(project.repository.join("safix.toml"), "").unwrap();
+    hint(&project.repository, "safix keygen --kind age");
+    let keys = project.directory.join(".config/sops/age");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("keys.txt"), "location only").unwrap();
+    hint(&project.repository.join("answers"), "safix list");
+    assert_eq!(project.evaluations(), 0);
 }
 
 /// An evaluation that fails is an empty answer, never a refusal drawn over
