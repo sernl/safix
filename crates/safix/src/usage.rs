@@ -2003,6 +2003,8 @@ Preview offline with --dry-run. Review all changed plans before connecting.
 The first reachable machine must succeed before the rest run (default: 4 at once).
 --keep-going tries another first machine on connection failure and continues
 after later failures. Interrupt to stop starting transfers and wait for running ones.
+SSH can prompt for one target. For several, load keys into an SSH agent or
+open shared connections first. Check safix host status if a reply is lost.
 Unless using --user or root@host, the remote account needs sudo -n.
 For signed projects, establish host trust on the receiving machine first.
 ";

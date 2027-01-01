@@ -78,7 +78,10 @@ Set `deploy_to` in the machine declaration (`deployTo` in Nix).
 For one named target, `--to` supplies or overrides the address.
 Use a host or `user@host`, not an option string.
 Configure the port, client identity and host alias in your SSH configuration.
-Host key checking is strict and SSH cannot prompt for credentials.
+Host key checking is strict.
+For one target SSH runs in the foreground and can prompt for credentials.
+For several, load the key into an SSH agent or open shared connections before starting.
+Safix can use an existing SSH control socket but does not create one.
 `--user` and `--machine` select entries as for `bundle`.
 The remote command runs as the login user for a user deployment, as root for `root@HOST`, otherwise through `sudo -n`.
 
@@ -87,7 +90,8 @@ If it succeeds, up to four more run at once; use `--jobs` N to change this limit
 After a failure, running transfers finish but no new ones start.
 With `--keep-going`, an unreachable first machine gives the next machine the first turn, and failures after the first success do not stop the rest.
 A first installation that fails, a host key refusal or an uncertain first result still stops the run.
-An interrupt stops new transfers and waits for those already running.
+During a rollout, an interrupt stops new transfers and waits for those already running.
+For a single target it also interrupts the foreground SSH client.
 
 `--dry-run` shows destinations, proposed output paths and plans awaiting approval without contacting the machines or signing anything.
 It cannot say which values are already installed.
@@ -102,7 +106,10 @@ The same plan approval and commit rules apply as for `bundle`.
 
 A failed transfer makes the command exit nonzero even with `--keep-going`.
 See [exit status](../cli.md#exit-status) for interruptions.
-If the SSH connection breaks after transfer, check `host status` before retrying.
+For a new connection, SSH checks for a response every 15 seconds of silence and tolerates four unanswered checks.
+An existing shared connection uses its own settings.
+If a deployment is not acknowledged, run `safix host status` on that machine before retrying.
+An unsuccessful run groups the machines by outcome after the totals.
 
 ### Refusals
 

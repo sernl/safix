@@ -18,7 +18,7 @@
         "properties": {
           "name": { "type": "string" },
           "address": { "type": ["string", "null"] },
-          "status": { "enum": ["planned", "installed", "unreachable", "failed", "notStarted", "skipped"] },
+          "status": { "enum": ["planned", "installed", "unreachable", "failed", "notAcknowledged", "notStarted", "skipped"] },
           "reason": { "type": ["string", "null"] },
           "outputs": { "type": "array", "items": { "type": "string" } },
           "needsApproval": { "type": "boolean" },
@@ -29,11 +29,12 @@
     "summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["planned", "installed", "failed", "notStarted", "skipped"],
+      "required": ["planned", "installed", "failed", "notAcknowledged", "notStarted", "skipped"],
       "properties": {
         "planned": { "type": "integer", "minimum": 0 },
         "installed": { "type": "integer", "minimum": 0 },
         "failed": { "type": "integer", "minimum": 0 },
+        "notAcknowledged": { "type": "integer", "minimum": 0 },
         "notStarted": { "type": "integer", "minimum": 0 },
         "skipped": { "type": "integer", "minimum": 0 }
       }

@@ -114,9 +114,11 @@ A mapping of a `sync/1` document carries `staged` where the value was written to
 
 In a `deploy/1` report, `machines` lists the name, SSH address, proposed output paths and status of each target.
 A preview marks targets `planned` and sets `needsApproval` if the next deployment will ask you to sign the plan shown in `changes`.
-For a transfer, check `status`: `installed`, `unreachable`, `failed` or `notStarted`.
+For a transfer, check `status`: `installed`, `unreachable`, `failed`, `notAcknowledged` or `notStarted`.
 An automatic selection also lists `skipped` machines and the reason for each exclusion.
 The `summary.failed` count includes unreachable machines.
+The separate `summary.notAcknowledged` count covers machines where SSH ended without a definite result.
+Run `safix host status` on each of those machines before deciding whether to retry.
 A failed transfer still prints the report, with `ok` false.
 A refusal before transfer prints `refusal/1` instead.
 

@@ -1,17 +1,55 @@
-//! Only the address varies on the SSH command line. The payload goes to stdin.
-use super::Status;
+//! The payload goes to SSH on stdin; only single-target sessions can ask on the terminal.
+use super::{Progress, Status, messages};
 use std::{
-    io::{self, Read as _, Write as _},
+    io::{self, BufRead as _, BufReader, Read as _, Write as _},
     os::unix::process::CommandExt as _,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     thread,
 };
 
-pub(super) fn send(address: &str, user: bool, files: &[Vec<u8>]) -> (Status, String) {
-    transfer(address, user, files).unwrap_or_else(|error| (Status::Failed, format!("ssh: {error}")))
+pub(super) struct Outcome {
+    pub status: Status,
+    pub reason: Option<&'static str>,
+    pub text: String,
 }
 
-fn transfer(address: &str, user: bool, files: &[Vec<u8>]) -> io::Result<(Status, String)> {
+type Foreground<'a> = Option<(&'a str, &'a dyn Progress)>;
+
+pub(super) fn send(
+    address: &str,
+    user: bool,
+    files: &[Vec<u8>],
+    foreground: Foreground<'_>,
+) -> Outcome {
+    let (exit, sent, bytes) = match transfer(address, user, files, foreground) {
+        Ok(result) => result,
+        Err(error) => {
+            return Outcome {
+                status: Status::Failed,
+                reason: Some("check the SSH client and host status before retrying"),
+                text: format!("ssh: {error}"),
+            };
+        }
+    };
+    let message = String::from_utf8_lossy(&bytes);
+    let (status, reason) = classify(exit, sent, &message, foreground.is_none());
+    Outcome {
+        status,
+        reason,
+        text: if foreground.is_some() {
+            String::new()
+        } else {
+            message.into_owned()
+        },
+    }
+}
+
+fn transfer(
+    address: &str,
+    user: bool,
+    files: &[Vec<u8>],
+    foreground: Foreground<'_>,
+) -> io::Result<(ExitStatus, bool, Vec<u8>)> {
     let remote = if user {
         "safix host receive --user"
     } else if address.starts_with("root@") {
@@ -20,55 +58,104 @@ fn transfer(address: &str, user: bool, files: &[Vec<u8>]) -> io::Result<(Status,
         "sudo -n safix host receive"
     };
     let (mut reader, writer) = io::pipe()?;
-    let mut child = Command::new("ssh")
+    let mut ssh = Command::new("ssh");
+    if foreground.is_none() {
+        ssh.args(["-o", "BatchMode=yes"]).process_group(0);
+    }
+    let mut child = ssh
         .args([
             "-T",
-            "-o",
-            "BatchMode=yes",
             "-o",
             "StrictHostKeyChecking=yes",
             "-o",
             "ConnectTimeout=15",
-            "-S",
-            "none",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=4",
             "--",
             address,
             remote,
         ])
         .env("LC_ALL", "C")
-        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .spawn()?;
+    // Command retains the pipe writers, which would keep the reader waiting for EOF.
+    drop(ssh);
     let mut text = Vec::new();
-    let sent = thread::scope(|scope| {
-        // A talkative receiver must not block its own input. Drain even after the display limit.
+    let mut sent = false;
+    thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = reader.by_ref().take(64 * 1024).read_to_end(&mut text);
-            let _ = io::copy(&mut reader, &mut io::sink());
+            if let Some(mut input) = child.stdin.take() {
+                sent = files.iter().all(|bytes| {
+                    input.write_all(&(bytes.len() as u64).to_be_bytes()).is_ok()
+                        && input.write_all(bytes).is_ok()
+                });
+            }
         });
-        let Some(mut input) = child.stdin.take() else {
-            return false;
-        };
-        files.iter().all(|bytes| {
-            input.write_all(&(bytes.len() as u64).to_be_bytes()).is_ok()
-                && input.write_all(bytes).is_ok()
-        })
+        // Drain both channels even if the display limit has been reached.
+        let mut lines = BufReader::new(reader.by_ref().take(64 * 1024));
+        let mut start = 0;
+        while let Ok(1..) = lines.read_until(b'\n', &mut text) {
+            if let Some((name, progress)) = foreground {
+                let (_, line) = text.split_at(start);
+                messages(progress, name, &String::from_utf8_lossy(line));
+            }
+            start = text.len();
+        }
+        let _ = io::copy(&mut reader, &mut io::sink());
     });
-    let exit = child.wait()?;
-    let message = String::from_utf8_lossy(&text).into_owned();
-    // 255 also covers host-key and authentication failures, lost acknowledgements
-    // and remote exit codes. Only a connection that never opened can be skipped.
-    let status = if sent && exit.success() {
-        Status::Installed
-    } else if exit.code() == Some(255)
-        && (message.starts_with("ssh: connect to host ")
-            || message.starts_with("ssh: Could not resolve hostname "))
-    {
-        Status::Unreachable
-    } else {
-        Status::Failed
-    };
-    Ok((status, message))
+    Ok((child.wait()?, sent, text))
+}
+
+fn classify(
+    exit: ExitStatus,
+    sent: bool,
+    message: &str,
+    batch: bool,
+) -> (Status, Option<&'static str>) {
+    if sent && exit.success() {
+        return (Status::Installed, None);
+    }
+    // SSH also uses 255 when the reply is lost. Only a connection that never
+    // opened can safely be skipped in favour of a new first machine.
+    if exit.code() == Some(255) {
+        if message.starts_with("ssh: connect to host ")
+            || message.starts_with("ssh: Could not resolve hostname ")
+        {
+            return (
+                Status::Unreachable,
+                Some("check the SSH address and network"),
+            );
+        }
+        if message.contains("Host key verification failed") {
+            return (
+                Status::Failed,
+                Some("verify the SSH host key before retrying"),
+            );
+        }
+        if message.contains("Permission denied") {
+            return (
+                Status::Failed,
+                Some(if batch {
+                    "SSH cannot prompt for several machines; load the key in an SSH agent or open a shared connection first"
+                } else {
+                    "check SSH login permissions"
+                }),
+            );
+        }
+    } else if exit.code().is_some() && !exit.success() {
+        return (
+            Status::Failed,
+            Some("check the receiver and safix host status"),
+        );
+    }
+    (
+        Status::NotAcknowledged,
+        Some("check safix host status on this machine before retrying"),
+    )
 }

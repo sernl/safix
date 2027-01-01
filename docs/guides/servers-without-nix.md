@@ -57,6 +57,7 @@ The machine verifies the selected bundle offline at boot, including the early do
 
 Verify the server's SSH host key independently and add it to your known hosts before deploying.
 Use a trusted administrative account with noninteractive sudo, or `root@web`.
+SSH can ask for a passphrase, password or second factor when you deploy one machine.
 Treat permission to send a system bundle as root access: it controls file destinations, service actions and identity commands.
 Never install a bundle from an untrusted source.
 
@@ -104,6 +105,8 @@ TOKEN = { held_by = "alice", shared_with = ["web", "api", "worker"] }
 
 Commit the declarations and run `safix fix --yes` so both new recipients can open the token.
 In a signed project, approve the new recipients and destinations with `safix sign --roster` and `safix sign --declarations` before fixing, then [establish trust](#trust-a-signed-project) on each new server.
+A deployment to several machines cannot prompt for SSH credentials.
+Load the key into your SSH agent first, or open shared SSH connections to the three servers if you use a second factor.
 Preview the production group, then name `web` first to choose which server goes alone:
 
 ```sh
@@ -115,7 +118,9 @@ The preview shows proposed paths and any plan changes, not the contents of the s
 Review all requested plans together before the first connection.
 If `web` refuses the installation, neither `api` nor `worker` receives a bundle.
 If `web` succeeds, the other two can install at the same time.
-Read the result for each server and check service health before retrying a failed one by name.
+If a server stops answering, the final summary distinguishes machines that installed the bundle from those that did not acknowledge it or never started.
+Run `safix host status` on any server with a missing reply: the installation might have succeeded.
+Check service health before retrying a failed server by name.
 Use `safix deploy --all` when any eligible machine can go first: automatic selection starts in name order, here `api`.
 
 ## Deploy from a flake

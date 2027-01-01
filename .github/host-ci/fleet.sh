@@ -16,6 +16,12 @@ cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
 if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
+if test -e "$work/foreground"; then
+    test "\$(ps -o pgid= -p \$\$)" = "\$(ps -o pgid= -p \$PPID)" || exit 1
+    /usr/bin/ssh -G -F "$work/config" "\$@" | grep '^batchmode no\$' >/dev/null || exit 1
+    echo 'starting transfer' >&2
+    timeout 15 sh -c ': > "\$1"' sh "$work/foreground" || exit 1
+fi
 if test -p "$work/overlap"; then
     for arg do
         case \$arg in
@@ -95,8 +101,23 @@ refused() {
     jq -e '.ok == false' "$work/report" >/dev/null
 }
 if [[ $(uname) == Linux ]]; then
-    first_failure() { jq -e '.summary == {planned:0, installed:0, failed:1, notStarted:2, skipped:0}' "$work/report"; }
+    first_failure() { jq -e '.summary == {planned:0, installed:0, failed:1, notAcknowledged:0, notStarted:2, skipped:0}' "$work/report"; }
     failures() {
+        # The foreground client can prompt and its first message must arrive before it exits.
+        mkfifo "$work/foreground"
+        safix deploy web 2>&1 | while IFS= read -r line; do
+            if [[ $line == 'web: starting transfer' ]]; then timeout 15 cat "$work/foreground" >/dev/null; fi
+        done
+        rm "$work/foreground"
+        # An existing authenticated master works even when a new login cannot.
+        printf 'Host web\n    ControlPath %s/master\n' "$work" | cat - "$work/base" >"$work/config"
+        /usr/bin/ssh -F "$work/config" -MNf root@web
+        mv "$work/client" "$work/held"
+        safix deploy web db --json >"$work/report" && exit 1
+        jq -e '.machines[0].status == "installed" and (.machines[1].reason | contains("agent"))' "$work/report"
+        /usr/bin/ssh -F "$work/config" -O exit root@web
+        mv "$work/held" "$work/client"
+        cp "$work/base" "$work/config"
         # A listener with no trusted key must not trigger a replacement first host.
         mv "$work/known" "$work/saved"
         refused web db worker --keep-going
@@ -127,6 +148,18 @@ if [[ $(uname) == Linux ]]; then
         [[ $rc == 130 ]]
         jq -e '.summary.installed == 1 and .summary.notStarted == 2' "$work/report"
         rm "$work/interrupt"
+        # Lose the reply after a real install. Freeze only this fixture's SSH session.
+        { printf '%s ' "command=\"safix host receive && echo \$PPID >/tmp/session && kill -STOP \$PPID\""; cat "$work/client.pub"; } |
+            target db sh -c 'cat >/root/.ssh/authorized_keys'
+        rc=0
+        timeout 100 safix deploy web db worker --jobs 1 >"$work/result" || rc=$?
+        [[ $rc == 1 ]]
+        target db kill -CONT "$(target db cat /tmp/session)"
+        target db sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
+        grep -F 'db: not acknowledged: check safix host status' "$work/result"
+        grep -Fx 'installed: web' "$work/result"
+        grep -Fx 'not acknowledged: db' "$work/result"
+        grep -Fx 'not started: worker' "$work/result"
         verify
     }
 fi

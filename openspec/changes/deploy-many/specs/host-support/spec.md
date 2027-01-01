@@ -34,3 +34,15 @@ A single explicit address SHALL override the declared destination for one named 
 - **AND** at most the requested number run at once, defaulting to four
 - **AND** an interrupt stops new transfers regardless of keep-going
 - **AND** the command reports machine outcomes and totals in prose or JSON and exits unsuccessfully
+
+#### Scenario: A single target needs a second factor
+
+- **WHEN** exactly one target is selected
+- **THEN** SSH can ask for credentials in the foreground and messages appear as they arrive
+- **AND** several targets instead require noninteractive authentication or existing shared connections
+
+#### Scenario: A connection goes silent
+
+- **WHEN** a new SSH connection stops responding during installation
+- **THEN** keepalive checks end the wait and the summary identifies the unacknowledged machine separately from refusals
+- **AND** the operator is told to check host status before retrying

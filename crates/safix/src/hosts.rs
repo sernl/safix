@@ -130,8 +130,11 @@ struct Summary {
     planned: usize,
     installed: usize,
     failed: usize,
+    not_acknowledged: usize,
     not_started: usize,
     skipped: usize,
+    #[serde(skip)]
+    groups: BTreeMap<&'static str, Vec<String>>,
 }
 
 impl Summary {
@@ -141,11 +144,13 @@ impl Summary {
             Status::Installed => (&mut self.installed, "installed"),
             Status::Failed => (&mut self.failed, "failed"),
             Status::Unreachable => (&mut self.failed, "unreachable"),
+            Status::NotAcknowledged => (&mut self.not_acknowledged, "not acknowledged"),
             Status::NotStarted => (&mut self.not_started, "not started"),
             Status::Skipped => (&mut self.skipped, "skipped"),
         };
         *count = count.saturating_add(1);
         if !json::requested() {
+            let name = safix_core::terminal::inline(&machine.name);
             if let Some(changes) = &machine.changes {
                 output::err!("{changes}");
             }
@@ -158,10 +163,11 @@ impl Summary {
             }
             output::outln!(
                 "{}: {label}{}{}",
-                safix_core::terminal::inline(&machine.name),
+                name,
                 if detail.is_empty() { "" } else { ": " },
                 safix_core::terminal::inline(&detail)
             );
+            self.groups.entry(label).or_default().push(name);
         }
     }
 }
@@ -214,7 +220,10 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
         }
     });
     let interrupted = safix_core::scratch::interrupted();
-    let ok = summary.failed == 0 && summary.not_started == 0 && interrupted.is_none();
+    let ok = summary.failed == 0
+        && summary.not_acknowledged == 0
+        && summary.not_started == 0
+        && interrupted.is_none();
     if json::requested() {
         json::emit(&Report {
             envelope: json::Envelope::new("deploy/1", ok),
@@ -223,13 +232,19 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
         });
     } else {
         output::outln!(
-            "{} planned, {} installed, {} failed, {} not started, {} skipped",
+            "{} planned, {} installed, {} failed, {} not acknowledged, {} not started, {} skipped",
             summary.planned,
             summary.installed,
             summary.failed,
+            summary.not_acknowledged,
             summary.not_started,
             summary.skipped
         );
+        if !ok {
+            for (state, names) in &summary.groups {
+                output::outln!("{state}: {}", names.join(", "));
+            }
+        }
     }
     if let Some(status) = interrupted {
         safix_core::scratch::cleanup();

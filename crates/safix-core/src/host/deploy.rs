@@ -39,8 +39,10 @@ pub enum Status {
     Installed,
     /// SSH could not establish a connection.
     Unreachable,
-    /// The installation was refused or not acknowledged.
+    /// SSH login or installation was refused.
     Failed,
+    /// The SSH connection ended without a definite result.
+    NotAcknowledged,
     /// An earlier failure or interruption stopped scheduling.
     NotStarted,
 }
@@ -277,19 +279,16 @@ pub fn prepare(
 }
 
 impl Transfer {
-    fn send(mut self) -> (Machine, String) {
-        let (status, message) = ssh::send(
+    fn send(mut self, foreground: Option<&dyn Progress>) -> (Machine, String) {
+        let outcome = ssh::send(
             self.report.address.as_deref().unwrap_or_default(),
             self.user,
             &self.files,
+            foreground.map(|progress| (self.report.name.as_str(), progress)),
         );
-        self.report.status = status;
-        self.report.reason = match status {
-            Status::Unreachable => Some("check the SSH address and network"),
-            Status::Failed => Some("SSH deployment failed; check host status before retrying"),
-            _ => None,
-        };
-        (self.report, message)
+        self.report.status = outcome.status;
+        self.report.reason = outcome.reason;
+        (self.report, outcome.text)
     }
 }
 
@@ -308,14 +307,17 @@ fn messages(progress: &dyn Progress, name: &str, text: &str) {
 
 pub(super) fn single(bundle: Bundle, address: &str, progress: &dyn Progress) -> Result<()> {
     let name = bundle.machine().to_owned();
-    let (status, message) = ssh::send(address, bundle.manifest.user_mode, &bundle.transfer()?);
-    messages(progress, &name, &message);
-    if status == Status::Installed {
+    let outcome = ssh::send(
+        address,
+        bundle.manifest.user_mode,
+        &bundle.transfer()?,
+        Some((&name, progress)),
+    );
+    messages(progress, &name, &outcome.text);
+    if outcome.status == Status::Installed {
         Ok(())
     } else {
-        Err(fail(
-            "SSH deployment failed; check host status before retrying",
-        ))
+        Err(fail(outcome.reason.unwrap_or("check safix host status")))
     }
 }
 
@@ -330,6 +332,7 @@ impl Deployment {
         mut finished: impl FnMut(Machine),
     ) {
         let mut queue = self.ready.into_iter();
+        let foreground = (queue.len() == 1).then_some(progress);
         let mut accepted = false;
         while scratch::interrupted().is_none() {
             let Some(next) = queue.next() else { break };
@@ -337,7 +340,7 @@ impl Deployment {
                 finished(next.report);
                 continue;
             }
-            let (report, text) = next.send();
+            let (report, text) = next.send(foreground);
             messages(progress, &report.name, &text);
             let status = report.status;
             finished(report);
@@ -366,7 +369,7 @@ impl Deployment {
                                 guard.0.next()
                             };
                             let Some(next) = next else { break };
-                            let result = next.send();
+                            let result = next.send(None);
                             if !keep_going && result.0.status != Status::Installed {
                                 state
                                     .lock()

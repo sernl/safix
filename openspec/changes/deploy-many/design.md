@@ -11,7 +11,9 @@ Each operator needs to see a bad installation before the same mistake reaches ev
   Check all requested installations, combine changed plans into one question and verify the resulting proofs before starting SSH.
 - Preserve name order, or use lexical order for automatic selection.
   Automatic selection excludes the names of system configurations without evaluating their bodies.
-- Isolate SSH from terminal interrupts and drain running transfers before exiting.
+- Keep single-target SSH in the foreground for interactive authentication and live messages.
+  Isolate multiple transfers from terminal interrupts and drain them before exiting.
+  Use existing shared sessions and set a keepalive on new connections to detect a lost reply.
   A failed first installation stops the rollout even when later failures would be tolerated.
   Only an unambiguous connection failure allows a replacement first machine.
 
