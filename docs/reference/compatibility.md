@@ -39,7 +39,7 @@ Never strip a version, signature or unknown field to get past the refusal.
 
 ### What older releases can miss
 
-Do not rely on a refusal from 0.8.0 or 0.9.0.
+Do not rely on a refusal from 0.8 or 0.9.
 Both can overlook a generator definition with an unfamiliar tag or rewrap raw age ciphertext as if its audience record were missing.
 Merge can carry an unfamiliar definition or report no timestamp instead of refusing it.
 Two-way sync checks an agreement only when the values differ, so a bootstrap can overwrite it.

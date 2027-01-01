@@ -11,6 +11,12 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+## [0.10.0] — 2027-01-01
+
+The last release with new features before 1.0.
+Upgrading from 0.9 needs no change to a project or a machine.
+Upgrade every reader, CI and timers included, before you use service rotation: 0.9 does not know its records.
+
 ### Added
 
 - `safix rotate` can change a generated credential at its service, verify it and resume interrupted changes.
@@ -20,6 +26,7 @@ It does not cover the Rust API.
 - [Deploy several servers over SSH](docs/guides/servers-without-nix.md#deploy-three-servers) with one plan review, a first installation on its own, bounded parallel transfers and an offline preview.
 - [Debian and RPM packages](docs/guides/install-linux-packages.md) for both Linux architectures and a [Homebrew tap](docs/guides/install-homebrew.md) for Linux and Apple silicon.
 - Releases can carry a separate [notarised macOS download](docs/guides/verifying-a-release.md) without changing the reproducible archive.
+- [A brief for outside security reviewers](docs/concepts/security-review.md), ordered by what a mistake would cost.
 - The [compatibility policy](docs/reference/compatibility.md) explains which versions can share a project or exchange bundles and how to upgrade a team.
 
 ### Changed

@@ -2,24 +2,24 @@
 class Safix < Formula
   desc "Manage secrets in Git with SOPS and age"
   homepage "https://github.com/sernl/safix"
-  version "0.9.0"
+  version "0.9.1"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     depends_on arch: :arm64
-    url "https://github.com/sernl/safix/releases/download/v0.9.0/safix-#{version}-aarch64-apple-darwin.tar.gz"
-    sha256 "fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3"
+    url "https://github.com/sernl/safix/releases/download/v0.9.1/safix-#{version}-aarch64-apple-darwin.tar.gz"
+    sha256 "9e300fd53c1f9671e92f87afb241db7afc0d38b8f0470c13ba19b5f72db7951d"
   end
 
   on_linux do
     depends_on "bubblewrap"
     on_arm do
-      url "https://github.com/sernl/safix/releases/download/v0.9.0/safix-#{version}-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "95c1a15d5cf09aac1541ef4239b9346da72cbcfcae5f8d808a1f353327c3a389"
+      url "https://github.com/sernl/safix/releases/download/v0.9.1/safix-#{version}-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "f4b5d5f4defeb2b14ab8d0757ac04db24ca56ac83b581b7547b9e89e7c5bc21d"
     end
     on_intel do
-      url "https://github.com/sernl/safix/releases/download/v0.9.0/safix-#{version}-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5"
+      url "https://github.com/sernl/safix/releases/download/v0.9.1/safix-#{version}-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "68c68c6f4a4bb22dd8b7fa816f1d735b29836d20858477d2b184815caddb690e"
     end
   end
 

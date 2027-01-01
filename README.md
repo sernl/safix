@@ -41,7 +41,7 @@ Install [SOPS and a suitable age version](docs/guides/install-linux-packages.md)
 For other Linux systems and manual installs on Apple silicon, [verify the release archive](docs/guides/verifying-a-release.md) before extracting it:
 
 ```console
-$ version=0.9.1 target=x86_64-unknown-linux-musl
+$ version=0.10.0 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
@@ -54,7 +54,7 @@ The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
 Elsewhere, cargo builds it with Rust 1.99 or later:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.9.1 --bin safix safix
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.10.0 --bin safix safix
 ```
 
 The standalone command runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
@@ -65,7 +65,7 @@ It is tested against sops 3.13.3, git 2.56.0, and age 1.3.2 and 1.4.0; GnuPG ide
 The flake's `safix` package includes the versions of sops and age it is tested against:
 
 ```console
-$ nix profile install github:sernl/safix/v0.9.1#safix
+$ nix profile install github:sernl/safix/v0.10.0#safix
 ```
 
 ## What is protected

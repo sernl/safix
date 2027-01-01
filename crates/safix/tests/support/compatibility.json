@@ -284,6 +284,7 @@
       "RestsOnFallback:safix::check::rests_on_fallback",
       "RewrapUnschedulable:safix::rewrap_unschedulable",
       "RotationDue:safix::check::rotation_due",
+      "RotationPending:safix::check::rotation_pending",
       "RsaRecipientTooSmall:safix::rsa_recipient_too_small",
       "SandboxUnavailable:safix::sandbox_unavailable",
       "SandboxUnsupported:safix::sandbox_unsupported",
@@ -314,6 +315,7 @@
       "SecretStoreWriteUnverified:safix::secret_store_write_unverified",
       "SelectionCancelled:safix::selection_cancelled",
       "SelectionRequired:safix::selection_required",
+      "ServiceRotation:safix::service_rotation",
       "SharedStrayMigration:safix::check::shared_stray_migration",
       "SharedStrayRevocation:safix::check::shared_stray_revocation",
       "SignatureInvalid:safix::check::signature_invalid",
@@ -503,10 +505,31 @@
   ],
   "deploy": [
     [
+      "--dry-run",
+      "--json",
       "--machine:Machine",
       "--to:Free",
       "--user",
       "0:Machine",
+      "flags_first:false",
+      "repeats_last:false"
+    ],
+    [
+      "--dry-run",
+      "--jobs:Free",
+      "--json",
+      "--keep-going",
+      "0:Machine",
+      "flags_first:false",
+      "repeats_last:true"
+    ],
+    [
+      "--all",
+      "--dry-run",
+      "--jobs:Free",
+      "--json",
+      "--keep-going",
+      "--tag:Free",
       "flags_first:false",
       "repeats_last:false"
     ]
@@ -626,6 +649,8 @@
   "get": [
     [
       "--no-fallback",
+      "--pending",
+      "--previous",
       "--reason:Free",
       "0:UserOrEntry",
       "1:Entry",
@@ -955,6 +980,20 @@
     ]
   ],
   "rotate": [
+    [
+      "--retire",
+      "0:UserOrEntry",
+      "1:Entry",
+      "flags_first:true",
+      "repeats_last:false"
+    ],
+    [
+      "--abandon",
+      "0:UserOrEntry",
+      "1:Entry",
+      "flags_first:true",
+      "repeats_last:false"
+    ],
     [
       "--allow-disk-staging",
       "--yes",

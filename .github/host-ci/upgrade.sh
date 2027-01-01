@@ -442,6 +442,7 @@ release() {
 # Version, Linux x86_64 and macOS arm64 archive SHA-256, and tagged resolver commit.
 release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f115d4431e3a4b6252f5dbdb9041bac27f32ea48458f8f2df0b090af0a3cacad 322e31533873dce81e432446041bf84a0d72cbbe
 release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3 99fae12f87fcd4724e5283a781b8c5dcb4918242
+release 0.9.1 68c68c6f4a4bb22dd8b7fa816f1d735b29836d20858477d2b184815caddb690e 9e300fd53c1f9671e92f87afb241db7afc0d38b8f0470c13ba19b5f72db7951d f71dffbf1b9b1b935ccdcee57ca932e61b39efd6
 rm -rf "$keys" "$work"
 if [[ $(uname) == Darwin ]]; then
     machine remove --user-store "$account" --yes
