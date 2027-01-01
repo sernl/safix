@@ -68,6 +68,7 @@ Follow each guide in order: [0.6.2 to 0.7](guides/upgrading-to-0-7.md), [0.7 to 
 - [Custody](concepts/custody.md): the subjects that can hold a key, groups, recipients against identities, delegation, and the revocation rule.
 - [Storage layout](concepts/storage-layout.md): the three storage roots, the ignore and backup rules, and renaming a root.
 - [Threat model](concepts/threat-model.md): surface by surface, where plaintext exists, for how long, and who can read it.
+- [Reviewing safix's security](concepts/security-review.md): a brief for an outside reviewer, by what a mistake would cost.
 - [The access log](concepts/access-log.md): what a record holds, where it lives, reasons, and what the log is not.
 
 ## Reference

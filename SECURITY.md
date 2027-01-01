@@ -23,6 +23,8 @@ A fix is published as a new release, and its changelog says which versions are a
 Only the latest release gets fixes.
 Before 1.0 there are no fixes for older versions, so upgrade to receive one.
 
+If you want to review the code rather than report one problem, [start here](docs/concepts/security-review.md).
+
 ## What counts
 
 [The threat model](docs/concepts/threat-model.md) says what safix protects, against whom, and what it does not.
