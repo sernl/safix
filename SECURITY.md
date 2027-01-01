@@ -30,7 +30,8 @@ If you want to review the code rather than report one problem, [start here](docs
 [The threat model](docs/concepts/threat-model.md) says what safix protects, against whom, and what it does not.
 A way around one of those protections is a security problem, and so is a statement on that page that turns out to be wrong.
 
-These parts are the newest and have had the least outside review, so reports about them are especially welcome:
+Nobody outside the project has reviewed safix yet.
+These parts are the newest, so reports about them are especially welcome:
 
 - signatures on files, rules and installation plans;
 - `safix host`, which installs values on machines without Nix and runs partly as root;

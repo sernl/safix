@@ -11,6 +11,16 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+## [0.10.1] — 2027-01-02
+
+The command and the Nix modules behave as in 0.10.0.
+
+### Fixed
+
+- The notes for 0.9.0 said that independent review had covered the signing commands.
+  That review was internal: nobody outside the project has reviewed safix yet.
+  The notes and [`SECURITY.md`](SECURITY.md) now say so, and [a brief](docs/concepts/security-review.md) is ready for an outside reviewer.
+
 ## [0.10.0] — 2027-01-01
 
 The last release with new features before 1.0.
@@ -108,7 +118,8 @@ Upgrading is one page: [upgrading to 0.9](docs/guides/upgrading-to-0-9.md).
 
 ### Security
 
-- Two rounds of independent review covered the signing commands, and their findings are fixed.
+- Two rounds of internal review covered the signing commands, and their findings are fixed.
+  No outside review has taken place.
   The signed record of declaration rules and the signature checks on machines without Nix were reviewed only by the maintainer.
 - Safix disables ordinary core files for itself and its tools, but restores your limit for a command started with `safix run`.
   [Crash collectors](docs/concepts/threat-model.md#hibernation-and-copies-of-memory) may still save memory.

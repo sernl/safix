@@ -22,7 +22,7 @@ Each release from 0.6.0 on also carries `REPRODUCIBILITY`, the record of two bui
 | macOS on Apple silicon | `safix-<version>-aarch64-apple-darwin.tar.gz` |
 
 There is no archive for macOS on Intel, because the Nix release safix builds with no longer supports that platform.
-From 0.10.0, [Linux packages](install-linux-packages.md) contain the same executable and completions as the corresponding archive, both licence files and `man safix` generated from the command’s help.
+From 0.10.1, [Linux packages](install-linux-packages.md) contain the same executable and completions as the corresponding archive, both licence files and `man safix` generated from the command’s help.
 Look for `safix_<version>-1_amd64.deb` or `safix_<version>-1_arm64.deb`, and `safix-<version>-1.x86_64.rpm` or `safix-<version>-1.aarch64.rpm`.
 The [Homebrew formula](install-homebrew.md) uses the archives.
 
@@ -50,12 +50,12 @@ The release publishes no software bill of materials.
 Download the archive for your platform and `SHA256SUMS` from the same release:
 
 ```console
-$ version=0.10.0 target=x86_64-unknown-linux-musl
+$ version=0.10.1 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
 $ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
-safix-0.10.0-x86_64-unknown-linux-musl.tar.gz: OK
+safix-0.10.1-x86_64-unknown-linux-musl.tar.gz: OK
 ```
 
 On macOS, `shasum -a 256 --check -` takes the place of `sha256sum --check -`.
@@ -95,7 +95,7 @@ The two builds run as separate jobs on GitHub-hosted runners of different images
 | Linux on ARM64 | `ubuntu-24.04-arm` | `ubuntu-22.04-arm` |
 | macOS on Apple silicon | `macos-26` | `macos-15` |
 
-`REPRODUCIBILITY` has one line per archive and, from 0.10.0, one per package with `.deb` or `.rpm` appended to the target.
+`REPRODUCIBILITY` has one line per archive and, from 0.10.1, one per package with `.deb` or `.rpm` appended to the target.
 There is no comparison line for the signed ZIP.
 Each line holds the verdict, the target, and then the runner label, image name and version, and SHA-256 of each build, separated by tabs:
 
@@ -135,7 +135,7 @@ On macOS the two builds therefore also show that two macOS versions' host tools 
 $ tar -xzf "safix-$version-$target.tar.gz"
 $ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
 $ safix --version
-safix 0.10.0
+safix 0.10.1
 ```
 
 Any directory on your `PATH` works in place of `~/.local/bin`.
