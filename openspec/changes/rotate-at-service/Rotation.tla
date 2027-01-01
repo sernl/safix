@@ -20,6 +20,9 @@ Step == /\ owner # 0 /\ UNCHANGED <<owner, overlap, issued>>
            \/ /\ head = "pending" /\ service = Install /\ Fault # "stall"
               /\ head' = IF overlap THEN "retained" ELSE "done"
               /\ UNCHANGED <<service, delayed, clients>>
+           \/ /\ head = "pending" /\ service = {"old"}
+              /\ (~delayed \/ Fault = "late") /\ head' = "abandoned"
+              /\ UNCHANGED <<service, delayed, clients>>
            \/ /\ head = "retained" /\ clients' = {"new"}
               /\ head' = "authorized" /\ UNCHANGED <<service, delayed>>
            \/ /\ head = "authorized" /\ service' = {"new"}
@@ -31,9 +34,9 @@ ReplyLost == /\ delayed /\ delayed' = FALSE
              /\ UNCHANGED <<head, owner, overlap, issued, clients>>
 Next == Acquire \/ Crash \/ Step \/ ReplyLost
 Spec == Init /\ [][Next]_vars /\ SF_vars(Step) /\ WF_vars(Acquire) /\ WF_vars(ReplyLost)
-Recoverable == service \subseteq CASE head = "initial" -> {"old"}
+Recoverable == service \subseteq CASE head \in {"initial", "abandoned"} -> {"old"}
                                   [] head = "done" -> {"new"}
                                   [] OTHER -> {"old", "new"}
 Continuous == overlap => clients \subseteq service
-Finished == <>(head = "done")
+Finished == <>(head \in {"done", "abandoned"})
 =======================================================================

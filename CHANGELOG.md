@@ -22,6 +22,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 - `safix rotate` can change a generated credential at its service, verify it and resume interrupted changes.
   With two valid credentials, deploy first and run `safix rotate --retire` when every client has switched.
+  With one password, the timer starts a change only if you set `unattended = true`.
+  `safix rotate --abandon` discards a pending candidate only when the service accepts just the old credential.
 
 ## [0.9.1] — 2027-01-01
 

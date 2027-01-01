@@ -1702,6 +1702,9 @@ pub fn orphaned_files(workspace: &Workspace) -> Result<Vec<String>> {
             .map(|(_, p)| p)
         {
             named.insert(definition::record_path(placement));
+            if crate::service_rotation::declared(placement) {
+                named.insert(crate::service_rotation::path(placement));
+            }
             named.insert(placement.stamp_record.clone());
             named.extend(placement.public.iter().cloned());
             named.extend(placement.audience_record.iter().cloned());

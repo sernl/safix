@@ -507,7 +507,14 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
                 api.project("")
             };
             api.execute(&f, TIMER, Some(step), false, true);
-            f.git(&["commit", "--allow-empty", "-qm", "another commit", "--only"]);
+            f.git(&[
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "another commit",
+                "--",
+                "safix.toml",
+            ]);
             let committed = api.active.clone();
             api.run(&f, TIMER, None);
             let current = token(&f, GET);
@@ -661,6 +668,9 @@ fn one_password_needs_consent_but_a_timer_can_finish_pending_work() {
     let script = http(&api.socket.local_addr().unwrap().to_string(), false, true)
         .replace("unattended = true\n", "");
     let f = project(&script, "original", "");
+    f.run(&["rotate", "--due", "--dry-run"])
+        .expect_success("inspect unattended change")
+        .says("safix rotate alice token");
     f.run(TIMER)
         .expect_success("skip unattended change")
         .says("safix rotate alice token");

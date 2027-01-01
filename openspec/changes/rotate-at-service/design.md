@@ -10,7 +10,7 @@ That is not a safe place to change a password: a killed process can leave an inc
 
 Keep a working credential recoverable by the entry's readers throughout rotation, including during recovery itself.
 Use one durable checkout as the sole writer for each service credential, with a local exclusive lock that dies with the process.
-This assumes working storage that honours flushes, stable readers and rules and an initially working credential.
+This assumes working storage that honours flushes, an initially working credential and reviewed scripts and reader changes.
 It does not protect against loss of the disk or keys, competing clones, out-of-band changes, malicious scripts, or a server that invalidates the old secret before issuing an unpredictable new one.
 
 ## Decisions
@@ -47,6 +47,10 @@ A failed connection is never evidence of rejection.
 `retire` must revoke exactly the old credential and preserve the new one.
 Scripts must make repeats and delayed requests harmless, for example by checking the expected version under a service-side lock before mutating it.
 A local lock cannot fence a request already sent.
+For cancellation, the service or operator must settle outstanding mutations before observing `old`.
+`Rotation.tla` models one rotation with two competing callers, crashes, a delayed request, deployment and optional cancellation.
+`none.cfg` checks recoverability, continuity during overlap and completion under fair retries; `early.cfg`, `stall.cfg` and `late.cfg` model premature mutation, stalled promotion and unsafe cancellation respectively.
+The model treats durable publication as one transition; process interruption tests cover the file and Git boundaries.
 Never infer success from the mutation's exit code, retry with a different candidate, or undo an unknown outcome.
 
 | Durable state | Accepted credentials | Action |
@@ -58,21 +62,25 @@ Never infer success from the mutation's exit code, retry with a different candid
 | Previous retained | Both | Wait for `safix rotate --retire USER NAME` to commit retirement intent. |
 | Retirement authorized | Both | Run retire once, then observe again. |
 | Retirement authorized | New only | Remove the previous value and intent. |
+| Pending, `--abandon` requested | Old only | Delete the companion without changing the current entry or stamp. |
 
 Every other observation stops with a stable refusal and the command to retry.
 After a mutation, an unchanged result stops rather than looping.
+Abandonment requires an authoritative answer that excludes a delayed change taking effect later.
+Refuse if the new credential works, if the answer is uncertain or if promotion already occurred.
 An interrupted process can repeat any observation; it resumes unfinished work before considering a fresh mint, even if the stamp is no longer due.
 
 ### Make the recovery point durable
 
 Use a versioned companion to the entry's definition record, placed by both resolvers in the same repository as the ciphertext and opaquely named in a vault.
-It holds the phase, binding to the entry, rules and audience, and one encrypted value, never a plaintext checksum.
+It holds the phase, a binding to the ciphertext path, key and definition record path, the audience and one encrypted value, never a plaintext checksum.
+A script is not part of the binding: a correction approved by the current rules must work with the existing candidate.
 Use the entry's backend with fresh encryption to the declared readers, including recovery readers, and read back the candidate before use.
 Check the SOPS recipients, or bind a raw age write to the ciphertext and declared audience as for the current value, without claiming age reveals its roster.
 Sign the companion and its removal in the document statement, and cover scripts, tools and grants in both the signed declarations and definition digest.
 Verify all of them before each use.
 
-Before changing the checkout, durably write a private transaction record under Git’s directory with the expected parent, affected paths and before and after digests, including statements, never plaintext.
+Before changing the checkout, durably write a private transaction record under Git’s directory with the affected paths, before and after digests and any original portable vault pointer, never plaintext.
 Use atomic rename and flush files and containing directories, and enable Git object and reference flushing.
 Before the first service mutation require the pending commit, its encrypted files and the directory entries to be durable and read back from the committed tree.
 A refused preparation cannot change the service.
@@ -83,8 +91,9 @@ Never remove the transaction record until the commit and any portable vault poin
 A flake vault still needs its usual lock update before deployment.
 
 On restart, before normal dirty-tree and signature checks, compare all affected paths and the index with both digests.
-Restore matching paths from HEAD and resume from the table, or recognize the exact commit that already landed and finish recording its vault pointer.
-Refuse unrelated edits, changed branches, untrusted paths or foreign Git locks without discarding anything.
+If every affected path in HEAD has its before digest, restore that version and resume from the table.
+If all have their after digest, finish recording the vault pointer even if another commit followed.
+Refuse mixed versions, competing edits, untrusted paths or foreign Git locks without discarding anything.
 Keep the record through a second interruption, including between vault and declaration commits.
 A completed commit is the end of that operation; a subsequent explicit rotation after cleanup is a new request.
 A timer uses the new stamp instead.
@@ -94,7 +103,8 @@ A timer uses the new stamp instead.
 Only the current value is delivered or passed to dependent generators.
 `get --pending` and `get --previous` select the other value explicitly and use the same reason checks and pre-decryption access log as `get`.
 The unattended rotation itself reveals no value to the caller and follows the existing machine-facing log exclusion.
-Block conflicting merges, moves, pruning, recipient and rule changes during a rotation rather than splitting the entry or exposing either credential to new readers.
+Block conflicting writes to this entry, not work on unrelated entries.
+When readers change, `fix` re-encrypts the saved credential for the same readers as the current one and publishes both together or leaves both for review.
 Compare the current key, companion, definition and stamp with their common ancestor as one unit.
 Take a one-sided change whole while merging other keys normally; refuse if both sides changed that unit.
 Removal means absence from the live tree; Git history and backups still contain ciphertext, which is why retirement must invalidate the old value at the service.
@@ -103,6 +113,7 @@ Removal means absence from the live tree; Git history and backups still contain 
 
 - Single credential: existing consumers fail on their next authentication from change until deployment, including if publication needs recovery.
   Warn before mutation and schedule downtime.
+  Require `unattended = true` to start this change on a due run, but allow resuming it without that grant.
 - Overlap: deploy the promoted revision with `safix deploy` or normal rebuilds, reload consumers and check every client before authorizing retirement.
   Neither a successful deployment nor elapsed time proves that all clients switched.
   The timer reports a retained credential and starts no further rotation for it; it may resume an already authorized retirement.
@@ -112,5 +123,5 @@ Removal means absence from the live tree; Git history and backups still contain 
 ## Migration
 
 Seed and test the current login, add the declaration, review signed rule changes and use the usual rotation command.
-Finish any open rotation before removing the declaration or changing readers.
+Finish or abandon any pending change before removing the declaration.
 Never roll back a service change by checking out an older commit.

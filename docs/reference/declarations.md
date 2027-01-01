@@ -489,6 +489,7 @@ Rotate one existing password, passphrase, hex, base64, uuid or command output at
 In `safix.toml`, write `generate.service` and use `runtime_inputs` for `runtimeInputs`.
 Supply `verify` to report `old`, `new` or `both` and `change` to install the candidate.
 Declare `retire` only when both credentials work during deployment.
+Without `retire`, `--due` can start a change only with `unattended = true` (default `false`), because clients cannot reconnect until deployment.
 Only a command with `retire` can mint over the network, and it can omit `change` if the server issues the token.
 Service scripts have their own `network` grant (default `false`) and `runtimeInputs` (default `[]`).
 See [Rotating secrets](../guides/rotating-secrets.md) for the retry contract.

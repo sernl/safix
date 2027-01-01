@@ -33,10 +33,10 @@ It SHALL mask both credentials before relaying standard error and keep standard 
 
 ### Requirement: Service changes survive interruptions
 
-Before changing a service, rotation SHALL commit a recoverable candidate encrypted for the same readers as the current value.
-Named rotation, regeneration and due rotation SHALL resume incomplete work without minting another candidate.
-They SHALL refuse conflicting writers, altered rules or recipients and unrelated edits without losing either value.
-Only a verified promotion SHALL move the timestamp and definition and make the candidate available to consumers.
+Rotation SHALL commit a candidate encrypted for the entry's readers before changing the service.
+Named, regenerated and due runs SHALL reuse it, accept approved script corrections and refuse inconsistent readers or storage paths.
+Recovery SHALL match all affected paths in HEAD to their before or after digests, ignoring unrelated commits.
+Only verified promotion SHALL advance the stamp, definition and delivered value.
 
 #### Scenario: The service accepted the change and the response was lost
 
@@ -75,6 +75,33 @@ Safix SHALL delete the retained credential only on `new` after authorization.
 
 - **WHEN** retirement was authorized and the service now accepts only the new credential
 - **THEN** a resumed rotation removes the previous ciphertext from live storage without advancing the stamp or revoking again
+
+### Requirement: People can resolve a stopped rotation
+
+`rotate --abandon USER NAME` SHALL remove only a pending candidate after `verify` reports `old`, leaving the entry and stamp intact.
+Refusals SHALL name the state and next command, as SHALL human `list` and `check` output.
+Pending changes SHALL fail `check`, normal overlap SHALL NOT.
+`--due` SHALL resume pending work but SHALL NOT start a single-password change without `service.unattended = true`.
+
+#### Scenario: A corrected verification script confirms both credentials
+
+- **WHEN** a holder asks to abandon the pending change
+- **THEN** rotation reports both, preserves both and names the command to resume
+
+#### Scenario: The timer runs without permission to interrupt clients
+
+- **WHEN** a service without `retire` or `unattended` is due and no candidate exists
+- **THEN** the timer names the manual rotation command and does not change the service
+
+### Requirement: Reader changes include the saved credential
+
+`fix` SHALL update both credentials together, committing both in signed projects and leaving both for review where it does not commit.
+An open rotation SHALL NOT block work on unrelated entries.
+
+#### Scenario: An operator committed only one rewrap
+
+- **WHEN** rotation resumes
+- **THEN** it refuses and names the missing file before contacting the service
 
 ### Requirement: Holders can recover the other credential
 

@@ -887,7 +887,7 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
     )?;
     let (value, status) = if let Some(which) = alternate {
         (
-            safix_core::service_rotation::read(&workspace, &user, name, which)?,
+            safix_core::service_rotation::read(&workspace, &user, &name, which)?,
             0,
         )
     } else {
@@ -1394,6 +1394,11 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 
     let findings = check::run(&workspace, only.as_deref())?;
     let opened = recovery_keys(&workspace, only.as_deref())?;
+    if !json::requested() {
+        for entry in rotate::overlaps(&workspace, only.as_deref())? {
+            crate::output::errln!("{entry}");
+        }
+    }
     if json::requested() || explain {
         let placements = workspace.placements()?;
         let declared = workspace.contract()?;
@@ -1419,11 +1424,6 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     } else {
         crate::output::err!("{}", render::report(&findings, &workspace.declared()));
         crate::output::err!("{}", render::recovery_keys(&opened));
-    }
-    if !json::requested() {
-        for entry in rotate::overlaps(&workspace, only.as_deref())? {
-            crate::output::errln!("{entry}");
-        }
     }
     Ok(if findings.iter().any(check::Finding::fails) {
         ExitCode::from(1)

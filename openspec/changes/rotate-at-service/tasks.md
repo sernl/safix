@@ -11,7 +11,7 @@
 - [x] 2.1 Run the generator and service fragments with private file descriptors; test both sandbox backends for denied network, diagnostics and unavailable tools.
 - [x] 2.2 Bind encrypted companions to each entry and its readers; test signatures, tampering, raw age audience records, SOPS recipients and opaque vault names.
 - [x] 2.3 Add explicit recovery reads with help and reference text; test missing phases, reason refusals and log records before decryption.
-- [x] 2.4 Protect open rotations from other writes and conflicting merges; test a neighbour edit and refused changes to readers, placement and rules.
+- [x] 2.4 Protect open rotations from conflicting writes and merges; test a neighbour edit, a changed placement, signed corrections and joint rewraps.
 
 ## 3. Resume the service operation
 
@@ -20,3 +20,4 @@
 - [x] 3.3 Exercise one account and alternating accounts in PostgreSQL and MariaDB and tokens in an HTTP service; interrupt every step and resume with an ordinary command.
 - [x] 3.4 Run the unattended timer command against the service and verify that outstanding retirement never starts without authorization.
 - [x] 3.5 Document the deployment gap, recovery and retirement in the rotation guide and changelog; run the complete example from initial credential through retirement.
+- [x] 3.6 Exercise single-password consent, reporting, unrelated commits and verification before abandonment.

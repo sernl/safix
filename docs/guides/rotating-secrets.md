@@ -267,14 +267,30 @@ An interruption between issue and commit can leave an unused token: compare the 
 ### Recover after an interruption
 
 Retry the same command in the same checkout after fixing connectivity, disk space or the failed commit.
-Do not discard the checkout, change readers or scripts, or check out an older revision.
+Do not discard the checkout or check out an older revision.
+`safix list` and `safix check` show which step is open and what to run next.
+A pending change fails `check` because clients may already have lost access.
+Keeping a previous credential during deployment is normal and does not by itself fail the check.
 `safix merge` can combine a rotation with another entry's edit in the same document.
 If both branches changed the rotating entry or its records, stop and reconcile the two versions with the service before merging.
 The next run checks the saved files against Git and asks the service which credential works before deciding whether to repeat a change.
-It refuses unrelated edits instead of overwriting them.
+An unrelated commit does not stop recovery, but a conflicting edit to a rotation file does.
+Preserve that edit separately before restoring the named file and its index entry.
 If Git reports a lock, establish that its owner is gone before resolving it.
 `safix rotate --due --yes` resumes a pending change or an authorized retirement even when the deadline has not passed.
 While a previous credential awaits retirement, it reports that fact instead of issuing another one.
+
+If a script is wrong, correct it in the declaration, commit the correction and retry with the same candidate.
+In a signed project, review and sign the corrected rules with `safix sign --declarations` first.
+If you removed `generate.service`, restore it at the original entry before retrying.
+To cancel a pending change, first ensure no delayed request can apply it later.
+Run `safix rotate --abandon alice db_login`.
+This removes the candidate without changing the timestamp only if `verify` confirms that just the old credential works.
+If the new credential works too, finish rotation and deployment instead.
+
+You can still change readers during deployment.
+Review the recipients, run `safix fix --yes` and commit the current and saved credentials together if `fix` left the changes for you to review.
+Changing recipients cannot take back a value someone already knows.
 
 Only the current value goes to consumers.
 For manual recovery, pipe `safix get --pending alice db_login` or `safix get --previous alice db_login` directly to a trusted client.
@@ -284,6 +300,10 @@ Safix masks both values and common encodings in diagnostic output, but not arbit
 Review scripts as trusted code before granting network access.
 
 ## The workstation timer
+
+For a service with only one password, `--due` reports the entry and the command to run by hand instead of starting a change.
+Set `unattended = true` in the service table only if clients can tolerate a gap until deployment.
+This setting does not prevent the timer from finishing an already pending change.
 
 The home-manager profile installs a systemd user timer on Linux or a launchd agent on macOS to run `safix rotate --due --yes`:
 

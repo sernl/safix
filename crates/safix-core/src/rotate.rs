@@ -49,6 +49,15 @@ pub struct Due {
 }
 
 impl Due {
+    /// How to start a single-password rotation skipped by the timer.
+    #[must_use]
+    pub fn manual_command(&self) -> String {
+        format!(
+            "One password is due and needs a person. Run safix rotate {} {}.",
+            self.user, self.name
+        )
+    }
+
     /// The command that replaces a value [`Plan::runs`] does not: the owner's
     /// generator for one granted to `user`, and `safix set` for a typed one.
     #[must_use]
@@ -183,6 +192,20 @@ pub struct Plan {
     pub runs: Vec<Run>,
 }
 
+impl Plan {
+    /// Service entries that need a person to start the change.
+    pub fn manual(&self) -> impl Iterator<Item = &Due> {
+        self.due.iter().filter(|entry| {
+            entry.producer.as_ref().is_some_and(|producer| {
+                !self
+                    .runs
+                    .iter()
+                    .any(|run| run.user == entry.user && run.order.contains(producer))
+            })
+        })
+    }
+}
+
 /// Everything past its deadline and the generators a rotation of it runs.
 ///
 /// [`all`] executes exactly this, so a listing of it is the order a rotation
@@ -244,11 +267,17 @@ fn select_runs(
                 cycle,
             });
         }
-        let selected: Vec<String> = overdue
-            .iter()
-            .filter(|entry| entry.user == user)
-            .filter_map(|entry| entry.producer.clone())
-            .collect();
+        let mut selected = Vec::new();
+        for entry in overdue.iter().filter(|entry| entry.user == user) {
+            if let Some(generator) = &entry.producer {
+                if let Some(ws) = workspace
+                    && crate::service_rotation::needs_operator(ws, ws.resolve(user, generator)?)?
+                {
+                    continue;
+                }
+                selected.push(generator.clone());
+            }
+        }
         if selected.is_empty() {
             continue;
         }
@@ -283,29 +312,7 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let mut due = collect_due(workspace, only)?;
-    if !due.is_empty() {
-        let mut approved = Vec::with_capacity(due.len());
-        for item in due {
-            let entry = workspace.resolve(&item.user, &item.name)?;
-            if crate::service_rotation::needs_operator(workspace, entry)? {
-                note(
-                    progress,
-                    &format!(
-                        "One password is due and needs a person. Run safix rotate {} {}.",
-                        item.user, item.name
-                    ),
-                );
-            } else {
-                approved.push(item);
-            }
-        }
-        if approved.is_empty() {
-            return Ok(0);
-        }
-        due = approved;
-    }
-    let plan = plan_for(workspace, due)?;
+    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
     if workspace.signed.is_some() {
         let mut files = Vec::new();
         for run in &plan.runs {
@@ -350,6 +357,9 @@ pub fn all(
     }
 
     report_typed(progress, &plan.due);
+    for item in plan.manual() {
+        note(progress, &item.manual_command());
+    }
     Ok(status)
 }
 
@@ -367,8 +377,10 @@ pub fn overlaps(workspace: &Workspace, only: Option<&str>) -> Result<Vec<String>
         for (name, entry) in placements.held_by(user).into_iter().flatten() {
             let owner = placements.minted_by(user, name).unwrap_or(user);
             if (only.is_some() || user == owner)
-                && let Some(phase @ crate::service_rotation::Phase::Previous) =
-                    crate::service_rotation::phase(workspace, entry)?
+                && let Some(
+                    phase @ (crate::service_rotation::Phase::Previous
+                    | crate::service_rotation::Phase::Retiring),
+                ) = crate::service_rotation::phase(workspace, entry)?
             {
                 notes.push(phase.notice(owner, name));
             }
