@@ -391,8 +391,10 @@ change = "exit 1"
     fs::write(config, edit).unwrap();
     commit(&f);
     f.run(ROTATE)
-        .expect_refusal("changed scripts")
-        .says("Cannot verify the rotation record");
+        .expect_refusal("corrected script still cannot reach the service")
+        .says("offline")
+        .says("Unknown service state");
+    assert!(token(&f, PENDING) == allowed);
 }
 
 #[test]
@@ -625,7 +627,9 @@ fn pending_credentials_block_replacement_and_changed_placement() {
     let source = f.scratch("replacement.env");
     fs::write(&source, "TOKEN=replacement\n").unwrap();
     f.run(&["import", "alice", source.to_str().unwrap(), "--declare"])
-        .expect_refusal("import");
+        .expect_success("import skips a held value")
+        .says("held with a different value, left alone");
+    assert!(token(&f, GET) == "original" && token(&f, PENDING) == pending);
     f.set("alice", "token", "replacement").expect_refusal("set");
     f.run(&["prune", "--yes"]).expect_success("unrelated prune");
     let config = f.repo.join("safix.toml");

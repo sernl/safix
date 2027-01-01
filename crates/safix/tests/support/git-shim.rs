@@ -82,7 +82,11 @@ fn checkpoint() {
         std::process::exit(1)
     };
     let _ = stream.write_all(b"POST /checkpoint HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
-    let _ = stream.read_to_end(&mut Vec::new());
+    // A closed connection means the parent died before releasing the barrier.
+    let mut response = Vec::new();
+    if stream.read_to_end(&mut response).is_err() || !response.starts_with(b"HTTP/1.1 200 ") {
+        std::process::exit(1);
+    }
 }
 
 // Restrict only this git add's new objects to a one-page tmpfs. No mount
