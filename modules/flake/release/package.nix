@@ -20,15 +20,15 @@
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "safix";
-  version = "0.10.0";
+  version = "0.10.1";
 
   src = fetchFromGitHub {
     owner = "sernl";
     repo = "safix";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-C8LY8gyfT8DZ/2QiJxCceJUogGYU7wTmuUJQD7L+Uj8=";
+    hash = "sha256-ZYegVVxhzQ+okmPCKPKTHvE08X9kMO5+n9V6R5WbEN0=";
   };
-  cargoHash = "sha256-qp1imKs73JzxCQglUrOtDgQqC4eoSQeKdy3enIFVIZg=";
+  cargoHash = "sha256-dnWUguP3ScYTPLEaFNNwKTXLBoEZDLgovggC4/vritA=";
 
   nativeBuildInputs = [
     installShellFiles
