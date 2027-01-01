@@ -88,8 +88,8 @@ fn decode(bytes: &[u8]) -> Result<Receipt> {
     let unsupported = || crate::Error::RecordUnsupported {
         kind: "installation receipt",
     };
-    let receipt: Receipt = serde_json::from_slice(bytes).map_err(|_| {
-        if crate::records::version(bytes).is_some_and(|v| v != VERSION) {
+    let receipt: Receipt = serde_json::from_slice(bytes).map_err(|cause| {
+        if cause.is_data() {
             return unsupported();
         }
         layout_error("invalid safix installation receipt")
