@@ -218,12 +218,15 @@ fn rules_staged_outside_the_vault_root_do_not_match() {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
     let mut child = command.spawn().expect("could not run sops");
-    child
+    // sops can refuse the path and exit before it reads the document.
+    if let Err(cause) = child
         .stdin
         .take()
         .unwrap()
         .write_all(b"{\"api-token\":\"\"}")
-        .unwrap();
+    {
+        assert_eq!(cause.kind(), std::io::ErrorKind::BrokenPipe);
+    }
     let finished = child.wait_with_output().expect("sops did not finish");
 
     assert!(
