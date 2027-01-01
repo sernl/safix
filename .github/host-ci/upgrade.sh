@@ -373,8 +373,14 @@ EOF
     cp -R "$dir/second" "$dir/future"
     jq '.version = 99' "$dir/second/bundle.json" >"$dir/future/bundle.json"
     if machine update --from "$dir/future" >"$dir/refusal" 2>&1; then exit 1; fi
-    grep -q 'safix::document_operation' "$dir/refusal"
-    grep -q 'bundle version 99' "$dir/refusal"
+    # Releases before 0.10 refused an unknown version under a general code.
+    case $version in
+        0.9.*)
+            grep -q 'safix::document_operation' "$dir/refusal"
+            grep -q 'bundle version 99' "$dir/refusal"
+            ;;
+        *) grep -q 'safix::bundle_version_unknown' "$dir/refusal" ;;
+    esac
     value "$old" token | sudo cmp -s - "$store/token"
     sudo install -m 755 "$repo/standalone/bin/safix" "$current"
     jq '.version = 99 | .future = true' "$dir/second/bundle.json" >"$dir/future/bundle.json"
