@@ -2305,11 +2305,12 @@ fn group_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// and a second verb for the bulk case would be a second place the deadline is
 /// computed.
 fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    use safix_core::service_rotation::Decision;
+
     const FORM: &str = grammar::ROTATE.form;
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;
-    use safix_core::service_rotation::Decision;
     let mut decision = None;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
