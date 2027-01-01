@@ -48,6 +48,26 @@ let
     "safix: '${toString file}', the ciphertext file of resolved entry '${name}', is not in the Nix store. Add it to the Nix store or set safix.installer.validate to false";
   wasSet = option: option.highestPrio < (lib.mkOptionDefault null).priority;
 
+  # systemd receives each stop as its own request, so declared ordering cannot
+  # hold the cleanup back for a service whose request comes later. Wait until
+  # no other stop job has been queued for a second. The limit is below the
+  # unit's own timeout: a service that never stops must not keep the secrets.
+  waitForStops =
+    { pkgs, systemctl }:
+    pkgs.writeShellScript "safix-wait-for-stops" ''
+      quiet=0
+      while ((quiet < 5 && SECONDS < 60)); do
+        jobs=$(${systemctl} list-jobs --plain --no-legend --no-pager) || exit 0
+        quiet=$((quiet + 1))
+        while read -r _ unit type _; do
+          if [[ $type == stop && $unit != safix-cleanup.service ]]; then
+            quiet=0
+          fi
+        done <<<"$jobs"
+        ${pkgs.coreutils}/bin/sleep 0.2
+      done
+    '';
+
   # Whether the machine this profile is bound to has yet to be enrolled. Read
   # with a default because the projection carries the field only where it is set.
   isPending =
@@ -1041,5 +1061,6 @@ in
     templateSourceErrors
     retiredNeededForUsers
     retiredNeededForUsersMessage
+    waitForStops
     ;
 }

@@ -431,10 +431,15 @@ in
             ExecStop = toString (
               pkgs.writeShellScript "safix-retire" ''
                 if [[ ! -e ${lib.escapeShellArg "${config.xdg.configHome}/systemd/user/safix-cleanup.service"} ]]; then
+                  ${common.waitForStops {
+                    inherit pkgs;
+                    systemctl = "${config.systemd.user.systemctlPath} --user";
+                  }}
                   exec ${cfg.installer.package}/bin/safix install --retire --user
                 fi
               ''
             );
+            TimeoutStopSec = "2min";
           };
           Install.WantedBy = [ "default.target" ];
         };

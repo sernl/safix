@@ -62,6 +62,29 @@
               home.homeDirectory = "/home/alice";
               home.stateVersion = "25.05";
               home.sessionVariables = lib.optionalAttrs (name == "unrelated") { EDITOR = "vi"; };
+              systemd.user.services =
+                lib.optionalAttrs
+                  (lib.elem name [
+                    "first"
+                    "second"
+                    "unrelated"
+                  ])
+                  {
+                    reader = {
+                      Service = {
+                        Type = "oneshot";
+                        RemainAfterExit = true;
+                        ExecStart = "${pkgs.coreutils}/bin/true";
+                        ExecStop = toString (
+                          pkgs.writeShellScript "reader-stop" ''
+                            ${pkgs.coreutils}/bin/sleep 3
+                            test -e "$XDG_RUNTIME_DIR/copied" && : >"$XDG_RUNTIME_DIR/stopped-before-retirement"
+                          ''
+                        );
+                      };
+                      Install.WantedBy = [ "default.target" ];
+                    };
+                  };
             }
           ];
         }).activationPackage;
@@ -95,7 +118,8 @@
                 RemainAfterExit = true;
               };
               script = "test -e /run/keys/linked";
-              preStop = "test -e /run/keys/copied && touch /run/stopped-before-retirement";
+              # Long enough for a cleanup that does not wait to finish first.
+              preStop = "sleep 3; test -e /run/keys/copied && touch /run/stopped-before-retirement";
             };
             specialisation.changed.configuration = {
               safix.installer.package = lib.mkForce updated;
@@ -157,7 +181,7 @@
                 machine.succeed(user + f" {path}/activate >&2")
 
             def active():
-                for unit in ("safix-cleanup.service", "safix.service"):
+                for unit in ("safix-cleanup.service", "safix.service", "reader.service"):
                     machine.wait_until_succeeds(user + f" systemctl --user is-active {unit}", timeout=30)
                 machine.succeed(f"test $(cat {runtime}/linked) = first && test -e {runtime}/copied")
 
@@ -180,6 +204,7 @@
             for target in ("disabled", "empty", "removed"):
                 activate(target)
                 machine.wait_until_succeeds(f"test ! -L {runtime}/linked && test ! -e {runtime}/copied && test ! -L {runtime}/safix && test ! -e {runtime}/safix.d", timeout=15)
+                machine.succeed(f"rm {runtime}/stopped-before-retirement")
                 activate("first")
                 active()
             machine.succeed(f"test -L {runtime}/linked && test -e {runtime}/copied")

@@ -13,10 +13,13 @@ It does not cover the Rust API.
 
 ## [0.10.1] — 2027-01-02
 
-The command and the Nix modules behave as in 0.10.0.
+The command behaves as in 0.10.0.
 
 ### Fixed
 
+- Switching off safix on NixOS, or with home-manager on Linux, could remove the secrets while other services were still stopping.
+  A service that reads its secret on the way down could then fail to stop cleanly.
+  The cleanup now waits up to a minute for them, and removes the secrets in any case.
 - The notes for 0.9.0 said that independent review had covered the signing commands.
   That review was internal: nobody outside the project has reviewed safix yet.
   The notes and [`SECURITY.md`](SECURITY.md) now say so, and [a brief](docs/concepts/security-review.md) is ready for an outside reviewer.

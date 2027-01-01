@@ -700,7 +700,14 @@ let
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = "${pkgs.coreutils}/bin/true";
-          ExecStop = "${cfg.installer.package}/bin/safix install --retire";
+          ExecStop = [
+            (common.waitForStops {
+              inherit pkgs;
+              systemctl = "${config.systemd.package}/bin/systemctl";
+            })
+            "${cfg.installer.package}/bin/safix install --retire"
+          ];
+          TimeoutStopSec = "2min";
         };
       };
 
