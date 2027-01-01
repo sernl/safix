@@ -1321,7 +1321,14 @@ pub(crate) fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSo
         );
     }
     let start = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
-    declaration_source_from(&start, root)
+    let source = declaration_source_from(&start, root)?;
+    // Nix would search the parents and then explain itself at length.
+    if matches!(source, DeclarationSource::Flake { .. }) && !root.join("flake.nix").exists() {
+        return Err(Error::ProjectMissing {
+            root: root.display().to_string(),
+        });
+    }
+    Ok(source)
 }
 
 /// The declarations a run started in `start` reads when no entry is named: the

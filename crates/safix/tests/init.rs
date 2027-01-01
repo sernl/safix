@@ -167,7 +167,7 @@ fn init_beside_a_flake_edits_no_nix() {
     let fixture = bare();
     let flake = "{ outputs = _: { }; }\n";
     std::fs::write(fixture.repo.join("flake.nix"), flake).unwrap();
-    fixture.git(&["add", "flake.nix"]);
+    fixture.git(&["add", "-f", "flake.nix"]);
     fixture.git(&["commit", "-q", "-m", "a flake"]);
 
     init(&fixture, &["--yes"], &alice_identity(&fixture))
@@ -200,5 +200,20 @@ fn an_unmappable_key_is_refused_at_init() {
         assert_eq!(refusal.refusal_code(), "import_key_unmappable", "{key}");
         assert!(!fixture.repo.join("safix.toml").exists());
         assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    }
+}
+
+#[test]
+fn a_repository_without_declarations_points_to_init() {
+    let fixture = Fixture::new();
+    std::fs::remove_file(fixture.repo.join("flake.nix")).unwrap();
+    for arguments in [&["set", "alice", "token"][..], &["check"], &["list"]] {
+        let run = fixture.run(arguments);
+        assert!(!run.succeeded());
+        assert!(
+            run.stderr.contains("safix init") && !run.stderr.contains("evaluate"),
+            "{}",
+            run.stderr
+        );
     }
 }

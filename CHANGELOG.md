@@ -33,6 +33,7 @@ Upgrade every reader, CI and timers included, before you use service rotation: 0
 
 - Help starts with everyday commands, and running `safix` alone suggests a next step.
 - [Store and share your first secret](docs/tutorials/start.md) covers Linux and macOS.
+- In a repository without `safix.toml` or `flake.nix`, commands suggest `safix init` instead of showing an evaluation error from Nix.
 - Creating a SOPS file without project rules now directs you to `safix fix` instead of searching a parent directory.
 - [Sync target coverage](docs/reference/cli/password-managers.md#the-targets-at-a-glance), guides and `safix sync --help` identify experimental targets.
 

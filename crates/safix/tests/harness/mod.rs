@@ -896,6 +896,10 @@ impl Fixture {
 
         fixture.write_policy(&["alice", "bob"]);
         fixture.git(&["init", "-q"]);
+        // The stub evaluates this project, so the file only has to exist, and
+        // no test should see it in Git.
+        std::fs::write(fixture.repo.join("flake.nix"), "{ outputs = _: { }; }\n").unwrap();
+        std::fs::write(fixture.repo.join(".git/info/exclude"), "/flake.nix\n").unwrap();
         fixture.git(&["config", "user.email", "selftest@example.com"]);
         fixture.git(&["config", "user.name", "selftest"]);
         fixture.git(&["add", "-A"]);

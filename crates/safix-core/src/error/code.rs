@@ -70,6 +70,7 @@ refusal_codes! {
     KeyManagement => "safix::key_management",
     SecretRead => "safix::secret_unreadable",
     NotInsideRepository => "safix::not_a_repository",
+    ProjectMissing => "safix::project_missing",
     NixEvalFailed => "safix::nix_eval_failed",
     NixSchemaMismatch => "safix::nix_schema_mismatch",
     UnknownUser => "safix::unknown_user",

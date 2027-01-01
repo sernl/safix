@@ -88,6 +88,15 @@ pub enum Error {
     #[error("not inside a git repository")]
     NotInsideRepository,
 
+    /// A Git repository with no declarations at its root.
+    #[error(
+        "no safix.toml or flake.nix in {root}. Start a project here with safix init, or change to your project's directory"
+    )]
+    ProjectMissing {
+        /// The repository root that was searched.
+        root: String,
+    },
+
     /// The nix half could not be evaluated.
     #[error("could not evaluate {attribute} in {root}")]
     NixEvalFailed {

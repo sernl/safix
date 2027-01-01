@@ -254,6 +254,7 @@
       "PresenceUnsatisfied:safix::check::presence_unsatisfied",
       "PresenceViolated:safix::presence_violated",
       "PresentedIdentityMismatch:safix::presented_identity_mismatch",
+      "ProjectMissing:safix::project_missing",
       "PromptNeedsTerminal:safix::prompt_needs_terminal",
       "PromptUnanswered:safix::prompt_unanswered",
       "ProviderClaimConflict:safix::provider_claim_conflict",
