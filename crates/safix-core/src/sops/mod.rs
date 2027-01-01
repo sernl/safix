@@ -198,6 +198,9 @@ impl Sops {
     /// A vault uses disposable rules. Otherwise only the project's policy
     /// may supply recipients, never an ancestor's policy.
     ///
+    /// sops takes its directory from `PWD` and matches files relative to the
+    /// rules, so both have to spell the same path when a link leads here.
+    ///
     /// sops's standard error is captured rather than inherited, because one line
     /// of it is a refusal this runtime intercepts and rewords. The rest is
     /// carried into [`Error::SopsCreateFailed`] verbatim, and on success it is
@@ -251,6 +254,7 @@ impl Sops {
             .arg("yaml")
             .arg("/dev/stdin")
             .current_dir(root)
+            .env("PWD", root)
             .stdin(Stdio::piped())
             .stdout(Stdio::from(out))
             .stderr(Stdio::piped())
@@ -336,7 +340,7 @@ impl Sops {
         if assume_yes {
             command.arg("--yes");
         }
-        command.arg(relative).current_dir(root);
+        command.arg(relative).current_dir(root).env("PWD", root);
         Ok(command)
     }
 
@@ -372,7 +376,8 @@ impl Sops {
             .arg("--output-type")
             .arg(format)
             .arg(relative)
-            .current_dir(root);
+            .current_dir(root)
+            .env("PWD", root);
         Ok(command)
     }
 

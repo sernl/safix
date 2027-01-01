@@ -780,3 +780,17 @@ fn a_public_output_is_refused_before_a_value_is_asked_for() {
     assert_eq!(fixture.git(&["status", "--porcelain"]), status);
     assert!(!fixture.exists(ALICE_FILE), "a document was written");
 }
+
+#[test]
+fn a_project_entered_through_a_link_finds_its_creation_rules() {
+    let fixture = Fixture::new();
+    let link = fixture.work.join("linked-project");
+    std::os::unix::fs::symlink(&fixture.repo, &link).unwrap();
+    let shell = [("PWD", link.to_str().unwrap())];
+    for value in ["first", "second"] {
+        fixture
+            .run_env(&["set", "alice", "wifi-psk"], Some(value), &shell)
+            .expect_success("set through a link");
+        assert_eq!(fixture.value(SHARED_FILE, "wifi-psk"), value);
+    }
+}
