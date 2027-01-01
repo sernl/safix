@@ -10,7 +10,7 @@ Install the GitHub CLI (`gh`) for verification first.
 Enable Universe on Ubuntu for `age`.
 
 ```sh
-version=0.10.0
+version=0.10.1
 file=safix_${version}-1_$(dpkg --print-architecture).deb
 gh release download "v$version" --repo sernl/safix --pattern "$file"
 gh attestation verify "$file" --repo sernl/safix --signer-workflow sernl/safix/.github/workflows/release.yml --source-ref "refs/tags/v$version" &&
@@ -26,7 +26,7 @@ With the distribution version, use `safix init --classic` to create a classic id
 ## Fedora 45
 
 ```sh
-version=0.10.0
+version=0.10.1
 file=safix-$version-1.$(uname -m).rpm
 gh release download "v$version" --repo sernl/safix --pattern "$file"
 gh attestation verify "$file" --repo sernl/safix --signer-workflow sernl/safix/.github/workflows/release.yml --source-ref "refs/tags/v$version" &&

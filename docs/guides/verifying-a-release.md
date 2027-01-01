@@ -22,7 +22,7 @@ Each release from 0.6.0 on also carries `REPRODUCIBILITY`, the record of two bui
 | macOS on Apple silicon | `safix-<version>-aarch64-apple-darwin.tar.gz` |
 
 There is no archive for macOS on Intel, because the Nix release safix builds with no longer supports that platform.
-From 0.10.1, [Linux packages](install-linux-packages.md) contain the same executable and completions as the corresponding archive, both licence files and `man safix` generated from the command’s help.
+From 0.10.0, [Linux packages](install-linux-packages.md) contain the same executable and completions as the corresponding archive, both licence files and `man safix` generated from the command’s help.
 Look for `safix_<version>-1_amd64.deb` or `safix_<version>-1_arm64.deb`, and `safix-<version>-1.x86_64.rpm` or `safix-<version>-1.aarch64.rpm`.
 The [Homebrew formula](install-homebrew.md) uses the archives.
 
@@ -95,7 +95,7 @@ The two builds run as separate jobs on GitHub-hosted runners of different images
 | Linux on ARM64 | `ubuntu-24.04-arm` | `ubuntu-22.04-arm` |
 | macOS on Apple silicon | `macos-26` | `macos-15` |
 
-`REPRODUCIBILITY` has one line per archive and, from 0.10.1, one per package with `.deb` or `.rpm` appended to the target.
+`REPRODUCIBILITY` has one line per archive and, from 0.10.0, one per package with `.deb` or `.rpm` appended to the target.
 There is no comparison line for the signed ZIP.
 Each line holds the verdict, the target, and then the runner label, image name and version, and SHA-256 of each build, separated by tabs:
 
