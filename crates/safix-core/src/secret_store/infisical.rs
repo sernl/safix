@@ -339,15 +339,16 @@ struct Link(Staging);
 impl Link {
     fn to_standard_input(name: &str) -> Result<Self> {
         let link = Self(Staging::establish(true)?);
-        let _writing = crate::staging::writing(link.0.root())?;
-        symlink("/dev/stdin", link.path()).map_err(|cause| Error::SecretStoreCommandFailed {
+        let path = link.path();
+        let _writing = crate::staging::writing(&path)?;
+        symlink("/dev/stdin", &path).map_err(|cause| Error::SecretStoreCommandFailed {
             target: KIND.word(),
             address: name.to_owned(),
             arguments: String::from("secrets set --file"),
             output: format!(
                 "nothing: safix did not run it, because it could not make {}, which links the \
                  client's --file to standard input: {cause}",
-                link.path().display()
+                path.display()
             ),
         })?;
         Ok(link)

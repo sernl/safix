@@ -253,7 +253,9 @@ pub fn run(
     // Every check that can be made without changing the card, before anything
     // changes it.
     let plan = ceremony.preflight(&ykman)?;
-    let staging = staging::Staging::establish(options.allow_disk_staging)?;
+    // The nested repair sweeps registered staging roots. Check before changing
+    // custody, then give the proof a fresh root after repair.
+    drop(staging::Staging::establish(options.allow_disk_staging)?);
 
     let held = ceremony.provision(&ykman, operator, plan.custody)?;
     let captured = ceremony.obtain_identity(operator, held.as_ref(), plan.generation)?;
@@ -269,6 +271,7 @@ pub fn run(
     ceremony.register_with_clan(&captured.recipient)?;
     ceremony.run_hook(&captured.recipient)?;
 
+    let staging = staging::Staging::establish(options.allow_disk_staging)?;
     let outcome = ceremony.prove(&captured, &staging)?;
     let proof = proof_commands(
         proof::stub_of(&captured.block).as_deref(),

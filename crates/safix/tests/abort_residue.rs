@@ -45,7 +45,7 @@ fn a_signal_closes_staging_before_and_after_the_sweep() {
         "a_signal_closes_staging_before_and_after_the_sweep",
         &[("SAFIX_STAGING_DIR", mount.to_str().unwrap())],
     ) {
-        assert!(fixture.staging_roots().is_empty());
+        assert_eq!(fixture.staging_roots(), [] as [std::path::PathBuf; 0]);
         return;
     }
     let stage = Staging::establish(true).unwrap();
