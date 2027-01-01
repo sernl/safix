@@ -394,7 +394,7 @@ change = "exit 1"
         .expect_refusal("corrected script still cannot reach the service")
         .says("offline")
         .says("Unknown service state");
-    assert!(token(&f, PENDING) == allowed);
+    assert!(token(&f, PENDING).eq(&allowed));
 }
 
 #[test]
@@ -728,7 +728,7 @@ fn abandon_only_when_the_service_accepts_the_old_credential_alone() {
         api.run(&f, ROTATE, Some(2));
         let pending = token(&f, PENDING);
         api.run_refused(&f, ABANDON);
-        assert!(token(&f, PENDING) == pending);
+        assert!(token(&f, PENDING).eq(&pending));
         api.run(&f, TIMER, None);
         if overlap {
             f.run(&["check"])
@@ -770,7 +770,13 @@ fn fix_changes_both_audiences_and_partial_commits_name_the_missing_file() {
         let changed = f.git(&["diff", "--name-only"]);
         let entry = changed
             .lines()
-            .find(|p| p.ends_with(".age") || p.ends_with(".yaml") && *p != ".sops.yaml")
+            .find(|p| {
+                *p != ".sops.yaml"
+                    && matches!(
+                        std::path::Path::new(p).extension().and_then(|s| s.to_str()),
+                        Some("age" | "yaml")
+                    )
+            })
             .unwrap();
         assert!(changed.lines().any(|p| p == RECORD));
         let (first, second) = if format.is_empty() {
@@ -781,7 +787,7 @@ fn fix_changes_both_audiences_and_partial_commits_name_the_missing_file() {
         f.git(&["commit", "-qm", "partial review", "--", first]);
         f.run(RETIRE).expect_refusal("partial rewrap").says(second);
         commit(&f);
-        assert!(token(&f, PREVIOUS) == previous);
+        assert!(token(&f, PREVIOUS).eq(&previous));
         api.run(&f, RETIRE, None);
     }
 }

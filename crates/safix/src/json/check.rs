@@ -499,16 +499,16 @@ mod tests {
                 dependency: text("db-password"),
                 record: text("state/safix/definitions/alice/db-password.stamps"),
             },
-            Finding::RotationPending {
-                user: text("alice"),
-                name: text("api-token"),
-            },
             Finding::RotationDue {
                 user: text("alice"),
                 name: text("api-token"),
                 policy: text("monthly"),
                 overdue_seconds: 86_400,
                 generator: false,
+            },
+            Finding::RotationPending {
+                user: text("alice"),
+                name: text("api-token"),
             },
             Finding::SignatureInvalid {
                 reason: text("Restore secrets/db.yaml."),
