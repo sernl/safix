@@ -53,6 +53,30 @@ fn no_buffer_left(fixture: &Fixture, before: &[std::path::PathBuf], what: &str) 
 }
 
 #[test]
+fn a_signal_waits_for_the_editors_last_write_before_sweeping() {
+    let fixture = Fixture::new();
+    let before = fixture.head();
+    let script = editor(
+        &fixture,
+        "last-write",
+        r#"trap 'mkdir -p "$(dirname "$1")"; printf last > "$1"; exit 0' TERM
+printf ready > "$1"
+while :; do :; done"#,
+    );
+    let run = fixture.interrupt_when(
+        &|_| fixture.holds_staged("ready"),
+        rustix::process::Signal::TERM,
+        harness::Addressee::Group,
+        &["edit", "alice", "api-token"],
+        "",
+        &[("EDITOR", &script)],
+    );
+    assert_eq!(run.code, Some(143));
+    assert_eq!(fixture.head(), before);
+    no_buffer_left(&fixture, &[], "a write as the editor exits");
+}
+
+#[test]
 fn the_four_outcomes_of_an_edit_write_what_each_is_supposed_to() {
     let fixture = Fixture::new();
     fixture

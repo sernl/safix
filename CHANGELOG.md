@@ -25,6 +25,12 @@ A change to it is a breaking change whether or not any rust changed.
   With one password, the timer starts a change only if you set `unattended = true`.
   `safix rotate --abandon` discards a pending candidate only when the service accepts just the old credential.
 
+### Fixed
+
+- Interrupting a write could leave a plaintext editor buffer, generator input or key in a `safix-stage-*` directory under the staging location.
+  Cleanup now waits for writers to finish and refuses new writes after an interrupt.
+- Interrupting `safix merge` could leave encrypted candidates in `.safix-merge-*` in the checkout.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

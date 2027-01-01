@@ -33,6 +33,40 @@ use harness::{
 };
 use rustix::process::Signal;
 
+#[test]
+fn a_signal_closes_staging_before_and_after_the_sweep() {
+    use safix_core::{Secret, scratch, staging::Staging};
+    use signal_hook::consts::SIGTERM;
+    use std::path::Path;
+
+    let fixture = Fixture::new();
+    let mount = fixture.staging_dir();
+    if !harness::confined_here(
+        "a_signal_closes_staging_before_and_after_the_sweep",
+        &[("SAFIX_STAGING_DIR", mount.to_str().unwrap())],
+    ) {
+        assert!(fixture.staging_roots().is_empty());
+        return;
+    }
+    let stage = Staging::establish(true).unwrap();
+    let value = Secret::read_from(&mut &b"fixture"[..]).unwrap();
+    stage.write(Path::new("in/first"), &value).unwrap();
+    let record = std::sync::Arc::clone(scratch::signal_record());
+    signal_hook::flag::register_usize(SIGTERM, record, 143).unwrap();
+    signal_hook::low_level::raise(SIGTERM).unwrap();
+    assert_eq!(scratch::interrupted(), Some(143));
+    let refuses = || {
+        assert!(stage.write(Path::new("in/next"), &value).is_err());
+        assert!(stage.write_read_only(Path::new("other"), &value).is_err());
+        assert!(stage.directory(Path::new("new/dir")).is_err());
+        assert!(Staging::establish(true).is_err());
+    };
+    refuses();
+    scratch::cleanup();
+    refuses();
+    assert!(!stage.root().exists());
+}
+
 /// The directory the shared file would need, which no run before this one has
 /// made.
 const SHARED_DIR: &str = "secrets/safix/shared/alice,bob";

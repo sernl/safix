@@ -186,7 +186,12 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     // Announced before the spawn, because the child runs before the spawn
     // returns it, and a signal caught in between is the child's.
+    let quiet = scratch::quiet();
+    if let Some(status) = scratch::interrupted() {
+        return Ok(crate::abort::exit_code(status));
+    }
     let starting = scratch::delivering();
+    drop(quiet);
     crate::core_limit(true);
     let spawned = child.spawn();
     crate::core_limit(false);

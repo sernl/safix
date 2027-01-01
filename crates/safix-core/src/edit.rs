@@ -143,10 +143,14 @@ impl Editor {
     ///
     /// [`Error::EditorFailed`] when it exits non-zero or cannot be run at all.
     fn open(&self, path: &Path) -> Result<()> {
+        let _writing = crate::staging::writing(path)?;
         let status = Command::new(&self.program)
             .args(self.argv(path))
             .status()
             .map_err(|_| Error::EditorFailed { status: 127 })?;
+        if let Some(status) = crate::scratch::interrupted() {
+            return Err(Error::EditorFailed { status });
+        }
 
         match status.code() {
             Some(0) => Ok(()),

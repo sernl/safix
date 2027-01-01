@@ -14,9 +14,8 @@
 //! `safix` catches `SIGINT` and `SIGTERM` and calls [`cleanup`] from the handler
 //! before exiting 130 or 143 — the same two codes the shell runtime exits with.
 //!
-//! A path is registered *before* the file at it is created, never after. The
-//! window a registration after creation would open is exactly the one a signal
-//! arrives in.
+//! Register a path before creating it, or create and register it under the
+//! same lock as the sweep. Otherwise a signal can leave an unregistered file.
 
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -59,7 +58,7 @@ pub fn register_dir(path: &Path) {
     with_registry(|registry| registry.dirs.push(path.to_path_buf()));
 }
 
-/// Register a whole tree to be overwritten and removed, before creating it.
+/// Register a whole tree to be overwritten and removed.
 ///
 /// Where [`register_dir`] removes a directory only while it is still empty —
 /// which is what an aborted first write into a new audience directory needs —
@@ -69,8 +68,8 @@ pub fn register_dir(path: &Path) {
 /// it alone because something is in it would leave exactly the plaintext the
 /// sweep exists to remove.
 ///
-/// Registered before creation, for the reason the module note gives: a
-/// registration after creation opens exactly the window a signal arrives in.
+/// Hold [`writing`] across both creation and registration, so the sweep
+/// cannot miss the tree and a refused creation never registers another's files.
 pub fn register_tree(path: &Path) {
     with_registry(|registry| registry.trees.push(path.to_path_buf()));
 }

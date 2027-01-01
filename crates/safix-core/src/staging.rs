@@ -12,9 +12,8 @@
 //! Plaintext materialized during generation or editing lives inside a directory
 //! created mode `0700` for one run, on a filesystem this module has asked the
 //! kernel about rather than inferred from a path. Every file inside it is
-//! `0600`. The root is registered for removal *before* it is created, and it is
-//! overwritten and removed on return, on error, on panic, and from both signal
-//! handlers.
+//! owner-only. The root is registered for cleanup while the sweep is locked
+//! out, then overwritten and removed on return, error, panic or a caught signal.
 //!
 //! There is no disk-backed fallback. `/tmp` is not tried, and the reason is
 //! concrete rather than stylistic: this fleet's `/tmp` is ext4, so a silent
@@ -241,9 +240,7 @@ fn orphan_pid(name: &str) -> Option<u32> {
 ///
 /// Dropping this overwrites and removes the whole tree, whether the drop comes
 /// from a return, from an early error, or from a panic unwinding through it.
-/// Signals are covered separately and by the same code: the root is registered
-/// with [`crate::scratch`]'s process-wide registry before it is created, so the
-/// handler's sweep reaches it too.
+/// Registration and creation share the lock the signal handler needs to sweep.
 pub struct Staging {
     root: PathBuf,
 }
@@ -255,6 +252,17 @@ impl std::fmt::Debug for Staging {
             .field("root", &self.root)
             .finish()
     }
+}
+
+pub(crate) fn interrupted(path: &Path) -> Error {
+    Error::StagingUnusable {
+        path: path.display().to_string(),
+        cause: std::io::ErrorKind::Interrupted.into(),
+    }
+}
+
+pub(crate) fn writing(path: &Path) -> Result<scratch::Quiet> {
+    scratch::writing().ok_or_else(|| interrupted(path))
 }
 
 impl Staging {
@@ -312,10 +320,7 @@ impl Staging {
         })
     }
 
-    /// Make the root under a chosen mount, registering before creating.
-    ///
-    /// The order is the one [`crate::scratch`] states and is not tidiness:
-    /// registering after creation opens exactly the window a signal arrives in.
+    /// Register only a root we actually created, before releasing the sweep lock.
     fn create_in(mount: &Path, verify: bool) -> Result<Self> {
         // Seatbelt compares physical paths. Use the same spelling in the
         // profile, working directory, environment and cleanup registry.
@@ -329,7 +334,7 @@ impl Staging {
         let sequence = SEQUENCE.fetch_add(1, Ordering::SeqCst);
         let root = mount.join(format!("{ROOT_PREFIX}{}-{sequence}", std::process::id()));
 
-        scratch::register_tree(&root);
+        let guard = writing(&root)?;
         DirBuilder::new()
             .mode(0o700)
             .create(&root)
@@ -337,6 +342,8 @@ impl Staging {
                 path: root.display().to_string(),
                 cause,
             })?;
+        scratch::register_tree(&root);
+        drop(guard);
 
         let staging = Self { root };
 
@@ -365,6 +372,14 @@ impl Staging {
     /// [`Error::StagingUnusable`] when it cannot be made.
     pub fn directory(&self, relative: &Path) -> Result<PathBuf> {
         let path = self.root.join(relative);
+        let _writing = writing(&path)?;
+        // Recursive creation must never replace a root already swept.
+        if !self.root.is_dir() {
+            return Err(Error::StagingUnusable {
+                path: self.root.display().to_string(),
+                cause: std::io::ErrorKind::NotFound.into(),
+            });
+        }
         DirBuilder::new()
             .mode(0o700)
             .recursive(true)
@@ -416,6 +431,7 @@ impl Staging {
             path: path.display().to_string(),
             cause,
         };
+        let _writing = writing(&path)?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -509,6 +525,7 @@ pub fn is_one_component(name: &str) -> bool {
 
 impl Drop for Staging {
     fn drop(&mut self) {
+        let _quiet = scratch::quiet();
         scratch::sweep_tree(&self.root);
     }
 }

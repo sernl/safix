@@ -1283,7 +1283,7 @@ fn run_fragment(
     command: &mut std::process::Command,
     candidate: Option<&Secret>,
 ) -> std::io::Result<std::process::ExitStatus> {
-    let _quiet = scratch::quiet();
+    let _quiet = scratch::writing().ok_or(std::io::ErrorKind::Interrupted)?;
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::process::CommandExt as _;

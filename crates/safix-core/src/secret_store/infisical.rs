@@ -339,6 +339,7 @@ struct Link(Staging);
 impl Link {
     fn to_standard_input(name: &str) -> Result<Self> {
         let link = Self(Staging::establish(true)?);
+        let _writing = crate::staging::writing(link.0.root())?;
         symlink("/dev/stdin", link.path()).map_err(|cause| Error::SecretStoreCommandFailed {
             target: KIND.word(),
             address: name.to_owned(),
