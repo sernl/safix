@@ -7,6 +7,23 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
+if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
+    sudo swapoff -a
+    cp .github/host-ci/{guest,luks}.sh "$work/"
+    tpm=$(nix build --impure --no-link --print-out-paths --expr \
+        '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.swtpm' | grep -v -- '-man$')
+    state=$(mktemp -d /dev/shm/safix-tpm.XXXXXX)
+    "$tpm/bin/swtpm" socket --tpm2 --tpmstate "dir=$state" --ctrl "type=unixio,path=$state/sock" --daemon
+    qemu-img create -f qcow2 "$work/root.qcow2" 10G
+    qemu-img create -f qcow2 "$work/boot.qcow2" 2G
+    extra_drives=(
+        -drive file=root.qcow2,format=qcow2,if=virtio
+        -drive file=boot.qcow2,format=qcow2,if=virtio
+        -chardev "socket,id=ctpm,path=$state/sock"
+        -tpmdev emulator,id=tpm0,chardev=ctpm
+        -device tpm-tis,tpmdev=tpm0
+    )
+fi
 if [[ $1 != alpine ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
@@ -36,6 +53,7 @@ EOF
     qemu-img convert -f raw -O qcow2 alpine.raw "$image"
 }
 
+step() { remote bash distro-guest.sh "$@"; }
 reboot_guest() {
     local before
     before=$(remote cat /proc/sys/kernel/random/boot_id)
@@ -81,9 +99,15 @@ scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
 if [[ $1 != alpine ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
-    if [[ $1 != fedora ]]; then exit 0; fi
+    if [[ $1 != fedora ]]; then
+        scp "${options[@]}" -P 2222 guest.sh luks.sh tester@127.0.0.1:
+        remote install safix /usr/local/bin/
+        remote bash luks.sh prepare
+        reboot_guest
+        remote bash luks.sh verify
+        exit 0
+    fi
 fi
-step() { remote bash distro-guest.sh "$@"; }
 step prepare
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh

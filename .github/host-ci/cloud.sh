@@ -25,6 +25,7 @@ EOF
     cloud-localds seed.img user-data
     qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial file:serial.log \
         -drive "file=$image,format=qcow2,if=virtio" -drive file=seed.img,format=raw,if=virtio \
+        "${extra_drives[@]}" \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 &
     pid=$!
     trap 'kill "$pid"' EXIT
