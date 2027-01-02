@@ -153,19 +153,26 @@ impl Workspace {
         options: crate::signing::Options,
         progress: &dyn crate::Progress,
     ) -> Result<Self> {
-        let ws = Self::discover_roots(nix.clone())?;
-        let guard = crate::service_rotation::acquire(&ws)?;
+        Self::discover_roots(nix)?.recover_edit(options, progress)
+    }
+
+    pub(crate) fn recover_edit(
+        self,
+        options: crate::signing::Options,
+        progress: &dyn crate::Progress,
+    ) -> Result<Self> {
+        let guard = crate::service_rotation::acquire(&self)?;
         let mut fresh = if let Some((action, landed)) = &guard.recovered {
             crate::progress::note(progress, action.outcome(*landed));
-            let recovered = Self::discover_roots(nix)?;
-            if recovered.vault_root() != ws.vault_root() {
+            let recovered = Self::discover_roots(self.nix.clone())?;
+            if recovered.vault_root() != self.vault_root() {
                 return Err(crate::service_rotation::fail(
                     "Vault location changed during recovery.",
                 ));
             }
             recovered
         } else {
-            ws
+            self
         };
         fresh.rotation_guard = Some(guard);
         fresh.authenticate(options)

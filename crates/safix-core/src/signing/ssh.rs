@@ -65,8 +65,13 @@ fn run(command: &mut Command, bytes: &[u8]) -> Result<Output> {
     Ok(out)
 }
 
+pub(crate) const SSH_KEYGEN: &str = match option_env!("SAFIX_SSH_KEYGEN") {
+    Some(program) => program,
+    None => "ssh-keygen",
+};
+
 fn program() -> Command {
-    Command::new(option_env!("SAFIX_SSH_KEYGEN").unwrap_or("ssh-keygen"))
+    Command::new(SSH_KEYGEN)
 }
 
 fn public(key: &str) -> Result<String> {

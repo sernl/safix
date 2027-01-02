@@ -24,6 +24,132 @@ fn commit(f: &Fixture) {
 }
 
 #[test]
+fn self_removal_checks_the_key_even_under_another_name() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let key = f.work.join("departing.age");
+    harness::mint_identity(&key);
+    declare(
+        &f,
+        &format!("[users.carol]\nrecipient='{}'\n", harness::recipient_of(&key)),
+    )?;
+    let head = f.head();
+    let key = key.to_string_lossy();
+    let env = [("SOPS_AGE_KEY_FILE", key.as_ref())];
+    let args = ["removeuser", "carol", "--yes"];
+    f.run_env(&args, None, &env)
+        .expect_refusal("a different login with the same key")
+        .says("identity");
+    assert_eq!(f.head(), head);
+    f.run_env(&args, Some("yes\n"), &env)
+        .expect_success("explicit lockout confirmation");
+    Ok(())
+}
+
+#[test]
+fn key_changes_in_toml() -> std::io::Result<()> {
+    key_changes(None)
+}
+
+#[test]
+fn key_changes_in_nix() -> std::io::Result<()> {
+    if let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") {
+        key_changes(Some(&source))?;
+    }
+    Ok(())
+}
+
+fn key_changes(source: Option<&str>) -> std::io::Result<()> {
+    let f = Fixture::new();
+    let path = f.repo.join(if source.is_some() { "flake.nix" } else { "safix.toml" });
+    let configure = |bob: &str, paper: &str, web: &str| -> std::io::Result<()> {
+        let alice = &f.alice;
+        let declaration = if let Some(source) = source {
+            format!(r#"{{
+  inputs.safix.url = "path:{source}";
+  outputs = {{ self, safix }}: {{
+    safix.lib = safix.lib.mkVault {{
+      root = self;
+      modules = [ {{ flake.safix = {{
+        users.alice = {{
+          recipient = "{alice}";
+          recoveryRecipients.paper.key = "{paper}";
+          private.token = {{ }};
+          sharedWith.bob.token = {{ }};
+          private.raw.format = "age";
+          sharedWith.web.raw = {{ }};
+        }};
+        users.bob.recipient = "{bob}";
+        machines.web = {{ recipient = "{web}"; owner = "alice"; }};
+      }}; }} ];
+    }};
+  }};
+}}"#)
+        } else {
+            format!(r"[project]
+name='example'
+revision='1.0'
+[users.alice]
+recipient='{alice}'
+recovery_recipients.paper.key='{paper}'
+[users.bob]
+recipient='{bob}'
+[machines.web]
+recipient='{web}'
+owner='alice'
+[profiles.default]
+TOKEN={{held_by='alice',shared_with=['bob']}}
+RAW={{held_by='alice',shared_with=['web'],format='age'}}
+")
+        };
+        std::fs::write(&path, declaration)?;
+        if source.is_some() {
+            f.git(&["add", "--force", "flake.nix"]);
+        }
+        commit(&f);
+        Ok(())
+    };
+    let mint = |name: &str| {
+        let key = f.work.join(name);
+        harness::mint_identity(&key);
+        harness::recipient_of(&key)
+    };
+    let paper = mint("paper.age");
+    let other = mint("other.age");
+    let web = mint("web.age");
+    configure(&f.bob, &paper, &web)?;
+    if source.is_some() {
+        assert!(harness::confined("nix").current_dir(&f.repo).args(["flake", "lock"]).status()?.success());
+        commit(&f);
+    }
+    let run = |args: &[&str], value| f.run_env(args, value, &[("SAFIX_NIX", "nix")]);
+    run(&["fix", "--yes"], None).expect_success("policy");
+    commit(&f);
+    run(&["set", "alice", "token"], Some("before")).expect_success("write");
+    run(&["set", "alice", "raw"], Some("before")).expect_success("write raw");
+    configure(&other, &mint("backup.age"), &mint("new-web.age"))?;
+    run(&["fix", "--yes"], None).expect_success("ordinary key replacement").says("--record-key-loss");
+    commit(&f);
+    run(&["check"], None)
+        .expect_refusal("uninspectable raw audience only")
+        .says("Recipient roster cannot be audited")
+        .says("1 finding(s)")
+        .silent_about("is exposed");
+    configure(&f.bob, &paper, &web)?;
+    run(&["fix", "--yes", "--record-key-loss"], None).expect_success("key lost");
+    commit(&f);
+    run(&["check"], None)
+        .expect_refusal("replace both values")
+        .says("exposed")
+        .says("3 finding(s)");
+    std::fs::remove_file(f.repo.join(".safix/exposures.json"))?;
+    commit(&f);
+    run(&["check"], None).expect_refusal("deleted record").says("Restore the missing");
+    std::fs::write(f.repo.join(".git/shallow"), format!("{}\n", f.head().trim()))?;
+    run(&["check"], None).expect_refusal("incomplete history").says("shallow");
+    Ok(())
+}
+
+#[test]
 fn membership_and_repair_leave_each_exposure_open_until_replaced_or_accepted() -> std::io::Result<()>
 {
     let f = Fixture::new();

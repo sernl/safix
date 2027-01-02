@@ -2,6 +2,7 @@
 
 mod documents;
 mod native;
+mod preflight;
 mod projection;
 
 use std::path::Path;
@@ -189,6 +190,21 @@ fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
     Ok(places)
 }
 
+/// Recover an interrupted publication before taking the signed snapshot.
+///
+/// # Errors
+/// Refuses concurrent edits or an unverifiable project.
+pub fn open(
+    nix: crate::nix::Nix,
+    options: crate::signing::Options,
+    progress: &dyn Progress,
+) -> Result<Workspace> {
+    preflight::project(&nix)?;
+    let ws = Workspace::discover_roots(nix)?;
+    preflight::documents(&ws)?;
+    ws.recover_edit(options, progress)
+}
+
 /// Remove one reader from the project and record the values to replace.
 ///
 /// # Errors
@@ -205,6 +221,10 @@ pub fn run(
         .ok_or_else(|| refuse("Open a removal session first."))?;
     projection::snapshot(ws)?;
     request.review(ws, progress)?;
+    let lockout = preflight::lockout(ws, request.name, progress)?;
+    if lockout && !request.preview && !confirm.scaffold("  risk locking yourself out? [y/N] ")? {
+        return Err(refuse("Ask another person to remove this identity."));
+    }
     let stage = stage::Stage::new(ws)?;
     let next = &stage.workspace;
     if !crate::declaration_file::edit::remove_person(ws, next, request, progress)? {

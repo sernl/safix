@@ -218,6 +218,7 @@ pub(crate) const REGENERATE: Flag = Flag::switch("--regenerate");
 pub(crate) const TAG: Flag = Flag::repeated("--tag", Kind::Free);
 /// `--vault-rollback`.
 pub(crate) const VAULT_ROLLBACK: Flag = Flag::switch("--vault-rollback");
+pub(crate) const RECORD_KEY_LOSS: Flag = Flag::switch("--record-key-loss");
 /// `--direction <value>`.
 pub(crate) const DIRECTION: Flag = Flag::valued(
     "--direction",
@@ -660,9 +661,9 @@ pub(crate) const TRUST: Grammar = Grammar {
 /// `safix fix`.
 pub(crate) const FIX: Grammar = Grammar {
     name: "fix",
-    form: "fix [--yes] [--vault-rollback]",
+    form: "fix [--yes] [--vault-rollback | --record-key-loss]",
     summary: "update encryption rules after changing who can read a secret",
-    forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
+    forms: &[form(&[YES, VAULT_ROLLBACK], &[]), form(&[YES, RECORD_KEY_LOSS], &[])],
 };
 
 pub(crate) const OURS: Flag = Flag::repeated("--ours", Kind::Entry);

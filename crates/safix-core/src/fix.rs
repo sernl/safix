@@ -119,9 +119,10 @@ pub fn run(
     progress: &dyn Progress,
     assume_yes: bool,
     rollback: bool,
+    key_loss: &mut dyn FnMut() -> Result<bool>,
 ) -> Result<i32> {
     let before = heads(workspace)?;
-    let status = converge(workspace, progress, assume_yes, rollback)?;
+    let status = converge(workspace, progress, assume_yes, rollback, key_loss)?;
     if status == 0 && workspace.signed.is_some() {
         report_commits(workspace, progress, &before)?;
     }
@@ -147,6 +148,7 @@ pub(crate) fn converge(
     progress: &dyn Progress,
     assume_yes: bool,
     rollback: bool,
+    key_loss: &mut dyn FnMut() -> Result<bool>,
 ) -> Result<i32> {
     scratch::set_floor(workspace.vault_root());
     scratch::set_floor(workspace.root());
@@ -199,7 +201,7 @@ pub(crate) fn converge(
     }
     // The answer just given covers what sops would ask about each file.
     let assume_yes = assume_yes || workspace.signed.is_some();
-    let recorded = !rollback && crate::exposure::losses(workspace, None)?;
+    let recorded = !rollback && crate::exposure::losses(workspace, None, progress, key_loss)?;
     if let Some(status) = scratch::interrupted() {
         return Ok(status);
     }

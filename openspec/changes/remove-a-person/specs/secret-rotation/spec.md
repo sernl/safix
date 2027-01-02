@@ -25,6 +25,16 @@
 - **WHEN** a writer gives safix the same value or safix cannot compare it with the previous one
 - **THEN** the entry remains exposed
 
+#### Scenario: A continuing reader changes keys
+
+- **WHEN** a person, machine or recovery recipient replaces a key without losing access
+- **THEN** `fix` reports the change, asks once on a terminal and opens exposures only with approval or `--record-key-loss`
+
+#### Scenario: Lost exposure history
+
+- **WHEN** the record is missing after being committed or the checkout is too shallow to tell
+- **THEN** signed and unsigned projects refuse to report no exposures
+
 #### Scenario: Concurrent replacement and removal
 
 - **WHEN** one branch settles an exposure and another removes a further reader

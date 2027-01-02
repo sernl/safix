@@ -181,7 +181,9 @@ pub fn run(
     )?;
 
     let mut paths = stage_membership(workspace, &relative, Some(&original))?;
-    if act == Act::Remove && crate::exposure::losses(&edit::fresh(workspace), Some(workspace))? {
+    if act == Act::Remove
+        && crate::exposure::losses(&edit::fresh(workspace), Some(workspace), progress, &mut || Ok(false))?
+    {
         paths.push(crate::exposure::PATH.to_owned());
     }
     commit(workspace, progress, &scope, act, group, subject, &paths)?;

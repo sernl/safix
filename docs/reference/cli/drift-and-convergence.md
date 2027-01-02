@@ -97,7 +97,7 @@ Neither flag changes it.
 ## fix
 
 ```text
-safix fix [--yes] [--vault-rollback]
+safix fix [--yes] [--vault-rollback | --record-key-loss]
 ```
 
 Regenerates `.sops.yaml` from the declarations, then re-wraps each governed file's data key to the audience that policy declares.
@@ -105,6 +105,12 @@ The order matters: re-wrapping first would re-wrap to a policy about to change.
 Up to `SAFIX_FIX_CONCURRENCY` files, four by default, are re-wrapped at once.
 When a governed file loses a reader, review and commit `.safix/exposures.json` with the changes.
 An unsigned raw age audience record cannot identify individual readers, so a changed audience digest can also prompt a replacement.
+A replaced key alone does not mean a reader left.
+If the same named recipient still has access, `fix` asks once at a terminal whether any replaced key may have been lost or seen.
+Without a terminal it reports the changes without marking those values, unless you supply `--record-key-loss`.
+This includes recovery keys and machines.
+If the old key cannot be attributed, `fix` treats it as a lost reader.
+Keep the old `.sops.yaml` until `fix` can compare its key names with the new ones.
 
 The governed set is the union of the files the declarations imply and the ones named in [`flake.safix.extraGovernedFiles`](../declarations.md#flakesafixextragovernedfiles).
 A file left out of it is not re-wrapped when an audience changes.
@@ -143,6 +149,7 @@ See [The vault](../../guides/vault.md).
 ```text
 --yes              answer sops' confirmation, and authorize raw age roster replacement
 --vault-rollback   move vault-rooted files back to the declaration root
+--record-key-loss  mark values readable with a replaced key for replacement
 ```
 
 ### What it writes

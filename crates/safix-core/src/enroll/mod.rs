@@ -1215,7 +1215,7 @@ impl Ceremony<'_> {
         if let Some(session) = &self.workspace.signed {
             fresh.signed = Some(session.enrolling(&fresh, true)?);
         }
-        let status = fix::converge(&fresh, self.progress, true, false)?;
+        let status = fix::converge(&fresh, self.progress, true, false, &mut || Ok(false))?;
         if status != 0 {
             return Err(Error::RewrapUnschedulable {
                 cause: format!("a governed file's re-wrap exited {status}; nothing was committed"),

@@ -54,13 +54,6 @@ pub(crate) enum Edit {
 }
 
 impl Edit {
-    fn message(&self) -> &'static str {
-        match self {
-            Self::Remove => "chore(safix): remove access",
-            Self::Add(_) => "feat(safix): add secret",
-        }
-    }
-
     pub(crate) fn outcome(&self, landed: bool) -> &'static str {
         match (self, landed) {
             (Self::Remove, true) => "Completed the interrupted removal.",
@@ -391,12 +384,7 @@ impl Guard {
             )?;
         }
         if !journal.changes.is_empty() {
-            let message = if let Some(edit) = &journal.edit {
-                edit.action.message()
-            } else {
-                "chore(safix): advance service rotation"
-            };
-            commit(ws, &repo, &journal.changes, None, message)?;
+            commit(ws, &repo, &journal.changes, None, journal.edit.as_ref())?;
         }
         self.finish(ws, &journal, progress, false)?;
         Ok(())
@@ -536,7 +524,7 @@ impl Guard {
                 &repo,
                 &edit.declarations,
                 ws.changed_gitlink()?.as_deref(),
-                edit.action.message(),
+                Some(edit),
             )?;
         } else {
             let mut reset = vec!["reset", "-q", "HEAD", "--"];
@@ -633,8 +621,13 @@ fn commit(
     repo: &Repo<'_>,
     changes: &BTreeMap<String, Change>,
     link: Option<&str>,
-    message: &str,
+    edit: Option<&Publication>,
 ) -> Result<()> {
+    let (message, name_of_change) = match edit.map(|e| &e.action) {
+        Some(Edit::Remove) => ("chore(safix): remove access", "removal"),
+        Some(Edit::Add(_)) => ("feat(safix): add secret", "addition"),
+        None => ("chore(safix): advance service rotation", "rotation"),
+    };
     let identity = repo.git.author_identity(ws.root())?;
     let name = format!("user.name={}", identity.name);
     let email = format!("user.email={}", identity.email);
@@ -663,7 +656,9 @@ fn commit(
     args.extend(changes.keys().map(String::as_str));
     args.extend(link);
     repo.run(&args).map_err(|_| {
-        fail("Git refused the commit. Resolve the refusal and retry in this checkout.")
+        fail(format!(
+            "Git refused the {name_of_change} commit. Resolve the refusal and retry in this checkout."
+        ))
     })?;
     Ok(())
 }
