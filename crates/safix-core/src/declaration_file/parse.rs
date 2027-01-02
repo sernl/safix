@@ -999,7 +999,7 @@ impl Reader<'_> {
                     .transpose()?
                     .unwrap_or(false);
                 let after_seconds = fields.get("after").and_then(Item::as_str)
-                    .filter(|_| fields.len() == 2 + usize::from(fields.contains_key("readers_reopen_file")))
+                    .filter(|_| fields.iter().all(|(key, _)| matches!(key, "after" | "machine_stores_only" | "readers_reopen_file")))
                     .and_then(super::resolve::interval_seconds)
                     .and_then(|s| u64::try_from(s).ok())
                     .ok_or_else(|| self.invalid(at, "automatic_retirement takes after (a positive interval such as 24h), machine_stores_only and optionally readers_reopen_file"))?;

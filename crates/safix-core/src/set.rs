@@ -219,7 +219,12 @@ pub fn run_committing(
     if workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
     }
-    if let Some(date) = &placement.expires
+    report_expiry(progress, user, name, placement.expires.as_deref());
+    Ok(0)
+}
+
+fn report_expiry(progress: &dyn Progress, user: &str, name: &str, expires: Option<&str>) {
+    if let Some(date) = expires
         && stamps::expiration(date).is_some_and(|expiry| expiry <= stamps::now())
     {
         note(
@@ -229,7 +234,6 @@ pub fn run_committing(
             ),
         );
     }
-    Ok(0)
 }
 
 // A repeated value must not move its stamp. Compare the staged document

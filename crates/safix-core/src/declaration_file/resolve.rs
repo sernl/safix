@@ -578,6 +578,7 @@ fn retirement_consumers(
     registry: &Registry,
     owner: &str,
     name: &String,
+    entry: &Entry,
     reopen: bool,
 ) -> Result<()> {
     for (user, person) in &registry.users {
@@ -594,8 +595,11 @@ fn retirement_consumers(
             }
         }
     }
-    let entry = registry.own_entry(owner, name).expect("owned entry");
-    let person = registry.users.get(owner).expect("owned entry");
+    let person = registry
+        .users
+        .get(owner)
+        .ok_or_else(|| refuse.at(name, "unknown credential owner"))?;
+    let mut installed = false;
     for (reference, granted) in &person.shared_with {
         if !granted.contains(name) {
             continue;
@@ -604,6 +608,7 @@ fn retirement_consumers(
             let Some(machine) = registry.fleet.machines.get(leaf) else {
                 continue;
             };
+            installed = true;
             let output = service.map_or_else(|| name.clone(), |s| format!("{s}/{name}"));
             let units = !entry.restart_units.is_empty()
                 || !entry.reload_units.is_empty()
@@ -612,6 +617,12 @@ fn retirement_consumers(
                 return Err(refuse.at(name, format!("{leaf}: set readers_reopen_file = true only when no restart or reload is declared and every reader reopens the file. Otherwise use safix rotate --retire.")));
             }
         }
+    }
+    if !installed {
+        return Err(refuse.at(
+            name,
+            "automatic_retirement needs at least one installing machine",
+        ));
     }
     Ok(())
 }
@@ -622,22 +633,7 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
         if let Some(entry) = registry.own_entry(owner, name)
             && let Some(policy) = entry.retirement
         {
-            let installs = registry
-                .users
-                .get(owner)
-                .expect("owned entry")
-                .shared_with
-                .iter()
-                .any(|(reference, granted)| {
-                    granted.contains(name)
-                        && registry
-                            .fleet
-                            .routes(reference)
-                            .into_iter()
-                            .any(|(leaf, _)| registry.fleet.machines.contains_key(leaf))
-                });
-            if !installs
-                || entry.intermediary
+            if entry.intermediary
                 || entry
                     .generator
                     .as_ref()
@@ -647,7 +643,14 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
             {
                 return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
             }
-            retirement_consumers(refuse, registry, owner, name, policy.readers_reopen_file)?;
+            retirement_consumers(
+                refuse,
+                registry,
+                owner,
+                name,
+                entry,
+                policy.readers_reopen_file,
+            )?;
         }
         if let Some(entry) = registry.own_entry(owner, name)
             && (entry.format == "binary" || entry.format == "age")

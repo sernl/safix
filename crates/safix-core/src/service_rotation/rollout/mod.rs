@@ -331,6 +331,8 @@ fn mint_due(
                 Ok(status) => format!("generator exited {status}"),
                 Err(
                     error @ (crate::Error::GeneratorFailed { .. }
+                    | crate::Error::GeneratorOutputMissing { .. }
+                    | crate::Error::GeneratorToolFailed { .. }
                     | crate::Error::GeneratorProducedNothing { .. }
                     | crate::Error::ValidationRejected { .. }
                     | crate::Error::ServiceRotation { .. }),
@@ -409,15 +411,23 @@ pub fn due(
     }
     let inventory = Inventory::load(ws)?;
     let mut jobs = Vec::new();
+    let mut snapshot_blocked = BTreeSet::new();
     for credential in &credentials {
         match Machines::for_entries(ws, &inventory, &credential.entries) {
             Ok(machines) => jobs.push((credential, machines)),
             Err(error) => {
-                failures.push(format!("{}/{}: {error}", credential.user, credential.name))
+                for qualified in &credential.entries {
+                    let (user, name) = qualified.split_once('/').ok_or_else(invalid)?;
+                    snapshot_blocked.insert(ws.resolve(user, name)?.file.as_str());
+                }
+                failures.push(format!("{}/{}: {error}", credential.user, credential.name));
             }
         }
     }
     let mut snapshot = Snapshot::query(jobs.iter().map(|(_, machines)| machines));
+    for file in snapshot_blocked {
+        snapshot.exclude_document(&inventory, file);
+    }
     for qualified in blocked {
         let (user, name) = qualified.split_once('/').ok_or_else(invalid)?;
         snapshot.exclude_document(&inventory, &ws.resolve(user, name)?.file);
@@ -428,7 +438,7 @@ pub fn due(
             Ok(saved) => ready.push((*credential, machines, saved)),
             Err(error) => {
                 snapshot.exclude(machines);
-                failures.push(format!("{}/{}: {error}", credential.user, credential.name))
+                failures.push(format!("{}/{}: {error}", credential.user, credential.name));
             }
         }
     }

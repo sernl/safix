@@ -64,8 +64,10 @@ impl Snapshot {
                     })
                     .collect();
                 for (name, result) in requests {
-                    self.observations
-                        .insert(name.to_owned(), result.join().expect("observation worker"));
+                    self.observations.insert(
+                        name.to_owned(),
+                        result.join().unwrap_or(Err(ObservationError::Unknown)),
+                    );
                 }
             });
         }
@@ -93,7 +95,7 @@ impl Snapshot {
             deploy::prepare(ws, deploy::Targets::Named(&targets, None), mode, progress)?;
         let excluded = &mut self.excluded;
         deployment.run(
-            NonZeroUsize::new(JOBS).expect("positive fanout"),
+            NonZeroUsize::new(JOBS).ok_or_else(super::invalid)?,
             false,
             progress,
             |result| {
