@@ -315,11 +315,12 @@ impl Cases<'_> {
                 let staged = matches!(self.target, "sops-file" | "age-dotenv" | "ejson");
                 let start = std::time::Instant::now();
                 let run = self.run("sync", "silent");
-                run.expect_refusal("accepted without a reply").says(if staged {
-                    "did not answer within"
-                } else {
-                    "may have been written"
-                });
+                run.expect_refusal("accepted without a reply")
+                    .says(if staged {
+                        "did not answer within"
+                    } else {
+                        "may have been written"
+                    });
                 assert!(start.elapsed().as_secs() < 45, "unbounded client wait");
                 if staged {
                     self.run("audit", "").expect_refusal("not published");

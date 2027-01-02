@@ -352,7 +352,11 @@ fn filter(
         Limit::Store(budget) => {
             let reply = budget.filter(command, input.as_slice()).map_err(|cause| {
                 budget.failure(cause, false, |_| {
-                    document_error(operation, &source.path, "could not run cryptographic subprocess")
+                    document_error(
+                        operation,
+                        &source.path,
+                        "could not run cryptographic subprocess",
+                    )
                 })
             })?;
             if !reply.status.success() {
@@ -1281,7 +1285,14 @@ pub(crate) fn set_value(
         return Ok(false);
     };
     let encoded = encode_value(destination, value)?;
-    set_encoded(destination, &index, &encoded, identities, None, Limit::Normal)?;
+    set_encoded(
+        destination,
+        &index,
+        &encoded,
+        identities,
+        None,
+        Limit::Normal,
+    )?;
     Ok(true)
 }
 
@@ -1307,7 +1318,14 @@ pub(crate) fn set_text(
     value
         .write_json_to(&mut encoded)
         .map_err(|_| document_error("encode", &destination.path, "the value is not UTF-8 text"))?;
-    set_encoded(destination, index, &encoded, identities, directory, Limit::Store(budget))
+    set_encoded(
+        destination,
+        index,
+        &encoded,
+        identities,
+        directory,
+        Limit::Store(budget),
+    )
 }
 
 /// Run `sops set` with an encoded value on its standard input, keeping the

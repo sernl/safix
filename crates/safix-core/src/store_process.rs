@@ -51,14 +51,14 @@ impl Budget {
         command: &mut Command,
         body: Option<&[u8]>,
     ) -> Result<Output> {
-        let mut reply = self
-            .run(command, body.as_slice())
-            .map_err(|cause| self.failure(cause, body.is_some(), |cause| Error::StoreToolUnavailable {
+        let mut reply = self.run(command, body.as_slice()).map_err(|cause| {
+            self.failure(cause, body.is_some(), |cause| Error::StoreToolUnavailable {
                 target: self.target,
                 program: command.get_program().to_string_lossy().into_owned(),
                 variable,
                 cause,
-            }))?;
+            })
+        })?;
         Ok(Output {
             status: reply.status,
             stdout: std::mem::take(&mut reply.stdout),
@@ -123,11 +123,17 @@ impl Budget {
         let stdin = child.stdin.take();
         let result = std::thread::scope(|scope| {
             let out = scope.spawn(move || drain(stdout));
-            let err = stderr.map(|pipe| scope.spawn(move || crate::ciphertext::drain_private(pipe, None)));
+            let err = stderr
+                .map(|pipe| scope.spawn(move || crate::ciphertext::drain_private(pipe, None)));
             let feed = stdin.map(|mut pipe| {
                 scope.spawn(move || input.iter().try_for_each(|chunk| pipe.write_all(chunk)))
             });
-            let status = wait(&mut child, start, self.limit, self.interactive.then_some(self.target))?;
+            let status = wait(
+                &mut child,
+                start,
+                self.limit,
+                self.interactive.then_some(self.target),
+            )?;
             if let Some(writer) = feed
                 && status.success()
             {
@@ -141,7 +147,9 @@ impl Budget {
                     .join()
                     .map_err(|_| io::Error::other("client output failed"))??,
                 stderr: match err {
-                    Some(thread) => thread.join().map_err(|_| io::Error::other("client diagnostics failed"))??,
+                    Some(thread) => thread
+                        .join()
+                        .map_err(|_| io::Error::other("client diagnostics failed"))??,
                     None => Zeroizing::default(),
                 },
             })
@@ -158,7 +166,8 @@ impl Budget {
 
 fn drain(stream: Option<impl io::Read>) -> io::Result<Zeroizing<Vec<u8>>> {
     crate::ciphertext::drain_private(
-        stream.ok_or_else(|| io::Error::other("missing client output"))?, None,
+        stream.ok_or_else(|| io::Error::other("missing client output"))?,
+        None,
     )
 }
 

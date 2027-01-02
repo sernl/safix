@@ -600,20 +600,25 @@ impl Store {
     /// two refusals below carry.
     fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(arguments).env("PASSWORD_STORE_DIR", &self.root);
+        command
+            .args(arguments)
+            .env("PASSWORD_STORE_DIR", &self.root);
         command
     }
 
-    fn run(&self, arguments: &[String], input: Option<&[u8]>) -> Result<crate::store_process::Reply> {
+    fn run(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+    ) -> Result<crate::store_process::Reply> {
         self.budget
             .run(&mut self.command(arguments), input.as_slice())
             .map_err(|cause| {
-                self.budget.failure(cause, input.is_some(), |cause| {
-                    Error::PassUnavailable {
+                self.budget
+                    .failure(cause, input.is_some(), |cause| Error::PassUnavailable {
                         program: self.program.display().to_string(),
                         cause,
-                    }
-                })
+                    })
             })
     }
 }

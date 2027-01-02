@@ -320,7 +320,14 @@ impl SopsFile {
             key: key.join("/"),
             ..source.clone()
         };
-        ciphertext::set_text(&keyed, index, value, &self.identities, place.path.parent(), &self.budget)
+        ciphertext::set_text(
+            &keyed,
+            index,
+            value,
+            &self.identities,
+            place.path.parent(),
+            &self.budget,
+        )
     }
 }
 

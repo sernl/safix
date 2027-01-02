@@ -211,14 +211,19 @@ impl Kv {
     fn run(&self, arguments: &[String], body: Option<&[u8]>) -> Result<process::Answer> {
         let mut command = std::process::Command::new(&self.program);
         command.args(arguments);
-        let reply = self.budget.run(&mut command, body.as_slice()).map_err(|cause| {
-            self.budget.failure(cause, body.is_some(), |cause| Error::SecretStoreUnavailable {
-                target: self.kind.word(),
-                program: self.program.display().to_string(),
-                variable: self.variable,
-                cause,
-            })
-        })?;
+        let reply = self
+            .budget
+            .run(&mut command, body.as_slice())
+            .map_err(|cause| {
+                self.budget.failure(cause, body.is_some(), |cause| {
+                    Error::SecretStoreUnavailable {
+                        target: self.kind.word(),
+                        program: self.program.display().to_string(),
+                        variable: self.variable,
+                        cause,
+                    }
+                })
+            })?;
         Ok(process::Answer {
             success: reply.status.success(),
             stdout: reply.stdout,

@@ -3369,7 +3369,9 @@ impl Fixture {
         // a failure. The read ends when the child does — `command` is dropped
         // first so the only descriptions of the slave left are the child's.
 
-        let output = child.wait_with_output().expect("the command did not finish");
+        let output = child
+            .wait_with_output()
+            .expect("the command did not finish");
         drop(terminal);
         reader.join().expect("the terminal reader failed");
         let mut seen = drawn.take();

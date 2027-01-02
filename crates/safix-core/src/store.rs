@@ -467,15 +467,24 @@ impl Database {
     /// writes its password prompt there and a refusal's own words are carried
     /// into [`Error::StoreCommandFailed`]; standard output is captured because
     /// for `show` it is the value.
-    fn run(&self, arguments: &[String], value: Option<&Secret>) -> Result<crate::store_process::Reply> {
-        let input = [self.key.expose(), b"\n", value.map_or(&[][..], Secret::expose)];
+    fn run(
+        &self,
+        arguments: &[String],
+        value: Option<&Secret>,
+    ) -> Result<crate::store_process::Reply> {
+        let input = [
+            self.key.expose(),
+            b"\n",
+            value.map_or(&[][..], Secret::expose),
+        ];
         self.budget
             .run(Command::new(&self.program).args(arguments), &input)
             .map_err(|cause| {
-                self.budget.failure(cause, value.is_some(), |cause| Error::StoreUnavailable {
-                    program: self.program.display().to_string(),
-                    cause,
-                })
+                self.budget
+                    .failure(cause, value.is_some(), |cause| Error::StoreUnavailable {
+                        program: self.program.display().to_string(),
+                        cause,
+                    })
             })
     }
 }

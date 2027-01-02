@@ -268,8 +268,9 @@ impl AgeDotenv {
             reason,
             remedy: remedy.to_owned(),
         };
-        let encrypted = ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored, &self.budget)
-            .map_err(|cause| {
+        let encrypted =
+            ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored, &self.budget)
+                .map_err(|cause| {
                 if matches!(cause, Error::StoreUnusable { .. }) {
                     return cause;
                 }
