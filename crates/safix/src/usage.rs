@@ -2296,6 +2296,12 @@ safix rotate --retire [<user>] <name>
 safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
+safix rotate --exposed [--yes] [--allow-disk-staging]
+safix rotate --accept-exposure [<user>] <name> --reason <text>
+
+--exposed runs generators for values former readers could know and lists manual
+replacements. It never retires a credential. --accept-exposure commits your
+reason instead of replacing a value. Use public text, never a secret.
 
 Mint a new value because the one there is too old. The named form rotates one
 entry now; --due rotates everything past the deadline its rotation policy set.

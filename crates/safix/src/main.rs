@@ -2344,8 +2344,46 @@ fn group_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// takes. The two are one verb because they act on one thing — a deadline —
 /// and a second verb for the bulk case would be a second place the deadline is
 /// computed.
+fn exposure_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let usage = || Refusal::Usage { form: grammar::ROTATE.form };
+    if json::requested() {
+        return Err(usage());
+    }
+    let _held = hold_terminal();
+    let ws = discover(true)?;
+    if arguments.first().is_some_and(|s| s == grammar::ACCEPT_EXPOSURE.spelling) {
+        let (user, name, reason) = match arguments {
+            [_, name, flag, reason] if flag == grammar::REASON.spelling => {
+                (ws.default_user()?, name, reason)
+            }
+            [_, user, name, flag, reason] if flag == grammar::REASON.spelling => {
+                (user.clone(), name, reason)
+            }
+            _ => return Err(usage()),
+        };
+        safix_core::exposure::accept(&ws, &Terminal, &user, name, reason)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut options = generate::Options::default();
+    for argument in arguments {
+        match argument.as_str() {
+            word if word == grammar::EXPOSED.spelling => {}
+            word if word == grammar::YES.spelling => options.assume_yes = true,
+            word if word == grammar::ALLOW_DISK_STAGING.spelling => options.allow_disk_staging = true,
+            _ => return Err(usage()),
+        }
+    }
+    let status = rotate::exposed(&ws, &Terminal, &mut prompt::Prompted, options)?;
+    Ok(abort::exit_code(status))
+}
+
 fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     use safix_core::service_rotation::Decision;
+    if arguments.iter().any(|word| {
+        word == grammar::EXPOSED.spelling || word == grammar::ACCEPT_EXPOSURE.spelling
+    }) {
+        return exposure_command(arguments);
+    }
 
     const FORM: &str = grammar::ROTATE.form;
     let mut options = generate::Options::default();
