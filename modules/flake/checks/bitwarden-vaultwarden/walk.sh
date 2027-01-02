@@ -31,8 +31,8 @@ export BW_SESSION
 bw --nointeraction get template item \
   | jq '.name = "pulled" | .type = 1 | .login = {username: null, password: "vw-pulled-canary", uris: []} | .notes = null' \
   | bw --nointeraction encode | bw --nointeraction create item > /dev/null
-collection=$(bw --nointeraction list org-collections | jq -er '.[] | select(.name == "Team") | .id')
 org=$(bw --nointeraction list organizations | jq -er '.[] | select(.name == "Fixture") | .id')
+collection=$(bw --nointeraction list org-collections --organizationid "$org" | jq -er '.[] | select(.name == "Team") | .id')
 folder=$(printf '%s' '{"name":"work"}' | bw --nointeraction encode | bw --nointeraction create folder | jq -er .id)
 bw --nointeraction get template item | jq --arg org "$org" --arg collection "$collection" --arg folder "$folder" '
   .name = "team" | .type = 1 | .organizationId = $org | .collectionIds = [$collection] |
@@ -63,6 +63,7 @@ recipient = "$recipient"
 [profiles.default]
 TOKEN = { held_by = "alice" }
 PULLED = { held_by = "alice" }
+TEAM = { held_by = "alice" }
 
 [bitwarden]
 server = "$server"
@@ -79,7 +80,7 @@ bitwarden = { item = "pulled" }
 
 [bitwarden.mappings.team]
 mode = "safix-to-bitwarden"
-safix = { user = "alice", name = "token" }
+safix = { user = "alice", name = "team" }
 bitwarden = { folder = "work", item = "team" }
 TOML
 git add -A
@@ -88,6 +89,7 @@ safix fix --yes > /dev/null
 git add -A
 git commit -qm policy
 printf 'vw-token-canary-1' | safix set alice token > /dev/null
+printf 'vw-team-canary' | safix set alice team > /dev/null
 
 # ── a locked client: safix unlocks it on the terminal and locks it again ──
 # The password is typed only once safix has asked for it, because the prompt
@@ -108,7 +110,7 @@ if grep -q 'correct horse' "$work/first.out"; then fail "the master password rea
 [ "$(safix get alice pulled)" = vw-pulled-canary ] || fail "the pull did not bring the item's password into safix"
 
 # ── what the server holds, read back through a session of the test's own ──
-BW_SESSION="$(bw --nointeraction --raw unlock --passwordfile "$password_file")"
+BW_SESSION="$(bw --nointeraction --raw unlock --passwordfile /dev/stdin < "$password_file")"
 export BW_SESSION
 bw --nointeraction sync > /dev/null
 token_id="$(bw --nointeraction list items --search token | jq -r '[.[] | select(.name == "token")] | if length == 1 then .[0].id else error("not one item") end')"
@@ -137,7 +139,7 @@ after="$(bw --nointeraction get item "$token_id" | jq -r .revisionDate)"
 
 bw --nointeraction list items --search team | jq -e --arg org "$org" --arg c "$collection" --arg f "$folder" '
   length == 1 and .[0].organizationId == $org and .[0].collectionIds == [$c] and .[0].folderId == $f and
-  .[0].login.password == "vw-token-canary-2"' >/dev/null || fail "the organization edit changed placement or value"
+  .[0].login.password == "vw-team-canary"' >/dev/null || fail "the organization edit changed placement or value"
 
 # A different client adds a FIDO record while the first still has an old cache.
 other() { BITWARDENCLI_APPDATA_DIR="$work/other" bw --nointeraction "$@"; }
