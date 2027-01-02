@@ -657,19 +657,9 @@ impl<'p> Opened<'p> {
             );
         }
         if let Some((declared, _)) = selection.bitwarden {
-            survey.bitwarden = (
-                self.vault.as_ref().map_or_else(
-                    || declared.server.clone().unwrap_or_default(),
-                    Vault::server,
-                ),
-                unclaimed(
-                    self.vault.as_ref().map(|vault| vault as &dyn Endpoint),
-                    declared
-                        .mappings
-                        .iter()
-                        .map(|mapping| declared.address_of(mapping))
-                        .collect(),
-                ),
+            survey.bitwarden = self.vault.as_ref().map_or_else(
+                || declared.server.clone().unwrap_or_default(),
+                Vault::server,
             );
         }
         for ((_, declared, _), slot) in selection.stores.iter().zip(&self.stores) {
@@ -703,7 +693,7 @@ pub(crate) struct Survey {
     pub(crate) keepassxc: (String, Vec<String>),
     pub(crate) pass: (String, Vec<String>),
     pub(crate) onepassword: (String, Vec<String>),
-    pub(crate) bitwarden: (String, Vec<String>),
+    pub(crate) bitwarden: String,
     /// Each [`Selection::stores`] entry's location, where it was opened, and
     /// lingering addresses, in the same order.
     pub(crate) stores: Vec<(Option<String>, Vec<Lingering>)>,
@@ -880,8 +870,8 @@ fn bitwarden_report(
                     outcome,
                 }
             }),
-            server: survey.bitwarden.0.clone(),
-            lingering: survey.bitwarden.1.clone(),
+            server: survey.bitwarden.clone(),
+            lingering: Vec::new(),
         })
 }
 

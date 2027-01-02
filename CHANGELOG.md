@@ -13,6 +13,9 @@ It does not cover the Rust API.
 
 ### Changed
 
+- Bitwarden audit and sync no longer list every item to find unmapped ones.
+  This avoids asking the client for every password.
+  The JSON reports keep the empty `lingering` array and mark it `lingering_checked: false`.
 - Experimental 1Password sync now refuses edits to unmarked Logins unless the mapping accepts possible passkey loss.
   Earlier help incorrectly promised that a JSON edit preserved passkeys.
   Prefer a dedicated item without a passkey.

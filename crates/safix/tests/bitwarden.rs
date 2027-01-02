@@ -28,7 +28,7 @@
 //! | `safix-bitwarden-multiline` | [`a_multi_line_value_crosses_whole`] |
 //! | `safix-bitwarden-tags` | [`tags_are_refused_at_evaluation`] |
 //! | `safix-bitwarden-audit` | [`audit_bitwarden_writes_nothing`] |
-//! | `safix-bitwarden-lingering` | [`a_lingering_item_is_information_and_does_not_move_the_exit_status`] |
+//! | `safix-bitwarden-lingering` | [`only_mapped_titles_are_searched`] |
 //! | `safix-bitwarden-fields` | [`the_report_names_a_diverged_field_and_never_its_content`] |
 //!
 //! The seven tests no per-mode entry names — the narrowing pair, the refresh
@@ -1282,14 +1282,8 @@ fn lingering_fixture() -> Fixture {
     fixture
 }
 
-/// An item under a declared folder that no mapping names is reported, and the
-/// run still exits zero.
-///
-/// Run by `safix-bitwarden-lingering`. No mode deletes an item, so a mapping
-/// that was removed leaves its last value behind on purpose: the report says so
-/// and the exit status does not move.
 #[test]
-fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
+fn only_mapped_titles_are_searched() {
     let fixture = lingering_fixture();
     fixture
         .set("alice", "routed", "safix-before-the-pull")
@@ -1298,7 +1292,8 @@ fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
     let run = converge(&fixture, &["sync", "bitwarden"], &[])
         .expect_success("one pulling mapping and one undeclared item");
 
-    run.says("fleet/stray");
+    run.says("not checked for unmapped items");
+    assert!(!run.combined().contains("stray"));
     run.says("router");
     run.says("pulled");
     assert_eq!(
@@ -1306,6 +1301,26 @@ fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
         "vault-router",
         "the declared mapping did not converge"
     );
+    converge(&fixture, &["audit", "bitwarden"], &[])
+        .expect_success("compare mapped item only")
+        .says("not checked for unmapped items");
+    for verb in ["sync", "audit"] {
+        let run = converge(&fixture, &[verb, "bitwarden", "--json"], &[])
+            .expect_success("report unchecked inventory");
+        let report: Value = serde_json::from_slice(&run.stdout).unwrap();
+        let target = report.pointer("/targets/bitwarden").unwrap();
+        assert_eq!(target.get("lingering"), Some(&json!([])));
+        assert_eq!(target.get("lingering_checked"), Some(&json!(false)));
+    }
+    let calls = fixture.bitwarden_invocations();
+    let mut searches = calls.iter().filter(|call| call.contains("list items"));
+    for _ in 0..4 {
+        assert_eq!(
+            searches.next().map(String::as_str),
+            Some("--nointeraction list items --search router")
+        );
+    }
+    assert!(searches.next().is_none());
 }
 
 /// A diverged field is named and its content never is.

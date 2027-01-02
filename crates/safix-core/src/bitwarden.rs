@@ -187,8 +187,6 @@ pub struct Bitwarden {
     /// Every declared address, with what it resolves against and which mapping
     /// declared it.
     claims: BTreeMap<String, Claim>,
-    /// Every folder a declaration names, for [`Endpoint::list`].
-    declared_folders: Vec<Option<String>>,
     /// The vault's folders, name to identifier, read once per run.
     folders: RefCell<Option<BTreeMap<String, String>>>,
     /// Each address's resolution, memoized for the run: the item's identifier,
@@ -203,7 +201,6 @@ impl Bitwarden {
     #[must_use]
     pub fn new(declared: &Declared) -> Self {
         let mut claims = BTreeMap::new();
-        let mut declared_folders: Vec<Option<String>> = Vec::new();
         for mapping in &declared.mappings {
             claims.insert(
                 declared.address_of(mapping),
@@ -213,10 +210,6 @@ impl Bitwarden {
                     item: mapping.bitwarden.item.clone(),
                 },
             );
-            let folder = mapping.bitwarden.folder.clone();
-            if !declared_folders.contains(&folder) {
-                declared_folders.push(folder);
-            }
         }
         Self {
             program: program(),
@@ -224,7 +217,6 @@ impl Bitwarden {
             session: None,
             unlocked_by_us: false,
             claims,
-            declared_folders,
             folders: RefCell::new(None),
             resolved: RefCell::new(BTreeMap::new()),
             revisions: RefCell::new(BTreeMap::new()),
@@ -716,33 +708,9 @@ impl Endpoint for Bitwarden {
         }
     }
 
-    /// Every item under the folders the declarations name.
-    ///
-    /// The addresses, in the shape a report names them, so that a lingering
-    /// item reads the same way a declared one does.
     fn list(&self) -> Result<Vec<String>> {
-        let mut held = Vec::new();
-        for folder in &self.declared_folders {
-            let wanted = self.folder_id(folder.as_deref())?;
-            let printed = self.invoke(&list_arguments(), None)?;
-            for item in array_of(&printed)? {
-                if text_at_value(&item, "folderId") != wanted {
-                    continue;
-                }
-                let Some(name) = text_at_value(&item, "name") else {
-                    continue;
-                };
-                let address = match folder {
-                    Some(folder) => format!("{folder}/{name}"),
-                    None => name,
-                };
-                if !held.contains(&address) {
-                    held.push(address);
-                }
-            }
-        }
-        held.sort();
-        Ok(held)
+        // Even a folder listing returns passwords and can log a view of each item.
+        Ok(Vec::new())
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -838,12 +806,6 @@ pub fn lock_arguments() -> Vec<String> {
 #[must_use]
 pub fn folders_arguments() -> Vec<String> {
     vec![String::from("list"), String::from("folders")]
-}
-
-/// The argument vector every item is listed through, for the lingering report.
-#[must_use]
-pub fn list_arguments() -> Vec<String> {
-    vec![String::from("list"), String::from("items")]
 }
 
 /// The argument vector one declared item name is searched for through.
@@ -1285,11 +1247,7 @@ pub struct Report {
     /// One entry per declared mapping, in declaration order. Every declared
     /// mapping is here, whatever happened to it.
     pub converged: Vec<Converged>,
-    /// Items under a declared folder that no declared mapping names.
-    ///
-    /// Information rather than a finding: no mode deletes an item, so a mapping
-    /// that was removed leaves its last value behind on purpose, and only a
-    /// person removes it.
+    /// Always empty: Bitwarden is not checked for unmapped items.
     pub lingering: Vec<String>,
 }
 
@@ -1391,7 +1349,6 @@ mod tests {
             sync_arguments(),
             lock_arguments(),
             folders_arguments(),
-            list_arguments(),
             search_arguments("grafana"),
             get_arguments("3a1c"),
             create_arguments(),

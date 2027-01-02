@@ -4,6 +4,7 @@
 - [x] 1.2 Check revisions and read back writes.
 - [x] 1.3 Add per-mapping passkey consent, refusal, both resolvers and the parity fixture.
 - [x] 1.4 Use IDs for listed items, reserve hourly and daily requests and test recovery after a limit.
+- [x] 1.5 Remove Bitwarden inventory reads and state that unmapped items are not checked.
 
 ## 2. Evidence
 

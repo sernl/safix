@@ -31,7 +31,10 @@ Run both targets through the shared cases of `prove-supported-stores`, and add w
 - Bitwarden: personal and organization items, collections, folders, two-step login, a locked vault, an expired session and a change made in another client since the last refresh.
 - 1Password: several vaults, a service account, the signed-in desktop app, an item changed since it was read, archived items, Connect, and the request limits.
 
-List each vault once per run and use its item and vault IDs for reads and edits.
+Search Bitwarden by selected item name, then check the exact folder and name.
+Never inventory unmapped items in safix: a list returns full items, including passwords.
+The separate test workflow must inspect the entire disposable account to refuse foreign items.
+For 1Password, list each mapped vault once per run and use its item and vault IDs for reads and edits.
 Check remaining daily and hourly requests before testing and report daily usage before and after.
 Reserve enough for cleanup and allow the owner to run only cleanup after a reset.
 Report a reached limit, point to the client's reset time and audit before retrying an unconfirmed write.

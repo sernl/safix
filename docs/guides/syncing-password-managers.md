@@ -368,6 +368,12 @@ An item the signed-in user can see, by folder and name.
 Use a unique name within the folder across personal and organization items.
 For each selected mapping safix asks the client to search by name, then checks the exact name and folder.
 The search returns the whole item, so an unchanged mapping needs no second read.
+The client can also return other items matching the search, including their passwords.
+Use distinct names.
+Neither `audit` nor `sync` lists the whole vault or folder to find unmapped items.
+To find leftovers after removing a mapping, search the Bitwarden app for its old title or look in its folder.
+On one Ubuntu runner, 50 unchanged Logins took 33 seconds with the standalone command against local Vaultwarden.
+Allow for client startup time when setting a timer.
 The folder belongs to the user, not the organization.
 safix does not create organizations, grant collection access or select a collection for a new item.
 For a shared credential, create the item in the intended collection first and check that you can edit it.

@@ -35,6 +35,9 @@ pub struct Target {
     /// never a failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lingering: Option<Vec<String>>,
+    /// False when the client cannot list names without also returning passwords.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lingering_checked: Option<bool>,
 }
 
 /// A whole `sync` report, assembled target by target as the command runs.
@@ -192,6 +195,7 @@ impl Document {
                         .collect(),
                 ),
                 lingering: Some(report.lingering.clone()),
+                lingering_checked: Some(false),
                 ..Target::default()
             },
         );

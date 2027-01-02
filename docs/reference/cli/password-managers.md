@@ -87,7 +87,8 @@ Each mapping is reported as agreeing, diverged, diverged in named fields, or unj
 A diverged field is named and never printed.
 A mapping this operator cannot decrypt, or that the store's command refused, is reported as unjudgeable rather than skipped.
 
-Entries the other store holds where no mapping declares one are reported alongside as lingering, scoped to the selected mappings' machines, database group, store, folder or vault, and never move the exit status.
+Where a store supports it, entries that no mapping declares are reported as lingering and never move the exit status.
+Bitwarden skips this check because even a folder listing returns passwords.
 Nothing here removes one.
 
 When the selected mappings name one safix entry on more than one store, on any targets but `clan`, an `across stores:` table follows every target's section: one block per entry, one line per mapping, saying whether that store `agrees` with safix, `differs`, `holds nothing`, has `fields differ`, or is `unreadable`.

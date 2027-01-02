@@ -344,9 +344,8 @@ diverged in named fields, or unjudgeable; a value divergence takes
 precedence over a field divergence for the same mapping. A diverged mapping
 under a pushing mode is given safix sync bitwarden <mapping> as its remedy;
 one declared bitwarden-to-safix is told instead that the declaration is the
-author of a field. A diverged field is named and never printed. Items under
-a declared folder that no mapping declares are reported alongside as
-information \u{2014} lingering \u{2014} and never move the exit status.
+author of a field. A diverged field is named and never printed. Unmapped items
+are not checked: listing a folder would also return its passwords.
 
 \u{2500}\u{2500} the 1password target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written \u{2014}
@@ -778,9 +777,8 @@ website or your own custom field survives a value repair. Tags are refused at
 evaluation rather than approximated: this vault has no tag concept, only folders
 and collections, and both are placements rather than labels.
 
-A value carrying newlines is written and read back byte-identically. There is no
-value-shape refusal for this target, and that is a property of the transport
-rather than an omission.
+A value carrying newlines is written and read back byte-identically. An empty
+password is refused before the write.
 
 A two-way mapping's last agreement is a hidden custom field of the mapped item
 itself, named safix-sync-state, written in the same item write as the value. So
@@ -794,13 +792,9 @@ It converges a declared safix entry with one item in the operator's vault, per
 mapping and per mode \u{2014} see flake.safix.bitwarden.mappings. Each mapping is
 reported as unchanged, updated, pulled, fields updated, fields diverged,
 conflict, refused, or not judged, and every declared mapping appears whatever
-happened to it. A diverged field is named and never printed. Items under a
-declared folder that no mapping declares are reported as information and never
-removed.
-
-No check of this repository runs the real client, and that absence is written
-down where this target's checks live: the client cannot authenticate without a
-network and a nix build has none. SAFIX_BW points safix at the command to run.
+happened to it. A diverged field is named and never printed. Unmapped items
+are not checked: listing a folder would also return its passwords.
+SAFIX_BW points safix at the command to run.
 
 \u{2500}\u{2500} the 1password target: the four modes \u{2500}\u{2500}
 The mode is declared per mapping, not passed here, for the reason the keepassxc
