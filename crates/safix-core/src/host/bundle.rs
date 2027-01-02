@@ -259,7 +259,7 @@ impl Bundle {
         if let Some(proof) = self.proof() {
             return proof.sources.get(index).map(String::as_str).ok_or_else(|| fail("missing bundle source"));
         }
-        self.manifest.secrets[index].sops_file.to_str().ok_or_else(|| fail("invalid bundle digest"))
+        self.manifest.secrets.get(index).and_then(|item| item.sops_file.to_str()).ok_or_else(|| fail("invalid bundle digest"))
     }
 
     pub(super) fn entries(&self) -> Result<BTreeMap<String, String>> {

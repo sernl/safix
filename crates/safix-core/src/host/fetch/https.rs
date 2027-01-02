@@ -18,7 +18,7 @@ fn transfer() -> crate::Error {
 
 fn response(exit: Option<i32>, bytes: &mut Vec<u8>) -> Result<()> {
     let body = bytes.len().saturating_sub(3);
-    let status = &bytes[body..];
+    let status = bytes.get(body..).ok_or_else(transfer)?;
     Err(refused(match (exit, status) {
         (Some(0), b"200") => {
             bytes.truncate(body);
@@ -178,7 +178,7 @@ impl Session {
                 .take(self.remaining.saturating_add(4))
                 .read_to_end(&mut bytes)
                 .map_err(|_| transfer())?;
-            if bytes.len() as u64 > self.remaining + 3 {
+            if bytes.len() as u64 > self.remaining.saturating_add(3) {
                 return Err(refused("HTTPS response exceeds the 512 MiB bundle limit"));
             }
             Ok(bytes)
@@ -189,7 +189,7 @@ impl Session {
         let exit = child.wait().map_err(|_| transfer())?;
         let mut bytes = result?;
         response(exit.code(), &mut bytes)?;
-        self.remaining -= bytes.len() as u64;
+        self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         Ok(bytes)
     }
 }

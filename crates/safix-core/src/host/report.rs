@@ -94,17 +94,78 @@ pub(super) struct Attempt {
     result: String,
 }
 
+// Replacing the index invalidates this receipt even if an older release
+// later restores exactly the same bytes and ciphertext slots.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt<T> {
+    version: u32,
+    stamp: crate::install::Stamp,
+    index: String,
+    installation: T,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rejection {
+    version: u32,
+    fingerprint: String,
+}
+
 impl Host<'_> {
+    pub(super) fn receipt(&self, index: &[u8]) -> Option<Installation> {
+        let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
+        let receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
+        (receipt.version == 1 && receipt.stamp.matches(&self.root.join("index.json"))
+            && receipt.index == crate::digest::sha256_hex(index) && receipt.installation.complete())
+            .then_some(receipt.installation)
+    }
+
+    pub(super) fn save_receipt(&self, installation: &Installation) -> Result<()> {
+        let path = self.root.join("index.json");
+        self.save_report("installation.json", &Receipt {
+            version: 1,
+            stamp: crate::install::Stamp::of(&path)?,
+            index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
+            installation,
+        })
+    }
+
+    pub(super) fn reject(&self, fingerprint: &str) -> Result<()> {
+        self.save_report("rejected.json", &Rejection {version: 1, fingerprint: fingerprint.into()})
+    }
+
+    pub(super) fn rejected(&self) -> Result<Option<String>> {
+        let path = self.root.join("rejected.json");
+        if !path.try_exists().map_err(io(&path))? {
+            return Ok(None);
+        }
+        serde_json::from_slice::<Rejection>(&super::bundle::read_file(&path)?)
+            .ok().filter(|r| r.version == 1 && digest(&r.fingerprint))
+            .map(|r| Some(r.fingerprint)).ok_or_else(|| fail("invalid rejected deployment record"))
+    }
+
+    pub(super) fn clear_reports(&self) -> Result<()> {
+        for name in ["installation.json", "rejected.json", "attempt.json", "attempt.tmp"] {
+            unlink(&self.root.join(name))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn attempt(&self, result: &str) -> Result<()> {
         let attempt = Attempt {
             version: 1,
             at: now()?,
             result: result.into(),
         };
+        self.save_report("attempt.json", &attempt)
+    }
+
+    fn save_report(&self, name: &str, report: &impl Serialize) -> Result<()> {
         let temp = self.root.join("attempt.tmp");
         unlink(&temp)?;
-        write_new(&temp, &json(&attempt)?, 0o600)?;
-        fs::rename(&temp, self.root.join("attempt.json")).map_err(io(&temp))?;
+        write_new(&temp, &json(report)?, 0o600)?;
+        fs::rename(&temp, self.root.join(name)).map_err(io(&temp))?;
         sync(&self.root)
     }
 
@@ -132,6 +193,7 @@ pub struct HostStatus {
     pub(super) installation: Option<Installation>,
     pub(super) last_attempt: Option<Attempt>,
     pub(super) fetch: Option<super::fetch::Freshness>,
+    pub(super) rejected: Option<String>,
 }
 
 /// Read the selected installation under the same lock as publication.

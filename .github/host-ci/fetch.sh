@@ -5,6 +5,7 @@ set -euo pipefail
 
 fetch_test() (
     set -euo pipefail
+    trap 'echo "fetch fixture stopped at line $LINENO" >&2' ERR
     local guest=${1:-local} ip=127.0.0.1 state=/var/lib/safix store=/run/safix
     local tls
     tls=$(command -v openssl)
@@ -93,6 +94,7 @@ EOF
         source=/root/safix-credential
     else
         source=$state/credential
+        privileged install -d -m 700 "$state"
         privileged install -m 600 access "$source"
     fi
     python3 - <<'PY' &
@@ -150,10 +152,14 @@ PY
         sleep 1
     done
     [[ -e ready ]]
+    echo 'Registering the timer and checking the untrusted certificate'
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
         --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h
     if machine fetch 2>reason; then exit 1; fi
-    grep -F 'certificate verification failed' reason
+    grep -F 'certificate verification failed' reason || {
+        cat reason
+        exit 1
+    }
     machine status --json | jq -e '.installation == null and .fetch.record.result == "failed"'
     if [[ $(uname) == Darwin ]]; then
         sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain cert.crt
@@ -213,7 +219,7 @@ PY
     wait "$other"
     machine status --json | jq -e --arg id "$generation" '.installation.generation == $id and .fetch.record.failures == 0'
     if [[ $guest == local && $(uname) == Linux ]]; then
-        sudo unshare --mount bash -eu - "$state" <<'EOF'
+        sudo unshare --mount bash -eu -s -- "$state" <<'EOF'
 mount -t tmpfs -o size=8M,mode=0700 tmpfs /mnt
 cp -a "$1"/. /mnt/
 mount --bind /mnt "$1"

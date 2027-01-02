@@ -100,7 +100,7 @@ impl Installation {
         }
         if let Some(previous) = previous {
             for (path, entry) in &mut self.evidence {
-                if let Some(old) = previous.entry(path, &self.entries[path]) {
+                if let Some(old) = self.entries.get(path).and_then(|hash| previous.entry(path, hash)) {
                     for action in &mut entry.actions {
                         if let Some(prior) = old.actions.iter().find(|a| a.unit == action.unit
                             && (a.action == action.action || a.action == "restart"))
@@ -133,8 +133,8 @@ impl Installation {
 
     pub(crate) fn mark_published(&mut self) {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-        self.published = u64::try_from(now.tv_sec).unwrap_or_default() * 1_000_000
-            + u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000;
+        self.published = u64::try_from(now.tv_sec).unwrap_or_default().saturating_mul(1_000_000)
+            .saturating_add(u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000);
     }
 
     pub(crate) fn confirm_starts(&mut self, user: bool) {
@@ -193,6 +193,6 @@ fn started(unit: &str, user: bool, published: u64) -> bool {
     let text = String::from_utf8_lossy(&age.stdout);
     let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| t.checked_mul(60)?.checked_add(v.parse().ok()?));
     output.status.success() && age.status.success() && published != 0 && elapsed.is_some_and(|secs| {
-        u64::try_from(now.tv_sec).unwrap_or_default().saturating_sub(secs) > published / 1_000_000 + 1
+        u64::try_from(now.tv_sec).unwrap_or_default().saturating_sub(secs) > (published / 1_000_000).saturating_add(1)
     })
 }

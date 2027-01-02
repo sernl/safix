@@ -68,7 +68,7 @@ pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
     check_directory(&root)?;
     let mut entries = BTreeMap::new();
     let stored = |i: usize| {
-        let file = &manifest.secrets[i].sops_file;
+        let file = &manifest.secrets.get(i).ok_or_else(|| layout_error("missing secret"))?.sops_file;
         let stored = target
             .root
             .as_ref()

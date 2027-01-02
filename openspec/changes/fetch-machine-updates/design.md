@@ -12,8 +12,11 @@ It cannot say which machines are behind, and a machine that was off misses the u
 `safix host status --json` gains the installed entries by stored path and ciphertext digest, the time of installation, the result of each restart or reload, and the last update attempt.
 Write the same report for installations made by the NixOS, nix-darwin, home-manager and System Manager modules.
 It contains no value and no digest of one.
+Store standalone evidence beside the released index, bound to its digest, device, inode and change time.
+A missing or mismatched receipt cannot prove continuity, including after a downgrade that replaced the index.
+Module receipts expire at reboot and require new service start evidence.
 
-`safix deploy --status (NAME... | --all | --tag TAG) [--json]` asks machines over SSH and shows each as current, behind, ahead, unreachable or unknown.
+`safix deploy --status (NAME... | --all | --tag TAG) [--json]` asks machines over SSH and shows each as current, behind, ahead, unhealthy, unreachable or unknown.
 Expose this observation as one function in `safix-core`, because finishing a rotation relies on the same answer.
 An answer safix cannot interpret is unknown, never current.
 
@@ -49,6 +52,7 @@ Reuse the `notify` command from finishing a rotation for failures.
 
 `deploy --changed` skips machines that are current.
 `deploy --rollback-on-failure` returns a machine to its previous generation when a unit declared to restart does not come back.
+On a host with a timer, remember the rejected bundle so a scheduled fetch cannot silently undo the rollback.
 A later transfer never starts after an unhealthy first machine.
 
 ## Evidence required
