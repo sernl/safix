@@ -59,7 +59,8 @@ fetch_test() (
     set -euo pipefail
     trap 'echo "fetch fixture stopped at line $LINENO" >&2' ERR
     local guest=${1:-local} ip=127.0.0.1 state=/var/lib/safix store=/run/safix
-    local tls
+    local tls python
+    python=$(command -v python3)
     tls=$(command -v openssl)
     local scratch source server bootstrap
     scratch=$(mktemp -d)
@@ -158,9 +159,13 @@ EOF
         privileged install -d -m 700 "$state"
         privileged install -m 600 access "$source"
     fi
-    python3 - <<'PY' &
-import http.server, ssl, time
+    "$python" -u - <<'PY' &
+import http.server, socketserver, ssl, time
 from pathlib import Path
+
+class Fixture(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 class Server(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -199,7 +204,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(path.read_bytes())
 
-server = http.server.ThreadingHTTPServer(('127.0.0.1', 18443), Server)
+server = Fixture(('127.0.0.1', 18443), Server)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain('cert.crt', 'key.pem')
 server.socket = ctx.wrap_socket(server.socket, server_side=True)
@@ -208,14 +213,17 @@ server.serve_forever()
 PY
     server=$!
     trap 'kill "$server"' EXIT
-    for _ in {1..15}; do
+    for _ in {1..30}; do
         [[ -e ready ]] && break
         sleep 1
     done
     [[ -e ready ]]
     echo 'Registering the timer and checking the untrusted certificate'
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
-        --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h
+        --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h || {
+        if [[ $guest == alpine ]]; then privileged rc-service safix-fetch start; fi
+        exit 1
+    }
     if machine fetch 2>reason; then exit 1; fi
     grep -F 'certificate verification failed' reason || {
         cat reason
