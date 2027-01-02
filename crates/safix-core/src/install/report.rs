@@ -24,6 +24,8 @@ pub struct Target {
     pub(crate) synchronous: bool,
     #[serde(skip)]
     pub(crate) commit_selection: bool,
+    #[serde(skip)]
+    pub(crate) unrecorded: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,6 +36,8 @@ struct Evidence {
     link: PathBuf,
     stamp: Stamp,
     installation: Installation,
+    #[serde(default)]
+    unrecorded: bool,
 }
 
 fn path(manifest: &Manifest) -> Result<PathBuf> {
@@ -179,7 +183,7 @@ pub(super) fn prepare(
     installation.channel = target.updates.is_some();
     let mut previous = load(&path(manifest)?)
         .ok()
-        .filter(|old| old.machine == target.machine);
+        .filter(|old| !old.unrecorded && old.machine == target.machine);
     if let Some(old) = &mut previous {
         old.installation.confirm_starts(manifest.user_mode);
     }
@@ -205,6 +209,7 @@ pub(super) fn record(
             version: 1,
             machine: target.machine.clone(),
             stamp: Stamp::of(&link)?,
+            unrecorded: target.unrecorded,
             link,
             installation,
         },
@@ -305,10 +310,17 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
     let Evidence {
         machine,
         mut installation,
+        unrecorded,
         ..
     } = first?;
+    if unrecorded {
+        return Ok(None);
+    }
     for report in reports {
         let report = report?;
+        if report.unrecorded {
+            return Ok(None);
+        }
         if machine != report.machine {
             return Err(layout_error("conflicting installation subjects"));
         }

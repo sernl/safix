@@ -101,21 +101,21 @@ fn sync(path: &Path) -> Result<()> {
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    write_checked(path, bytes, mode).map_err(io(path))
+}
+
+fn write_checked(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(mode)
-        .open(path)
-        .map_err(io(path))?;
+        .open(path)?;
     let result = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(io(path))
         .and_then(|()| {
-            if crate::digest::sha256(&fs::read(path).map_err(io(path))?)
-                != crate::digest::sha256(bytes)
-            {
-                return Err(fail(format!("{} failed read-back", path.display())));
+            if crate::digest::sha256(&fs::read(path)?) != crate::digest::sha256(bytes) {
+                return Err(io::Error::other("failed read-back"));
             }
             Ok(())
         });

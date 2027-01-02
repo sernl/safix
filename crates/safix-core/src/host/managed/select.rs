@@ -108,6 +108,28 @@ fn bind(
     true
 }
 
+// After projection every file name is a verified digest. The inactive slot may
+// be incomplete, so read only the recorded slot and the immutable closure.
+pub(super) fn use_verified_sources(local: &mut Manifest, previous: &Path) -> Result<()> {
+    let target = local.report.as_ref().ok_or_else(invalid)?;
+    let root = target.root.as_ref().ok_or_else(invalid)?;
+    for entry in &mut local.secrets {
+        let held = previous.join(&entry.sops_file);
+        let file = if held.try_exists().map_err(super::io(&held))? {
+            held
+        } else {
+            let key = target.bindings.get(&entry.name).ok_or_else(invalid)?;
+            root.join(key)
+        };
+        let bytes = super::super::bundle::read_file(&file)?;
+        if Path::new(&crate::digest::sha256_hex(&bytes)) != entry.sops_file {
+            return Err(invalid());
+        }
+        entry.sops_file = file;
+    }
+    Ok(())
+}
+
 pub(super) fn project(
     local: &mut Manifest,
     base: &Bundle,

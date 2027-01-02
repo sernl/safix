@@ -653,7 +653,10 @@ Make readers wait for the required files, especially on launchd where jobs can s
 Persist all of `/var/lib/safix` on Linux or `/var/db/safix` on macOS and mount it before installation.
 A memory-backed directory is refused.
 Boot can reinstall the recorded selection from read-only or full state storage.
-Accepting a change requires writable storage; a failed write leaves the previous selection in force.
+If you boot another system generation while storage is full or read-only, safix installs the verified selection for that configuration and warns that it could not record it.
+The previous trust record remains in force.
+Until you restore writable storage and reactivate, the installation cannot receive updates or confirm retirement.
+First activation and incoming updates always require writable storage.
 If the private selection or its index is damaged, restore the complete directory from a current trusted backup and reactivate the system.
 If no backup exists, stop updates and consumers, move the damaged directory aside, verify the latest project and approvals independently and rebuild from that trusted revision.
 Starting with empty state loses replay protection against versions accepted before the reset.

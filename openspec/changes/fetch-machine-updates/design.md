@@ -129,6 +129,10 @@ Stage an inactive slot and switch the index atomically at publication; reuse onl
 Do not clean the trust record on Nix garbage collection, rollback, disable or transient failure.
 Keep service evidence in runtime storage and require fresh confirmation after boot.
 Reinstall the recorded selection without writing the persistent index when nothing changed.
+When a different generation boots with a complete prior selection but no space or read-only state, use the verified merge without writing a new index.
+Read only the recorded slot and the closure, never a partially staged slot.
+Warn, suppress evidence and block deliveries until a writable activation records the selection.
+This exception is for activation only, never first enrolment or incoming updates.
 Standalone boot attempts to invalidate its receipt before installation, but never withholds the selected bundle for lack of writable report storage.
 Require both a matching boot session and a live runtime marker before reporting standalone evidence.
 A failed protected deployment can restore the last good selection without lowering trust or letting the timer retry the rejected bundle.
@@ -153,3 +157,4 @@ If this is not feasible, prefer a rebuild with controlled boot generations.
 - Activate a newer policy signed against an older password, then reboot and verify both the rotated password and the independent service.
 - Switch to a system that omits a rotated entry, advance another document and switch back offline.
 - Boot from full and read-only state on Debian and on NixOS with and without the channel.
+- On full and read-only state, switch to a different closure that needs both a previously rotated document and a new one, then record the selection when writes resume.

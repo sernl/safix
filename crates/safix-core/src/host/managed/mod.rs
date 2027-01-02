@@ -12,13 +12,14 @@ use selection::{Authority, Selection};
 
 use super::{
     Action, Bundle, Error, Fetch, Host, HostStatus, LOCK_PATIENCE, Result, fail, io, json, mkdir,
-    private, proof::Trust, state_root, sync, unlink, write_new,
+    private, proof::Trust, state_root, sync, unlink, write_checked,
 };
 use crate::install::{self, Manifest, Options};
 use crate::progress::{Progress, log};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -119,6 +120,22 @@ impl State {
         Selection::load(&self.directory(host), &self.selected).map_err(|_| damaged())
     }
 
+    fn stage(&mut self, host: &Host<'_>, selected: &Selection) -> std::io::Result<bool> {
+        selected.stage(self, host)?;
+        let previous = self.checksum.take();
+        self.checksum = Some(crate::digest::sha256_hex(&serde_json::to_vec_pretty(self)?));
+        if previous == self.checksum {
+            return Ok(false);
+        }
+        let pending = host.root.join(NEXT);
+        if pending.try_exists()? {
+            fs::remove_file(&pending)?;
+        }
+        write_checked(&pending, &serde_json::to_vec_pretty(self)?, 0o600)?;
+        fs::File::open(&host.root)?.sync_all()?;
+        Ok(true)
+    }
+
     fn publish(
         &mut self,
         host: &Host<'_>,
@@ -128,24 +145,42 @@ impl State {
         synchronous: bool,
     ) -> Result<()> {
         self.notice = select::project(&mut local, base, selected, self)?;
-        selected.stage(self, host)?;
-        let directory = self.directory(host);
-        for entry in &mut local.secrets {
-            entry.sops_file = directory.join(&entry.sops_file);
-        }
+        let recorded = self.checksum.is_some();
+        let previous = self.directory(host);
         self.notice.show(host.progress);
         let target = local.report.as_mut().ok_or_else(invalid)?;
         target.synchronous = synchronous;
-        let previous = self.checksum.take();
-        self.checksum = Some(crate::digest::sha256_hex(&json(self)?));
-        let changed = previous != self.checksum;
-        target.commit_selection = changed;
-        if changed {
-            let pending = host.root.join(NEXT);
-            unlink(&pending)?;
-            write_new(&pending, &json(self)?, 0o600)?;
-            sync(&host.root)?;
-        }
+        let changed = match self.stage(host, selected) {
+            Ok(changed) => {
+                target.commit_selection = changed;
+                let directory = self.directory(host);
+                for entry in &mut local.secrets {
+                    entry.sops_file = directory.join(&entry.sops_file);
+                }
+                changed
+            }
+            Err(error)
+                if recorded
+                    && !synchronous
+                    && matches!(
+                        error.kind(),
+                        ErrorKind::ReadOnlyFilesystem
+                            | ErrorKind::StorageFull
+                            | ErrorKind::QuotaExceeded
+                    ) =>
+            {
+                log(
+                    host.progress,
+                    &format!(
+                        "cannot record selection: {error}; restore writable state and reactivate before updating or retiring credentials"
+                    ),
+                );
+                target.unrecorded = true;
+                select::use_verified_sources(&mut local, &previous)?;
+                false
+            }
+            Err(error) => return Err(io(&host.root)(error)),
+        };
         let options = Options {
             managed: self.managed,
             ..Options::default()

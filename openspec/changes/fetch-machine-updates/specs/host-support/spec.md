@@ -74,3 +74,9 @@ It SHALL preserve durable trust per document, plan and roster across system swit
 - **WHEN** a machine boots with a complete recorded selection and its state directory is full or read-only
 - **THEN** it installs that selection without requiring a new persistent record
 - **AND** missing bookkeeping cannot make an old receipt count as a current installation
+
+#### Scenario: A different system boots without writable state
+
+- **WHEN** a different generation starts with a complete prior selection but state storage is full or read-only
+- **THEN** the installer uses the verified merge of stored and closure documents and warns that it cannot record the selection
+- **AND** it neither accepts deliveries nor reports installation evidence until a writable activation records the selection

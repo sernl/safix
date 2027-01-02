@@ -1,6 +1,6 @@
 //! A selection is not a signed bundle. Each statement authenticates its own path;
 //! the private index pins accepted documents, including those dormant on rollback.
-use super::{Bundle, Host, Result, State, invalid, io, json, sync, versions, write_new};
+use super::{Bundle, Host, Result, State, invalid, versions, write_checked};
 use crate::digest::sha256_hex;
 use crate::host::{
     bundle::{self, Documents},
@@ -11,7 +11,8 @@ use crate::signing::{Signers, verify_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs, io,
+    os::unix::fs::DirBuilderExt as _,
     path::Path,
 };
 
@@ -137,8 +138,8 @@ impl Selection {
         Ok(selected)
     }
 
-    pub(super) fn stage(&self, state: &mut State, host: &Host<'_>) -> Result<()> {
-        let metadata = json(self)?;
+    pub(super) fn stage(&self, state: &mut State, host: &Host<'_>) -> io::Result<()> {
+        let metadata = serde_json::to_vec_pretty(self)?;
         let pin = sha256_hex(&metadata);
         if state.selected == pin {
             return Ok(());
@@ -146,16 +147,16 @@ impl Selection {
         state.selected = pin;
         state.slot ^= 1;
         let directory = state.directory(host);
-        if directory.try_exists().map_err(io(&directory))? {
-            fs::remove_dir_all(&directory).map_err(io(&directory))?;
+        if directory.try_exists()? {
+            fs::remove_dir_all(&directory)?;
         }
-        super::mkdir(&directory)?;
-        write_new(&directory.join("selection.json"), &metadata, 0o600)?;
+        fs::DirBuilder::new().mode(0o700).create(&directory)?;
+        write_checked(&directory.join("selection.json"), &metadata, 0o600)?;
         for (hash, bytes) in &self.documents {
-            write_new(&directory.join(hash), bytes, 0o600)?;
+            write_checked(&directory.join(hash), bytes, 0o600)?;
         }
-        sync(&directory)?;
-        sync(&host.root)
+        fs::File::open(directory)?.sync_all()?;
+        fs::File::open(&host.root)?.sync_all()
     }
 }
 
