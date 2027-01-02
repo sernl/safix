@@ -110,7 +110,9 @@ else
 fi
 
 items=$(inventory) || fail 'Cannot inventory the test vault.'
-pattern="^safix-${GITHUB_RUN_ID}-[0-9]+-[0-9a-f-]{36}-(safix-to-${SERVICE}|${SERVICE}-to-safix|backup|two-way)$"
+suffix="safix-to-$SERVICE|$SERVICE-to-safix|backup|two-way"
+if [[ $client == bw ]]; then suffix+='|passkey'; fi
+pattern="^safix-$GITHUB_RUN_ID-[0-9]+-[0-9a-f-]{36}-($suffix)$"
 if ! printf '%s' "$items" | jq -e --arg pat "$pattern" 'all(.[]; .title | test($pat))' >/dev/null; then
   fail 'Unexpected items or leftovers from another run. Inspect the test vault; nothing was written.'
 fi
@@ -145,4 +147,11 @@ trap cleanup EXIT
 trap 'exit 1' TERM INT
 if [[ $client == bw ]]; then export BW_SESSION=$session; else export OP_SERVICE_ACCOUNT_TOKEN; fi
 "$driver" --ignored --exact live_store_contract --nocapture 2>&1 |
-  awk -F '\t' '$1 == "STORE" && $3 ~ /^[a-z0-9/-]+$/ && $5 ~ /^(pass|FAIL)$/ {print $3, $5; n++} END {exit !n}' || fail 'Service test failed. Check account permissions, limits and client version.'
+  awk -F '\t' '
+    /^safix::bitwarden_(unavailable|locked|command_failed|server_mismatch|item_ambiguous|item_absent|item_empty|stale)$/ ||
+    /^safix::onepassword_(unavailable|signed_out|command_failed|passkey_risk|item_absent|item_empty|vault_absent)$/ {code=$0}
+    $1 == "STORE" && $3 ~ /^[a-z0-9/-]+$/ && $5 ~ /^(pass|FAIL)$/ {
+      print $3, $5 (($5 == "FAIL" && code != "") ? " " code : "")
+      code=""; n++
+    }
+    END {exit !n}' || fail 'Service test failed. Check account permissions, limits and client version.'

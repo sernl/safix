@@ -18,14 +18,9 @@ case ${0##*/} in
   bitwarden|onepassword_path)
     printf 'STORE\t%s\tchange\tlinux\tpass\n' "$SERVICE"
     if [[ ${TEST_STATUS:-0} == 1 ]]; then
-      printf 'safix::onepassword_command_failed
-STORE	%s	create	linux	FAIL
-' "$SERVICE"
-      printf 'safix::do-not-log
-STORE	%s	aborted	linux	FAIL
-' "$SERVICE"
-      printf 'STORE	%s	passkey	linux	FAIL	private-detail
-' "$SERVICE"
+      printf 'safix::onepassword_command_failed\nSTORE\t%s\tcreate\tlinux\tFAIL\n' "$SERVICE"
+      printf 'safix::do-not-log\nSTORE\t%s\taborted\tlinux\tFAIL\n' "$SERVICE"
+      printf 'STORE\t%s\tpasskey\tlinux\tFAIL\tprivate-detail\n' "$SERVICE"
     fi
     echo 'do-not-log'
     printf '[{"id":"mine","name":"%s-backup","title":"%s-backup"}]' "$SAFIX_TEST_MANAGER_RUN" "$SAFIX_TEST_MANAGER_RUN" > "$HOME/items"

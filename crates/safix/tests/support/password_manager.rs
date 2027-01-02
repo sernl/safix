@@ -37,13 +37,17 @@ impl Client {
         });
         assert!(matching.next().is_none());
         item["login"]["password"] = json!(text);
+        self.write_bw(&item);
+    }
+
+    fn write_bw(&self, item: &Value) {
         let mut writer = match item["id"].as_str() {
             Some(id) => self.command(&["--nointeraction", "edit", "item", id]),
             None => self.command(&["--nointeraction", "create", "item"]),
         };
         let encoded = cases::pipe(
             &mut harness::confined("base64"),
-            &serde_json::to_vec(&item).unwrap(),
+            &serde_json::to_vec(item).unwrap(),
         );
         assert!(encoded.status.success());
         let mut bytes = encoded.stdout;
@@ -112,10 +116,94 @@ fn isolated(target: &str) -> Vec<(String, String)> {
         .map(|key| (key.to_owned(), std::env::var(key).unwrap()))
         .to_vec();
     assert!(env[2].1.starts_with("/dev/shm/safix-"));
+    env.push(("SAFIX_ERROR_FORMAT".into(), "graphical".into()));
     if let Ok(ca) = std::env::var("NODE_EXTRA_CA_CERTS") {
         env.push(("NODE_EXTRA_CA_CERTS".to_owned(), ca));
     }
     env
+}
+
+fn passkey(prefix: &str) {
+    let client = Client {
+        env: isolated("bitwarden"),
+        title: format!("{prefix}-passkey"),
+        vault: String::new(),
+    };
+    let mut fixture = Fixture::new();
+    fixture.seed_output("token", ALICE_FILE);
+    fixture.seed_bitwarden_mapping(
+        "token",
+        "safix-to-bitwarden",
+        ("alice", "token"),
+        None,
+        &client.title,
+        json!({}),
+    );
+    let mut credentials = json!([{
+        "credentialId": "72a15c82-5915-4a90-8cb4-c22eeeadfe90", "keyType": "public-key",
+        "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": "fixture",
+        "rpId": "example.invalid", "userHandle": "YWxpY2U", "userName": "alice",
+        "counter": "0", "rpName": "Fixture", "userDisplayName": "alice",
+        "discoverable": "true", "creationDate": "2026-01-01T00:00:00.000Z"
+    }]);
+    client.write_bw(&json!({
+        "name": client.title, "type": 1,
+        "login": {"password": "matrix-canary-original", "uris": [], "fido2Credentials": credentials}
+    }));
+    let read = || {
+        assert!(
+            client
+                .command(&["--nointeraction", "sync"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let matches = client.get(&[
+            "--nointeraction",
+            "list",
+            "items",
+            "--search",
+            &client.title,
+        ]);
+        assert_eq!(matches.as_array().unwrap().len(), 1);
+        client.get(&[
+            "--nointeraction",
+            "get",
+            "item",
+            matches[0]["id"].as_str().unwrap(),
+        ])
+    };
+    let before = read();
+    assert!(before["login"]["fido2Credentials"].eq(&credentials));
+    let set = |text| {
+        fixture
+            .run_with(&["set", "alice", "token"], text)
+            .expect_success("set");
+    };
+    let sync = || {
+        let mut cmd = fixture.command(&["sync", "bitwarden"]);
+        cmd.envs(harness::borrowed(&client.env));
+        cmd
+    };
+    set("matrix-canary-changed");
+    assert!(sync().output().unwrap().status.success());
+    let after = read();
+    assert!(after["login"]["password"] == "matrix-canary-changed");
+    assert!(after["login"]["fido2Credentials"].eq(&credentials));
+    set("matrix-canary-stale");
+    let raced = sync()
+        .env("SAFIX_BW", std::env::var_os("SAFIX_TEST_BW_RACE").unwrap())
+        .env("CLIENT", &client.env[0].1)
+        .env("MARK", fixture.scratch("read"))
+        .env("ITEM", before["id"].as_str().unwrap())
+        .output()
+        .unwrap();
+    assert!(!raced.status.success());
+    let final_item = read();
+    credentials[0]["counter"] = json!("1");
+    assert!(final_item["login"]["password"] == "matrix-canary-changed");
+    assert!(final_item["login"]["fido2Credentials"].eq(&credentials));
 }
 
 pub fn matrix(target: &'static str, live: bool) {
@@ -132,6 +220,12 @@ pub fn matrix(target: &'static str, live: bool) {
     } else {
         "SafixTest".to_owned()
     };
+    if live && target == "bitwarden" {
+        let result = std::panic::catch_unwind(|| passkey(&prefix));
+        let state = if result.is_ok() { "pass" } else { "FAIL" };
+        println!("\nSTORE\tbitwarden\tpasskey\tlinux\t{state}");
+        assert!(result.is_ok(), "Bitwarden passkey contract failed");
+    }
     cases::modes(target, |mode| {
         let mut fixture = Fixture::new();
         fixture.seed_output("token", ALICE_FILE);
@@ -169,5 +263,19 @@ pub fn matrix(target: &'static str, live: bool) {
             },
         }
         .mode(mode);
+        if !bw && !live {
+            let calls = fixture.onepassword_recorded("argv");
+            for verb in [
+                "whoami",
+                "vault list",
+                "item list",
+                "item get",
+                "item create",
+                "item edit",
+            ] {
+                let count = calls.iter().filter(|call| call.starts_with(verb)).count();
+                println!("OP_CALLS {verb}: {count}");
+            }
+        }
     });
 }
