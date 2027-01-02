@@ -36,6 +36,18 @@ pass = { path = "alice/api" }
 EOF
 for name in "${names[@]}"; do
     printf '[machines.%s]\nrecipient = "%s"\ndeploy_to = "root@%s"\n' "$name" "$(cat "$work/$name.pub")" "$name" >>safix.toml
+    echo 'templates.client = { content = "<safix:token>", restart_units = ["client"] }' >>safix.toml
+    target "$name" sh -eu <<'SH'
+mkdir -p /run/openrc
+touch /run/openrc/softlevel
+cat >/etc/init.d/client <<'UNIT'
+#!/sbin/openrc-run
+start() {
+    test ! -f /run/block-client && cmp -s /run/safix/client /run/safix/token
+}
+UNIT
+chmod 755 /etc/init.d/client
+SH
 done
 git add safix.toml
 git commit -qm declare
@@ -59,7 +71,7 @@ cat >>safix.toml <<'EOF'
 [profiles.default.TOKEN.automatic_retirement]
 after = "1h"
 machine_stores_only = true
-readers_reopen_file = true
+readers_reopen_file = false
 [profiles.default.TOKEN.generate]
 bytes = 32
 [profiles.default.TOKEN.generate.service]
@@ -90,17 +102,29 @@ refuse_step pass
 [[ $(git rev-parse '@{u}') == "$initial" ]]
 for name in "${names[@]}"; do safix get --previous alice token | target "$name" cmp -s - "$store/token"; done
 mv "$work/recipient" "$PASSWORD_STORE_DIR/.gpg-id"
+target worker touch /run/block-client
 for name in db web; do
-    { printf 'Host %s\n    Port 1\n' "$name"; cat "$work/base"; } >"$work/config"
+    {
+        printf 'Host worker web\n    Port 1\n'
+        if [[ $name == db ]]; then printf 'Host db\n    Port 1\n'; fi
+        cat "$work/base"
+    } >"$work/config"
     refuse_step "$name"
     safix get --previous alice token | target "$name" cmp -s - "$store/token"
     safix get alice token | cmp -s - <(pass show alice/api | tr -d '\n')
 done
 cp "$work/base" "$work/config"
+refuse_step worker
+refuse_step worker
+target worker safix host status --json | jq -e 'any(.installation.actions[]; .unit == "client" and .result == "failed")'
+target worker rm /run/block-client
+# The next deployment retries the same bundle, including the failed action.
 rotate
 verify
 [[ $(git rev-parse '@{u}') == "$(git rev-parse HEAD)" ]]
 jq -e '.version == 2 and .confirmation.since > 0 and (.confirmation.machines | keys == ["db","web","worker"])' "$record"
+safix rotate --yes --deploy --json alice token | jq -e '.result.action == "resume" and .result.waitingUntil != null'
+[[ $(cat "$work/events") == change ]]
 # Advance only the unsigned fixture's confirmation age, not the runner clock.
 age_confirmation() {
     jq '.confirmation.since = 1' "$record" >"$work/confirmation"
@@ -130,3 +154,11 @@ rotate
 verify
 [[ $(cat "$work/events") == $'change\nretire' ]]
 [[ $(git rev-parse '@{u}') == "$(git rev-parse HEAD)" ]]
+# A named request first finishes an incomplete delivery, then becomes a fresh request.
+target web safix host rollback
+before=$(git rev-parse HEAD)
+safix rotate --yes --deploy --json alice token | jq -e '.result.action == "deliver" and .result.writtenAt and .result.next == "safix rotate alice token"'
+[[ $(git rev-parse HEAD) == "$before" ]]
+verify
+safix rotate --yes --deploy --json alice token | jq -e '.result.action == "rotate" and .result.writtenAt'
+[[ $(cat "$work/events") == $'change\nretire\nchange' ]]
