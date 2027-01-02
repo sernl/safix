@@ -18,10 +18,11 @@ type Foreground<'a> = Option<(&'a str, &'a dyn Progress)>;
 pub(super) fn send(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> Outcome {
-    let (exit, sent, bytes) = match transfer(address, user, files, foreground) {
+    let (exit, sent, bytes) = match transfer(address, user, rollback, files, foreground) {
         Ok(result) => result,
         Err(error) => {
             return Outcome {
@@ -44,9 +45,72 @@ pub(super) fn send(
     }
 }
 
+pub(in crate::host) fn query(
+    address: &str,
+    user: bool,
+) -> Result<Vec<u8>, crate::host::ObservationError> {
+    use crate::host::ObservationError::{Unknown, Unreachable};
+    let remote = if user {
+        "safix host status --user --json"
+    } else if address.starts_with("root@") {
+        "safix host status --json"
+    } else {
+        "sudo -n safix host status --json"
+    };
+    let mut child = connection(address, remote, true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Unreachable)?;
+    let mut bytes = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .ok_or(Unknown)?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes);
+    if result.is_err() || bytes.len() > 4 * 1024 * 1024 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Unknown);
+    }
+    match child.wait().map_err(|_| Unreachable)?.code() {
+        Some(0) => Ok(bytes),
+        Some(255) | None => Err(Unreachable),
+        _ => Err(Unknown),
+    }
+}
+
+fn connection(address: &str, remote: &str, batch: bool) -> Command {
+    let mut ssh = Command::new("ssh");
+    if batch {
+        ssh.args(["-o", "BatchMode=yes"]).process_group(0);
+    }
+    ssh.args([
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "ControlMaster=no",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        address,
+        remote,
+    ])
+    .env("LC_ALL", "C");
+    ssh
+}
+
 fn transfer(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> io::Result<(ExitStatus, bool, Vec<u8>)> {
@@ -57,29 +121,14 @@ fn transfer(
     } else {
         "sudo -n safix host receive"
     };
+    let remote = if rollback {
+        format!("{remote} --rollback-on-failure")
+    } else {
+        remote.to_owned()
+    };
     let (mut reader, writer) = io::pipe()?;
-    let mut ssh = Command::new("ssh");
-    if foreground.is_none() {
-        ssh.args(["-o", "BatchMode=yes"]).process_group(0);
-    }
+    let mut ssh = connection(address, &remote, foreground.is_none());
     let mut child = ssh
-        .args([
-            "-T",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ConnectTimeout=15",
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=4",
-            "--",
-            address,
-            remote,
-        ])
-        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(writer.try_clone()?)
         .stderr(writer)

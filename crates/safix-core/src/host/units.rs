@@ -2,7 +2,7 @@
 
 use super::{Result, fail, home, io, require, run, write_new};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -129,6 +129,20 @@ fn systemctl(user: bool) -> Command {
 }
 
 impl Manager {
+    pub(super) fn starting(self, user: bool) -> bool {
+        match self {
+            Self::Systemd => systemctl(user)
+                .arg("is-system-running")
+                .output()
+                .is_ok_and(|out| {
+                    matches!(out.stdout.as_slice(), b"initializing\n" | b"starting\n")
+                }),
+            Self::OpenRc => fs::read_to_string("/run/openrc/softlevel")
+                .is_ok_and(|level| matches!(level.trim(), "sysinit" | "boot")),
+            Self::Launchd => false,
+        }
+    }
+
     pub(super) fn detect(user: bool) -> Result<Self> {
         if cfg!(target_os = "macos") {
             require("launchctl")?;
@@ -189,6 +203,16 @@ impl Manager {
         Ok(())
     }
 
+    pub(super) fn start_registered(self, user: bool) -> Result<()> {
+        match self {
+            Self::Systemd if !user => run(systemctl(false).args(["start", "safix.service"])),
+            Self::OpenRc if Path::new("/run/openrc/softlevel").exists() => {
+                run(Command::new("rc-service").args(["safix", "start"]))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn unregister(self, user: bool, rotation: bool) -> Result<()> {
         match self {
             Self::Systemd => {
@@ -221,27 +245,23 @@ impl Manager {
         Ok(())
     }
 
-    pub(super) fn hooks(
-        self,
-        restart: &BTreeSet<String>,
-        reload: &BTreeSet<String>,
-        user: bool,
-    ) -> Result<()> {
-        if self == Self::OpenRc {
-            for (verb, units) in [("restart", restart), ("reload", reload)] {
-                for unit in units {
-                    run(Command::new("rc-service").args([unit, verb]))?;
-                }
+    pub(super) fn perform(self, action: &super::UnitAction, user: bool) -> Result<()> {
+        let verb = action.action.as_str();
+        let unit = action.unit.as_str();
+        match self {
+            Self::OpenRc => {
+                run(Command::new("rc-service").args([unit, verb]))?;
+                run(Command::new("rc-service").args([unit, "status"]))
             }
-            return Ok(());
-        }
-        #[cfg(target_os = "macos")]
-        {
-            crate::install::propagate(restart, reload, user)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            crate::install::systemctl_hooks(Path::new("systemctl"), restart, reload, user)
+            Self::Systemd => {
+                run(systemctl(user).args([verb, "--", unit]))?;
+                run(systemctl(user).args(["is-active", "--quiet", "--", unit]))
+            }
+            Self::Launchd => {
+                let target = format!("{}/{unit}", domain(user));
+                run(Command::new("launchctl").args(["kickstart", "-k", &target]))?;
+                run(Command::new("launchctl").args(["print", &target]))
+            }
         }
     }
 }

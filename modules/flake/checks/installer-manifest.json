@@ -10,6 +10,16 @@
     "secretChanges": false
   },
   "manifestInputHash": null,
+  "report": {
+    "bindings": {
+      "bob-service": "secrets/safix/users/bob/secrets.yaml",
+      "ops-handover": "secrets/safix/shared/alice,bob/secrets.yaml",
+      "ops-tooling": "secrets/safix/users/bob/secrets.yaml",
+      "team-vault": "secrets/safix/shared/alice,bob/secrets.yaml"
+    },
+    "machine": "server",
+    "root": "/nix/store/source"
+  },
   "secrets": [
     {
       "delivery": "link",

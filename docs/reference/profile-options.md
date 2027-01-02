@@ -608,6 +608,60 @@ It does not appear where one of these holds:
 Two things the configuration does not show make it wrong: swap encrypted some other way, such as a logical volume inside a LUKS one or a filesystem named by its UUID, warns although it is safe; and a swap partition systemd finds by its partition type, declared nowhere, does not warn although it is not.
 Set this option for the first.
 
+#### `safix.updates.enable`
+
+*Type:* boolean. *Default:* false. **NixOS, System Manager and nix-darwin.**
+
+Accept signed service values without a system rebuild.
+First enrol the machine, sign the project, review its plan with `safix sign --machine web` and commit that approval.
+Keep installer validation enabled and activate a configuration built from the reviewed project.
+Unsigned projects and Home Manager installations still use ordinary rebuilds.
+
+```nix
+safix.updates = {
+  enable = true;
+  url = "https://updates.example.org/releases";
+  every = "1h";
+  maxAge = "6h";
+  credentialFile = "/etc/safix/web.token";
+};
+```
+
+Only `enable` is required.
+Build the machine directory with `safix bundle web --output release/web` after approving any changes.
+Copy it over SSH and run `sudo safix host update --from /root/release/web`, or publish it at `https://updates.example.org/releases/web/`.
+Setting `url` adds a timer; `every` defaults to `1h` and `maxAge` is optional.
+`credentialFile` is a root-only bearer token file outside the store, not the token itself.
+`notify` takes a list of public command arguments, beginning with an absolute executable path.
+See [fetch options](cli/hosts.md#options) for limits and [server access](../guides/servers-without-nix.md#let-a-server-fetch-signed-updates) for publication precautions.
+
+Updates can replace ciphertext, not the running configuration's entries, owners, paths, templates or service actions.
+If policy changes, pull the latest project, review the plan and rebuild first.
+`sudo safix host status --json` reports `updates.pendingRebuild` for changed user, activation, bootloader and initrd inputs.
+A document used before the service installer runs cannot confirm automatic retirement, even if it also supplies a service.
+Use a separate document for a value that must rotate independently.
+
+On activation and boot, the installer uses the running system's policy and the newest verified version of each compatible document on its signed line.
+An older configuration can grant different access to a newer value; inspect `olderConfiguration` and `changedAccess` before relying on a rollback.
+If an older configuration omits an entry, safix keeps its latest accepted ciphertext and proof until an approved successor plan drops it.
+Switching back restores that version even without network access.
+`staleConfiguration` means the configuration was built without the latest values: pull and rebuild.
+A fork or a missing successor withholds that entry and its templates, removes their previous outputs, and fails the installer after installing the rest.
+Check `refusedEntries`, resolve the signed history and rebuild.
+Make readers wait for the required files, especially on launchd where jobs can start in parallel.
+
+Persist all of `/var/lib/safix` on Linux or `/var/db/safix` on macOS and mount it before installation.
+A memory-backed directory is refused.
+Boot can reinstall the recorded selection from read-only or full state storage.
+If you boot another system generation while storage is full or read-only, safix installs the verified selection for that configuration and warns that it could not record it.
+The previous trust record remains in force.
+Until you restore writable storage and reactivate, the installation cannot receive updates or confirm retirement.
+First activation and incoming updates always require writable storage.
+If the private selection or its index is damaged, restore the complete directory from a current trusted backup and reactivate the system.
+If no backup exists, stop updates and consumers, move the damaged directory aside, verify the latest project and approvals independently and rebuild from that trusted revision.
+Starting with empty state loses replay protection against versions accepted before the reset.
+Avoid rolling back this directory with disk snapshots, and remove boot choices that predate or disable the option before retiring a credential.
+
 #### `safix.installer.useSystemdActivation`
 
 *Type:* boolean. *Default:* true where the host enables `systemd.sysusers` or `services.userborn`. **System only.**

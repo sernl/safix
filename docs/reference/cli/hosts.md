@@ -23,6 +23,7 @@ The plan identifies stored paths rather than current ciphertext digests.
 
 ```text
 safix bundle <name> --output DIR [--user [--machine NAME]]
+safix bundle --all --output DIR
 ```
 
 Resolve the named machine from the project's declarations, check the manifest and encrypted documents and prepare a directory without decrypting any values.
@@ -34,6 +35,10 @@ Only [machine declarations](../declarations.md#machine-installation) apply, not 
 `--output` names a new directory.
 `--user` selects a person instead of a machine.
 `--machine` applies machine and tag overrides to that person's entries.
+`--all` requires a signed project and approved plans for all enrolled standalone machines, even those without a deployment address.
+It creates `DIR/NAME` per machine without a fleet index, a decryption identity or a signing operation.
+Pending machines and machines managed by system configurations are omitted.
+Use a new output path for each publication.
 
 ### What it writes
 
@@ -58,6 +63,8 @@ For a configured SSH conversion, install `ssh-to-age` or declare the SSH public 
 ```text
 safix deploy (<name>... | --all | --tag TAG) [--to [USER@]HOST]
              [--jobs N] [--keep-going] [--dry-run] [--json]
+             [--changed] [--rollback-on-failure]
+safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to [USER@]HOST] [--dry-run] [--json]
 ```
 
@@ -73,6 +80,20 @@ List machines in the order you want to start them, or use `--all` to select them
 `--tag` TAG limits this selection to machines with that tag.
 The report says why each machine was skipped.
 No eligible machines is an error.
+
+`--status` compares installations over SSH without uploading, signing or prompting for credentials.
+It queries up to four machines at once by default; `--jobs N` sets the limit.
+It returns zero only if every compared machine is current.
+`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unhealthy`, `unknown` or `unreachable`.
+An authenticated descendant of the local version is ahead.
+A fork or missing report is unknown; pending or failed service actions are unhealthy.
+For a machine without an installation this boot, `reason` distinguishes `not installed since startup`, `last attempt failed` and `last attempt interrupted`.
+`--changed` skips only current machines.
+`--rollback-on-failure` requires an installed generation and restores it when a service action fails.
+Restoring the previous selection does not reset the highest trusted version.
+A configured timer will not reinstall that rejected bundle until a newer bundle succeeds or an operator explicitly retries with `host fetch`.
+A failed first installation stops the rollout even after a successful rollback.
+These three flags apply only to machine installations and cannot accompany `--dry-run`.
 
 Set `deploy_to` in the machine declaration (`deployTo` in Nix).
 For one named target, `--to` supplies or overrides the address.
@@ -122,15 +143,20 @@ safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] 
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
                  [--trusted-roster DIGEST]
+                 [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
+                  [--credential-file PATH]] [--notify JSON]
+safix host fetch [--due]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
-safix host status|rollback [--user]
+safix host status [--user] [--json]
+safix host rollback [--user]
 safix host remove [--user] [--yes]
 ```
 
 `setup` registers boot or login installation.
+On a running Linux system, machine setup starts the installer so services that depend on it can restart during the first deployment.
 For an existing setup, `trust --from` compares the repository, roster and fingerprints and offers to install the signed bundle.
 Forgetting trust requires local confirmation and allows unsigned updates again.
 `update` installs from a bundle directory or a trusted checkout with `safix.toml`.
@@ -142,12 +168,43 @@ For a machine, use `sudo install -d -m 700 /root/safix-source` and `sudo git clo
 Alternatively, build a bundle as an ordinary user and review it before `sudo safix host update --from <bundle>`.
 `setup --from` and `update --from` display the same actions as `deploy` before applying them.
 `status` reports the selected and previous bundle without decrypting values.
+`status --json` returns `host-status/1` with the machine, scope, interruption flag, `installation`, `lastAttempt` and `fetch`.
+The installation records a fresh generation identifier, `installed_at` in Unix seconds, stored paths mapped to ciphertext SHA-256 digests in `entries`, and `actions` with the unit, operation and result.
+Each `evidence` entry carries a `since` identifier for uninterrupted use of that ciphertext and the service actions required by the entry and its templates.
+On a module-managed machine a reboot restarts this waiting period, because the runtime record cannot prove continuity across a reboot.
+Service starts after publication can confirm a pending action; queuing a restart alone does not.
+An unsigned version 1 bundle carries no stored paths, so its entries use ciphertext digests as keys.
+`installation` is null without evidence of a completed publication in this boot session.
+If the state directory fills or becomes read-only, boot still installs the selected bundle and warns when it cannot record evidence.
+Restore write access and run `sudo safix host boot` before relying on the report.
+`lastAttempt` is null before the first recorded attempt this boot; `pending` after the writer exits means the operation was interrupted.
+On machines with [signed service updates](../profile-options.md#safixupdatesenable), `updates` lists early uses, changes that require a rebuild, withheld entries and changes of access.
+`fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.
+`fetch.ageSeconds` is null until the first success.
+`fetch.stale` and `fetch.clockError` report an exceeded age limit or a clock that has gone backwards.
 `rollback` reinstalls the previous bundle, exchanging the two selections.
 `remove` unregisters installation and removes the bundles and runtime files, but does not stop consumers or revoke their cached values.
 After unregistration, removal cannot be undone.
 If interrupted, run the same removal command again.
 
 ### Options
+
+`--fetch` names the HTTPS parent of the machine directories, not a machine URL or a Git repository.
+It requires system scope, `curl`, an unprivileged `nobody` account and `--from` with a signed bundle and independently established trust.
+`--every` defaults to `1h`.
+`--max-age` must be at least the interval and marks a machine stale when its last success is too old.
+Use a whole number with `s`, `m`, `h` or `d`, from five minutes to 365 days.
+`--credential-file` is an absolute path to a root-owned regular file accessible only to root, containing one bearer token of at most 4096 bytes including an optional final newline.
+`--notify` takes a JSON array such as `'["/usr/local/bin/alert", "web"]'`.
+Safix sends one `fetch-event/1` JSON report on standard input when a failure starts, when the machine becomes stale and when it recovers.
+It releases the installation lock first, invokes the command without a shell, passes only `PATH`, `HOME`, `USER`, `LANG` and `XDG_RUNTIME_DIR` and stops its process group after 30 seconds.
+`host fetch` checks now; `host fetch --due` honors the next scheduled time, including retry backoff and jitter.
+The service manager checks the deadline every two minutes and skips a check that is not due without failing the unit.
+The first retry waits at least five minutes.
+A clock correction that puts the last attempt in the future resets the schedule and triggers a fresh check, without resetting trust.
+Safix reads the header and manifest, then downloads only ciphertext not already installed.
+The transfer budget is 512 MiB and 30 minutes, with an eight-second connection timeout and a stall limit of 20 seconds below 128 bytes per second.
+Safix rejects redirects.
 
 - `name` pins one machine, or one person with `--user`, before any bundle can arrive.
   Pin `--machine` at setup too when using machine-specific overrides for that person.
