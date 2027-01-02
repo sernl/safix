@@ -455,25 +455,20 @@ fn observed_rotation(f: &super::Fixture) -> Command {
     let probe = r#"set -eu
 args=("$@")
 if [[ ${args[-1]} == *'pg_settings()'* ]]; then
-    audit='private() {
-        local field value
-        for field in $(compgen -e); do
-            for value; do
-                if [[ -n $value && ${!field-} == *"$value"* ]]; then return 1; fi
-            done
+    entry='query() {'
+    script=${args[-1]}
+    [[ $script == *"$entry"* ]] || exit 96
+    audit='
+        local exported
+        export INSPECTION_SENTINEL=synthetic_export
+        exported=$(export -p)
+        unset INSPECTION_SENTINEL
+        [[ $exported == *synthetic_export* ]] || exit 98
+        for sensitive in "$authority" "$current" "${candidate:-}"; do
+            if [[ -n $sensitive && $exported == *"$sensitive"* ]]; then exit 99; fi
         done
-    }
-    export INSPECTION_SENTINEL=synthetic_export
-    if private synthetic_export; then exit 98; fi
-    unset INSPECTION_SENTINEL
-    inspect() {
-        private "$authority" "$current" "${candidate:-}" || exit 99
-        command "$@"
-    }
-    psql() { inspect psql "$@"; }
-    mariadb() { inspect mariadb "$@"; }
     '
-    args[-1]="$audit${args[-1]}"
+    args[-1]="${script%%"$entry"*}$entry$audit${script#*"$entry"}"
 fi
 exec "@bwrap@" "${args[@]}"
 "#;
@@ -569,7 +564,7 @@ fn refuse_plugin(root: &Path, port: u16) {
     assert!(token(&f, GET).eq(&pending));
 }
 
-fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
+fn visible_statement(root: &Path, pg: bool, port: u16, rotation: &mut Child) -> Vec<u8> {
     let mut probe = admin(root, pg, port);
     probe.stdout(Stdio::piped());
     if pg {
@@ -579,6 +574,10 @@ fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
     }
     let clock = Instant::now();
     loop {
+        assert!(
+            rotation.try_wait().unwrap().is_none(),
+            "rotation stopped before the blocked update"
+        );
         let result = probe.output().unwrap();
         assert!(result.status.success());
         if !result.stdout.is_empty() {
@@ -643,13 +642,13 @@ fn locked_role(root: &Path, pg: bool, port: u16) {
     let mut command = observed_rotation(&f);
     #[cfg(not(target_os = "linux"))]
     let mut command = f.command(ROTATE);
-    let rotation = command
+    let mut rotation = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let statement = visible_statement(root, pg, port);
+    let statement = visible_statement(root, pg, port, &mut rotation);
     let update = if pg { "ALTER " } else { "SET PASSWORD" };
     assert!(
         String::from_utf8_lossy(&statement).contains(update),
