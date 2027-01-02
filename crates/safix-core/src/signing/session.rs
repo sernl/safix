@@ -465,10 +465,8 @@ impl Session {
             if let Some(audience) = crate::fix::file_audience(proposed.audiences()?, path) {
                 require_known(&roster, path, &audience.recipients)?;
                 let holders = proposed.recipients()?.holders_of(&audience.recipients);
-                readers.push_str(&format!(
-                    "  {path} ({names}): {}\n",
-                    holders.named.join(", ")
-                ));
+                use std::fmt::Write as _;
+                let _ = writeln!(readers, "  {path} ({names}): {}", holders.named.join(", "));
             }
         }
         self.review_removal(proposed, &roster, author, &readers)?;

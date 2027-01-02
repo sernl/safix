@@ -312,7 +312,7 @@ pub(crate) fn remove_person(
         if let Some(edited) = editor.edit(file)?
             && edited != text
         {
-            crate::removeuser::write(stage.absolute(&path)?, edited.as_bytes())?;
+            crate::removeuser::write(&stage.absolute(&path)?, edited.as_bytes())?;
         }
     }
     Ok(true)

@@ -118,11 +118,13 @@ impl Changes {
                     if members.is_empty() && matches!(path, ["organizations", ..]) {
                         members.push(request.owner()?);
                     }
-                    let values = members
-                        .iter()
-                        .map(|m| format!(" \"{m}\""))
-                        .collect::<String>();
-                    self.replace(file, binding.value_span(), format!("[{values} ]"));
+                    let mut values = String::from("[");
+                    for member in members {
+                        use std::fmt::Write as _;
+                        let _ = write!(values, " \"{member}\"");
+                    }
+                    values.push_str(" ]");
+                    self.replace(file, binding.value_span(), values);
                 }
             }
             _ => (),
@@ -173,7 +175,7 @@ impl Changes {
                 text.replace_range(span, &replacement);
             }
             let path = next.absolute(&file)?;
-            write(path.clone(), text.as_bytes())?;
+            write(&path, text.as_bytes())?;
             if !next.nix().parses(&path) {
                 return Err(refuse(format!(
                     "Edit {file} by hand; the proposed declaration does not parse."
@@ -196,7 +198,11 @@ pub(super) fn edit(
     };
     let paths = repo.text(&["ls-files", "-z"])?;
     let mut changes = Changes::default();
-    for file in paths.split_terminator('\0').filter(|f| f.ends_with(".nix")) {
+    for file in paths.split_terminator('\0').filter(|f| {
+        std::path::Path::new(f)
+            .extension()
+            .is_some_and(|ext| ext == "nix")
+    }) {
         let Some(text) = ws.read_relative(file)? else {
             continue;
         };

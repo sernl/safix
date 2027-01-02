@@ -223,7 +223,7 @@ fn transfer_records(
                         cause,
                     }
                 })?;
-                write(next.vault_absolute(target)?, &bytes)?;
+                write(&next.vault_absolute(target)?, &bytes)?;
             }
             remove(next, source)?;
         }

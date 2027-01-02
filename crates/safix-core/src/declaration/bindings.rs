@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+pub(crate) struct Binding<'a> {
     pub path: Vec<&'a str>,
     pub parent: usize,
     pub span: Range<usize>,
@@ -132,6 +133,7 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let path = path.strip_prefix(&["flake", "safix"])?;
         self.bindings.push(Binding {
             path: path.to_vec(),
             parent: prefix.len().saturating_sub(2),
@@ -144,6 +146,7 @@ impl<'a> Reader<'a> {
     }
 }
 
+pub(crate) fn parse(text: &str) -> Option<Vec<Binding<'_>>> {
     let mut reader = Reader {
         text,
         tokens: tokens(text)?,

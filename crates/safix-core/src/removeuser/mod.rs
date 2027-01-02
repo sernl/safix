@@ -32,7 +32,7 @@ pub(crate) fn refuse(reason: impl Into<String>) -> Error {
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or_else(|| refuse("Invalid path."))?;
     std::fs::create_dir_all(parent)
-        .and_then(|()| std::fs::write(&path, bytes))
+        .and_then(|()| std::fs::write(path, bytes))
         .map_err(|cause| Error::FileUnwritable {
             path: path.display().to_string(),
             cause,
