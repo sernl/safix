@@ -23,6 +23,13 @@ EOF
     fi
     qemu-img resize "${image:?}" "${disk_size:-8G}"
     cloud-localds seed.img user-data
+    start_cloud
+    options=(-F /dev/null -i "$PWD/guest" -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o "UserKnownHostsFile=$PWD/known" -o StrictHostKeyChecking=accept-new)
+    ready test -e /root/safix-ci-guest
+    options[-1]=StrictHostKeyChecking=yes
+}
+
+start_cloud() {
     qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial file:serial.log \
         -qmp unix:monitor.sock,server=on,wait=off \
         -drive "file=$image,format=qcow2,if=virtio" -drive file=seed.img,format=raw,if=virtio \
@@ -30,9 +37,6 @@ EOF
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 &
     pid=$!
     trap 'kill "$pid"' EXIT
-    options=(-F /dev/null -i "$PWD/guest" -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o "UserKnownHostsFile=$PWD/known" -o StrictHostKeyChecking=accept-new)
-    ready test -e /root/safix-ci-guest
-    options[-1]=StrictHostKeyChecking=yes
 }
 
 remote() { ssh "${options[@]}" -p 2222 tester@127.0.0.1 sudo env SAFIX_HOST_CI="$SAFIX_HOST_CI" "$@"; }

@@ -62,7 +62,7 @@ if [ -r /run/safix-for-initrd/unlock ]; then
     sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
     exec cat /run/safix-for-initrd/unlock
 fi
-exec /lib/cryptsetup/askpass 'Unlock safixroot: '
+exec /lib/cryptsetup/askpass 'Unlock safixroot: ' 2>/dev/console
 SH
     chmod 755 /lib/cryptsetup/scripts/safix-test
     echo 'safixroot /dev/vdc none luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix-test' >/etc/crypttab
@@ -72,6 +72,11 @@ SH
         install -d -m 0700 /etc/safix
         recipient=$(age-keygen -y /root/early.txt)
         [[ $(safix host seal-initrd /etc/safix/early.cred </root/early.txt) == "$recipient" ]]
+        safix host seal-initrd /etc/safix/unrelated.cred --generate >/dev/null
+        if safix host setup web --sealed-initrd-identity /etc/safix/unrelated.cred --from /root/bundle --yes >/run/refusal 2>&1; then exit 1; fi
+        grep -F 'safix::boot_identity' /run/refusal
+        test ! -e /var/lib/safix/setup.json
+        rm /etc/safix/unrelated.cred
         rm /root/early.txt
         safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes 2>&1 | tee /run/preview
         grep -F 'Boot builder: initramfs-tools. TPM 2.0: usable.' /run/preview
@@ -160,6 +165,16 @@ rollback)
     select_kernel "$(</root/first-kernel)"
     ;;
 missing | damaged) failed_update "$1" ;;
+remove)
+    safix host remove --yes
+    test ! -e /boot/.safix-previous
+    test ! -e /var/lib/safix/setup.json
+    for image in /boot/initrd.img-*; do
+        lsinitramfs "$image" >/run/contents
+        if grep -F 'etc/safix-initrd/' /run/contents; then exit 1; fi
+    done
+    select_kernel "$(uname -r)"
+    ;;
 verify)
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
