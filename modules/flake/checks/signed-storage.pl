@@ -40,6 +40,9 @@ my %reviewed = (
     'core/identity.rs:configure_pinentry:terminal' => 2,
     'core/sandbox.rs:the_darwin_profile_grants_no_terminal_device:terminal' => 1,
     'core/secret_store/curl.rs:ready:terminal' => 1,
+    # Probe whether stderr is a terminal for store timeouts and prompts;
+    # no stream content is read.
+    'core/store_process.rs:new:terminal' => 1,
     'core/terminal.rs:ask:terminal' => 1,
     'core/terminal.rs:ask_on:terminal' => 1,
     'core/terminal.rs:line:terminal' => 1,
@@ -126,9 +129,15 @@ my %reviewed = (
     'service_rotation/journal.rs:publish_files' => 2,
     # Check the outer tip and gitlink before rolling back the exact vault diff.
     'service_rotation/journal.rs:undo_vault_commit' => 2,
-    'service_rotation/mod.rs:rotate' => 1,
+    # The vault root scopes path and Git checks. Comparing it with the project
+    # root only labels a path error; unsafe paths, conflicts, dirty files or
+    # a Git operation can stop rotation, never supply a credential or script.
+    'service_rotation/mod.rs:act' => 1,
     # Probe only the companion's existence, even after a declaration was removed.
     'service_rotation/mod.rs:refuse_replacement' => 1,
+    # Distinct roots mean push the declaration HEAD after the vault HEAD.
+    # Git reads each branch's upstream, not working-tree values or rules.
+    'service_rotation/rollout/mod.rs:push' => 3,
     'service_rotation/scripts.rs:command' => 1, 'service_rotation/scripts.rs:new' => 1,
     # Git status/staging and Nix shell setup, not the generator's dependencies.
     'generate.rs:preflight' => 1, 'generate.rs:command' => 1,
