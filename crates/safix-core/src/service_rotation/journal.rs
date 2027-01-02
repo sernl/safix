@@ -298,12 +298,13 @@ impl Guard {
             self.marker.parent().ok_or_else(conflict)?,
         )?;
         if let (Some(edit), Some(files)) = (&journal.edit, declarations) {
+            let tmp = outer_temp(&outer)?;
             for path in edit.declarations.keys() {
                 let target = beneath(outer.root, path, false)?;
                 install(
                     &target,
                     files.get(path).ok_or_else(conflict)?.as_deref(),
-                    &target.with_added_extension("safix-new"),
+                    &tmp,
                     outer.root,
                 )?;
             }
@@ -379,12 +380,6 @@ impl Guard {
                     root: ws.root(),
                 };
                 let staged = outer.text(&["rev-parse", &format!(":{path}")])?;
-                if !landed && journal.edit.is_some() && staged != *before && staged != head {
-                    if outer.text(&["rev-parse", &format!("{staged}^")])? != *before {
-                        return Err(changed(path));
-                    }
-                    outer.run(&["reset", "-q", "HEAD", "--", path])?;
-                } else
                 if staged != *before && !(landed && staged == head) {
                     return Err(changed(path));
                 }
@@ -428,6 +423,8 @@ impl Guard {
             git: ws.git(),
             root: ws.root(),
         };
+        let tmp = outer_temp(&repo)?;
+        discard_temp(&tmp)?;
         let mut published = None;
         let mut restore = Files::new();
         for (path, change) in &edit.declarations {
@@ -439,7 +436,6 @@ impl Guard {
                 return Err(changed(path));
             }
             let target = beneath(repo.root, path, false)?;
-            discard_temp(&target.with_added_extension("safix-new"))?;
             let file = optional(&target)?;
             for bytes in [&file, &repo.staged(path)?] {
                 let found = digest(bytes.as_deref());
@@ -474,13 +470,17 @@ impl Guard {
                 install(
                     &target,
                     bytes.as_deref(),
-                    &self.marker.with_extension("tmp"),
+                    &tmp,
                     repo.root,
                 )?;
             }
         }
         Ok(landed || published == Some(true))
     }
+}
+
+fn outer_temp(repo: &Repo<'_>) -> Result<PathBuf> {
+    Ok(PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?).join("safix-declarations.tmp"))
 }
 
 // A rejected outer commit must not leave a new vault tip. Move the ref only
@@ -506,6 +506,16 @@ fn undo_vault_commit(ws: &Workspace, edit: &Publication, changes: &BTreeMap<Stri
     }
     for (path, change) in changes {
         if digest(committed(&repo, path)?.as_deref()) != change.after {
+            return Err(changed(path));
+        }
+    }
+    if let Some(path) = ws.portable_vault()
+        && let Some(before) = repo.git.gitlink(ws.root(), path)?
+    {
+        let staged = outer.text(&["rev-parse", &format!(":{path}")])?;
+        if staged == head {
+            outer.run(&["reset", "-q", "HEAD", "--", path])?;
+        } else if staged != before {
             return Err(changed(path));
         }
     }
