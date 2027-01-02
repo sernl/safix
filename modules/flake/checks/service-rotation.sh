@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 [[ $(id -u) != 0 ]]
+setup=
+if [[ ${2:-} == ubuntu ]]; then setup=$PWD/bwrap-profile.sh; fi
 work=$(mktemp -d "$1/safix.XXXXXXXX")
 export HOME=$work SAFIX_AGE_KEY_FILE=$work/identity
 server=
@@ -134,6 +136,15 @@ EOF
         [[ $(git rev-parse HEAD) == "$before" && -z $(git status --porcelain) ]]
         echo 'Refused before preparation in a default container'
         exit 0
+    fi
+    if [[ -n $setup && $client == postgresql && $mode == single ]]; then
+        before=$(git rev-parse HEAD)
+        if message=$(safix rotate alice token 2>&1); then exit 1; fi
+        [[ $message == *sandbox_unavailable* && $message == *AppArmor* && $message == *generators.md* ]]
+        [[ $(git rev-parse HEAD) == "$before" && -z $(git status --porcelain) ]]
+        echo 'Refused before preparation under AppArmor'
+        bash -eu "$setup"
+        /usr/bin/bwrap --unshare-user --ro-bind / / -- /usr/bin/true
     fi
     for login in green blue; do
         safix rotate alice token

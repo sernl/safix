@@ -524,7 +524,7 @@ The Nix sandbox reads the Nix store and on macOS permits loopback connections.
 With the standalone binary, install Bash, basic Unix utilities and, on Linux, bubblewrap (`bwrap`).
 On macOS safix uses `/usr/bin/sandbox-exec`.
 If Linux refuses the sandbox, check whether the machine permits unprivileged user namespaces for `bwrap`.
-On Ubuntu, ask the administrator to allow `userns` in the AppArmor profile for the exact `bwrap` executable rather than disabling the restriction system-wide.
+On Ubuntu, check [the bubblewrap profile](#ubuntu-and-bubblewrap) before changing system settings.
 A container must permit the unprivileged user to create nested namespaces and mounts.
 Default Docker policies can block this, in which case safix refuses before minting anything.
 Run generation on the host instead, or use a typed generator that needs no sandbox, such as `password`.
@@ -568,6 +568,37 @@ Otherwise `--allow-disk-staging` permits temporary files on disk, usually under 
 `SAFIX_STAGING_DIR` names the mount to use instead of the conventional ones, replacing them rather than being tried first — see [Environment](../reference/environment.md).
 
 There is no flag that disables the sandbox.
+
+### Ubuntu and bubblewrap
+
+Ubuntu restricts unprivileged user namespaces with AppArmor.
+Install the distribution's `bubblewrap` package and check as the user who will run safix:
+
+```sh
+/usr/bin/bwrap --unshare-user --ro-bind / / -- /usr/bin/true
+```
+
+If that succeeds, do not add a profile.
+On Ubuntu 24.04 a missing permission can block the first rotation before safix saves a candidate.
+Ask the administrator to check the AppArmor denial and any existing profile for `/usr/bin/bwrap` first.
+Where there is no profile, the administrator can grant this executable permission to create a user namespace without disabling the system-wide restriction.
+This affects every user of the packaged bubblewrap, not just safix.
+
+<!-- begin:bwrap-profile -->
+```sh
+sudo tee /etc/apparmor.d/safix-bwrap >/dev/null <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+profile safix-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/safix-bwrap
+```
+<!-- end:bwrap-profile -->
+
+Repeat the check and run the same safix command again.
+If the distribution later provides its own profile, have the administrator remove this local one before loading the replacement.
 
 ## The records a mint leaves
 

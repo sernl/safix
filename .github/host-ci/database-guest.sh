@@ -23,4 +23,16 @@ fi
 readlink -f "$(command -v psql)"
 readlink -f "$(command -v mariadb)"
 [[ $(head -c4 "$(command -v mariadb)") == $'\177ELF' ]]
-su - tester -c 'bash service-rotation.sh /dev/shm'
+action=normal
+if grep -q '^ID=ubuntu$' /etc/os-release; then
+    test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+    if su - tester -c '/usr/bin/bwrap --unshare-user --ro-bind / / -- /usr/bin/true'; then
+        echo 'Distribution permits user namespaces for bwrap'
+    else
+        action=ubuntu
+    fi
+fi
+su - tester -c "PATH=$PATH:/usr/sbin bash service-rotation.sh /dev/shm $action"
+if [[ $action == ubuntu ]]; then
+    test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+fi

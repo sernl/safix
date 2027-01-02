@@ -9,6 +9,8 @@ work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
 if [[ ${2:-} == databases ]]; then
     cp .github/host-ci/database-guest.sh modules/flake/checks/service-rotation.sh "$work/"
+    awk '/<!-- begin:bwrap-profile -->/ {copy=1; next} /<!-- end:bwrap-profile -->/ {exit} copy && !/^```/ {print}' docs/guides/generators.md >"$work/bwrap-profile.sh"
+    test -s "$work/bwrap-profile.sh"
 elif [[ $1 != alpine ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
@@ -81,7 +83,7 @@ esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
 if [[ ${2:-} == databases ]]; then
-    scp "${options[@]}" -P 2222 database-guest.sh service-rotation.sh tester@127.0.0.1:
+    scp "${options[@]}" -P 2222 database-guest.sh service-rotation.sh bwrap-profile.sh tester@127.0.0.1:
     remote bash database-guest.sh
     exit 0
 fi

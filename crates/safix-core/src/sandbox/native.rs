@@ -392,7 +392,7 @@ fn sandbox_unavailable(backend: Backend) -> Error {
         backend: backend.program(),
         supplied_by: match backend {
             Backend::Bubblewrap => {
-                "Install bubblewrap (bwrap on PATH or SAFIX_BWRAP). Allow unprivileged user namespaces for bwrap; on Ubuntu ask the administrator for an AppArmor profile allowing userns for that executable. Containers can block nested namespaces, mounts or pivot_root. Run safix on the host or in a VM."
+                "Install bubblewrap (bwrap on PATH or SAFIX_BWRAP). On Ubuntu, AppArmor can restrict user namespaces. See docs/guides/generators.md under Ubuntu and bubblewrap for the /usr/bin/bwrap profile. Containers can block nested namespaces, mounts or pivot_root. Run safix on the host or in a VM."
             }
             Backend::SandboxExec => {
                 "Run on a Mac that permits /usr/bin/sandbox-exec outside a build sandbox."

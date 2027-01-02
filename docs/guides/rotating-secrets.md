@@ -167,6 +167,8 @@ The named form refuses and names `safix set`.
 
 ## Change a password at the service
 
+On Ubuntu, [check bubblewrap and AppArmor](generators.md#ubuntu-and-bubblewrap) before starting a rotation without Nix.
+
 A single-password service stops accepting the old login as soon as the change takes effect.
 **Clients will fail to reconnect until you deploy the new value.**
 Reserve a maintenance window or use a service that can keep two credentials valid.
