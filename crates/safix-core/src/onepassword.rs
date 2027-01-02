@@ -665,15 +665,20 @@ impl Endpoint for OnePassword<'_> {
 
     /// The memory, on the item the value came from.
     ///
-    /// The memory is a field of the mapped item, so recording it is an edit of
-    /// that item, and an edit carries the value the item is to hold. The value
-    /// that crossed toward safix was consumed by the write path, so this reads
-    /// the side the agreement is about rather than keeping a second copy of it
-    /// alive for the length of a commit.
+    /// Take the password from the cached edit base. Another read here would
+    /// replace the original revision before the check in `write_address`.
     fn remember(&mut self, id: &str, memory: &Secret, declared: ResolvedFields) -> Result<()> {
         let value = self
-            .read_address(id)?
-            .and_then(|reading| reading.record.value)
+            .items
+            .borrow_mut()
+            .get_mut(id)
+            .and_then(|item| {
+                item.fields.iter_mut().rev().find(|field| {
+                    field.purpose.as_deref() == Some("PASSWORD") && field.value.is_some()
+                })
+            })
+            .and_then(|field| field.value.take())
+            .map(|held| held.0)
             .ok_or(Error::NoValueRead)?;
         let carried = Record {
             value: Some(value),
