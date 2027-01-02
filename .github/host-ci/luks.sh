@@ -228,8 +228,14 @@ SH
     echo '/dev/mapper/safixroot / ext4 defaults 0 1' >/mnt/etc/fstab
     if [[ -f /etc/fedora-release ]]; then
         echo "${boot%%\[*} /boot btrfs subvol=/boot 0 0" >>/mnt/etc/fstab
-        restorecon -RF /mnt/root
-        touch /mnt/.autorelabel
+        # cp -x stops at Btrfs subvolumes, including the tester's home.
+        findmnt -t btrfs -o TARGET,FSROOT
+        for subvolume in /home /var /var/lib /var/log; do
+            if mountpoint -q "$subvolume"; then cp -ax "$subvolume/." "/mnt$subvolume/"; fi
+        done
+        test -f /mnt/home/tester/luks.sh
+        test -f /mnt/var/lib/safix/setup.json
+        setfiles -F -r /mnt /etc/selinux/targeted/contexts/files/file_contexts /mnt/root /mnt/home
     elif [[ -z $prefix ]]; then
         echo "$boot /boot ext4 defaults 0 2" >>/mnt/etc/fstab
     else
@@ -341,7 +347,8 @@ remove)
     fi
     test ! -e /boot/.safix-previous
     test ! -e /var/lib/safix/setup.json
-    for image in /boot/$(boot_image '*'); do
+    for image in /boot/initrd.img-* /boot/initramfs-*.img; do
+        [[ -f $image ]] || continue
         list_image "$image" >/run/contents
         if grep -F 'etc/safix-initrd/' /run/contents; then exit 1; fi
     done
@@ -350,7 +357,13 @@ remove)
     ;;
 verify)
     echo 'Checking the running encrypted system'
-    if [[ -f /etc/fedora-release ]]; then getenforce | grep -Fx Enforcing; fi
+    if [[ -f /etc/fedora-release ]]; then
+        getenforce | grep -Fx Enforcing
+        if ! systemctl is-active safix.service; then
+            journalctl -b -u safix.service --no-pager
+            exit 1
+        fi
+    fi
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
     findmnt -n -o SOURCE /boot | grep -E '^/dev/vda'
