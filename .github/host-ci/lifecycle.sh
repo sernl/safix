@@ -110,9 +110,18 @@ mint
 safix bundle web --output "$work/first"
 cp "$work/first/bundle.json" "$work/header"
 machine update --from "$work/first"
+report=$(machine status --json)
+generation=$(jq -er '.installation.generation' <<<"$report")
+digest=$(jq -er '.secrets[0].sopsFile' "$work/first/manifest.json")
+jq -e --arg digest "$digest" '
+    .schema == "host-status/1" and .machine == "web" and .ok and
+    .installation.installed_at > 0 and .installation.actions == [] and
+    (.installation.entries | to_entries | any(.value == $digest and (.key | endswith(".yaml"))))
+' <<<"$report"
 original=$(sudo readlink "$store")
 touch "$work/first/untracked"
 if machine update --from "$work/first"; then exit 1; fi
+machine status --json | jq -e --arg id "$generation" '.installation.generation == $id and .lastAttempt.result == "failed"'
 rm "$work/first/untracked"
 sed 's/"web"/"another"/g' "$work/header" >"$work/first/bundle.json"
 if machine update --from "$work/first"; then exit 1; fi
