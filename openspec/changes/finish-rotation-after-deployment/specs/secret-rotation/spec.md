@@ -52,6 +52,11 @@ Safix SHALL refuse a known personal installation or a machine with neither unit 
 Safix SHALL count unit actions on templates and conversions, not just direct installations.
 Safix SHALL wait from the last confirmation and commit the machine names, continuous installation identifiers and digests with the decision.
 
+#### Scenario: The operator clock moves backwards
+
+- **WHEN** the clock reads earlier than the saved confirmation at the start of a run or when checking the delay
+- **THEN** safix starts the delay again instead of retiring the previous credential
+
 #### Scenario: A machine is temporarily unreachable
 
 - **WHEN** a confirmed machine cannot be reached

@@ -92,6 +92,7 @@ verify() {
 }
 if [[ ${1:-} == rollout ]]; then
     sudo apt-get install -y pass bubblewrap
+    target worker sh -c 'cat >/tmp/rotation-pair.sh' <.github/host-ci/rotation-pair.sh
     target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh
     (
         mkdir "$work/noop"

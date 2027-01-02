@@ -129,6 +129,12 @@ verify
 jq -e '.version == 2 and .confirmation.since > 0 and (.confirmation.machines | keys == ["db","web","worker"])' "$record"
 safix rotate --yes --deploy --json alice token | jq -e '.result.action == "resume" and .result.waitingUntil != null'
 [[ $(cat "$work/events") == change ]]
+jq '.confirmation.since = 4102444800' "$record" >"$work/confirmation"
+mv "$work/confirmation" "$record"
+git commit -qam 'Simulate a confirmation from a fast clock'
+rotate
+jq -e '.confirmation.since > 0 and .confirmation.since <= now' "$record"
+[[ $(cat "$work/events") == change ]]
 # Advance only the unsigned fixture's confirmation age, not the runner clock.
 age_confirmation() {
     jq '.confirmation.since = 1' "$record" >"$work/confirmation"

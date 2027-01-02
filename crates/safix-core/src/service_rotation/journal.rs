@@ -153,7 +153,7 @@ pub(crate) fn acquire(ws: &Workspace) -> Result<Guard> {
 }
 
 impl Guard {
-    pub(super) fn require_published(&self) -> Result<()> {
+    pub(crate) fn require_published(&self) -> Result<()> {
         if self.marker.try_exists().map_err(disk)? {
             return Err(conflict());
         }

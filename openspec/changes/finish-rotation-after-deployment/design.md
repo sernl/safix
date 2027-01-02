@@ -48,6 +48,10 @@ Then safix may retire only when all of these hold:
 - every mapped store agrees;
 - the waiting time has passed since the last of those confirmations.
 
+Use the earlier of the operator’s clock at the start and at the decision to judge elapsed time.
+If it predates the confirmation, begin the delay again.
+The delay is a courtesy, not evidence that a client switched.
+
 An unreachable, pending or unknown machine blocks retirement and is named.
 Refuse the declaration for an entry that no machine installs, because no evidence could ever exist.
 A person who reads the value with `get` or `run` cannot be observed; say so beside the option.

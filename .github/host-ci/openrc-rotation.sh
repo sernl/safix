@@ -1,14 +1,14 @@
 #!/bin/sh
 set -eu
 [ "$SAFIX_HOST_CI" = disposable ]
-apk add --no-cache su-exec busybox-suid busybox-openrc
+apk add --no-cache su-exec busybox-suid busybox-openrc bubblewrap bash coreutils
 mkdir -p /run/openrc
 touch /run/openrc/softlevel
 rc-service crond start
 adduser -D alice
 mkdir -m 700 /dev/shm/alice
 chown alice /dev/shm/alice
-su-exec alice env HOME=/home/alice XDG_RUNTIME_DIR=/dev/shm/alice sh -eu <<'USER'
+su-exec alice env SAFIX_HOST_CI=disposable HOME=/home/alice XDG_RUNTIME_DIR=/dev/shm/alice sh -eu <<'USER'
 cd "$HOME"
 mkdir repo
 cd repo
@@ -27,6 +27,8 @@ TOKEN = { held_by = "alice" }
 EOF
 git add safix.toml
 git commit -qm declare
+export SAFIX_AGE_KEY_FILE=$HOME/identity
+. /tmp/rotation-pair.sh
 cat >../notify <<'EOF'
 #!/bin/sh
 cat > /home/alice/outcome
@@ -41,12 +43,18 @@ safix host setup alice --user --yes --rotate "$PWD" --notify '["/home/alice/noti
 safix host status --user
 crontab -l >../before
 grep -F '17 3 * * * ' ../before
-mv safix.toml bad
+before=$(git rev-parse HEAD)
 # Let crond dispatch the registered command at the next minute boundary.
 awk '/# safix: daily rotation$/ { $1="*"; $2="*" } { print }' ../before | crontab -
 if safix host status --user; then exit 1; fi
 timeout 85 sh -c 'until test -s "$HOME/outcome"; do sleep 1; done'
 grep -F '"state":"failed"' ../outcome
+grep -F '"name":"broken"' ../outcome
+grep -F '"name":"good"' ../outcome
+test "$(git rev-parse HEAD)" != "$before"
+git ls-files --error-unmatch ':(glob)**/good.stamps'
+if git ls-files --error-unmatch ':(glob)**/broken.stamps' 2>/dev/null; then exit 1; fi
+safix get alice good | grep -qE '^[[:xdigit:]]+$'
 crontab ../before
 safix host remove --user --yes
 test "$(crontab -l)" = '0 0 * * * true'

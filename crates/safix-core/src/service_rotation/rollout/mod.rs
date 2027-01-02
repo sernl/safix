@@ -36,6 +36,7 @@ struct Credential<'a> {
     user: &'a str,
     name: &'a str,
     entries: Vec<String>,
+    started: u64,
 }
 
 impl<'a> Credential<'a> {
@@ -44,6 +45,7 @@ impl<'a> Credential<'a> {
         progress: &'a dyn Progress,
         user: &'a str,
         name: &'a str,
+        started: u64,
     ) -> Result<Self> {
         let plan = ws
             .generator_plan()?
@@ -64,6 +66,7 @@ impl<'a> Credential<'a> {
             user,
             name,
             entries,
+            started,
         })
     }
 
@@ -152,10 +155,12 @@ impl<'a> Credential<'a> {
         }
         let definition = definition::digest(generator);
         let now = stamps::now();
+        let earliest = self.started.min(now);
         let since = saved
             .filter(|old| old.since.is_some())
             .filter(|old| old.definition == definition && old.machines == receipt)
-            .and_then(|old| old.since);
+            .and_then(|old| old.since)
+            .filter(|since| *since <= earliest);
         let until = since.unwrap_or(now).saturating_add(policy.after_seconds);
         if since.is_none() {
             self.record(Intent::Confirm(Confirmation {
@@ -163,7 +168,7 @@ impl<'a> Credential<'a> {
                 definition,
                 machines: receipt,
             }))?;
-        } else if now >= until {
+        } else if earliest >= until {
             let fresh = Snapshot::query(std::iter::once(machines));
             let current = self.confirm(machines, &fresh)?;
             if receipt != current {
@@ -216,6 +221,7 @@ pub fn named(
     name: &str,
     options: generate::Options,
 ) -> Result<Report> {
+    let started = stamps::now();
     let (producer, _) = ws
         .placements()?
         .producer_of(user, name)
@@ -223,7 +229,7 @@ pub fn named(
     let entry = ws.resolve(user, producer)?;
     review(ws)?;
     ws.verify_rules(|| Selection::generators(user, &[producer.to_owned()]))?;
-    let credential = Credential::new(ws, progress, user, producer)?;
+    let credential = Credential::new(ws, progress, user, producer, started)?;
     let open = super::phase(ws, entry)?;
     let written_at = stamps::read(ws, entry)?.map(|s| crate::access::log::rfc3339(s.updated));
     let when = written_at.as_deref().unwrap_or("an unknown date");
@@ -288,76 +294,6 @@ pub fn named(
     Ok(report)
 }
 
-#[derive(Default)]
-struct Batch {
-    failures: Vec<String>,
-    blocked: BTreeSet<String>,
-}
-
-fn mint_due(
-    ws: &Workspace,
-    progress: &dyn Progress,
-    interaction: &mut dyn generate::Interaction,
-    only: Option<&str>,
-    options: generate::Options,
-) -> Result<Batch> {
-    let plan = rotate::prepared(ws, only, options)?;
-    let mut batch = Batch::default();
-    for run in &plan.runs {
-        let user = &run.user;
-        let graph = ws.generator_plan()?.for_user(user).ok_or_else(invalid)?;
-        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
-        let mut skip = BTreeSet::new();
-        for name in &run.order {
-            if skip.contains(name) {
-                continue;
-            }
-            let result = generate::run_order(
-                ws,
-                progress,
-                interaction,
-                user,
-                std::slice::from_ref(name),
-                generate::Options {
-                    regenerate: true,
-                    ..options
-                },
-            );
-            if crate::scratch::interrupted().is_some() {
-                return Err(fail("Rotation interrupted before deployment."));
-            }
-            let reason = match result {
-                Ok(0) => continue,
-                Ok(status) => format!("generator exited {status}"),
-                Err(
-                    error @ (crate::Error::GeneratorFailed { .. }
-                    | crate::Error::GeneratorOutputMissing { .. }
-                    | crate::Error::GeneratorToolFailed { .. }
-                    | crate::Error::GeneratorProducedNothing { .. }
-                    | crate::Error::ValidationRejected { .. }
-                    | crate::Error::ServiceRotation { .. }),
-                ) => {
-                    ws.rotation_guard
-                        .as_ref()
-                        .ok_or_else(invalid)?
-                        .require_published()?;
-                    error.to_string()
-                }
-                Err(error) => return Err(error),
-            };
-            batch.failures.push(format!("{user}/{name}: {reason}"));
-            for producer in graph.cascade(name) {
-                for output in graph.outputs.get(&producer).into_iter().flatten() {
-                    batch.blocked.insert(format!("{user}/{output}"));
-                }
-                skip.insert(producer);
-            }
-        }
-    }
-    rotate::report_manual(progress, &plan);
-    Ok(batch)
-}
-
 /// Deliver every governed generator, even after promotion reset its stamp.
 ///
 /// # Errors
@@ -369,11 +305,13 @@ pub fn due(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<()> {
+    let started = stamps::now();
     review(ws)?;
-    let Batch {
+    let rotate::Batch {
         mut failures,
         blocked,
-    } = mint_due(ws, progress, password, only, options)?;
+        ..
+    } = rotate::mint_due(ws, progress, password, only, options)?;
     let placements = ws.placements()?;
     let mut credentials = Vec::new();
     for user in placements.users().filter(|u| only.is_none_or(|v| v == *u)) {
@@ -396,7 +334,7 @@ pub fn due(
             if !open && ws.stored_at(entry)?.is_none() {
                 continue;
             }
-            let credential = Credential::new(ws, progress, user, name)?;
+            let credential = Credential::new(ws, progress, user, name, started)?;
             if !credential
                 .entries
                 .iter()

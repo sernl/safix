@@ -295,9 +295,15 @@ This setting is incompatible with a declared restart or reload.
 
 Safix requires a service with a retirement script, at least one installing machine and no known personal installation.
 It checks units on secrets, conversions and templates.
+A successful restart or reload does not prove that a client dropped its cached password.
+If a client can keep using the old password after reporting success, check its login yourself and retire manually.
 It commits the machine names, ciphertext digests and evidence of uninterrupted installation with the time of the last confirmation, then reports when to retry.
 Run the same command after that time.
 Safix checks the machines and copies again before authorizing retirement.
+The delay gives clients time to switch; the fresh confirmations protect them, not the clock.
+The delay uses the operator’s wall clock.
+If it reads earlier than the saved confirmation, safix starts the delay again.
+A clock that jumps forward between runs can shorten the delay.
 An unreachable machine blocks retirement but does not erase the confirmation.
 A rollback invalidates the wait, even if the same bytes are later installed again.
 An unrelated deployment preserves the wait if the machine can still prove continuous installation.

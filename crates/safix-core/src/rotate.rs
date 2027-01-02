@@ -27,6 +27,7 @@ use crate::progress::{Progress, log, note};
 use crate::stamps::Deadline;
 use crate::workspace::Workspace;
 use crate::{declaration, delegation, generate, git, stamps};
+use std::collections::BTreeSet;
 
 /// One entry whose deadline has passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +374,88 @@ pub(crate) fn report_manual(progress: &dyn Progress, plan: &Plan) {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Batch {
+    first_error: Option<Error>,
+    status: i32,
+    pub(crate) failures: Vec<String>,
+    pub(crate) blocked: BTreeSet<String>,
+}
+
+pub(crate) fn mint_due(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    interaction: &mut dyn generate::Interaction,
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<Batch> {
+    let plan = prepared(ws, only, options)?;
+    if plan.due.is_empty() {
+        note(progress, "Nothing is past its rotation deadline.");
+    }
+    let mut batch = Batch::default();
+    for run in &plan.runs {
+        let user = &run.user;
+        let graph = ws
+            .generator_plan()?
+            .for_user(user)
+            .ok_or_else(|| crate::service_rotation::fail("Missing generator plan."))?;
+        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
+        let mut skip = BTreeSet::new();
+        for name in &run.order {
+            if skip.contains(name) {
+                continue;
+            }
+            let result = generate::run_order(
+                ws,
+                progress,
+                interaction,
+                user,
+                std::slice::from_ref(name),
+                generate::Options {
+                    regenerate: true,
+                    ..options
+                },
+            );
+            if crate::scratch::interrupted().is_some() {
+                return Err(crate::service_rotation::fail("Rotation interrupted."));
+            }
+            let reason = match result {
+                Ok(0) => continue,
+                Ok(status) => {
+                    batch.status = status;
+                    format!("generator exited {status}")
+                }
+                Err(
+                    error @ (crate::Error::GeneratorFailed { .. }
+                    | crate::Error::GeneratorOutputMissing { .. }
+                    | crate::Error::GeneratorToolFailed { .. }
+                    | crate::Error::GeneratorProducedNothing { .. }
+                    | crate::Error::ValidationRejected { .. }
+                    | crate::Error::ServiceRotation { .. }),
+                ) => {
+                    if let Some(guard) = &ws.rotation_guard {
+                        guard.require_published()?;
+                    }
+                    let reason = error.to_string();
+                    batch.first_error.get_or_insert(error);
+                    reason
+                }
+                Err(error) => return Err(error),
+            };
+            batch.failures.push(format!("{user}/{name}: {reason}"));
+            for producer in graph.cascade(name) {
+                for output in graph.outputs.get(&producer).into_iter().flatten() {
+                    batch.blocked.insert(format!("{user}/{output}"));
+                }
+                skip.insert(producer);
+            }
+        }
+    }
+    report_manual(progress, &plan);
+    Ok(batch)
+}
+
 /// Re-mint everything past its deadline that a generator can mint, and list
 /// what it cannot.
 ///
@@ -395,33 +478,14 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = prepared(workspace, only, options)?;
-    if plan.due.is_empty() {
-        note(progress, "Nothing is past its rotation deadline.");
-        return Ok(0);
-    }
-
-    let mut status = 0;
-    for run in &plan.runs {
-        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
-        let ran = generate::run_order(
-            workspace,
-            progress,
-            interaction,
-            &run.user,
-            &run.order,
-            generate::Options {
-                regenerate: true,
-                ..options
-            },
-        )?;
-        if ran != 0 {
-            status = ran;
+    let batch = mint_due(workspace, progress, interaction, only, options)?;
+    if let Some(error) = batch.first_error {
+        for failure in batch.failures.iter().skip(1) {
+            note(progress, failure);
         }
+        return Err(error);
     }
-
-    report_manual(progress, &plan);
-    Ok(status)
+    Ok(batch.status)
 }
 
 /// Return normal deployment overlaps separately from failures.
