@@ -909,14 +909,17 @@ pub(crate) const BUNDLE: Grammar = Grammar {
 };
 const JOBS: Flag = Flag::valued("--jobs", Kind::Free);
 const KEEP_GOING: Flag = Flag::switch("--keep-going");
+const DEPLOY_STATUS: Flag = Flag::switch("--status");
+const CHANGED: Flag = Flag::switch("--changed");
+const ROLLBACK: Flag = Flag::switch("--rollback-on-failure");
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--status | --dry-run | --changed] [--rollback-on-failure] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
-        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
+        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON, DEPLOY_STATUS, CHANGED, ROLLBACK], &[Kind::Machine]),
         Form {
-            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON],
+            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON, DEPLOY_STATUS, CHANGED, ROLLBACK],
             slots: &[Kind::Machine],
             repeats_last: true,
             flags_first: false,
@@ -928,6 +931,9 @@ pub(crate) const DEPLOY: Grammar = Grammar {
                 JOBS,
                 KEEP_GOING,
                 DRY_RUN,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
                 JSON,
             ],
             &[],

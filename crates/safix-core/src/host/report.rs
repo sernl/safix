@@ -30,6 +30,7 @@ pub struct Installation {
     pub actions: Vec<UnitAction>,
     /// Complete standalone bundle identity, including the plan.
     pub(crate) bundle: Option<String>,
+    pub(super) lineage: Option<super::proof::Lineage>,
 }
 
 pub(super) fn now() -> Result<u64> {
@@ -52,6 +53,7 @@ impl Installation {
             entries,
             actions: Vec::new(),
             bundle,
+            lineage: None,
         })
     }
 
@@ -71,10 +73,10 @@ impl Installation {
     }
 
     pub(super) fn for_bundle(bundle: &Bundle) -> Result<Option<Self>> {
-        bundle
-            .entries()?
-            .map(|entries| Self::new(entries, Some(bundle.fingerprint()?)))
-            .transpose()
+        let Some(entries) = bundle.entries()? else { return Ok(None) };
+        let mut record = Self::new(entries, Some(bundle.fingerprint()?))?;
+        record.lineage = super::proof::Lineage::of(bundle)?;
+        Ok(Some(record))
     }
 }
 

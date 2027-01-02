@@ -422,6 +422,10 @@ impl Host<'_> {
                 return Ok(());
             }
         }
+        let protected = matches!(action, Action::ReceiveProtected);
+        if protected && index.current.is_none() {
+            return Err(fail("--rollback-on-failure requires an installed generation"));
+        }
         let incoming = match action {
             Action::Boot => {
                 runtime::prepare(self, config)?;
@@ -440,7 +444,7 @@ impl Host<'_> {
                     .ok_or_else(|| fail("no previous deployment"))?;
                 return self.commit(config, &index, slot, live.as_ref());
             }
-            Action::Receive => Bundle::receive(std::io::stdin().lock())?,
+            Action::Receive | Action::ReceiveProtected => Bundle::receive(std::io::stdin().lock())?,
             Action::Update {
                 from,
                 subject,
@@ -457,7 +461,17 @@ impl Host<'_> {
             }
             _ => return Err(fail("invalid host operation")),
         };
-        self.stage(config, &index, live.as_ref(), &incoming)
+        let result = self.stage(config, &index, live.as_ref(), &incoming);
+        if protected && let Err(error) = &result {
+            let installed = self.index()?;
+            if installed.current != index.current && let Some(previous) = index.current {
+                self.commit(config, &installed, previous, Some(&incoming)).map_err(|restore| {
+                    fail(format!("{error}; rollback also failed: {restore}; check safix host status"))
+                })?;
+                return Err(fail(format!("{error}; restored previous installation")));
+            }
+        }
+        result
     }
 
     fn stage(

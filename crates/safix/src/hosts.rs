@@ -38,6 +38,9 @@ impl<'a> Args<'a> {
                     })?,
                 "--user"
                 | "--all"
+                | "--status"
+                | "--changed"
+                | "--rollback-on-failure"
                 | "--keep-going"
                 | "--dry-run"
                 | "--forget"
@@ -180,6 +183,31 @@ struct Report {
     summary: Summary,
 }
 
+fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
+    let ok = machines.iter().all(|machine| machine.status == deploy::State::Current);
+    if json::requested() {
+        #[derive(Serialize)]
+        struct Fleet {
+            #[serde(flatten)]
+            envelope: json::Envelope,
+            machines: Vec<deploy::Comparison>,
+        }
+        json::emit(&Fleet { envelope: json::Envelope::new("deploy-status/1", ok), machines });
+    } else {
+        for machine in machines {
+            let status = match machine.status {
+                deploy::State::Current => "current",
+                deploy::State::Behind => "behind",
+                deploy::State::Ahead => "ahead",
+                deploy::State::Unreachable => "unreachable",
+                deploy::State::Unknown => "unknown",
+            };
+            output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
+        }
+    }
+    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
 pub(super) fn deploy(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::DEPLOY.form)?;
     let user = args.flag("--user");
@@ -189,6 +217,22 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     let tag = args.flags.remove("--tag");
     let dry_run = args.flag("--dry-run");
     let keep_going = args.flag("--keep-going");
+    let status = args.flag("--status");
+    let changed = args.flag("--changed");
+    let rollback = args.flag("--rollback-on-failure");
+    if (status && (keep_going || args.flags.contains_key("--jobs") || dry_run))
+        || ((status || dry_run) && (changed || rollback))
+        || (user && (status || changed || rollback))
+    {
+        return Err(args.usage());
+    }
+    let mode = if status {
+        deploy::Mode::Status
+    } else if dry_run {
+        deploy::Mode::Preview
+    } else {
+        deploy::Mode::Install { changed, rollback }
+    };
     let jobs = args
         .flags
         .remove("--jobs")
@@ -209,7 +253,10 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     } else {
         &Terminal
     };
-    let deployment = deploy::prepare(&workspace()?, targets, dry_run, progress)?;
+    let deployment = deploy::prepare(&workspace()?, targets, mode, progress)?;
+    if status {
+        return comparisons(deployment.comparisons());
+    }
     let mut summary = Summary::default();
     let mut machines = Vec::new();
     super::abort::drain_transfers();
@@ -332,7 +379,13 @@ pub(super) fn host(input: &[String]) -> Outcome {
             from: args.required("--from")?.into(),
             machine: args.machine(user).map(str::to_owned),
         },
-        ["receive"] => Action::Receive,
+        ["receive"] => {
+            if !user && args.flag("--rollback-on-failure") {
+                Action::ReceiveProtected
+            } else {
+                Action::Receive
+            }
+        }
         ["image", tree] if !user => Action::Image((*tree).into()),
         ["boot"] => Action::Boot,
         ["remove"] => Action::Remove,

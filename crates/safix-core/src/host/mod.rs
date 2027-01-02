@@ -302,6 +302,8 @@ pub enum Action {
     },
     /// Read a deployment from standard input.
     Receive,
+    /// Receive with a required restoration point for service failure.
+    ReceiveProtected,
     /// Reinstall the selected generation at boot.
     Boot,
     /// Exchange the active and previous deployments.
@@ -856,7 +858,7 @@ pub fn execute(
     if matches!(action, Action::Forget) {
         return host.forget();
     }
-    if matches!(action, Action::Update { .. } | Action::Receive | Action::Rollback) {
+    if matches!(action, Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback) {
         host.attempt("pending")?;
         let result = host.apply(&config, action);
         host.attempt(if result.is_ok() { "succeeded" } else { "failed" })?;
