@@ -429,7 +429,7 @@ in
 
                   with subtest("neither the boot volume nor its unpacked images contain an identity or LUKS key"):
                       machine.succeed(
-                          "set -eu; mount -t ramfs -o mode=0700 ramfs /mnt; trap 'umount /mnt' EXIT;"
+                          "set -eu; mount --mkdir -t ramfs -o mode=0700 ramfs /mnt; trap 'umount /mnt' EXIT;"
                           " export SOPS_AGE_KEY_FILE=${fixture.earlyKey};"
                           " grep '^AGE-SECRET-KEY-' $SOPS_AGE_KEY_FILE >/mnt/values;"
                           " for name in initrd rotated; do sops decrypt --extract '[\"disk-key\"]' ${fixture}/$name.yaml >>/mnt/values; echo >>/mnt/values; done;"
