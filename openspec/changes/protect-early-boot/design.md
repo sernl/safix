@@ -32,6 +32,9 @@ Without a TPM, explicit TPM encryption failed, `auto` used the host key and `aut
   The dracut image lacked `grep`, so the successful probe compared the public message with a shell built-in.
   Both automatic modes still chose non-TPM keys with `/dev/tpmrm0` present.
   Explicit TPM encryption produced `CRED_AES256_GCM_BY_TPM2_HMAC`.
+- Ubuntu 24.04, systemd 255.4 (run 53258777622) and Ubuntu 26.04, systemd 259.9 (run 53259180470): both builders decrypted the message after a reboot on each release.
+  Both automatic modes chose the same types as on Debian and explicit TPM encryption produced the same TPM-only type.
+  Version 255 rejected `--with-key=null` for encryption, but `auto-initrd` produced the null-key type.
 
 Before persisting or decrypting a credential, check the systemd format identifier on the same bytes that go to the tool.
 Accept only the two TPM-only types observed above, not a host key, a combined key, a null key or an unknown type.
@@ -49,10 +52,12 @@ For NixOS, compare it with the identity selected by `safix.initrd.identity` rath
 
 #### Recovery
 
-Decide from tests which measurements to bind to.
-Binding to none still protects a stolen disk and survives updates.
-Binding to firmware or boot loader state protects more and fails after an update, so it needs a documented recovery.
-State plainly that a stolen whole machine can start and unseal by itself unless a PIN is added, and support a PIN if the tools allow it at that stage.
+Select `--with-key=tpm2 --tpm2-pcrs=` explicitly.
+All four systems opened this credential before mounting root.
+No platform measurements are required, so a kernel or firmware update need not reproduce the old measurements.
+This protects a copied disk, not a stolen machine: any boot environment on that machine can ask its TPM to unseal.
+Secure Boot can limit what starts but does not bind this credential to the booted software.
+None of the tested `systemd-creds` commands exposed a PIN option.
 
 If unsealing fails, boot continues to the ordinary passphrase prompt, and the console says why.
 Resealing after a replaced TPM or mainboard is one documented command.

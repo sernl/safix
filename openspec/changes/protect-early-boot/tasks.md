@@ -2,7 +2,7 @@
 
 ## 1. Establish the boot path
 
-- [ ] 1.1 Compare `systemd-creds` with and without an emulated TPM, including host and empty keys, on NixOS, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; record versions, boot results and the policy decision in the design.
+- [x] 1.1 Compare `systemd-creds` with and without an emulated TPM, including host and empty keys, on NixOS, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; record versions, boot results and the policy decision in the design.
 - [ ] 1.2 Exercise the existing early installer against a LUKS root in each guest and verify that a wrong key does not open it.
 
 ## 2. Protect the identity on NixOS
