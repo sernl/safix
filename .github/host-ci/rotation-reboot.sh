@@ -34,22 +34,26 @@ standalone_schedule() {
 }
 
 if [[ $platform == debian || $platform == fedora ]]; then standalone_schedule; fi
-if [[ $platform == debian || $platform == alpine ]]; then source "$source_dir/rotation-faults.sh"; fi
-if [[ $platform == debian || $platform == nixos ]]; then
-    cp "$record" "$work/pre-boot"
-    reboot_guest
+if [[ $platform != nixos ]]; then source "$source_dir/rotation-faults.sh"; fi
+cp "$record" "$work/pre-boot"
+reboot_guest
+if [[ $platform == alpine ]]; then
+    remote rc-service client status
+    remote cat "$store/token" |
+        curl -fsS --data-binary @- "http://127.0.0.1:$port/login" | grep -qx yes
+else
     remote systemctl is-active client.service
-    verify
     remote systemd-run --quiet --pipe --wait cat "$store/token" |
         curl -fsS --data-binary @- "http://127.0.0.1:$port/login" | grep -qx yes
-    if [[ $platform == nixos ]]; then
-        refuse
-        jq -e '.confirmation.since == null' "$record"
-        named | jq -e '.result.waitingUntil != null'
-        jq -e --slurpfile old "$work/pre-boot" '.confirmation.since > $old[0].confirmation.since and .confirmation.machines != $old[0].confirmation.machines' "$record"
-    else
-        named | jq -e '.result.waitingUntil != null'
-        jq -e --slurpfile old "$work/pre-boot" '.confirmation == $old[0].confirmation' "$record"
-    fi
-    database both
 fi
+verify
+if [[ $platform == nixos ]]; then
+    refuse
+    jq -e '.confirmation.since == null' "$record"
+    named | jq -e '.result.waitingUntil != null'
+    jq -e --slurpfile old "$work/pre-boot" '.confirmation.since > $old[0].confirmation.since and .confirmation.machines != $old[0].confirmation.machines' "$record"
+else
+    named | jq -e '.result.waitingUntil != null'
+    jq -e --slurpfile old "$work/pre-boot" '.confirmation == $old[0].confirmation' "$record"
+fi
+database both

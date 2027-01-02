@@ -34,7 +34,7 @@ kick_install() {
 
 repair() {
     case $platform in
-        debian) remote systemctl restart safix.service client.service ;;
+        debian | noble | fedora) remote systemctl restart safix.service client.service ;;
         alpine)
             remote rc-service safix restart
             remote rc-service client restart
@@ -68,7 +68,7 @@ failed_start() {
 
 begin_fault 'startup job never ran'
 case $platform in
-    debian)
+    debian | noble | fedora)
         remote systemctl disable client.service safix.service
         reboot_guest
         remote systemctl enable safix.service client.service
@@ -114,7 +114,7 @@ remote umount "$store.d"
 remote rmdir "$store.d"
 remote touch "$store.d"
 case $platform in
-    debian) if remote systemctl restart safix.service; then exit 1; fi ;;
+    debian | noble | fedora) if remote systemctl restart safix.service; then exit 1; fi ;;
     alpine) if remote rc-service safix restart; then exit 1; fi ;;
     macos) kick_install ;;
 esac

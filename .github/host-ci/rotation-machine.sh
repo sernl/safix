@@ -10,7 +10,7 @@ store=/run/safix
 state=/var/lib/safix
 managed=false
 case $platform in
-    debian | fedora)
+    debian | noble | fedora)
         cleanup() { kill "$pid"; }
         remote bash -eu <<'SH'
 cat >/etc/systemd/system/client.service <<'UNIT'
@@ -151,7 +151,7 @@ if $managed; then
         .installation.entries | keys == [$file]'
 else
     case $platform in
-        debian | fedora) remote systemctl is-active safix.service ;;
+        debian | noble | fedora) remote systemctl is-active safix.service ;;
         alpine) remote rc-service safix status ;;
     esac
     safix deploy web
@@ -218,7 +218,7 @@ fi
 rotate
 verify
 case $platform in
-    alpine | debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
+    alpine | debian | noble | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
     macos) source "$source_dir/rotation-faults.sh" ;;
 esac
 age_confirmation
