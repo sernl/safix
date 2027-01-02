@@ -39,9 +39,13 @@ logins = ["blue"]
 
 [profiles.default.LOGIN]
 held_by = "alice"
+shared_with = ["web"]
 
 [profiles.default.TOKEN]
 type = "hex"
+held_by = "alice"
+shared_with = ["web"]
+automatic_retirement = { after = "24h", machine_stores_only = true, readers_reopen_file = true }
 [profiles.default.TOKEN.generate.files.LOGIN]
 output = "login"
 [profiles.default.TOKEN.generate.service]
