@@ -59,6 +59,9 @@ pub struct Document {
     pub envelope: Envelope,
     /// Every entry past its deadline.
     pub due: Vec<Due>,
+    /// Future deadlines, absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub upcoming: Vec<safix_core::rotate::Upcoming>,
     /// The generators a rotation runs, per holder.
     pub runs: Vec<Run>,
     /// The due entries this rotation does not mint.
@@ -71,6 +74,7 @@ impl Document {
     pub fn new(plan: &Plan) -> Self {
         Self {
             envelope: Envelope::new(SCHEMA, true),
+            upcoming: plan.upcoming.clone(),
             due: plan
                 .due
                 .iter()

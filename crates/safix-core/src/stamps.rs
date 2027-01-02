@@ -170,6 +170,16 @@ impl Deadline {
         Self::of(stamps, placement.rotation.as_ref(), now)
     }
 
+    /// Seconds left if the warning window has opened but rotation is not due.
+    #[must_use]
+    pub fn warning(self, placement: &Placement) -> Option<u64> {
+        let lead = placement.rotation.as_ref()?.warn_seconds?;
+        match self {
+            Self::Remaining(left) if left <= lead => Some(left),
+            _ => None,
+        }
+    }
+
     /// How long ago the deadline passed, when it has.
     #[must_use]
     pub const fn overdue(self) -> Option<u64> {

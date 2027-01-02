@@ -84,15 +84,30 @@ impl Due {
 /// [`Error::StampRecordUnparsable`] for a record that cannot be read.
 pub fn due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
     workspace.verify_rules(|| crate::signing::declarations::Selection::rotation(only, &[]))?;
-    collect_due(workspace, only)
+    Ok(collect_due(workspace, only)?.due)
 }
 
-fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
+/// A deadline that has not triggered a rotation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Upcoming {
+    /// Holder of this entry.
+    pub user: String,
+    /// Entry name.
+    pub name: String,
+    /// Seconds until the deadline.
+    pub remaining_seconds: u64,
+    /// The issuer's date, absent for policy warnings.
+    pub expires: Option<String>,
+}
+
+fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
     let placements = workspace.placements()?;
     let plan = workspace.generator_plan()?;
     let now = stamps::now();
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut found = Vec::new();
+    let mut upcoming = Vec::new();
 
     for user in placements.users() {
         if only.is_some_and(|wanted| wanted != user) {
@@ -101,14 +116,32 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             let open = crate::service_rotation::declared(placement)
                 && workspace.vault_exists(&crate::service_rotation::path(placement))?;
-            if !open && placement.rotation.is_none() {
+            if !open && placement.rotation.is_none() && placement.expires.is_none() {
                 continue;
             }
             if !seen.insert(placement.stamp_record.clone()) {
                 continue;
             }
             let recorded = stamps::read(workspace, placement)?;
-            let overdue = match Deadline::at(recorded, placement, now).overdue() {
+            let deadline = Deadline::at(recorded, placement, now);
+            if !open && let Some(left) = deadline.warning(placement) {
+                upcoming.push(Upcoming {
+                    user: user.to_owned(), name: name.clone(), remaining_seconds: left, expires: None,
+                });
+            }
+            if let Some(date) = &placement.expires && let Some(at) = stamps::expiration(date) {
+                if at > now {
+                    upcoming.push(Upcoming {
+                        user: user.to_owned(), name: name.clone(), remaining_seconds: at - now, expires: Some(date.clone()),
+                    });
+                } else {
+                    found.push(Due {
+                        user: user.to_owned(), name: name.clone(), policy: format!("expires {date}"),
+                        overdue_seconds: now - at, minted_by: None, producer: None,
+                    });
+                }
+            }
+            let overdue = match deadline.overdue() {
                 Some(seconds) => seconds,
                 None if open => 0,
                 None => continue,
@@ -136,7 +169,7 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             });
         }
     }
-    Ok(found)
+    Ok(Plan { due: found, upcoming, runs: Vec::new() })
 }
 
 /// Re-mint one generator-backed entry now, with the cascade its dependents
@@ -187,6 +220,8 @@ pub struct Run {
 pub struct Plan {
     /// Every entry past its deadline, as [`due`] lists them.
     pub due: Vec<Due>,
+    /// Warnings and external dates that have not passed.
+    pub upcoming: Vec<Upcoming>,
     /// One run per holder with at least one due generated entry, in the order
     /// the holders were found.
     pub runs: Vec<Run>,
@@ -215,18 +250,15 @@ impl Plan {
 ///
 /// Every refusal [`due`] raises, and every refusal [`runs`] raises.
 pub fn plan(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
-    plan_for(workspace, due(workspace, only)?)
+    workspace.verify_rules(|| crate::signing::declarations::Selection::rotation(only, &[]))?;
+    plan_for(workspace, collect_due(workspace, only)?)
 }
 
-fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
-    if overdue.is_empty() {
-        return Ok(Plan {
-            due: overdue,
-            runs: Vec::new(),
-        });
+fn plan_for(workspace: &Workspace, mut plan: Plan) -> Result<Plan> {
+    if !plan.due.is_empty() {
+        plan.runs = select_runs(Some(workspace), &plan.due, workspace.generator_plan()?)?;
     }
-    let runs = select_runs(Some(workspace), &overdue, workspace.generator_plan()?)?;
-    Ok(Plan { due: overdue, runs })
+    Ok(plan)
 }
 
 /// The generators a rotation of `overdue` runs, per holder.

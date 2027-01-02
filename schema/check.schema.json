@@ -36,6 +36,8 @@
           { "$ref": "#/$defs/generatedOrphan" },
           { "$ref": "#/$defs/definitionDrift" },
           { "$ref": "#/$defs/derivedValueStale" },
+          { "$ref": "#/$defs/rotationUpcoming" },
+          { "$ref": "#/$defs/expired" },
           { "$ref": "#/$defs/rotationDue" },
           { "$ref": "#/$defs/rotationPending" },
           { "$ref": "#/$defs/signatureInvalid" },
@@ -509,6 +511,33 @@
         "record": { "type": "string" }
       }
     },
+    "rotationUpcoming": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "remainingSeconds", "expires"],
+      "properties": {
+        "code": { "const": "safix::check::rotation_upcoming" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "remainingSeconds": { "type": "integer", "minimum": 1 },
+        "expires": { "type": ["string", "null"] }
+      }
+    },
+    "expired": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "expires"],
+      "properties": {
+        "code": { "const": "safix::check::expired" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "expires": { "type": "string" }
+      }
+    },
     "rotationPending": {
       "type": "object",
       "additionalProperties": false,
@@ -607,6 +636,8 @@
               "safix::check::generated_orphan",
               "safix::check::definition_drift",
               "safix::check::derived_value_stale",
+              "safix::check::rotation_upcoming",
+              "safix::check::expired",
               "safix::check::rotation_due",
               "safix::check::rotation_pending",
               "safix::check::signature_invalid",
