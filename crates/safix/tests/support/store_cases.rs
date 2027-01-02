@@ -200,6 +200,8 @@ impl Cases<'_> {
                     );
                     assert!(encrypted.status.success());
                     fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
+                    self.fixture.git(&["add", "--", ALICE_FILE]);
+                    self.fixture.git(&["commit", "-q", "-m", "fixture: encrypted byte value"]);
                     let run = self.run("sync", "");
                     if run.succeeded() {
                         self.run("audit", "").expect_success("exact bytes");
