@@ -112,7 +112,7 @@ TOKEN = { held_by = "alice", shared_with = ["web", "standby"] }
 EOF
     if [[ ${SAFIX_BULK:-} == yes ]]; then
         for i in {1..300}; do
-            printf 'ITEM%s = { held_by = "alice", shared_with = ["web"] }\n' "$i" >>safix.toml
+            printf 'ITEM%s = { held_by = "alice", shared_with = ["web"], format = "age" }\n' "$i" >>safix.toml
         done
     fi
     git add safix.toml
@@ -271,6 +271,7 @@ EOF
     fi
     if [[ ${SAFIX_BULK:-} == yes ]]; then
         machine fetch
+        [[ $(wc -l <requests) -ge 303 ]]
         machine status --json | jq -e '.installation.entries | length == 301'
         (cd repo && safix get alice item300 | privileged cmp -s - "$store/item300")
         : >requests
