@@ -88,15 +88,19 @@ plugin() {
     fi
 }
 # Require an explicit denial, including on recovery when preflight is skipped.
-if login "$first" "$challenge"; then fail unchecked; fi
-if [[ $first != "$second" ]] && login "$second" "$challenge"; then fail unchecked; fi
-if [[ $first != "$administrator" ]] && login "$administrator" "$challenge"; then fail unchecked; fi
-if [[ $operation == preflight ]]; then
-    login "$first" "$current" || fail password
+if [[ $first != "$administrator" ]]; then
+    if login "$administrator" "$challenge"; then fail unchecked; fi
     if [[ $client == mariadb ]]; then
         plugin "$first"
         if [[ $first != "$second" ]]; then plugin "$second"; fi
-    elif [[ $administrator != "$first" ]]; then
+    fi
+fi
+if login "$first" "$challenge"; then fail unchecked; fi
+if [[ $first != "$second" ]] && login "$second" "$challenge"; then fail unchecked; fi
+if [[ $operation == preflight ]]; then
+    login "$first" "$current" || fail password
+    if [[ $client == mariadb && $first == "$administrator" ]]; then plugin "$first"; fi
+    if [[ $client == postgresql && $administrator != "$first" ]]; then
         query "$administrator" "$authority" 'SELECT 1;' || fail password
     fi
     exit 0
@@ -105,10 +109,9 @@ if [[ $operation == verify ]]; then
     accepted=
     if login "$first" "$current"; then accepted=old; fi
     if login "$second" "$candidate"; then
-        if [[ $client == mariadb ]]; then
-            if [[ $first == "$second" && $administrator == "$first" ]]; then authority=$candidate; fi
+        if [[ $client == mariadb && $administrator == "$first" ]]; then
+            authority=$candidate
             plugin "$second"
-            if [[ $first != "$second" ]]; then plugin "$first"; fi
         fi
         if [[ -n $accepted ]]; then accepted=both; else accepted=new; fi
     fi

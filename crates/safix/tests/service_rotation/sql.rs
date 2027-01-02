@@ -471,9 +471,9 @@ fn refuse_plugin(root: &Path, port: u16) {
 fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
     let mut probe = admin(root, pg, port);
     if pg {
-        probe.args(["-qAtc", "SELECT query FROM pg_stat_activity WHERE usename='carol' AND state='active' AND query LIKE 'ALTER %';"]);
+        probe.args(["-qAtc", "SELECT query FROM pg_stat_activity WHERE usename='carol' AND wait_event_type='Lock' AND state='active';"]);
     } else {
-        probe.args(["-NBe", "SELECT INFO FROM information_schema.PROCESSLIST WHERE USER='carol' AND INFO LIKE 'SET PASSWORD%';"]);
+        probe.args(["-NBe", "SELECT INFO FROM information_schema.PROCESSLIST WHERE USER='carol' AND STATE LIKE 'Waiting%' AND INFO IS NOT NULL;"]);
     }
     let clock = Instant::now();
     loop {
@@ -547,6 +547,11 @@ fn locked_role(root: &Path, pg: bool, port: u16) {
         .spawn()
         .unwrap();
     let statement = visible_statement(root, pg, port);
+    let update = if pg { "ALTER " } else { "SET PASSWORD" };
+    assert!(
+        String::from_utf8_lossy(&statement).contains(update),
+        "unexpected blocked statement"
+    );
     let pending = token(&f, PENDING);
     let canaries = [pending.as_str(), "originalCanary58", "controlCanary47"];
     #[cfg(target_os = "linux")]

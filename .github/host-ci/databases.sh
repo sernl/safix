@@ -6,10 +6,11 @@ if [[ $(uname) == Darwin ]]; then
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
     brew install postgresql@17 mariadb openssl@3 age
     prefix=$(brew --prefix)
-    disk=$(hdiutil attach -nomount ram://1048576 | tr -d ' ')
+    disk=$(hdiutil attach -nomount ram://1048576 | tr -d '[:space:]')
     trap 'hdiutil detach "$disk"' EXIT
     diskutil eraseVolume HFS+ SafixDB "$disk"
     export PATH="$PWD/standalone/bin:$prefix/opt/postgresql@17/bin:$prefix/opt/openssl@3/bin:$prefix/opt/mariadb/bin:$prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    file -L "$(command -v mariadb)" | grep 'Mach-O'
     /bin/bash "$walk" /Volumes/SafixDB
     exit
 fi
