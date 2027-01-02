@@ -372,7 +372,7 @@ in
                           " export SOPS_AGE_KEY_FILE=${fixture}/initrd.txt;"
                           " grep '^AGE-SECRET-KEY-' $SOPS_AGE_KEY_FILE >/mnt/values;"
                           " for name in initrd rotated; do sops decrypt --extract '[\"disk-key\"]' ${fixture}/$name.yaml >>/mnt/values; echo >>/mnt/values; done;"
-                          " rc=0; LC_ALL=C grep -aFf /mnt/values $(findmnt -n -o SOURCE /boot) >/dev/null || rc=$?; test $rc = 1;"
+                          " rc=0; LC_ALL=C tr '\\0' '\\n' <$(findmnt -n -o SOURCE /boot) | LC_ALL=C grep -aFf /mnt/values >/dev/null || rc=$?; test $rc = 1;"
                           " for file in /boot/EFI/nixos/*initrd*; do zstd -dcqf $file >/mnt/unpacked;"
                           " rc=0; LC_ALL=C grep -aFf /mnt/values /mnt/unpacked >/dev/null || rc=$?; test $rc = 1; done"
                       )

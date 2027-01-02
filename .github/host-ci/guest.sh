@@ -22,9 +22,20 @@ inspect() (
             grep '^AGE-SECRET-KEY-' >>/run/inspection/values
         [[ $(wc -l </run/inspection/values) == 5 ]]
         device=$(findmnt -n -o SOURCE /boot)
-        rc=0
-        LC_ALL=C grep -aqF -f /run/inspection/values -- "${device%%\[*}" || rc=$?
-        [[ $rc == 1 ]]
+        python3 - "${device%%\[*}" <<'PY'
+import sys
+
+with open('/run/inspection/values', 'rb') as source:
+    patterns = source.read().splitlines()
+overlap = max(map(len, patterns)) - 1
+tail = b''
+with open(sys.argv[1], 'rb') as source:
+    while chunk := source.read(4 << 20):
+        data = tail + chunk
+        if any(pattern in data for pattern in patterns):
+            sys.exit('Found a credential on the boot partition')
+        tail = data[-overlap:]
+PY
         echo 'Identity and installed values absent from the raw boot disk partition.'
     fi
     image=/boot/initrd.img-$(uname -r)

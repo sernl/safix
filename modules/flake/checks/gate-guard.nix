@@ -73,6 +73,7 @@
         "safix-installer-refusals"
         "safix-installer-roundtrip"
         "safix-installer-schema"
+        "safix-installer-sealed-vm"
         "safix-installer-sole"
         "safix-installer-store"
         "safix-installer-type"
