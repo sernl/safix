@@ -16,10 +16,28 @@ It SHALL refuse TPM protection if that operation fails.
 - **WHEN** one installed kernel lacks a current image while another has one
 - **THEN** status identifies the affected kernel and does not report all images as current
 
-#### Scenario: A machine cannot receive an early entry
+### Requirement: Associate the machine with a declared boot identity
 
-- **WHEN** a project grants an early entry to a machine with no suitable boot identity
-- **THEN** `check` names the machine, the entry and how to correct its recipients or identity
+The optional `installer.initrd_identity` in `safix.toml` and `installer.initrdIdentity` in a flake SHALL name an existing subject, not a public key.
+The association SHALL add no grants.
+Resolution SHALL refuse the machine itself, its ordinary recipient under another name, an undeclared or unenrolled subject, and reuse of the same protected identity by multiple machines.
+Setup and status SHALL compare the installed identity with the recipient of that subject when the declaration is available.
+An existing project without an association SHALL require no change to keep using an explicitly accepted plaintext identity.
+
+#### Scenario: An entry omits the declared boot identity
+
+- **WHEN** the project grants an initrd entry to a machine but not to its associated boot identity
+- **THEN** `check` names the machine, entry and missing grant without changing the audience
+
+#### Scenario: An ordinary identity doubles as the boot identity
+
+- **WHEN** a second subject names the machine's ordinary recipient and the machine selects it as its boot identity
+- **THEN** the declaration is refused in both formats
+
+#### Scenario: No association was declared
+
+- **WHEN** a project has no boot identity association
+- **THEN** the absence of an association alone does not cause `check` to fail
 
 ### Requirement: Keep a working boot path across image changes
 
