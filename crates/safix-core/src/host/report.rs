@@ -145,6 +145,9 @@ pub fn status(user: bool) -> Result<HostStatus> {
     let _lock = host.lock(false, LOCK_PATIENCE)?;
     let config = host.config()?;
     super::units::check(&config.files, false)?;
+    if user && config.manager == super::units::Manager::OpenRc {
+        super::cron::check()?;
+    }
     host.report(&config)
 }
 

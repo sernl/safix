@@ -2294,7 +2294,7 @@ pub const ROTATE: &str = "\
 safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
 safix rotate --retire [<user>] <name>
 safix rotate --abandon [<user>] <name>
-safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due [--yes] [--allow-disk-staging] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
@@ -2305,6 +2305,9 @@ one. Retry interrupted work in the same checkout. --abandon removes a
 pending candidate only when the service accepts the old credential alone.
 --due never authorizes retirement. --due --yes starts a one-password change
 only with service.unattended = true; it can always resume pending work.
+--notify takes a JSON argument vector starting with an absolute path. On
+failure or manual work the program reads a public JSON report on stdin.
+Notification failure does not change the rotation result.
 
 The value travels exactly the path `safix generate` writes one on: the same
 sandbox, the same pipe, the same per-generator commit, the same definition and

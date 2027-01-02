@@ -59,7 +59,9 @@ A policy takes `warn`, such as `"7d"`, and an entry takes `expires`, a date, for
 A scheduled run that fails, or that leaves work for a person, runs a declared `notify` argument vector.
 It receives one JSON document on standard input with names, states and the next command, never a value.
 A failing notification is reported and never changes the result of the rotation.
-Provide the option in home-manager, in `host setup --rotate` and for the system timer.
+The argument vector comes from home-manager, `host setup --user --rotate` or the caller's `rotate --due --notify` command, never from a fetched declaration.
+Run as the person who owns the checkout and the identity.
+Do not register a system-wide rotation job, or run another person's checkout as root.
 
 ### Alpine gets a schedule
 

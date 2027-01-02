@@ -1,0 +1,60 @@
+//! Public outcomes for unattended rotations, independent of human diagnostics.
+use crate::{ExitCode, Refusal, Terminal, abort, discover, generate, prompt};
+use safix_core::{Error, notify, rotate};
+use serde_json::{Value, json};
+
+pub(super) fn parse(json: &str) -> Result<Vec<String>, Refusal> {
+    let argv: Vec<String> = serde_json::from_str(json).map_err(|_| Error::InvalidNotification)?;
+    notify::validate(&argv)?;
+    Ok(argv)
+}
+
+pub(super) fn due(
+    only: Option<&str>,
+    options: generate::Options,
+    command: Option<&[String]>,
+) -> Result<ExitCode, Refusal> {
+    let mut entries = Vec::new();
+    let result = run(only, options, command.map(|_| &mut entries));
+    let failed = !matches!(result, Ok(0));
+    if let Some(argv) = command
+        && (failed || !entries.is_empty())
+    {
+        let report = json!({
+            "version": 1,
+            "state": if failed { "failed" } else { "manual" },
+            "entries": entries,
+            "next": if failed { "safix rotate --due" } else { "safix list" },
+        });
+        if !notify::send(argv, &report) {
+            crate::output::err!("safix: rotation notification failed; check the configured command.\n");
+        }
+    }
+    result.map(abort::exit_code)
+}
+
+fn run(
+    only: Option<&str>,
+    options: generate::Options,
+    mut entries: Option<&mut Vec<Value>>,
+) -> Result<i32, Refusal> {
+    let workspace = discover(true)?;
+    if let Some(out) = entries.as_deref_mut() {
+        for item in rotate::due(&workspace, only)? {
+            out.push(json!({"user":item.user,"name":item.name,"state":"due"}));
+        }
+    }
+    let status = rotate::all(&workspace, &Terminal, &mut prompt::Prompted, only, options)?;
+    if status == 0 && let Some(out) = entries {
+        out.clear();
+        for item in rotate::due(&workspace, only)? {
+            let next = if item.producer.is_some() {
+                format!("safix rotate {} {}", item.user, item.name)
+            } else {
+                item.remedy()
+            };
+            out.push(json!({"user":item.user,"name":item.name,"state":"manual","next":next}));
+        }
+    }
+    Ok(status)
+}

@@ -59,6 +59,7 @@ mod picker;
 mod prompt;
 mod render;
 mod reporter;
+mod scheduled;
 mod stream;
 mod table;
 mod tty;
@@ -2343,10 +2344,19 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut bulk = false;
     let mut dry_run = false;
     let mut decision = None;
+    let mut notify = None;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DUE.spelling => bulk = true,
+            word if word == grammar::HOST_NOTIFY.spelling && notify.is_none() => {
+                let Some((json, more)) = tail.split_first() else {
+                    return Err(Refusal::Usage { form: FORM });
+                };
+                notify = Some(scheduled::parse(json)?);
+                rest = more;
+                continue;
+            }
             word if word == grammar::RETIRE.spelling && decision.is_none() => {
                 decision = Some(Decision::Retire);
             }
@@ -2362,6 +2372,9 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             _ => break,
         }
         rest = tail;
+    }
+    if notify.is_some() && (!bulk || dry_run) {
+        return Err(Refusal::Usage { form: FORM });
     }
 
     if decision.is_some() && (bulk || dry_run || options.assume_yes || options.allow_disk_staging) {
@@ -2393,22 +2406,15 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // A re-minted generator's hidden prompts come after the evaluation, so echo
     // is held off from here.
     let _held = hold_terminal();
-    let workspace = discover(true)?;
     if bulk {
         let only = match rest {
             [] => None,
-            [user] => Some(user.clone()),
+            [user] => Some(user.as_str()),
             _ => return Err(Refusal::Usage { form: FORM }),
         };
-        let status = rotate::all(
-            &workspace,
-            &Terminal,
-            &mut prompt::Prompted,
-            only.as_deref(),
-            options,
-        )?;
-        return Ok(abort::exit_code(status));
+        return scheduled::due(only, options, notify.as_deref());
     }
+    let workspace = discover(true)?;
 
     let (user, name) = match rest {
         [name] => (workspace.default_user()?, name.clone()),

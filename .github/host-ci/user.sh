@@ -36,10 +36,30 @@ TOKEN = { held_by = "alice", format = "age" }
 EOF
 git add safix.toml
 git commit -qm declare
+if sudo "$(command -v safix)" rotate --due --yes --notify '["/usr/bin/false"]' 2>"$work/root.err"; then exit 1; fi
+grep -F 'run rotation as the checkout owner' "$work/root.err"
 safix fix --yes
 git add -A
 git commit --allow-empty -qm policy
-safix host setup alice --user --generate-key --rotate "$PWD" --yes
+cat >"$work/fail-notify" <<'SH'
+#!/bin/sh
+cat >"$1"
+exit 1
+SH
+chmod +x "$work/fail-notify"
+safix host setup alice --user --generate-key --rotate "$PWD" --yes --notify "[\"$work/fail-notify\",\"$work/outcome\"]"
+mv safix.toml declaration-away
+if [[ $(uname) == Darwin ]]; then
+    launchctl kickstart "gui/$uid/org.safix.rotate"
+    for _ in {1..30}; do
+        if [[ -s $work/outcome ]]; then break; fi
+        sleep 1
+    done
+else
+    if systemctl --user start safix-rotate.service; then exit 1; fi
+fi
+jq -e '.state == "failed" and .next == "safix rotate --due"' "$work/outcome"
+mv declaration-away safix.toml
 for attempt in first second; do
     openssl rand -hex 32 | tr -d '\n' | safix set alice token
     safix bundle alice --user --output "$work/$attempt"

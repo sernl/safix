@@ -3,6 +3,7 @@
 mod boot;
 mod bundle;
 mod checkout;
+mod cron;
 pub mod deploy;
 mod proof;
 mod report;
@@ -669,7 +670,7 @@ impl Host<'_> {
             log(self.progress, rotation_policy(options.allow_disk_staging));
         }
         let mut files =
-            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging)?;
+            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging, options.notify.as_deref())?;
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
@@ -834,6 +835,9 @@ pub fn execute(
         return Err(unconfigured());
     }
     let config = host.config()?;
+    if user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
+        cron::check()?;
+    }
     if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
         if !matches!(action, Action::Boot) {
             return Err(error);
