@@ -22,21 +22,32 @@ inspect() (
             grep '^AGE-SECRET-KEY-' >>/run/inspection/values
         [[ $(wc -l </run/inspection/values) == 5 ]]
         device=$(findmnt -n -o SOURCE /boot)
+        cat /proc/sys/kernel/random/uuid >/boot/safix-inspection-marker
+        sync /boot/safix-inspection-marker
         python3 - "${device%%\[*}" <<'PY'
 import sys
 
 with open('/run/inspection/values', 'rb') as source:
     patterns = source.read().splitlines()
-overlap = max(map(len, patterns)) - 1
+with open('/boot/safix-inspection-marker', 'rb') as source:
+    marker = source.read().strip()
+if not marker or not all(patterns):
+    sys.exit('Empty inspection pattern')
+overlap = max(map(len, [marker, *patterns])) - 1
 tail = b''
+found = False
 with open(sys.argv[1], 'rb') as source:
     while chunk := source.read(4 << 20):
         data = tail + chunk
         if any(pattern in data for pattern in patterns):
             sys.exit('Found a credential on the boot partition')
+        found |= marker in data
         tail = data[-overlap:]
+if not found:
+    sys.exit('Inspection missed the boot partition marker')
 PY
-        echo 'Identity and installed values absent from the raw boot disk partition.'
+        rm /boot/safix-inspection-marker
+        echo 'Found marker but no identity or value on the raw boot partition.'
     fi
     image=/boot/initrd.img-$(uname -r)
     stat -c 'Boot image mode: %a, owner: %u, group: %g' "$image"

@@ -386,7 +386,10 @@ in
                           " export SOPS_AGE_KEY_FILE=${fixture.earlyKey};"
                           " grep '^AGE-SECRET-KEY-' $SOPS_AGE_KEY_FILE >/mnt/values;"
                           " for name in initrd rotated; do sops decrypt --extract '[\"disk-key\"]' ${fixture}/$name.yaml >>/mnt/values; echo >>/mnt/values; done;"
-                          " rc=0; LC_ALL=C tr '\\0' '\\n' <$(findmnt -n -o SOURCE /boot) | LC_ALL=C grep -aFf /mnt/values >/dev/null || rc=$?; test $rc = 1;"
+                          " cat /proc/sys/kernel/random/uuid >/boot/inspection-marker; sync /boot/inspection-marker;"
+                          " scan() { LC_ALL=C tr '\\0' '\\n' <$(findmnt -n -o SOURCE /boot) | LC_ALL=C grep -aFf $1 >/dev/null; };"
+                          " set -o pipefail; scan /boot/inspection-marker; rm /boot/inspection-marker;"
+                          " rc=0; scan /mnt/values || rc=$?; test $rc = 1;"
                           " for file in /boot/EFI/nixos/*initrd*; do zstd -dcqf $file >/mnt/unpacked;"
                           " rc=0; LC_ALL=C grep -aFf /mnt/values /mnt/unpacked >/dev/null || rc=$?; test $rc = 1; done"
                       )

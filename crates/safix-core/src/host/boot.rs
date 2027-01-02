@@ -230,7 +230,13 @@ install() {{
     inst '{exe}' /usr/bin/safix || exit 1
     inst_multiple age sops || exit 1
     if [ -f "$initdir/etc/safix-initrd/identity.cred" ]; then
-        inst_multiple systemd-creds /usr/lib/*-linux-gnu/libtss2-*.so.* /usr/lib/*-linux-gnu/libcrypto.so.3 || exit 1
+        local libdir
+        for libdir in /usr/lib/*-linux-gnu /usr/lib64 /usr/lib; do
+            if [[ -f $libdir/libcrypto.so.3 && -f $libdir/libtss2-esys.so.0 ]]; then
+                break
+            fi
+        done
+        inst_multiple systemd-creds "$libdir"/libtss2-*.so.* "$libdir"/libcrypto.so.3 || exit 1
         instmods tpm_tis tpm_crb || exit 1
     fi
     if [ -f "$initdir/etc/safix-initrd/accepted" ]; then

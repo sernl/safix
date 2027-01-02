@@ -73,6 +73,9 @@ SH
         install -d -m 0700 /etc/safix
         recipient=$(age-keygen -y /root/early.txt)
         [[ $(safix host seal-initrd /etc/safix/early.cred </root/early.txt) == "$recipient" ]]
+        if safix host seal-initrd /etc/safix/early.cred --generate; then exit 1; fi
+        test ! -e /etc/safix/early.cred.previous
+        [[ $(safix host verify-initrd /etc/safix/early.cred) == "$recipient" ]]
         safix host seal-initrd /etc/safix/unrelated.cred --generate >/dev/null
         if safix host setup web --sealed-initrd-identity /etc/safix/unrelated.cred --from /root/bundle --yes >/run/refusal 2>&1; then exit 1; fi
         grep -F 'safix::boot_identity' /run/refusal
@@ -123,6 +126,7 @@ upgrade() {
         kernel=${kernel##*/vmlinuz-}
         [[ $kernel == "$(uname -r)" ]] && continue
         check_status current
+        echo "$kernel" >/root/upgraded-kernel
         select_kernel "$kernel"
         return
     done
@@ -175,7 +179,7 @@ PY
     safix bundle web --output /root/resealed
     safix host update --from /root/resealed
     check_status current
-    select_kernel "$(uname -r)"
+    select_kernel "$(</root/upgraded-kernel)"
     ;;
 prepare) prepare "${2:-false}" ;;
 upgrade) upgrade ;;
