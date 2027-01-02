@@ -111,7 +111,7 @@ printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 if [[ ${2:-} == rotation ]]; then
     sudo apt-get install -y bubblewrap postgresql python3-psycopg2
-    if [[ $1 == debian ]]; then
+    if [[ $1 == debian || $1 == noble ]]; then
         remote apt-get update -q
         remote apt-get install -y age git jq bubblewrap dbus-user-session
     elif [[ $1 == alpine ]]; then

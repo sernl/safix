@@ -36,6 +36,13 @@ impl Stamp {
     pub(crate) fn matches(&self, path: &Path) -> bool {
         Self::of(path).is_ok_and(|found| found == *self)
     }
+
+    // Btrfs can assign the same subvolume a different device number at boot.
+    pub(crate) fn matches_after_boot(&self, path: &Path) -> bool {
+        self.change.is_some()
+            && Self::of(path)
+                .is_ok_and(|found| found.inode == self.inode && found.change == self.change)
+    }
 }
 
 const VERSION: u32 = 1;

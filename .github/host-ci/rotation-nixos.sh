@@ -4,6 +4,11 @@ sudo apt-get install -y acl bubblewrap postgresql python3-psycopg2
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 export SOURCE=$PWD
 nix=$(command -v nix)
+if [[ ${WITH_UPDATES:-} == yes ]]; then
+    sudo apt-get install -y libfaketime
+    controller=$("$nix" build --no-link --print-out-paths .#safix)/bin/.safix-wrapped
+    source "$source_dir/sign.sh"
+fi
 work=$(mktemp -d)
 cd "$work"
 ssh-keygen -q -t ed25519 -N '' -f client
