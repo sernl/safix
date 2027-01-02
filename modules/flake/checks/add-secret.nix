@@ -1,23 +1,23 @@
 { pkgs, safix }:
-pkgs.runCommand "safix-add-nix"
-  {
-    nativeBuildInputs = [
-      pkgs.git
-      pkgs.nix
-      pkgs.age
-      pkgs.sops
-      safix
-    ];
-    env.NIX_CONFIG = "experimental-features = nix-command flakes";
-  }
-  ''
+let
+  tools = [
+    pkgs.git
+    pkgs.nix
+    pkgs.age
+    pkgs.sops
+    safix
+  ];
+  walk = pkgs.writeShellScript "safix-add" ''
     set -eu -o pipefail
+    cd "$(mktemp -d)"
+    export NIX_CONFIG="experimental-features = nix-command flakes"
     export HOME="$PWD"
     export SAFIX_AGE_KEY_FILE="$PWD/identity"
     export SOPS_AGE_KEY_FILE="$SAFIX_AGE_KEY_FILE"
     age-keygen -o "$SAFIX_AGE_KEY_FILE"
     recipient=$(age-keygen -y "$SAFIX_AGE_KEY_FILE")
     machine=$(age-keygen 2>/dev/null | age-keygen -y)
+    bob=$(age-keygen 2>/dev/null | age-keygen -y)
     git init -q demo
     cd demo
     git config user.email alice@example.invalid
@@ -40,6 +40,7 @@ pkgs.runCommand "safix-add-nix"
     {
       # Keep this comment and the holder's declaration.
       flake.safix.users.alice.recipient = "$recipient";
+      flake.safix.users.bob.recipient = "$bob";
     }
     EOF
     cat > machines.nix <<EOF
@@ -51,20 +52,25 @@ pkgs.runCommand "safix-add-nix"
     git add .
     git commit -qm declarations
     before=$(git rev-parse HEAD)
-    safix add alice token --type hex --option bytes=12 --machine web --rotation weekly --description 'for "web"'
+    safix add alice token --type hex --option bytes=12 --share-with bob --machine web --rotation weekly --description 'for "web"'
     test "$(git rev-parse HEAD^)" = "$before"
     test "$(safix get alice token | wc -c)" = 24
     git diff --exit-code "$before" -- entry.nix machines.nix
     git diff "$before" -- people.nix | grep -q '^+.*generator.type'
     git show "$before":people.nix | diff - <(grep -v 'flake.safix.users."alice"\|flake.safix.delivery' people.nix)
+    before=$(git rev-parse HEAD)
+    safix rotate alice token --yes
+    test "$(git rev-parse HEAD^)" = "$before"
+    test "$(safix get alice token | wc -c)" = 24
     head -c 16 /dev/urandom | base64 | tr -d '\n' | safix add alice supplied
     test "$(safix get alice supplied | wc -c)" = 24
     safix add alice identity --type age_identity --public recipient
     safix get alice identity | age-keygen -y | grep -q '^age1'
     if safix add alice missing --machine unknown --no-value; then exit 1; fi
+    if SAFIX_SOPS="$HOME/missing-sops" safix add alice missing </dev/null 2> ../reason; then exit 1; fi
+    grep -q 'missing-sops' ../reason
     test -z "$(git status --porcelain)"
 
-    bob=$(age-keygen 2>/dev/null | age-keygen -y)
     shape() {
       local name=$1
       cat > people.nix
@@ -120,5 +126,24 @@ pkgs.runCommand "safix-add-nix"
       test -z "$(git status --porcelain)"
       test "$before" = "$(git rev-parse HEAD)"
     done
+  '';
+in
+{
+  safix-add-nix = pkgs.runCommand "safix-add-nix" { nativeBuildInputs = tools; } ''
+    ${walk}
     touch "$out"
-  ''
+  '';
+}
+// pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+  safix-add-vm = pkgs.testers.runNixOSTest {
+    name = "safix-add-vm";
+    nodes.machine = {
+      environment.systemPackages = tools;
+      virtualisation.memorySize = 2048;
+    };
+    testScript = ''
+      machine.wait_for_unit("multi-user.target")
+      machine.succeed("${walk}")
+    '';
+  };
+}

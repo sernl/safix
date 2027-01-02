@@ -80,7 +80,9 @@ safix add alice deploy --type ssh_private_key --public deploy_pub
 ```
 
 The holder, any other readers or machines, and the rotation policy must already be declared.
-`--profile` selects a declaration file profile.
+`--profile` selects a declaration file profile, including one imported by a flake.
+Native Nix entries have no profile table: their module selects the entries to include.
+For standalone installations, see [packages for each generator](../../guides/generators.md#tools-for-safix-add).
 For a [typed generator](../declarations.md#options-defaults-and-bounds), repeat `--option` for each setting and separate list items with commas.
 `--public` names the unencrypted companion, such as the recipient of an age identity or the certificate of an X.509 identity.
 `--no-value` commits only the declaration and policy; use `set` or `generate` later.

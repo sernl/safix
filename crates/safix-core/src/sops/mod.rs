@@ -65,6 +65,10 @@ pub struct Decrypted {
 }
 
 impl Sops {
+    pub(crate) fn require_program(&self) -> Result<()> {
+        crate::declaration_file::edit::require_program(&self.program)
+    }
+
     /// The binary `SAFIX_SOPS` names, or `sops`.
     #[must_use]
     pub fn from_environment() -> Self {

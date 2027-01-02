@@ -98,6 +98,30 @@ fn proposed(
         .ok_or_else(|| invalid(instructions(&target.relative, &lines)))
 }
 
+fn require_tools(ws: &Workspace, request: &Request, name: &str) -> Result<()> {
+    if request.no_value {
+        return Ok(());
+    }
+    ws.sops().require_program()?;
+    if let Some(kind) = request.kind {
+        crate::typed::require_tool(kind, name)?;
+        if kind.needs_envelope() {
+            if ws.resolved_without_nix() {
+                let placed = ws.placement_name(name)?;
+                generate::prepare_fragments(
+                    ws,
+                    &request.user,
+                    &[placed],
+                    request.allow_disk_staging,
+                )?;
+            } else {
+                crate::sandbox::Envelope::probe(ws.nix(), ws.root())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Declare and store one entry. Validate the result before reading the value.
 ///
 /// # Errors
@@ -129,6 +153,7 @@ pub fn run(
         paths.push(signing::declarations::PATH.to_owned());
     }
     let mut fresh = target.preview(ws, &edited)?;
+    require_tools(&fresh, request, &entry.name)?;
     transaction::begin(ws, &paths)?;
     let result = (|| {
         let install = || {

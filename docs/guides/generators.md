@@ -86,6 +86,27 @@ The key types that call `ssh-keygen` or `gpg` need a staging directory, as descr
 A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.
 The memory of a tool that mints a value is the tool's and outside safix's zeroing; the files it writes stay inside the staging root and are shredded with it.
 
+### Tools for `safix add`
+
+Install the tools for the type you choose before adding the entry.
+The Nix package supplies its own tools.
+Standalone installations use the following packages.
+
+| Use | Debian or Ubuntu | Fedora | Alpine | Homebrew |
+| --- | --- | --- | --- | --- |
+| Store a value and manage age identities | `git`, `age`, [sops](install-linux-packages.md) | `git`, `age`, [sops](install-linux-packages.md) | `git`, `age`, `sops` | `git`, `age`, `sops` |
+| SSH, RSA and JWK keys, SSH signatures | `openssh-client` | `openssh-clients` | `openssh-keygen` | `openssh` |
+| OpenPGP keys | `gnupg` | `gnupg2` | `gnupg` | `gnupg` |
+| DH parameters, X.509 and key conversion | `openssl` | `openssl` | `openssl` | `openssl@3` |
+| Sandbox for commands, X.509 and key conversion | `bubblewrap` | `bubblewrap` | `bubblewrap` | macOS supplies `sandbox-exec` |
+| Commands and X.509 scripts | `bash`, `coreutils` | `bash`, `coreutils` | `bash`, `coreutils` | `bash`, `coreutils` |
+
+WireGuard and age generators use `age-keygen` from `age`.
+For a hybrid age identity, install age 1.3 or newer.
+The `command` generator also needs the programs your command invokes.
+Safix cannot determine those programs from arbitrary shell code.
+An unavailable tool or failed command stops the addition without committing a declaration.
+
 ## Script generators
 
 A `script` writes files rather than printing a value.

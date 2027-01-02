@@ -54,6 +54,22 @@ mod x25519;
 use options::Spec;
 use tools::Tool;
 
+pub(crate) fn require_tool(kind: TypedKind, generator: &str) -> Result<()> {
+    let tool = match kind {
+        TypedKind::WireguardPrivateKey | TypedKind::AgeIdentity => Tool::age_keygen(),
+        TypedKind::SshPrivateKey | TypedKind::RsaPrivateKey | TypedKind::JwkPrivateKey => {
+            Tool::ssh_keygen()
+        }
+        TypedKind::OpenpgpPrivateKey => Tool::gpg(),
+        TypedKind::Dhparams => Tool::openssl(),
+        _ if kind.converts() => return conversion_envelope(generator).map(drop),
+        _ => return Ok(()),
+    };
+    tool.located()
+        .map(drop)
+        .ok_or_else(|| tool.failed(generator, "not found or not executable".to_owned()))
+}
+
 /// What one typed mint produced: the primary value, and each further role.
 pub(crate) struct Minted {
     /// The value of the entry the generator is declared on.
