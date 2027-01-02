@@ -436,7 +436,7 @@ impl Guard {
         }
         let mut landed = landed.unwrap_or(!recovering);
         if let Some(edit) = &journal.edit {
-            landed = self.finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
+            landed = Self::finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
         }
         if let Some(path) = ws.portable_vault() {
             let recorded = repo.git.gitlink(ws.root(), path)?;
@@ -485,7 +485,6 @@ impl Guard {
     }
 
     fn finish_declarations(
-        &self,
         ws: &Workspace,
         edit: &Publication,
         landed: bool,
