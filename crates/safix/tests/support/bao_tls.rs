@@ -95,7 +95,7 @@ impl Server {
         for line in lines.by_ref() {
             let line = line.unwrap();
             if let Some(token) = line.strip_prefix("Root Token: ") {
-                *self.token.lock().unwrap() = token.trim().to_owned();
+                token.trim().clone_into(&mut self.token.lock().unwrap());
             }
             if line.contains("Development mode should NOT be used") {
                 break;
@@ -145,7 +145,10 @@ impl Server {
         );
         let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(doc["auth"]["renewable"], false);
-        *self.token.lock().unwrap() = doc["auth"]["client_token"].as_str().unwrap().to_owned();
+        doc["auth"]["client_token"]
+            .as_str()
+            .unwrap()
+            .clone_into(&mut self.token.lock().unwrap());
     }
 }
 
@@ -195,9 +198,16 @@ fn tls_and_permissions() {
     server.run(&["token", "lookup", "-namespace=alice"], "");
     cases::result("openbao", "non-renewable", "pass");
     let denied = run(&[]);
+    let refusal = format!(
+        "{}{}",
+        String::from_utf8_lossy(&denied.stdout),
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    assert!(!denied.status.success(), "policy accepted the denied read");
+    assert!(!refusal.contains("bao login"), "policy treated as expired token");
     assert!(
-        !denied.status.success()
-            && String::from_utf8_lossy(&denied.stderr).contains("permission denied")
+        refusal.contains("permission denied") || refusal.contains("403"),
+        "read refusal did not identify the denied path"
     );
     cases::result("openbao", "denied-read", "pass");
     server.run(&["token", "revoke", "-namespace=alice", "-self"], "");

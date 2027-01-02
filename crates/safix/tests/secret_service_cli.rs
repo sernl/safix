@@ -347,7 +347,7 @@ impl Keyring {
             .count()
     }
 
-    fn lock(&self) {
+    fn lock(&self, collection: &str) {
         let locked = harness::confined("dbus-send")
             .args([
                 "--session",
@@ -355,7 +355,7 @@ impl Keyring {
                 "--dest=org.freedesktop.secrets",
                 "/org/freedesktop/secrets",
                 "org.freedesktop.Secret.Service.Lock",
-                "array:objpath:/org/freedesktop/secrets/collection/login",
+                &format!("array:objpath:/org/freedesktop/secrets/{collection}"),
             ])
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
             .output()
@@ -523,7 +523,7 @@ fn a_locked_default_does_not_hide_an_unlocked_session_item() {
         stored.status.success(),
         "could not seed the session collection"
     );
-    keyring.lock();
+    keyring.lock("collection/login");
     fixture
         .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
         .expect_success("reading a different, unlocked collection")
@@ -549,7 +549,7 @@ fn a_locked_keyring_is_refused() {
     );
     let keyring = Keyring::start(&fixture, true);
     keyring.store("grafana", &["service", "grafana"], b"held-before");
-    keyring.lock();
+    keyring.lock("collection/login");
     let extra = keyring.env();
     let extra = borrowed(&extra);
     fixture
@@ -682,12 +682,7 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
     refuse("keepassxc/silent");
     rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
-    let lock = keyring.tool(&["lock"], None);
-    assert!(
-        lock.status.success(),
-        "locking the private database failed: {}",
-        String::from_utf8_lossy(&lock.stderr)
-    );
+    keyring.lock("aliases/default");
     refuse("keepassxc/locked");
 }
 
