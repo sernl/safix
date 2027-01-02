@@ -61,7 +61,7 @@ fn key_changes_in_nix() -> std::io::Result<()> {
 fn key_changes(source: Option<&str>) -> std::io::Result<()> {
     let f = Fixture::new();
     let path = f.repo.join(if source.is_some() { "flake.nix" } else { "safix.toml" });
-    let configure = |bob: &str, paper: &str| -> std::io::Result<()> {
+    let configure = |bob: &str, paper: &str, web: &str| -> std::io::Result<()> {
         let alice = &f.alice;
         let declaration = if let Some(source) = source {
             format!(r#"{{
@@ -75,14 +75,31 @@ fn key_changes(source: Option<&str>) -> std::io::Result<()> {
           recoveryRecipients.paper.key = "{paper}";
           private.token = {{ }};
           sharedWith.bob.token = {{ }};
+          private.raw.format = "age";
+          sharedWith.web.raw = {{ }};
         }};
         users.bob.recipient = "{bob}";
+        machines.web = {{ recipient = "{web}"; owner = "alice"; }};
       }}; }} ];
     }};
   }};
 }}"#)
         } else {
-            format!("[project]\nname='example'\nrevision='1.0'\n[users.alice]\nrecipient='{alice}'\nrecovery_recipients.paper.key='{paper}'\n[users.bob]\nrecipient='{bob}'\n[profiles.default]\nTOKEN={{held_by='alice',shared_with=['bob']}}\n")
+            format!(r"[project]
+name='example'
+revision='1.0'
+[users.alice]
+recipient='{alice}'
+recovery_recipients.paper.key='{paper}'
+[users.bob]
+recipient='{bob}'
+[machines.web]
+recipient='{web}'
+owner='alice'
+[profiles.default]
+TOKEN={{held_by='alice',shared_with=['bob']}}
+RAW={{held_by='alice',shared_with=['web'],format='age'}}
+")
         };
         std::fs::write(&path, declaration)?;
         if source.is_some() {
@@ -98,7 +115,8 @@ fn key_changes(source: Option<&str>) -> std::io::Result<()> {
     };
     let paper = mint("paper.age");
     let other = mint("other.age");
-    configure(&f.bob, &paper)?;
+    let web = mint("web.age");
+    configure(&f.bob, &paper, &web)?;
     if source.is_some() {
         assert!(harness::confined("nix").current_dir(&f.repo).args(["flake", "lock"]).status()?.success());
         commit(&f);
@@ -107,14 +125,22 @@ fn key_changes(source: Option<&str>) -> std::io::Result<()> {
     run(&["fix", "--yes"], None).expect_success("policy");
     commit(&f);
     run(&["set", "alice", "token"], Some("before")).expect_success("write");
-    configure(&other, &mint("backup.age"))?;
+    run(&["set", "alice", "raw"], Some("before")).expect_success("write raw");
+    configure(&other, &mint("backup.age"), &mint("new-web.age"))?;
     run(&["fix", "--yes"], None).expect_success("ordinary key replacement").says("--record-key-loss");
     commit(&f);
-    run(&["check"], None).expect_success("no reader left");
-    configure(&f.bob, &paper)?;
+    run(&["check"], None)
+        .expect_refusal("uninspectable raw audience only")
+        .says("Recipient roster cannot be audited")
+        .says("1 finding(s)")
+        .silent_about("is exposed");
+    configure(&f.bob, &paper, &web)?;
     run(&["fix", "--yes", "--record-key-loss"], None).expect_success("key lost");
     commit(&f);
-    run(&["check"], None).expect_refusal("replace copied value").says("exposed");
+    run(&["check"], None)
+        .expect_refusal("replace both values")
+        .says("exposed")
+        .says("3 finding(s)");
     std::fs::remove_file(f.repo.join(".safix/exposures.json"))?;
     commit(&f);
     run(&["check"], None).expect_refusal("deleted record").says("Restore the missing");
