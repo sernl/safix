@@ -5004,13 +5004,14 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
         .iter()
         .find(|(variable, _)| *variable == "SAFIX_KEEPASSXC_CLI")
         .map(|(_, value)| *value);
-    assert_eq!(
-        named,
-        Some(card_stub()),
-        "a sync run was not pointed at the store stub through SAFIX_KEEPASSXC_CLI; it \
-         would have reached the real keepassxc-cli, and the database on this machine is \
-         not a fixture. Build the environment with Fixture::store_env."
-    );
+    if std::env::var_os("SAFIX_TEST_STORE_MATRIX").is_some()
+        && extra.contains(&("SAFIX_SHIM_TARGET", "keepassxc-cli"))
+    {
+        assert!(named == Some(shim()) || named == Some("/missing/client"));
+        assert!(fixture.kdbx().is_file());
+    } else {
+        assert_eq!(named, Some(card_stub()), "expected the fixture database stub");
+    }
 
     let declared = std::fs::read_to_string(fixture.work.join("keepassxc.json")).unwrap_or_default();
     let scratch = fixture.work.to_string_lossy().into_owned();

@@ -388,3 +388,27 @@ fn insert_replaces_an_existing_entry_under_force_without_a_prompt() {
         "the second insert did not replace the entry"
     );
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("pass", |mode| {
+        let scratch = Scratch::new("matrix");
+        let mut f = harness::Fixture::new();
+        f.seed_output("token", harness::ALICE_FILE);
+        f.seed_pass_mapping("item", mode, ("alice", "token"), "web", serde_json::json!({}));
+        f.pass_store_is(&scratch.store());
+        cases::Cases {
+            fixture: &f,
+            target: "pass",
+            env: &[("GNUPGHOME".into(), scratch.gnupg().display().to_string())],
+            feed: "",
+            other: &|text| assert!(scratch.insert("web", text.as_bytes()).status.success()),
+        }.mode(mode);
+    });
+}

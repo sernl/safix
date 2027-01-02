@@ -482,3 +482,24 @@ fn a_bus_with_no_secret_service_is_refused() {
         .says("reached no Secret Service")
         .says("org.freedesktop.secrets was not provided by any .service files");
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("secret-service", |mode| {
+        let f = declared(mode, "token", &json!({"account": "alice"}));
+        let keyring = Keyring::start(&f, true);
+        cases::Cases {
+            fixture: &f,
+            target: "secret-service",
+            env: &keyring.env(),
+            feed: "",
+            other: &|text| keyring.store("test", &["account", "alice"], text.as_bytes()),
+        }.mode(mode);
+    });
+}

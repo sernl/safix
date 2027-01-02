@@ -467,3 +467,34 @@ fn database_open_and_read_answer_a_compare_only_pass_against_a_real_database() {
         "an entry the listing does not carry read back as present"
     );
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("keepassxc", |mode| {
+        let db = Scratch::new("matrix").unwrap();
+        let mut f = harness::Fixture::new();
+        f.seed_output("token", harness::ALICE_FILE);
+        f.seed_sync_mapping("item", mode, ("alice", "token"), "web", serde_json::json!({}));
+        assert!(db.run(&["mkdir", "DATABASE", "safix"], &format!("{UNLOCK}\n")).status);
+        std::fs::copy(db.database(), f.kdbx()).unwrap();
+        cases::Cases {
+            fixture: &f,
+            target: "keepassxc",
+            env: &[],
+            feed: &format!("{UNLOCK}\n"),
+            other: &|text| {
+                std::fs::copy(f.kdbx(), db.database()).unwrap();
+                let existing = db.run(&["show", "DATABASE", "safix/web"], &format!("{UNLOCK}\n")).status;
+                let args = safix_core::store::write_arguments(Path::new("DATABASE"), "safix/web", &safix_core::endpoint::ResolvedFields::default(), existing, None, None);
+                assert!(db.run(&words(&args), &format!("{UNLOCK}\n{text}\n")).status);
+                std::fs::copy(db.database(), f.kdbx()).unwrap();
+            },
+        }.mode(mode);
+    });
+}

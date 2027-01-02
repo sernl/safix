@@ -363,12 +363,6 @@
       # tree of gpg files and the check mints its own key in its own
       # `GNUPGHOME`.
       #
-      # Its use site is guarded on `pkgs.stdenv.hostPlatform.isLinux`: the
-      # nixpkgs derivation for `pass` deletes its own `t0100-insert`,
-      # `t0020-show`, `t0200-edit` and `t0300-reencryption` tests on darwin,
-      # because `pass edit` needs `hdid` there — so a check that ran
-      # unconditionally would state a claim on a platform where the tool's own
-      # suite does not make it.
       withPass =
         name: target: test:
         integration.runOneWith [
@@ -2203,8 +2197,6 @@
         }
       )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-        checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
-
         # libsecret's real `secret-tool` against a real gnome-keyring that
         # D-Bus starts on demand on a bus inside the test's scratch directory.
         # Linux only: the Secret Service is a freedesktop.org session service.
@@ -2214,6 +2206,10 @@
           pkgs.dbus
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
 
+      })
+      {
+        checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
+
         # gopass over gpg and passage over age, each the real tool with a store
         # and a key the test makes. Linux only, as `safix-pass-cli` is.
         checks.safix-pass-tree-cli = integration.runOneWith [
@@ -2221,8 +2217,6 @@
           pkgs.passage
           pkgs.gnupg
         ] config.checks.safix-integration "safix-pass-tree-cli" "pass_tree_cli" "";
-      })
-      {
         # Every secret-service mapping behaviour against the stub
         # `crates/safix/tests/support/secret-tool-stub.rs`.
         checks.safix-secret-service = mode "safix-secret-service" "secret_service" "";

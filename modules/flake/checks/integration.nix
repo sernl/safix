@@ -255,6 +255,16 @@ let
       {
         nativeBuildInputs = backends ++ extra;
         env = programsOf suite // suiteEnv;
+        SAFIX_TEST_STORE_MATRIX = builtins.elem target [
+          "store_cli"
+          "pass_cli"
+          "pass_tree_cli"
+          "secret_service_cli"
+          "openbao_cli"
+          "sops_file"
+          "age_dotenv"
+          "ejson_cli"
+        ];
         # Which test the check runs, for a caller that has to know without
         # reading the script: the workflow uses it to find the checks whose one
         # test a runner without the envelope would skip.
@@ -298,6 +308,9 @@ let
         skipped="$(printf '%s\n' "$output" | grep -c 'skipped for want of the envelope:' || true)"
         echo "${target} ${filter}: $skipped test(s) skipped for want of the envelope"
 
+        if [ -n "$SAFIX_TEST_STORE_MATRIX" ]; then
+          printf '%s\n' "$output" | grep '^STORE' > "$out"
+        fi
         touch "$out"
       '';
 

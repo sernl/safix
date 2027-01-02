@@ -327,3 +327,25 @@ fn gopass_with_no_store_is_refused() {
         .expect_refusal("gopass with no store")
         .says("no initialised store");
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    for tool in ["passage", "gopass"] {
+        cases::modes(tool, |mode| {
+            let store = Store::new(tool, mode, &json!({}));
+            cases::Cases {
+                fixture: &store.fixture,
+                target: tool,
+                env: &store.env,
+                feed: "",
+                other: &|text| store.person_stores("team/web", text),
+            }.mode(mode);
+        });
+    }
+}

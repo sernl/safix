@@ -82,3 +82,35 @@ fn a_pull_reads_one_value_of_a_real_file() {
         .expect_refusal("a key directory without the key")
         .says("couldn't read key file");
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("ejson", |mode| {
+        let mut f = Fixture::new();
+        let keys = f.scratch_dir("matrix-keys");
+        let generated = harness::confined("ejson").arg("--keydir").arg(&keys).args(["keygen", "--write"]).output().unwrap();
+        assert!(generated.status.success());
+        let public = String::from_utf8(generated.stdout).unwrap();
+        f.seed_output("token", ALICE_FILE);
+        f.seed_store_mapping("ejson", "item", mode, ("alice", "token"), &json!({"file":"app.ejson", "key":"token"}), &json!({}));
+        f.store_settings_are("ejson", json!({"keydir": keys}));
+        cases::Cases {
+            fixture: &f,
+            target: "ejson",
+            env: &[],
+            feed: "",
+            other: &|text| {
+                let plain = serde_json::to_vec(&json!({"_public_key": public.trim(), "token":text})).unwrap();
+                let out = cases::pipe(harness::confined("ejson").arg("encrypt"), &plain);
+                assert!(out.status.success());
+                std::fs::write(f.repo.join("app.ejson"), out.stdout).unwrap();
+            },
+        }.mode(mode);
+    });
+}

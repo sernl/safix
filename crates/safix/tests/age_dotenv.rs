@@ -471,3 +471,26 @@ fn what_cannot_be_read_one_way_is_refused() {
         "encrypted with a passphrase",
     );
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("age-dotenv", |mode| {
+        let mut f = Fixture::new();
+        let shared = Shared::new(&f, "OTHER=unrelated\n", false);
+        let alice = f.alice.clone();
+        declare(&mut f, &shared, &[&alice], mode, "TOKEN");
+        cases::Cases {
+            fixture: &f,
+            target: "age-dotenv",
+            env: &[],
+            feed: "",
+            other: &|text| encrypt(&shared.path, &format!("TOKEN={text}\n"), &[&alice], false),
+        }.mode(mode);
+    });
+}
