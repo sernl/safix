@@ -131,7 +131,7 @@ prepare() {
     cat >/lib/cryptsetup/scripts/safix-test <<'SH'
 #!/bin/sh
 if [ -r /run/safix-for-initrd/unlock ]; then
-    sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
+    /usr/bin/sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest || exit 1
     exec cat /run/safix-for-initrd/unlock
 fi
 echo 'safix: requesting the disk recovery passphrase' >/dev/console
@@ -144,6 +144,15 @@ SH
     if [[ ${1:-false} == dracut ]]; then
         builder=dracut
         dracut_root
+    else
+        cat >/etc/initramfs-tools/hooks/unlockprobe <<'SH'
+#!/bin/sh
+set -e
+case ${1:-} in prereqs) exit 0;; esac
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/bin/sha256sum /usr/bin/sha256sum
+SH
+        chmod 755 /etc/initramfs-tools/hooks/unlockprobe
     fi
     if [[ ${1:-false} == true ]]; then
         safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
