@@ -363,12 +363,6 @@
       # tree of gpg files and the check mints its own key in its own
       # `GNUPGHOME`.
       #
-      # Its use site is guarded on `pkgs.stdenv.hostPlatform.isLinux`: the
-      # nixpkgs derivation for `pass` deletes its own `t0100-insert`,
-      # `t0020-show`, `t0200-edit` and `t0300-reencryption` tests on darwin,
-      # because `pass edit` needs `hdid` there — so a check that ran
-      # unconditionally would state a claim on a platform where the tool's own
-      # suite does not make it.
       withPass =
         name: target: test:
         integration.runOneWith [
@@ -1556,14 +1550,6 @@
         # vectors safix sends because it was written to; this one establishes that
         # those vectors mean to `pass` what the runtime thinks they mean, and it
         # is where the byte-exactness of `--multiline` was measured.
-        #
-        # Linux only, and the guard is a claim rather than a convenience: the
-        # nixpkgs derivation for `pass` disables its own insert, show, edit and
-        # reencryption tests on darwin, so a check that built there would be
-        # stating something the tool's own suite does not. The check is merged in
-        # at the end of this module under `lib.mkIf`, because a `mkIf` on the one
-        # attribute's value leaves the name defined with no value, which
-        # `nix flake show` refuses on the platform the condition excludes.
 
         # A shared entry is one value: both carriers' placements name one file and
         # one key, one of them mints, the other reads back what was minted, and
@@ -2203,26 +2189,79 @@
         }
       )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-        checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
-
         # libsecret's real `secret-tool` against a real gnome-keyring that
         # D-Bus starts on demand on a bus inside the test's scratch directory.
         # Linux only: the Secret Service is a freedesktop.org session service.
         checks.safix-secret-service-cli = integration.runOneWith [
           pkgs.libsecret
+          pkgs.glib.bin
+          (pkgs.runCommandCC "secret-service-seed"
+            {
+              nativeBuildInputs = [ pkgs.pkg-config ];
+              buildInputs = [ pkgs.libsecret ];
+            }
+            ''
+              mkdir -p "$out/bin"
+              $CC -x c -o "$out/bin/seed-large-item" - $(pkg-config --cflags --libs libsecret-1) <<'EOF'
+              #include <libsecret/secret.h>
+              #include <stdio.h>
+              int main(int argc, char **argv) {
+                if (argc == 2 && !g_strcmp0(argv[1], "lock")) {
+                  SecretService *service = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, NULL);
+                  if (!service) return 1;
+                  SecretCollection *collection = secret_collection_for_alias_sync(
+                    service, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, NULL, NULL);
+                  if (!collection) return 1;
+                  GList *collections = g_list_append(NULL, collection);
+                  return secret_service_lock_sync(service, collections, NULL, NULL, NULL) != 1;
+                }
+                char bytes[8194] = {0};
+                if (fread(bytes, 1, sizeof bytes, stdin) != sizeof bytes - 1) return 1;
+                GHashTable *attrs = g_hash_table_new(g_str_hash, g_str_equal);
+                g_hash_table_insert(attrs, "account", "boundary");
+                return !secret_password_storev_sync(NULL, attrs, NULL, "boundary", bytes, NULL, NULL);
+              }
+              EOF
+            ''
+          )
           pkgs.gnome-keyring
+          integration.keepassxc
+          pkgs.xvfb-run
+          pkgs.xdotool
           pkgs.dbus
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
+      })
+      {
+        checks.safix-supported-stores =
+          let
+            reports =
+              with config.checks;
+              [
+                safix-store-cli
+                safix-pass-cli
+                safix-pass-tree-cli
+                safix-openbao-cli
+                safix-sops-file
+                safix-age-dotenv
+                safix-ejson-cli
+              ]
+              ++ lib.optional pkgs.stdenv.hostPlatform.isLinux safix-secret-service-cli;
+            platform = lib.replaceStrings [ "-darwin" ] [ "-macos" ] pkgs.stdenv.hostPlatform.system;
+          in
+          pkgs.runCommand "safix-supported-stores" { } ''
+            awk -v platform=${platform} -f ${./store-results.awk} ${lib.escapeShellArgs reports} > "$out"
+            cat "$out"
+          '';
+
+        checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
 
         # gopass over gpg and passage over age, each the real tool with a store
-        # and a key the test makes. Linux only, as `safix-pass-cli` is.
+        # and a key the test makes.
         checks.safix-pass-tree-cli = integration.runOneWith [
           pkgs.gopass
           pkgs.passage
           pkgs.gnupg
         ] config.checks.safix-integration "safix-pass-tree-cli" "pass_tree_cli" "";
-      })
-      {
         # Every secret-service mapping behaviour against the stub
         # `crates/safix/tests/support/secret-tool-stub.rs`.
         checks.safix-secret-service = mode "safix-secret-service" "secret_service" "";

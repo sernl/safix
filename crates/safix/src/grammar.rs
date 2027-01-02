@@ -671,27 +671,30 @@ pub(crate) const PRUNE: Grammar = Grammar {
 };
 
 /// The dispatch grammar `audit` and `sync` share.
-const DISPATCH: &[Form] = &[Form {
+const DISPATCH: Form = Form {
     flags: &[DIRECTION, JSON],
     slots: &[Kind::Target, Kind::Mapping],
     repeats_last: true,
     flags_first: false,
-}];
+};
 
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
     form: "audit [<target>] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
-    forms: DISPATCH,
+    forms: &[DISPATCH],
 };
 
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [<target>] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]",
     summary: "converge declared relationships",
-    forms: DISPATCH,
+    forms: &[Form {
+        flags: &[DIRECTION, DRY_RUN, JSON],
+        ..DISPATCH
+    }],
 };
 
 /// `safix keygen`.
@@ -916,52 +919,43 @@ const KEEP_GOING: Flag = Flag::switch("--keep-going");
 const DEPLOY_STATUS: Flag = Flag::switch("--status");
 const CHANGED: Flag = Flag::switch("--changed");
 const ROLLBACK: Flag = Flag::switch("--rollback-on-failure");
+const DEPLOY_TAG: Flag = Flag::valued("--tag", Kind::Free);
+
+const fn deploy_many(flags: &'static [Flag]) -> Form {
+    Form {
+        repeats_last: true,
+        ..form(flags, &[Kind::Machine])
+    }
+}
+
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
+        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
+        form(&[TO, JSON, CHANGED, ROLLBACK], &[Kind::Machine]),
+        form(&[TO, JSON, JOBS, DEPLOY_STATUS], &[Kind::Machine]),
+        deploy_many(&[JOBS, KEEP_GOING, DRY_RUN, JSON]),
+        deploy_many(&[JOBS, KEEP_GOING, CHANGED, ROLLBACK, JSON]),
+        deploy_many(&[DEPLOY_STATUS, JOBS, JSON]),
         form(
-            &[
-                TO,
-                USER_SCOPE,
-                MACHINE,
-                DRY_RUN,
-                JSON,
-                DEPLOY_STATUS,
-                CHANGED,
-                ROLLBACK,
-            ],
-            &[Kind::Machine],
+            &[ALL_ENTRIES, DEPLOY_TAG, JOBS, KEEP_GOING, DRY_RUN, JSON],
+            &[],
         ),
-        Form {
-            flags: &[
-                JOBS,
-                KEEP_GOING,
-                DRY_RUN,
-                JSON,
-                DEPLOY_STATUS,
-                CHANGED,
-                ROLLBACK,
-            ],
-            slots: &[Kind::Machine],
-            repeats_last: true,
-            flags_first: false,
-        },
         form(
             &[
                 ALL_ENTRIES,
-                Flag::valued("--tag", Kind::Free),
+                DEPLOY_TAG,
                 JOBS,
                 KEEP_GOING,
-                DRY_RUN,
-                DEPLOY_STATUS,
                 CHANGED,
                 ROLLBACK,
                 JSON,
             ],
             &[],
         ),
+        form(&[ALL_ENTRIES, DEPLOY_TAG, DEPLOY_STATUS, JOBS, JSON], &[]),
     ],
 };
 macro_rules! setup {
@@ -976,11 +970,21 @@ macro_rules! setup {
                 DISK_STORE,
                 ROTATE_REPO,
                 HOST_NOTIFY,
+                ALLOW_DISK_STAGING,
+            ],
+            &[Kind::Words(&["setup"]), Kind::Machine],
+        ),
+        form(
+            &[
+                YES,
+                FROM,
+                TRUSTED_ROSTER,
+                GENERATE_KEY,
+                HOST_NOTIFY,
                 Flag::valued("--fetch", Kind::Free),
                 Flag::valued("--every", Kind::Free),
                 Flag::valued("--max-age", Kind::Free),
                 Flag::valued("--credential-file", Kind::Path),
-                ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
         )

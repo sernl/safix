@@ -193,6 +193,9 @@ Check against the operator's project with `safix deploy --status --all`.
 
 On a new installation with an existing identity, copy `release/web` through a trusted channel.
 Install curl and provision the server's bearer token as `/etc/safix/web.token` with owner root and mode `0600` outside the project.
+The downloader runs as `nobody` without proxy environment variables.
+Other processes sharing that account may read its memory where tracing is allowed.
+Limit the token to reading this machine's ciphertext and metadata only.
 Compare the roster with the workstation before accepting it.
 
 ```sh

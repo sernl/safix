@@ -64,7 +64,7 @@ For a configured SSH conversion, install `ssh-to-age` or declare the SSH public 
 safix deploy (<name>... | --all | --tag TAG) [--to [USER@]HOST]
              [--jobs N] [--keep-going] [--dry-run] [--json]
              [--changed] [--rollback-on-failure]
-safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--json]
+safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to [USER@]HOST] [--dry-run] [--json]
 ```
 
@@ -82,10 +82,12 @@ The report says why each machine was skipped.
 No eligible machines is an error.
 
 `--status` compares installations over SSH without uploading, signing or prompting for credentials.
+It queries up to four machines at once by default; `--jobs N` sets the limit.
 It returns zero only if every compared machine is current.
-`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unknown` or `unreachable`.
+`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unhealthy`, `unknown` or `unreachable`.
 An authenticated descendant of the local version is ahead.
 A fork or missing report is unknown; pending or failed service actions are unhealthy.
+For a machine without an installation this boot, `reason` distinguishes `not installed since startup`, `last attempt failed` and `last attempt interrupted`.
 `--changed` skips only current machines.
 `--rollback-on-failure` requires an installed generation and restores it when a service action fails.
 Restoring the previous selection does not reset the highest trusted version.
@@ -156,6 +158,7 @@ safix host remove [--user] [--yes]
 ```
 
 `setup` registers boot or login installation.
+On a running Linux system, machine setup starts the installer so services that depend on it can restart during the first deployment.
 On Linux, `seal-initrd` takes a single age identity on non-terminal standard input or creates one in memory with `--generate`.
 It writes a TPM-only credential at the absolute path and prints only the public recipient to standard output.
 It checks the credential type and reopens it before publication.
@@ -179,7 +182,11 @@ Each `evidence` entry carries a `since` identifier for uninterrupted use of that
 On a module-managed machine a reboot restarts this waiting period, because the runtime record cannot prove continuity across a reboot.
 Service starts after publication can confirm a pending action; queuing a restart alone does not.
 An unsigned version 1 bundle carries no stored paths, so its entries use ciphertext digests as keys.
-It is null without evidence of a completed publication.
+`installation` is null without evidence of a completed publication in this boot session.
+If the state directory fills or becomes read-only, boot still installs the selected bundle and warns when it cannot record evidence.
+Restore write access and run `sudo safix host boot` before relying on the report.
+`lastAttempt` is null before the first recorded attempt this boot; `pending` after the writer exits means the operation was interrupted.
+On machines with [signed service updates](../profile-options.md#safixupdatesenable), `updates` lists early uses, changes that require a rebuild, withheld entries and changes of access.
 `fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.
 `fetch.ageSeconds` is null until the first success.
 `fetch.stale` and `fetch.clockError` report an exceeded age limit or a clock that has gone backwards.
@@ -193,13 +200,18 @@ If interrupted, run the same removal command again.
 `--fetch` names the HTTPS parent of the machine directories, not a machine URL or a Git repository.
 It requires system scope, `curl`, an unprivileged `nobody` account and `--from` with a signed bundle and independently established trust.
 `--every` defaults to `1h`.
-`--max-age` must be at least the interval and makes a scheduled check fail when its last success is too old.
-Use a whole number with `s`, `m`, `h` or `d`, from 30 seconds to 365 days.
+`--max-age` must be at least the interval and marks a machine stale when its last success is too old.
+Use a whole number with `s`, `m`, `h` or `d`, from five minutes to 365 days.
 `--credential-file` is an absolute path to a root-owned regular file accessible only to root, containing one bearer token of at most 4096 bytes including an optional final newline.
 `--notify` takes a JSON array such as `'["/usr/local/bin/alert", "web"]'`.
-Failed fetches send a `fetch-failure/1` report to that command on standard input without a shell.
+Safix sends one `fetch-event/1` JSON report on standard input when a failure starts, when the machine becomes stale and when it recovers.
+It releases the installation lock first, invokes the command without a shell, passes only `PATH`, `HOME`, `USER`, `LANG` and `XDG_RUNTIME_DIR` and stops its process group after 30 seconds.
 `host fetch` checks now; `host fetch --due` honors the next scheduled time, including retry backoff and jitter.
-The transfer budget is 512 MiB and one minute, with at most 20 seconds per response.
+The service manager checks the deadline every two minutes and skips a check that is not due without failing the unit.
+The first retry waits at least five minutes.
+A clock correction that puts the last attempt in the future resets the schedule and triggers a fresh check, without resetting trust.
+Safix reads the header and manifest, then downloads only ciphertext not already installed.
+The transfer budget is 512 MiB and 30 minutes, with an eight-second connection timeout and a stall limit of 20 seconds below 128 bytes per second.
 Safix rejects redirects.
 
 - `name` pins one machine, or one person with `--user`, before any bundle can arrive.

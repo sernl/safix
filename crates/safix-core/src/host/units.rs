@@ -129,6 +129,20 @@ fn systemctl(user: bool) -> Command {
 }
 
 impl Manager {
+    pub(super) fn starting(self, user: bool) -> bool {
+        match self {
+            Self::Systemd => systemctl(user)
+                .arg("is-system-running")
+                .output()
+                .is_ok_and(|out| {
+                    matches!(out.stdout.as_slice(), b"initializing\n" | b"starting\n")
+                }),
+            Self::OpenRc => fs::read_to_string("/run/openrc/softlevel")
+                .is_ok_and(|level| matches!(level.trim(), "sysinit" | "boot")),
+            Self::Launchd => false,
+        }
+    }
+
     pub(super) fn detect(user: bool) -> Result<Self> {
         if cfg!(target_os = "macos") {
             require("launchctl")?;
@@ -187,6 +201,16 @@ impl Manager {
             Self::OpenRc => run(Command::new("rc-update").args(["add", "safix", "boot"]))?,
         }
         Ok(())
+    }
+
+    pub(super) fn start_registered(self, user: bool) -> Result<()> {
+        match self {
+            Self::Systemd if !user => run(systemctl(false).args(["start", "safix.service"])),
+            Self::OpenRc if Path::new("/run/openrc/softlevel").exists() => {
+                run(Command::new("rc-service").args(["safix", "start"]))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub(super) fn unregister(self, user: bool, rotation: bool) -> Result<()> {

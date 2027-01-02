@@ -32,6 +32,33 @@ Reading stays the only mode for `ejson`, because its tool encrypts a whole file 
 
 Define in the reference what a supported target guarantees, and which client versions were used.
 
+## Evidence boundaries
+
+The shared suite interrupts the real client at its process boundary and injects read-only, disk-full and false-success responses there.
+A client interrupted after accepting a write may have changed the store even when safix reports failure.
+Only OpenBao compares the observed version atomically as part of the write.
+Other writable targets check for intervening edits but cannot exclude a writer between the final check and the write.
+For `secret-tool` 0.21.7 the input buffer stops at 8192 bytes; test the read path separately by seeding a larger item through libsecret.
+The macOS fixture uses the suite's private disk-backed staging, not Linux's tmpfs.
+The `safix-supported-stores` check combines the observations and rejects missing or repeated cases.
+
+A client that accepts a write and never exits must also fail the run.
+Each client gets two minutes per interactive call and five seconds per unattended call, except that an unattended KeePassXC call gets thirty seconds.
+In run 53272479045, `keepassxc-cli ls` took 1.006 and 5.006 seconds with databases created for 1000 and 5000 milliseconds of key derivation respectively.
+The same run showed that `pass` could wait through a sixty-second stall after accepting an insert.
+On Fedora 45 without `getopt`, `pass init` and `pass show` also stalled (53271782738 and 53272147363).
+
+## Baseline
+
+The first Linux and macOS runs (53256980897 and 53257190197) caught pass and passage reinterpreting a password line as a field, and pass and KeePassXC reporting a write even when the client returned success without saving.
+GNOME Keyring with `secret-tool` also lost the tail of a long value on Linux.
+The encrypted byte envelope and EJSON setup failed in the fixture, not in the adapters.
+Passage's failure stopped the first combined test before its gopass cases, so the tools now have independent tests.
+The independent gopass run (53259463061) exposed the same field-like value and empty-value failures.
+The packaged-client checks reuse the mode and value cases with a standalone command and the distribution's clients.
+One age-dotenv mapping exercises the complete declaration path with each resolver, before the adapters receive the resolved mappings.
+These are initial failures, not the final platform results.
+
 ## Evidence required
 
 One table generated from the test run: target, case, platform and result, with no unexplained gap.

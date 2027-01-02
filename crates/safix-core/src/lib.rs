@@ -156,6 +156,7 @@ pub mod sops_file;
 pub mod staging;
 pub mod stamps;
 pub mod store;
+mod store_process;
 pub mod sync;
 pub mod target_report;
 pub mod terminal;

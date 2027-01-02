@@ -327,3 +327,46 @@ fn gopass_with_no_store_is_refused() {
         .expect_refusal("gopass with no store")
         .says("no initialised store");
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    check_store("passage");
+}
+
+#[test]
+fn gopass_contract() {
+    if cases::enabled() {
+        check_store("gopass");
+    }
+}
+
+fn check_store(tool: &'static str) {
+    cases::modes(tool, |mode| {
+        let store = Store::new(tool, mode, &json!({}));
+        cases::Cases {
+            fixture: &store.fixture,
+            target: tool,
+            env: &store.env,
+            feed: "",
+            other: &|text| store.person_stores("team/web", text),
+        }
+        .at_address(
+            mode,
+            |moved| {
+                let name = if tool == "passage" {
+                    "store/team/web.age"
+                } else {
+                    "store/team/web.gpg"
+                };
+                Fixture::relocate(&store.fixture.scratch(name), moved);
+            },
+            None,
+        );
+    });
+}

@@ -42,10 +42,13 @@ struct Header {
     proof: Option<Box<super::proof::Proof>>,
 }
 
+pub(super) type Ciphertext = std::sync::Arc<Vec<u8>>;
+pub(super) type Documents = BTreeMap<String, Ciphertext>;
+
 pub(super) struct Bundle {
     header: Header,
     pub manifest: Manifest,
-    documents: BTreeMap<String, Vec<u8>>,
+    pub(super) documents: Documents,
     pub(super) verified: Option<super::proof::Verified>,
 }
 
@@ -148,6 +151,27 @@ impl Bundle {
         })
     }
 
+    pub(super) fn reviewed(machine: &str, recipient: String, policy: super::Policy) -> Self {
+        Self {
+            header: Header {
+                version: if policy.initrd_recipient.is_some() { VERSION } else { 1 },
+                initrd_recipient: policy.initrd_recipient,
+                subject: machine.into(),
+                machine: machine.into(),
+                recipient: Some(recipient),
+                default_ssh: policy.default_ssh,
+                accept_unencrypted_boot: policy.accept_unencrypted_boot,
+                accept_unencrypted_identity: policy.accept_unencrypted_identity,
+                accept_hibernation: policy.accept_hibernation,
+                manifest_sha256: String::new(),
+                proof: None,
+            },
+            manifest: policy.manifest,
+            documents: BTreeMap::new(),
+            verified: None,
+        }
+    }
+
     pub(super) fn target(&self) -> crate::signing::MachineTarget {
         use crate::signing::{MachineScope, MachineTarget};
         MachineTarget {
@@ -197,7 +221,7 @@ impl Bundle {
                 let hash = sha256_hex(&bytes);
                 names.insert(relative.to_owned(), hash.clone());
                 let name = PathBuf::from(&hash);
-                self.documents.insert(hash, bytes);
+                self.documents.insert(hash, bytes.into());
                 name
             };
         }
@@ -507,7 +531,7 @@ impl Bundle {
         // Never reopen externally supplied names between validation and decryption.
         let directory = crate::signing::Directory::new()?;
         for (name, bytes) in &self.documents {
-            fs::write(directory.0.join(name), bytes).map_err(io(&directory.0))?;
+            fs::write(directory.0.join(name), bytes.as_slice()).map_err(io(&directory.0))?;
         }
         Ok(Some(directory))
     }
@@ -523,7 +547,7 @@ impl Bundle {
     }
 
     pub(super) fn open_early(directory: &Path) -> Result<Self> {
-        let mut bundle = Self::decode(true, |name| {
+        let mut bundle = Self::decode(true, None, |name| {
             let path = directory.join(name);
             read_bounded(File::open(&path).map_err(io(&path))?, &path, LIMIT)
         })?;
@@ -546,7 +570,7 @@ impl Bundle {
     pub(super) fn blob(&self, name: &str) -> Result<&[u8]> {
         self.documents
             .get(name)
-            .map(Vec::as_slice)
+            .map(|bytes| bytes.as_slice())
             .ok_or_else(|| fail("missing encrypted document"))
     }
 
@@ -554,7 +578,7 @@ impl Bundle {
         let dir = open(directory, READ_FLAGS | OFlags::DIRECTORY, Mode::empty())
             .map_err(|cause| io(directory)(cause.into()))?;
         let mut remaining = LIMIT;
-        let mut bundle = Self::decode(false, |name| {
+        let mut bundle = Self::decode(false, None, |name| {
             let path = directory.join(name);
             let file = openat(&dir, name, READ_FLAGS, Mode::empty())
                 .map_err(|cause| io(&path)(cause.into()))?;
@@ -574,13 +598,20 @@ impl Bundle {
         Ok(bundle)
     }
 
-    pub(super) fn download(read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
-        let mut bundle = Self::decode(false, read)?;
+    pub(super) fn download(
+        live: Option<&Documents>,
+        read: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        let mut bundle = Self::decode(false, live, read)?;
         bundle.validate()?;
         Ok(bundle)
     }
 
-    fn decode(early: bool, mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
+    fn decode(
+        early: bool,
+        live: Option<&Documents>,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
         let header_bytes = read(HEADER)?;
         let unsupported = |found| crate::Error::BundleVersionUnknown {
             found,
@@ -608,6 +639,10 @@ impl Bundle {
             return Err(fail("noncanonical or duplicate bundle fields"));
         }
         let mut documents = BTreeMap::new();
+        let mut remaining = LIMIT
+            .checked_sub(bytes.len() as u64)
+            .and_then(|n| n.checked_sub(header_bytes.len() as u64))
+            .ok_or_else(|| fail("bundle exceeds 512 MiB"))?;
         for entry in &manifest.secrets {
             let name = entry
                 .sops_file
@@ -618,7 +653,14 @@ impl Bundle {
                 continue;
             }
             if !documents.contains_key(name) {
-                let bytes = read(name)?;
+                let bytes = if let Some(cached) = live.and_then(|documents| documents.get(name)) {
+                    Ciphertext::clone(cached)
+                } else {
+                    Ciphertext::new(read(name)?)
+                };
+                remaining = remaining
+                    .checked_sub(bytes.len() as u64)
+                    .ok_or_else(|| fail("bundle exceeds 512 MiB"))?;
                 if sha256_hex(&bytes) != name {
                     return Err(fail("bundle ciphertext digest mismatch"));
                 }
@@ -637,7 +679,7 @@ impl Bundle {
     pub(super) fn receive(mut input: impl Read) -> Result<Self> {
         let mut remaining = LIMIT;
         let broken = |_| fail("incomplete bundle transfer");
-        let mut bundle = Self::decode(false, |_| {
+        let mut bundle = Self::decode(false, None, |_| {
             let mut size = [0; 8];
             input.read_exact(&mut size).map_err(broken)?;
             let size = u64::from_be_bytes(size);
@@ -677,7 +719,7 @@ impl Bundle {
                 .to_str()
                 .ok_or_else(|| fail("invalid bundle file name"))?;
             if let Some(document) = self.documents.remove(hash) {
-                files.push(document);
+                files.push(Ciphertext::unwrap_or_clone(document));
             }
         }
         files.iter().try_fold(LIMIT, |remaining, bytes| {

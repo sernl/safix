@@ -7,6 +7,7 @@ pub mod deploy;
 mod evidence;
 pub use evidence::EntryEvidence;
 mod fetch;
+pub(crate) mod managed;
 pub use fetch::Fetch;
 mod publish;
 pub use publish::publish;
@@ -102,21 +103,21 @@ fn sync(path: &Path) -> Result<()> {
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    write_checked(path, bytes, mode).map_err(io(path))
+}
+
+fn write_checked(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(mode)
-        .open(path)
-        .map_err(io(path))?;
+        .open(path)?;
     let result = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(io(path))
         .and_then(|()| {
-            if crate::digest::sha256(&fs::read(path).map_err(io(path))?)
-                != crate::digest::sha256(bytes)
-            {
-                return Err(fail(format!("{} failed read-back", path.display())));
+            if crate::digest::sha256(&fs::read(path)?) != crate::digest::sha256(bytes) {
+                return Err(io::Error::other("failed read-back"));
             }
             Ok(())
         });
@@ -514,12 +515,20 @@ impl Host<'_> {
         self.root.join("identity.txt")
     }
     fn config(&self) -> Result<Config> {
+        self.checked_config(false)
+    }
+
+    fn checked_config(&self, status: bool) -> Result<Config> {
         let path = self.root.join("setup.json");
         let bytes = fs::read(&path).map_err(io(&path))?;
         let config: Config = serde_json::from_slice(&bytes).map_err(|_| {
             fail("invalid host setup record; if a newer release wrote it, upgrade safix")
         })?;
-        tools::verify(&config.programs, self.user)?;
+        if status {
+            tools::capture(self.user)?;
+        } else {
+            tools::verify(&config.programs, self.user)?;
+        }
         Ok(config)
     }
 
@@ -666,7 +675,11 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, mut options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn setup(
+        &self,
+        mut options: Setup,
+        confirm: impl FnOnce(&str) -> Result<bool>,
+    ) -> Result<units::Manager> {
         self.validate_setup(&options)?;
         let record = self.root.join("setup.json");
         if record.exists() {
@@ -762,7 +775,7 @@ impl Host<'_> {
         if config.fetch.is_some() {
             manager.start_fetch()?;
         }
-        Ok(())
+        Ok(manager)
     }
 
     fn remove(&self, config: &Config, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
@@ -869,7 +882,7 @@ pub fn execute(
     }
     if matches!(action, Action::Setup(_)) {
         mkdir(&host.root)?;
-    } else if !host.configured()? {
+    } else if !host.configured()? && !managed::enabled(&host)? {
         if matches!(action, Action::Status) {
             log(progress, "not configured");
             return Ok(());
@@ -889,24 +902,54 @@ pub fn execute(
             return Ok(());
         }
     }
-    let _lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    let lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    if managed::enabled(&host)? {
+        return managed::execute(&host, &action, lock);
+    }
     if let Action::Setup(options) = action {
-        return host.setup(*options, confirm);
+        let manager = host.setup(*options, confirm)?;
+        // A consumer with Requires=safix.service would otherwise start boot
+        // while its first deployment holds this lock waiting for the consumer.
+        drop(lock);
+        return manager.start_registered(user);
     }
     // The operation this one waited for may have been a removal.
     if !host.configured()? {
         return Err(unconfigured());
     }
-    let config = host.config()?;
-    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
-        if !matches!(action, Action::Boot) {
-            return Err(error);
-        }
-        log(
-            progress,
-            &format!("safix: warning: {error}; continuing at boot"),
-        );
+    if let Action::Fetch { scheduled } = action {
+        let config = host.config()?;
+        units::check(&config.files, false)?;
+        return host.fetch(&config, scheduled, lock);
     }
+    if matches!(action, Action::Boot) {
+        return host.startup();
+    }
+    let tracked = matches!(
+        action,
+        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
+    );
+    if tracked {
+        host.attempt("pending")?;
+    }
+    let result = dispatch(&host, action, confirm);
+    if tracked {
+        host.attempt(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?;
+    }
+    result
+}
+
+fn dispatch(
+    host: &Host<'_>,
+    action: Action,
+    confirm: impl FnOnce(&str) -> Result<bool>,
+) -> Result<()> {
+    let config = host.checked_config(matches!(action, Action::Status))?;
+    units::check(&config.files, matches!(action, Action::Remove))?;
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
     }
@@ -920,24 +963,7 @@ pub fn execute(
     if matches!(action, Action::Forget) {
         return host.forget();
     }
-    if let Action::Fetch { scheduled } = action {
-        return host.fetch(&config, scheduled);
-    }
-    if matches!(
-        action,
-        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
-    ) {
-        host.attempt("pending")?;
-        let result = host.apply(&config, action);
-        host.attempt(if result.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        })?;
-        result
-    } else {
-        host.apply(&config, action)
-    }
+    host.apply(&config, action)
 }
 
 #[cfg(test)]

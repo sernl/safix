@@ -117,6 +117,7 @@ enum Observed {
 
 /// One KV version 2 mount, through one client.
 pub struct Kv {
+    budget: crate::store_process::Budget,
     kind: StoreTarget,
     program: PathBuf,
     variable: &'static str,
@@ -136,11 +137,32 @@ impl Kv {
     /// [`Error::SecretStoreSignedOut`] when it holds no token the server
     /// accepts, and [`Error::SecretStoreCommandFailed`] for any other refusal.
     pub(crate) fn open(kind: StoreTarget, location: &Location) -> Result<Self> {
+        let verification =
+            if kind == StoreTarget::OpenBao && std::env::var_os("BAO_SKIP_VERIFY").is_some() {
+                ("BAO_SKIP_VERIFY", "BAO_CACERT")
+            } else {
+                ("VAULT_SKIP_VERIFY", "VAULT_CACERT")
+            };
+        let (skip, ca) = verification;
+        if let Some(setting) = std::env::var_os(skip)
+            && !matches!(
+                setting.to_str(),
+                Some("" | "0" | "f" | "F" | "false" | "False" | "FALSE")
+            )
+        {
+            return Err(Error::StoreUnusable {
+                target: kind.word(),
+                place: String::from("the TLS configuration"),
+                reason: format!("{skip} must not disable certificate verification"),
+                remedy: format!("Unset {skip} and set {ca} to the certificate authority file."),
+            });
+        }
         let (variable, default) = match kind {
             StoreTarget::OpenBao => (OPENBAO_OVERRIDE, "bao"),
             _ => (HASHICORP_VAULT_OVERRIDE, "vault"),
         };
         let kv = Self {
+            budget: crate::store_process::Budget::new(kind.word()),
             kind,
             program: super::program(variable, default),
             variable,
@@ -187,14 +209,26 @@ impl Kv {
     }
 
     fn run(&self, arguments: &[String], body: Option<&[u8]>) -> Result<process::Answer> {
-        process::run(
-            self.kind.word(),
-            self.variable,
-            &self.program,
-            arguments,
-            &[],
-            body,
-        )
+        let mut command = std::process::Command::new(&self.program);
+        command.args(arguments);
+        let reply = self
+            .budget
+            .run(&mut command, body.as_slice())
+            .map_err(|cause| {
+                self.budget.failure(cause, body.is_some(), |cause| {
+                    Error::SecretStoreUnavailable {
+                        target: self.kind.word(),
+                        program: self.program.display().to_string(),
+                        variable: self.variable,
+                        cause,
+                    }
+                })
+            })?;
+        Ok(process::Answer {
+            success: reply.status.success(),
+            stdout: reply.stdout,
+            stderr: String::from_utf8_lossy(&reply.stderr).trim_end().to_owned(),
+        })
     }
 
     fn preflight(&self) -> Result<()> {

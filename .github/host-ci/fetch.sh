@@ -25,7 +25,8 @@ touch /run/cut-on-publication
 sync
 EOF
     printf next >mode
-    remote safix host fetch &
+    # A hard reset leaves the old TCP connection half open in QEMU's forwarder.
+    (options+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=2); remote safix host fetch) &
     transfer=$!
     ready test -e /run/publishing
     printf denied >mode
@@ -53,6 +54,42 @@ PY
     printf next >mode
     machine fetch
     (cd successor && safix get alice token | remote cmp -s - /run/safix/token)
+}
+
+boot_without_writes() {
+    local cli=$1 mode
+    for mode in readonly full; do
+        echo "Booting with $mode state: $cli"
+        remote unshare --mount sh -eu -s -- "$cli" "$mode" <<'EOF'
+state=/var/lib/safix
+if [ "$2" = readonly ]; then
+    mount --bind "$state" "$state"
+    mount -o remount,bind,ro "$state"
+else
+    mount -t tmpfs -o size=8M,mode=0700 tmpfs /mnt
+    cp -a "$state"/. /mnt/
+    mount --bind /mnt "$state"
+    # Hold the receipt block after unlink so bookkeeping cannot reclaim it.
+    if [ -f "$state/installation.json" ]; then exec 3<"$state/installation.json"; fi
+    dd if=/dev/zero of=/mnt/fill bs=4096 count=2048 status=none || :
+fi
+if echo x >"$state/probe"; then exit 1; fi
+test -L /run/safix
+unlink /run/safix
+if [ "$1" = /opt/released/safix ] && [ "$2" = readonly ]; then
+    # The release installed the file, then failed unlinking an absent journal.
+    if "$1" host boot 2>/run/released-error; then exit 1; fi
+    grep -F 'next.json: Read-only' /run/released-error
+else
+    "$1" host boot
+fi
+test -s /run/safix/token
+if [ "$1" = safix ]; then
+    "$1" host status --json | jq -e '.installation == null'
+fi
+EOF
+        safix get alice token | remote cmp -s - /run/safix/token
+    done
 }
 
 fetch_test() (
@@ -110,6 +147,11 @@ recipient = "$(age-keygen -y "$scratch/standby.txt")"
 [profiles.default]
 TOKEN = { held_by = "alice", shared_with = ["web", "standby"] }
 EOF
+    if [[ ${SAFIX_BULK:-} == yes ]]; then
+        for i in {1..300}; do
+            printf 'ITEM%s = { held_by = "alice", shared_with = ["web"], format = "age" }\n' "$i" >>safix.toml
+        done
+    fi
     git add safix.toml
     git commit -qm declarations
     safix fix --yes
@@ -117,9 +159,25 @@ EOF
     git commit --allow-empty -qm policy
     mint() { "$tls" rand -hex 32 | tr -d '\n' | safix set alice token; }
     mint
+    if [[ $guest == debian ]]; then
+        safix bundle web --output ../unsigned
+        scp "${options[@]}" -P 2222 -r ../unsigned tester@127.0.0.1:
+        remote /opt/released/safix host setup web --generate-key --yes
+        remote /opt/released/safix host update --from unsigned
+        boot_without_writes /opt/released/safix
+        remote /opt/released/safix host remove --yes
+    fi
+    if [[ ${SAFIX_BULK:-} == yes ]]; then
+        "$python" -c 'import secrets
+for i in range(1,301): print(f"ITEM{i}={secrets.token_hex(24)}")' | safix import --yes alice -
+    fi
     sign_installation --machine web
     approve sign --machine standby
     safix bundle --all --output ../base
+    if [[ ${SAFIX_BULK:-} == yes ]]; then
+        cp -R ../base ../live
+        touch ../slow
+    else
     cp -R "$PWD" ../sibling
     extend_roster() {
         ssh-keygen -t ed25519 -q -N '' -f "../$1"
@@ -133,6 +191,7 @@ EOF
     (cd ../divergent && mint && safix bundle --all --output ../parallel)
     mint
     safix bundle --all --output ../live
+    fi
     cd ..
     cat >cert.conf <<EOF
 [req]
@@ -176,7 +235,10 @@ class Server(http.server.BaseHTTPRequestHandler):
         parts = self.path.split('/')
         if len(parts) != 3 or parts[1] != 'web' or parts[2] in ('', '.', '..'):
             return self.send_error(404)
-        print('Serving requested bundle file', flush=True)
+        with open('requests', 'a') as log:
+            print(parts[2], file=log)
+        if Path('slow').exists():
+            time.sleep(0.22)
         mode = Path('mode').read_text() if Path('mode').exists() else 'live'
         if mode == 'denied':
             return self.send_error(403)
@@ -218,9 +280,20 @@ PY
         sleep 1
     done
     [[ -e ready ]]
+    local notify=()
+    if [[ $guest == local && $(uname) == Linux ]]; then
+        cat >alert <<'EOF'
+#!/bin/sh
+set -eu
+safix host status --json >/dev/null
+jq -er '.event' >>/var/lib/safix/alerts
+EOF
+        privileged install -m 700 alert "$state/alert"
+        notify=(--notify '["/var/lib/safix/alert"]')
+    fi
     echo 'Registering the timer and checking the untrusted certificate'
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
-        --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h || {
+        --fetch "https://$ip:18443" --every 5m --credential-file "$source" --max-age 2h "${notify[@]}" || {
         if [[ $guest == alpine ]]; then privileged rc-service safix-fetch start; fi
         exit 1
     }
@@ -241,7 +314,22 @@ PY
         privileged cp "$crt" /usr/local/share/ca-certificates/safix.crt
         privileged update-ca-certificates
     fi
-    for _ in {1..60}; do
+    if [[ ${SAFIX_BULK:-} == yes ]]; then
+        machine fetch
+        [[ $(wc -l <requests) -ge 303 ]]
+        machine status --json | jq -e '.installation.entries | length == 301'
+        (cd repo && safix get alice item300 | privileged cmp -s - "$store/item300")
+        : >requests
+        machine fetch
+        [[ $(wc -l <requests) -eq 2 ]]
+        privileged rm "$source" "$state/alert" "$state/alerts"
+        machine remove --yes
+        exit 0
+    fi
+    # Advance only the deadline, not the actual clock or trust record.
+    privileged cat "$state/fetch.json" | jq '.next = 0' >due
+    privileged tee "$state/fetch.json" <due >/dev/null
+    for _ in {1..130}; do
         if machine status --json | jq -e '.fetch.record.result == "succeeded"' >/dev/null; then break; fi
         sleep 3
     done
@@ -264,9 +352,17 @@ PY
     fi
     if [[ $guest != local || $(uname) == Darwin ]]; then
         PATH="$work:$PATH" safix deploy web --to web
+        machine fetch &
+        local concurrent=$!
+        PATH="$work:$PATH" safix deploy web --to web
+        wait "$concurrent"
+        safix get alice token | privileged cmp -s - "$store/token"
         PATH="$work:$PATH" safix deploy web --to web --status --json | jq -e '.machines[0].status == "current"'
     fi
     cd ..
+    : >requests
+    machine fetch
+    [[ $(wc -l <requests) -eq 2 ]]
     local generation
     generation=$(machine status --json | jq -er '.installation.generation')
     cp -R live partial
@@ -290,6 +386,13 @@ PY
         esac
         machine status --json | jq -e --arg id "$generation" '.installation.generation == $id and .fetch.record.result == "failed"'
     done
+    if [[ $guest == local && $(uname) == Linux ]]; then
+        privileged cat "$state/fetch.json" | jq '.success -= 8000' >due
+        privileged tee "$state/fetch.json" <due >/dev/null
+        machine fetch --due
+        if machine fetch; then exit 1; fi
+        machine fetch --due
+    fi
     rm mode
     machine fetch &
     local other=$!
@@ -305,16 +408,47 @@ dd if=/dev/zero of=/mnt/fill bs=4096 count=2048 status=none || :
 if safix host fetch; then exit 1; fi
 EOF
         machine status --json | jq -e --arg id "$generation" '.installation.generation == $id'
-        privileged cp "$state/fetch.json" "$state/saved"
-        privileged cat "$state/saved" | jq '.attempted += 3600' | privileged tee "$state/fetch.json" >/dev/null
-        if machine fetch; then exit 1; fi
-        machine status --json | jq -e --arg id "$generation" '.fetch.clockError and .fetch.stale and .installation.generation == $id'
-        privileged mv "$state/saved" "$state/fetch.json"
+        privileged cat "$state/alerts" | diff -u <(printf 'failure\nrecovery\nfailure\nstale\nrecovery\n') -
+        privileged cat "$state/fetch.json" | jq '.attempted += 3600 | .next += 3600 | .success += 3600' >due
+        privileged tee "$state/fetch.json" <due >/dev/null
+        machine status --json | jq -e '.fetch.clockError and .fetch.stale'
+        machine fetch --due 2>clock
+        grep -F 'clock moved backwards' clock
+        machine status --json | jq -e --arg id "$generation" '(.fetch.clockError | not) and (.fetch.stale | not) and .installation.generation == $id'
+        machine fetch --due 2>clock
+        if grep -F 'clock moved backwards' clock; then exit 1; fi
+        privileged rm "$state/alert" "$state/alerts"
     fi
     if [[ $guest == debian ]]; then
+        local since
+        since=$(machine status --json | jq -er '.installation.evidence[].since')
+        privileged mv /usr/local/bin/sops /usr/local/bin/sops.missing
+        if machine boot; then exit 1; fi
+        machine status --json | jq -e '.installation == null and .lastAttempt.result == "failed"'
+        privileged mv /usr/local/bin/sops.missing /usr/local/bin/sops
+        machine boot
+        machine status --json | jq -e --arg since "$since" '.installation.evidence[].since != $since'
+        (cd repo && boot_without_writes safix)
+        machine boot
         cp -R repo successor
         (cd successor && mint && safix bundle --all --output ../next)
         interrupt_publication "$(machine status --json)"
+        cp -R successor rejected
+        (
+            cd rejected
+            printf '\n[machines.web.templates.env]\ncontent = "TOKEN=<safix:token>"\nrestart_units = ["unavailable.service"]\n' >>safix.toml
+            git commit -qam 'require a restart'
+            approve sign --machine web
+            safix bundle --all --output ../broken
+            if PATH="$work:$PATH" safix deploy web --to web --rollback-on-failure; then exit 1; fi
+        )
+        printf broken >mode
+        machine status --json | jq -e '.rejected != null'
+        privileged cat "$state/fetch.json" | jq '.next = 0' >due
+        privileged tee "$state/fetch.json" <due >/dev/null
+        if machine fetch --due 2>reason; then exit 1; fi
+        grep -F 'failed a protected deployment' reason
+        (cd successor && safix get alice token | remote cmp -s - /run/safix/token)
     fi
     privileged rm "$source"
     machine remove --yes

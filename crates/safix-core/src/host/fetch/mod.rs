@@ -23,7 +23,7 @@ pub struct Fetch {
 }
 
 fn duration(text: &str) -> Result<u64> {
-    let invalid = || refused("choose an interval from 30s through 365d using s, m, h or d");
+    let invalid = || refused("choose an interval from 5m through 365d using s, m, h or d");
     let (number, unit) = text
         .split_at_checked(text.len().saturating_sub(1))
         .ok_or_else(invalid)?;
@@ -38,7 +38,7 @@ fn duration(text: &str) -> Result<u64> {
         .parse::<u64>()
         .ok()
         .and_then(|n| n.checked_mul(scale))
-        .filter(|n| (30..=31_536_000).contains(n))
+        .filter(|n| (300..=31_536_000).contains(n))
         .ok_or_else(invalid)
 }
 
@@ -104,9 +104,15 @@ impl Fetch {
         https::check(self)
     }
 
-    pub(super) fn download(&self, machine: &str) -> Result<Bundle> {
-        self.check(machine, true)?;
-        https::download(self, machine).map_err(|error| match error {
+    pub(super) fn download(
+        &self,
+        machine: &str,
+        live: Option<&super::bundle::Documents>,
+    ) -> Result<Bundle> {
+        if self.version != 1 || !valid(&self.url) || !super::publish::safe_name(machine) {
+            return Err(refused("unrecognized fetch configuration"));
+        }
+        https::download(self, machine, live).map_err(|error| match error {
             Error::MachineUpdate { .. } => error,
             _ => refused(
                 "incomplete or unverified machine bundle; check its publication and signatures",
@@ -115,10 +121,20 @@ impl Fetch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Health {
+    Healthy,
+    Failed,
+    Stale,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Record {
     version: u32,
+    window_start: u64,
+    health: Health,
     attempted: u64,
     success: Option<u64>,
     failures: u32,
@@ -145,6 +161,8 @@ impl Host<'_> {
                 .ok_or_else(|| refused("unknown fetch record; check the safix version")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Record {
                 version: 1,
+                window_start: fetch.configured,
+                health: Health::Healthy,
                 attempted: fetch.configured,
                 success: None,
                 failures: 0,
@@ -167,11 +185,8 @@ impl Host<'_> {
         let record = self.record(fetch)?;
         let time = now()?;
         let age_seconds = record.success.and_then(|at| time.checked_sub(at));
-        let clock_error = time < record.attempted || time < fetch.configured;
-        let stale = clock_error
-            || fetch.max_age.is_some_and(|limit| {
-                time.saturating_sub(record.success.unwrap_or(fetch.configured)) > limit
-            });
+        let clock_error = record.future(time);
+        let stale = clock_error || record.expired(fetch, time);
         Ok(Freshness {
             record,
             age_seconds,
@@ -180,45 +195,88 @@ impl Host<'_> {
         })
     }
 
-    pub(super) fn fetch(&self, config: &Config, scheduled: bool) -> Result<()> {
+    pub(super) fn fetch(&self, config: &Config, scheduled: bool, lock: fs::File) -> Result<()> {
         let fetch = config
             .fetch
             .as_ref()
             .ok_or_else(|| refused("run host setup with --fetch first"))?;
-        let result = self.tick(config, fetch, scheduled);
-        if result.is_err()
-            && let Some(argv) = &config.notify
-        {
-            let failure = serde_json::json!({"schema":"fetch-failure/1", "machine": config.subject,
-                "fetch": self.freshness(fetch).ok()});
-            if !crate::notify::send(argv, &failure) {
-                crate::progress::log(self.progress, "fetch failure notification failed");
+        self.schedule(
+            fetch,
+            &config.subject,
+            config.notify.as_deref(),
+            scheduled,
+            lock,
+            || self.apply(config, super::Action::Fetch { scheduled }),
+        )
+    }
+
+    pub(super) fn schedule(
+        &self,
+        fetch: &Fetch,
+        machine: &str,
+        notify: Option<&[String]>,
+        scheduled: bool,
+        lock: fs::File,
+        apply: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let mut record = self.record(fetch)?;
+        let time = now()?;
+        let previous = record.health;
+        let jumped = record.future(time);
+        if jumped {
+            self.reset_schedule(&mut record, time);
+        }
+        let due = !scheduled || time >= record.next;
+        let result = if due {
+            self.tick(fetch, &mut record, time, apply)
+        } else {
+            Ok(())
+        };
+        let event = record.transition(fetch, now()?, previous);
+        if due || event.is_some() {
+            self.save_fetch(&record)?;
+        }
+        if due {
+            self.attempt(&record.result)?;
+        }
+        if let (Some(event), Some(argv)) = (event, notify) {
+            let report = serde_json::json!({"schema":"fetch-event/1", "machine":machine,
+                "event": event, "fetch": self.freshness(fetch)?});
+            drop(lock);
+            if !crate::notify::send(argv, &report) {
+                crate::progress::log(self.progress, "fetch notification failed");
             }
         }
         result
     }
 
-    fn tick(&self, config: &Config, fetch: &Fetch, scheduled: bool) -> Result<()> {
-        let state = self.freshness(fetch)?;
-        if state.clock_error {
-            return Err(refused("clock moved backwards; correct the machine clock"));
-        }
-        let time = now()?;
-        let mut record = state.record;
-        if scheduled && time < record.next {
-            if state.stale {
-                return Err(refused("last successful fetch exceeds --max-age"));
-            }
-            return Ok(());
-        }
+    fn reset_schedule(&self, record: &mut Record, time: u64) {
+        crate::progress::log(
+            self.progress,
+            "clock moved backwards; discarding the old fetch schedule",
+        );
+        record.window_start = time;
+        record.success = None;
+        record.failures = 0;
+        record.next = time;
+    }
+
+    fn tick(
+        &self,
+        fetch: &Fetch,
+        record: &mut Record,
+        time: u64,
+        apply: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         record.attempted = time;
         record.result = "pending".into();
-        self.save_fetch(&record)?;
+        self.save_fetch(record)?;
         self.attempt("pending")?;
-        let result = self.apply(config, super::Action::Fetch { scheduled });
+        let result = apply();
         let finished = now()?;
         if finished < time {
-            return Err(refused("clock moved backwards during fetch"));
+            self.reset_schedule(record, finished);
+            record.attempted = finished;
         }
         let delay = if result.is_ok() {
             record.success = Some(finished);
@@ -230,12 +288,40 @@ impl Host<'_> {
             record.result = "failed".into();
             fetch
                 .every
-                .min(15_u64.saturating_mul(2_u64.saturating_pow(record.failures.min(8))))
+                .min(150_u64.saturating_mul(2_u64.pow(record.failures.min(8))))
         };
         let jitter = crate::random::uniform_index(31, &mut crate::random::Os)?;
         record.next = finished.saturating_add(delay).saturating_add(jitter as u64);
-        self.save_fetch(&record)?;
-        self.attempt(&record.result)?;
         result
+    }
+}
+
+impl Record {
+    fn future(&self, time: u64) -> bool {
+        self.attempted > time
+            || self.window_start > time
+            || self.success.is_some_and(|at| at > time)
+    }
+
+    fn expired(&self, fetch: &Fetch, time: u64) -> bool {
+        fetch.max_age.is_some_and(|limit| {
+            time.saturating_sub(self.success.unwrap_or(self.window_start)) > limit
+        })
+    }
+
+    fn transition(&mut self, fetch: &Fetch, time: u64, previous: Health) -> Option<&'static str> {
+        self.health = if self.expired(fetch, time) {
+            Health::Stale
+        } else if self.failures > 0 {
+            Health::Failed
+        } else {
+            Health::Healthy
+        };
+        match (previous, self.health) {
+            (Health::Healthy, Health::Failed) => Some("failure"),
+            (Health::Failed | Health::Healthy, Health::Stale) => Some("stale"),
+            (Health::Failed | Health::Stale, Health::Healthy) => Some("recovery"),
+            _ => None,
+        }
     }
 }

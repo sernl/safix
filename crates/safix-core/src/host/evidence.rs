@@ -43,10 +43,29 @@ impl EntryEvidence {
 }
 
 impl Installation {
+    /// Whether this installation accepts a deployment without a system rebuild.
+    #[must_use]
+    pub fn accepts_updates(&self) -> bool {
+        self.channel || self.bundle.is_some()
+    }
+
+    /// Entries read before updates are available, including kept boot choices.
+    #[must_use]
+    pub fn early_uses(&self, path: &str) -> &[String] {
+        self.early.get(path).map_or(&[], Vec::as_slice)
+    }
+
     /// Return evidence only for this exact ciphertext. Unsigned v1 bundles have
     /// no stored paths, so their content address alone identifies the document.
     #[must_use]
     pub fn entry(&self, path: &str, hash: &str) -> Option<&EntryEvidence> {
+        if !self.early_uses(path).is_empty() {
+            return None;
+        }
+        self.matching(path, hash)
+    }
+
+    fn matching(&self, path: &str, hash: &str) -> Option<&EntryEvidence> {
         if path.is_empty() || !digest(hash) {
             return None;
         }
@@ -67,7 +86,7 @@ impl Installation {
             && self
                 .entries
                 .iter()
-                .all(|(key, hash)| self.entry(key, hash).is_some())
+                .all(|(key, hash)| self.matching(key, hash).is_some())
     }
 
     pub(crate) fn track<'a>(
@@ -77,7 +96,7 @@ impl Installation {
         key: impl Fn(usize) -> Result<&'a str>,
     ) -> Result<()> {
         for (path, hash) in &self.entries {
-            let old = previous.and_then(|p| p.entry(path, hash));
+            let old = previous.and_then(|p| p.matching(path, hash));
             self.evidence.insert(
                 path.clone(),
                 EntryEvidence {
@@ -89,6 +108,13 @@ impl Installation {
         let mut names = BTreeMap::new();
         for (i, secret) in manifest.secrets.iter().enumerate() {
             let path = key(i)?;
+            if secret.needed_for.root_only() {
+                let phase = format!("{:?}", secret.needed_for).to_lowercase();
+                self.early
+                    .entry(path.to_owned())
+                    .or_default()
+                    .push(format!("{} ({phase})", secret.name));
+            }
             if let Some(entry) = self.evidence.get_mut(path) {
                 entry.watch(&secret.restart_units, &secret.reload_units);
                 names.insert(secret.name.as_str(), path);
@@ -110,7 +136,7 @@ impl Installation {
                 if let Some(old) = self
                     .entries
                     .get(path)
-                    .and_then(|hash| previous.entry(path, hash))
+                    .and_then(|hash| previous.matching(path, hash))
                 {
                     for action in &mut entry.actions {
                         if let Some(prior) = old.actions.iter().find(|a| {
@@ -147,21 +173,114 @@ impl Installation {
         }
     }
 
-    pub(crate) fn mark_published(&mut self) {
+    pub(crate) fn mark_published(&mut self, user: bool) {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
         self.published = u64::try_from(now.tv_sec)
             .unwrap_or_default()
             .saturating_mul(1_000_000)
             .saturating_add(u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000);
+        #[cfg(target_os = "linux")]
+        let _ = user;
+        #[cfg(target_os = "macos")]
+        for action in self
+            .actions
+            .iter()
+            .chain(self.evidence.values().flat_map(|e| &e.actions))
+        {
+            if action.result != "succeeded"
+                && !self.processes.contains_key(&action.unit)
+                && let Some(pid) = launchd_pid(&action.unit, user)
+            {
+                self.processes.insert(action.unit.clone(), pid);
+            }
+        }
+    }
+
+    pub(super) fn openrc_markers(
+        &self,
+        user: bool,
+    ) -> BTreeMap<String, Option<crate::install::Stamp>> {
+        use std::path::Path;
+        let root = Path::new("/run/openrc/started");
+        let mut markers = BTreeMap::new();
+        if user || !root.is_dir() {
+            return markers;
+        }
+        for action in self
+            .actions
+            .iter()
+            .chain(self.evidence.values().flat_map(|e| &e.actions))
+        {
+            if action.result == "succeeded"
+                || action.unit.contains('/')
+                || action.unit.starts_with('-')
+                || markers.contains_key(&action.unit)
+            {
+                continue;
+            }
+            let path = root.join(&action.unit);
+            let stamp = match path.symlink_metadata() {
+                Ok(_) => {
+                    let Ok(stamp) = crate::install::Stamp::of(&path) else {
+                        continue;
+                    };
+                    Some(stamp)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => continue,
+            };
+            markers.insert(action.unit.clone(), stamp);
+        }
+        markers
+    }
+
+    pub(super) fn confirm_openrc(
+        &mut self,
+        markers: &BTreeMap<String, Option<crate::install::Stamp>>,
+    ) {
+        let mut checked = BTreeMap::new();
+        for action in self
+            .actions
+            .iter_mut()
+            .chain(self.evidence.values_mut().flat_map(|e| &mut e.actions))
+        {
+            let Some(before) = markers.get(&action.unit) else {
+                continue;
+            };
+            let restarted = checked.entry(&action.unit).or_insert_with(|| {
+                let path = std::path::Path::new("/run/openrc/started").join(&action.unit);
+                let Ok(after) = crate::install::Stamp::of(&path) else {
+                    return false;
+                };
+                before.as_ref() != Some(&after)
+                    && std::process::Command::new("/sbin/rc-service")
+                        .args([&action.unit, "status"])
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+            });
+            if *restarted {
+                action.result = "succeeded".into();
+            }
+        }
     }
 
     pub(crate) fn confirm_starts(&mut self, user: bool) {
         let mut checked = BTreeMap::new();
         let mut confirm = |action: &mut UnitAction| {
             if action.result != "succeeded"
-                && *checked
-                    .entry(action.unit.clone())
-                    .or_insert_with(|| started(&action.unit, user, self.published))
+                && *checked.entry(action.unit.clone()).or_insert_with(|| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        started(&action.unit, user, self.published)
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.processes.get(&action.unit).is_some_and(|before| {
+                            launchd_pid(&action.unit, user)
+                                .is_some_and(|after| after != 0 && after != *before)
+                        })
+                    }
+                })
             {
                 action.result = "succeeded".into();
             }
@@ -219,43 +338,27 @@ fn started(unit: &str, user: bool, published: u64) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn started(unit: &str, user: bool, published: u64) -> bool {
+fn launchd_pid(unit: &str, user: bool) -> Option<u32> {
     let domain = if user {
         format!("gui/{}", rustix::process::geteuid().as_raw())
     } else {
         "system".to_owned()
     };
-    let Ok(output) = std::process::Command::new("/bin/launchctl")
+    let output = std::process::Command::new("/bin/launchctl")
         .args(["print", &format!("{domain}/{unit}")])
         .output()
-    else {
-        return false;
-    };
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     let properties = String::from_utf8_lossy(&output.stdout);
-    let Some(pid) = properties
+    for line in properties.lines() {
+        if let Some(pid) = line.trim().strip_prefix("pid = ") {
+            return pid.parse().ok();
+        }
+    }
+    properties
         .lines()
-        .find_map(|s| s.trim().strip_prefix("pid = ")?.parse::<u32>().ok())
-    else {
-        return false;
-    };
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    let Ok(age) = std::process::Command::new("/bin/ps")
-        .args(["-o", "etime=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&age.stdout);
-    let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| {
-        t.checked_mul(60)?.checked_add(v.parse().ok()?)
-    });
-    output.status.success()
-        && age.status.success()
-        && published != 0
-        && elapsed.is_some_and(|secs| {
-            u64::try_from(now.tv_sec)
-                .unwrap_or_default()
-                .saturating_sub(secs)
-                > (published / 1_000_000).saturating_add(1)
-        })
+        .any(|line| line.trim() == "state = not running")
+        .then_some(0)
 }

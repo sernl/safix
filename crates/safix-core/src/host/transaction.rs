@@ -164,12 +164,16 @@ impl Config {
 
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
+        self.read_index(false)
+    }
+
+    fn read_index(&self, booting: bool) -> Result<Index> {
         let path = self.root.join("index.json");
         match fs::read(&path) {
             Ok(bytes) => {
                 let mut index = Index::decode(&bytes)?;
                 if index.current.is_some() {
-                    index.installation = self.receipt(&bytes);
+                    index.installation = self.receipt(&bytes, booting);
                 }
                 Ok(index)
             }
@@ -373,6 +377,7 @@ impl Host<'_> {
             record.confirm_starts(self.user);
         }
         Ok(super::HostStatus {
+            updates: None,
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,
@@ -406,6 +411,17 @@ impl Host<'_> {
         );
         if let Some(boot) = self.report(config)?.boot {
             log(self.progress, &boot.summary());
+        }
+        if index.installation.is_none() && index.current.is_some() {
+            let attempt = self.last_attempt()?;
+            log(
+                self.progress,
+                match attempt.as_ref().map(|a| a.result.as_str()) {
+                    Some("failed") => "last attempt failed",
+                    Some("pending") => "last attempt interrupted",
+                    _ => "not installed since startup",
+                },
+            );
         }
         if let Some(fetch) = &config.fetch {
             log(
@@ -449,8 +465,7 @@ impl Host<'_> {
         Ok(true)
     }
 
-    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let mut index = self.index()?;
+    fn open_live(&self, config: &Config, index: &Index) -> Result<Option<Bundle>> {
         let live = index
             .current
             .map(|slot| Bundle::open(&self.slot(slot)))
@@ -459,13 +474,17 @@ impl Host<'_> {
             config.check_target(bundle, self.user)?;
             index.selected(bundle, false)?;
         }
+        Ok(live)
+    }
+
+    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
+        let mut index = self.index()?;
+        let live = self.open_live(config, &index)?;
         if matches!(action, Action::Status) {
             return self.show_status(config, &index);
         }
         self.recover(config, &index, live.as_ref())?;
-        if !matches!(action, Action::Boot)
-            && let Some(record) = &mut index.installation
-        {
+        if let Some(record) = &mut index.installation {
             record.confirm_starts(self.user);
         }
         let protected = matches!(action, Action::ReceiveProtected);
@@ -481,18 +500,6 @@ impl Host<'_> {
                     return Ok(());
                 };
                 incoming
-            }
-            Action::Boot => {
-                runtime::prepare(self, config)?;
-                if let (Some(slot), Some(mut bundle)) = (index.current, live) {
-                    self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
-                    let mut record =
-                        super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
-                    record.mark_published();
-                    self.save_receipt(&record)?;
-                }
-                unlink(&self.root.join("next.json"))?;
-                return Ok(());
             }
             Action::Rollback => {
                 let slot = index
@@ -556,7 +563,7 @@ impl Host<'_> {
             .fetch
             .as_ref()
             .ok_or_else(|| fail("no fetch source"))?;
-        let incoming = fetch.download(config.machine())?;
+        let incoming = fetch.download(config.machine(), live.map(|bundle| &bundle.documents))?;
         config.check_target(&incoming, self.user)?;
         let fingerprint = incoming.fingerprint()?;
         if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
@@ -634,8 +641,8 @@ impl Host<'_> {
                 if let Some(old) = live {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
-                record.mark_published();
                 record.pending(&hooks.restart, &hooks.reload);
+                record.mark_published(self.user);
                 fs::rename(&next, &current).map_err(io(&next))?;
                 Ok(())
             });
@@ -898,4 +905,68 @@ fn retire(old: &Bundle, new: &Bundle, runtime: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl Host<'_> {
+    pub(super) fn startup(&self) -> Result<()> {
+        // A receipt can bridge boots but never proves installation without
+        // a matching live marker. Persistent bookkeeping may be read-only.
+        let config = self.checked_config(true);
+        let index = self.read_index(config.as_ref().is_ok_and(|c| c.manager.starting(self.user)));
+        let begin = || {
+            crate::install::invalidate_live(self.user)?;
+            unlink(&self.root.join("installation.json"))?;
+            sync(&self.root)?;
+            self.attempt("pending")
+        };
+        let tracking = begin();
+        let result = config.and_then(|c| self.boot(&c, &index?));
+        let finish = || {
+            self.attempt(if result.is_ok() {
+                "succeeded"
+            } else {
+                "failed"
+            })?;
+            if let Ok(Some(record)) = &result {
+                self.save_receipt(record)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = tracking.and_then(|()| finish()) {
+            log(
+                self.progress,
+                &format!("safix: cannot record boot evidence: {error}; check state storage"),
+            );
+        }
+        result?;
+        Ok(())
+    }
+
+    fn boot(&self, config: &Config, index: &Index) -> Result<Option<super::Installation>> {
+        if let Err(error) = super::units::check(&config.files, false) {
+            log(
+                self.progress,
+                &format!("safix: warning: {error}; continuing at boot"),
+            );
+        }
+        super::tools::verify(&config.programs, self.user)?;
+        let live = self.open_live(config, index)?;
+        self.recover(config, index, live.as_ref())?;
+        runtime::prepare(self, config)?;
+        if let (Some(slot), Some(mut bundle)) = (index.current, live) {
+            let hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
+            let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+            record.pending(&hooks.restart, &hooks.reload);
+            for action in record
+                .actions
+                .iter_mut()
+                .chain(record.evidence.values_mut().flat_map(|e| &mut e.actions))
+            {
+                action.result = "pending".into();
+            }
+            record.mark_published(self.user);
+            return Ok(Some(record));
+        }
+        Ok(None)
+    }
 }

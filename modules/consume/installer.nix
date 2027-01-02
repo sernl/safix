@@ -14,6 +14,7 @@ let
     bootLoader = true;
   };
   cfg = config.safix;
+  updates = import ./updates.nix { inherit lib pkgs cfg; };
   entries = builtins.attrValues cfg.secrets;
   inPhase = phase: lib.filter (e: e.neededFor == phase) entries;
   earlyEntries = inPhase "users";
@@ -408,6 +409,7 @@ let
         WantsMountsFor = identityMounts;
       };
     };
+  declarations.safix.updates = updates.options;
   declarations.safix.installer = common.installerOptions { inherit cfg pkgs; } // {
     useTmpfs = lib.mkOption {
       type = lib.types.bool;
@@ -534,6 +536,7 @@ let
   };
 
   nixos = lib.mkMerge [
+    { systemd = lib.mkIf updates.scheduled updates.systemd; }
     # Outside the enable gate: a specialisation may enable what this
     # configuration does not.
     {

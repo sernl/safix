@@ -22,6 +22,7 @@ let
     scope = "system";
   };
   cfg = config.safix;
+  updates = import ./updates.nix { inherit lib cfg pkgs; };
   userborn = config.services.userborn.enable && !(config.services.userborn.static or false);
   early = cfg.enable && installer.hasEarly;
   generate = cfg.identity.generateKey;
@@ -136,6 +137,7 @@ in
   options.safix = lib.recursiveUpdate profile.options.safix installer.safix;
   config = lib.mkMerge [
     profile.config
+    { systemd = lib.mkIf updates.scheduled updates.systemd; }
     {
       assertions = map (message: {
         assertion = false;

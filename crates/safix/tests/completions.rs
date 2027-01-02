@@ -69,6 +69,18 @@ fn spelled(flag: &Flag) -> Vec<String> {
         None => vec![flag.spelling.to_owned()],
         Some(kind) if flag.joined => vec![format!("{}{}", flag.spelling, placeholder(kind))],
         Some(Kind::Free) if flag.spelling == "--jobs" => vec![flag.spelling.to_owned(), "2".into()],
+        Some(Kind::Free) if flag.spelling == "--notify" => {
+            vec![flag.spelling.to_owned(), r#"["/bin/true"]"#.into()]
+        }
+        Some(Kind::Free) if flag.spelling == "--fetch" => {
+            vec![
+                flag.spelling.to_owned(),
+                "https://updates.example.org".into(),
+            ]
+        }
+        Some(Kind::Free) if matches!(flag.spelling, "--every" | "--max-age") => {
+            vec![flag.spelling.to_owned(), "1h".into()]
+        }
         Some(kind) => vec![flag.spelling.to_owned(), placeholder(kind)],
     };
     if flag.repeatable {

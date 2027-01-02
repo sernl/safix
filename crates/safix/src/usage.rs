@@ -442,7 +442,7 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 of every target, each in its own declared direction or mode;
@@ -450,6 +450,9 @@ naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
 one spelling for everything.
+
+--dry-run reads both sides and reports the proposed changes without writing
+values, fields or agreements. Conflicts still fail. It cannot test write access.
 
 --json prints what each mapping did as one sync/1 document on standard output
 instead, with the same exit status. A refusal part-way through reports the
@@ -2005,7 +2008,7 @@ pub const DEPLOY: &str = "\
 safix deploy (<name>... | --all | --tag TAG) [--to ADDRESS]
              [--jobs N] [--keep-going] [--dry-run] [--json]
              [--changed] [--rollback-on-failure]
-safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json]
+safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]
 
 Use deploy_to (Nix: deployTo), or --to for one name. Automatic selection skips
@@ -2291,7 +2294,7 @@ Share and recover
 Move and sync
   safix migrate      convert and verify before publishing
   safix audit        report bridge or mirror drift
-  safix sync         converge declared relationships
+  safix sync         converge declared relationships; preview with --dry-run
 
 Install on a machine
   safix upload       seed a machine's host identity

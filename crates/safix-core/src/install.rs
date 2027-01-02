@@ -52,7 +52,9 @@
 
 mod report;
 pub use report::Target as ReportTarget;
-pub(crate) use report::{managed_attempt, managed_status};
+pub(crate) use report::{
+    attempt, invalidate_live, live, managed_attempt, managed_status, mark_live,
+};
 mod retirement;
 pub(crate) use retirement::Stamp;
 pub use retirement::retire;
@@ -548,6 +550,16 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
     }
     let manifest = load(manifest_path)?;
     manifest.validate_version()?;
+    if manifest
+        .report
+        .as_ref()
+        .is_some_and(|r| r.updates.is_some())
+    {
+        if options.check_mode == CheckMode::Off && !options.dry_run {
+            return crate::host::managed::activate(manifest_path, manifest, *options, progress);
+        }
+        crate::host::managed::validate(&manifest)?;
+    }
     match &manifest.pending_machine {
         Some(machine) if options.check_mode == CheckMode::Off => Err(crate::pending::refuse(
             &manifest,
@@ -580,7 +592,7 @@ pub(crate) fn install(
     label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
-    let mut report = report::prepare(&manifest, &options)?;
+    let mut report = report::prepare(&manifest, options)?;
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)
@@ -2585,7 +2597,11 @@ fn units_of(
 /// unit sets it and the activation script does not, so the same code serves
 /// both registration paths.
 #[cfg(not(target_os = "macos"))]
-fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: bool) -> Result<()> {
+pub(crate) fn propagate(
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+    user_mode: bool,
+) -> Result<()> {
     if restart.is_empty() && reload.is_empty() {
         return Ok(());
     }

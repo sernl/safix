@@ -101,7 +101,7 @@ It holds a salted, slow hash of the agreed value, not the value.
 
 The value comes first, then an empty line, then one line for each declared field: `login:`, `url:`, `notes:` and `tags:`.
 That is the layout the `pass` target writes, and browser extensions for `pass` read it.
-A value of several lines stays whole.
+Multi-line values are allowed, including a final newline.
 
 ## Who can read what you write there
 
@@ -121,6 +121,7 @@ safix writes through the tool and adds nothing of its own, so an older value sta
 - An entry your keys do not open, naming the command to run yourself.
   It is never taken for an absent one, so a backup cannot replace it.
 - A gopass entry kept as an encoded attachment.
+- An empty password or a record that reads back differently, such as a password ending in `login: alice` with no field separator.
 - Into gopass, a value holding a carriage return: gopass stores `\r\n` as `\n`.
 - A write the store does not give back as it was sent.
 

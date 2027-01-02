@@ -257,9 +257,27 @@ EOF
     safix deploy --all --dry-run --json >"$work/preview"
     if [[ $project == flake ]]; then jq -e '.summary.skipped == 3' "$work/preview"; fi
     [[ ! -s $work/calls ]]
+    if [[ $(uname) == Linux && $project == toml ]]; then
+        bash "$source_tree/.github/host-ci/released.sh" "$work"
+        target web sh -eu -c 'cat >/usr/bin/safix; chmod 755 /usr/bin/safix' <"$work/released"
+        target web /usr/bin/safix --version | grep -Fx 'safix 0.10.1'
+        target web safix host remove --yes
+        target web /usr/bin/safix host setup web --generate-key --yes
+        { printf 'command="/usr/bin/safix host receive" '; cat "$work/client.pub"; } |
+            target web sh -c 'cat >/root/.ssh/authorized_keys'
+        safix deploy web
+        safix get alice token | target web cmp -s - "$store/token"
+        target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unknown"' "$work/status"
+        target web /usr/bin/safix host remove --yes
+        target web /usr/local/bin/safix host setup web --generate-key --yes
+    fi
     safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
     verify
+    if [[ $(uname) == Linux ]]; then mkfifo "$work/overlap"; fi
     safix deploy --status --tag edge --json | jq -e --argjson n "${#names[@]}" '.schema == "deploy-status/1" and ([.machines[] | select(.status == "current")] | length) == $n'
+    rm -f "$work/overlap"
     safix deploy --changed --tag edge --json | jq -e '.ok and .summary.installed == 0 and any(.machines[]; .reason == "current")'
     openssl rand -hex 32 | tr -d '\n' | safix set alice token
     if safix deploy --status web --json >"$work/behind"; then exit 1; fi

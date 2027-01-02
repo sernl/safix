@@ -1546,6 +1546,7 @@ struct Dispatch {
     names: Vec<String>,
     /// `--direction`'s value, when given.
     direction: Option<Direction>,
+    dry_run: bool,
 }
 
 /// Parse `sync`'s and `audit`'s shared dispatch grammar:
@@ -1580,6 +1581,7 @@ fn parse_dispatch(
 
     let mut names = Vec::new();
     let mut direction = None;
+    let mut dry_run = false;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DIRECTION.spelling => {
@@ -1595,6 +1597,10 @@ fn parse_dispatch(
                     _ => return Err(Refusal::Usage { form }),
                 });
                 rest = after;
+            }
+            word if verb == "sync" && word == grammar::DRY_RUN.spelling => {
+                dry_run = true;
+                rest = tail;
             }
             option if option.starts_with('-') => {
                 return Err(Refusal::UnknownOption {
@@ -1641,6 +1647,7 @@ fn parse_dispatch(
         target,
         names,
         direction,
+        dry_run,
     })
 }
 
@@ -1683,6 +1690,29 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     })
 }
 
+fn planned_imports(run: bridge::Run, report: bridge::bridge_sync::Report) -> Vec<String> {
+    run.transferred
+        .into_iter()
+        .filter(|entry| {
+            entry.direction == Direction::ClanToSafix
+                && matches!(entry.outcome, bridge::Outcome::Updated)
+        })
+        .map(|entry| entry.safix)
+        .chain(
+            report
+                .converged
+                .into_iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.outcome,
+                        bridge::bridge_sync::Outcome::UpdatedTowardSafix
+                    )
+                })
+                .map(|entry| entry.safix),
+        )
+        .collect()
+}
+
 /// The two targets `sync` converges, over the named one or both, narrowed by
 /// mapping names and, for the clan target, `--direction`.
 ///
@@ -1702,11 +1732,24 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &Terminal
     };
     let mut out = String::new();
-    let mut document = json::sync::Document::default();
+    let mut document = json::sync::Document {
+        dry_run: dispatch.dry_run.then_some(true),
+        ..Default::default()
+    };
+    if dispatch.dry_run {
+        out.push_str("Dry run: proposed changes only; nothing written.\n");
+    }
     let mut refused = false;
+    let mut imports = Vec::new();
 
     if matches!(dispatch.target, None | Some(bridge::Target::Clan)) {
-        let run = bridge::sync(&workspace, progress, dispatch.direction, &dispatch.names)?;
+        let run = bridge::sync(
+            &workspace,
+            progress,
+            dispatch.direction,
+            &dispatch.names,
+            dispatch.dry_run,
+        )?;
         refused |= run.refused();
         out.push_str(&render::transfer(&run));
 
@@ -1715,10 +1758,14 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             progress,
             dispatch.direction,
             &dispatch.names,
+            dispatch.dry_run,
         )?;
         refused |= !converged.is_clean();
         out.push_str(&render::bridge_sync(&converged));
         document.clan(&run, &converged);
+        if dispatch.dry_run && dispatch.target.is_none() {
+            imports = planned_imports(run, converged);
+        }
     }
     if dispatch.target != Some(bridge::Target::Clan) {
         let runs = sync::run(
@@ -1727,6 +1774,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             &mut prompt::Prompted,
             dispatch.target,
             &dispatch.names,
+            dispatch.dry_run.then_some(imports.as_slice()),
         )?;
         refused |= !runs.is_clean();
         if let Some(report) = &runs.keepassxc {

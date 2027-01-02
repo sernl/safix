@@ -99,20 +99,27 @@ Nothing is ever deleted: `secret-tool clear` is never run, and removing a mappin
 - Attributes that match more than one item.
   The Secret Service matches every item carrying at least the declared attributes, so declare the attribute that tells your item apart.
 - A write over an item that carries more attributes than the mapping declares.
-  `secret-tool store` updates an item only when its attributes equal the given ones; over such an item it would add a second item instead, leaving two items at one address.
+  GNOME Keyring would add a second item instead of replacing the first.
   Declare the item's full attribute set, which `secret-tool search --all <attribute> <value>` lists.
+  With KeePassXC, omit the database fields `Uuid`, `Path`, `Title`, `UserName`, `URL` and `Notes` unless they are part of the address.
 - A pulling mapping whose item is absent or empty.
 - A session with no Secret Service.
-  `secret-tool` reports a bus where nothing provides one; in case it does not exit, every run opens with one question that names no item and refuses the run if no Secret Service has answered within 10 seconds.
+  Safix waits up to five seconds per keyring call in the background or two minutes at a terminal.
+  A timeout stops all further calls to the keyring in this run.
+  If KeePassXC asks for approval on every access, sync from a terminal so you can answer its prompts.
+  KeePassXC can leave its unlock window open even after safix stops waiting.
+  Answering it can still unlock the database but cannot release a value to the run that ended.
+  Dismiss the window before trying again.
+  After an unanswered write, run `safix audit secret-service` before retrying.
 
 The refusal codes are under [Secret Service](../reference/refusals.md#secret-service).
 
 ## What was observed and what was not
 
-safix's behaviour against `secret-tool` 0.21.7 and GNOME Keyring 50.0 is checked on every build by `checks.safix-secret-service-cli`, which starts its own session bus and keyring.
-KeePassXC's and oo7's Secret Service were not run: that `store` updates their items in place rather than adding one is unobserved, and the refusal of a write over an item carrying more attributes is what keeps a difference there from leaving two items.
-
-On a bus with no Secret Service, the real `secret-tool` was observed reporting it and exiting, and once, in an earlier probe, reporting it and not exiting within 5 seconds; the 10-second bound is driven through the stub only, and that a slow desktop starting its keyring on demand always answers within it is unobserved.
+On Linux, `checks.safix-secret-service-cli` runs the shared store cases against GNOME Keyring and KeePassXC on private session buses.
+The checks cover replacement, duplicate items, a locked collection, a missing service and an unlock after safix stops waiting.
+A deliberately silent client exercises the deadline even when the service normally replies immediately.
+These checks do not cover oo7.
 
 libsecret before 0.21.8, where it is built with GnuTLS as in nixpkgs, now and then derives a session key the keyring does not share; [its release notes](https://gitlab.gnome.org/GNOME/libsecret/-/blob/0.21.8/NEWS) list the correction.
 With `secret-tool` 0.21.7, 9 of 1039 `store` runs were refused with `The secret was transferred or encrypted in an invalid way`, and of as many lookups of an item that exists, 4 exited 1 and printed nothing.
