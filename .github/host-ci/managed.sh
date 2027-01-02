@@ -4,6 +4,7 @@ set -euo pipefail
 source .github/host-ci/sign.sh
 export SAFIX_SOURCE=$PWD
 work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
 export SAFIX_REVIEW=$work/review
 export SAFIX_AGE_KEY_FILE=$work/alice.txt
 if [[ $(uname) == Darwin ]]; then export PATH=/private/var/db/safix-tools/bin:$PATH; fi
