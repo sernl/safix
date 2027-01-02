@@ -28,7 +28,8 @@ Without a TPM, explicit TPM encryption failed, `auto` used the host key and `aut
 - NixOS, systemd 262 (run 53256675102): the systemd initrd decrypted the credential before `cryptsetup-pre.target` with the TPM driver and systemd in the image.
   With the TPM present, `auto` used a combined host and TPM key, which requires the host secret on the root filesystem.
   Explicit TPM encryption produced the systemd credential type `CRED_AES256_GCM_BY_TPM2_HMAC_PINNED_SRK`.
-- Debian 13, systemd 257.13 (run 53256952151): the initramfs-tools `init-premount` script decrypted the message with `systemd-creds`, its linked libraries and the dynamically loaded OpenSSL and TSS libraries in the image.
+- Debian 13, systemd 257.13 (run 53257247718): both initramfs-tools `init-premount` and dracut `pre-udev` decrypted the message with `systemd-creds`, its linked libraries and the dynamically loaded OpenSSL and TSS libraries in the image.
+  The dracut image lacked `grep`, so the successful probe compared the public message with a shell built-in.
   Both automatic modes still chose non-TPM keys with `/dev/tpmrm0` present.
   Explicit TPM encryption produced `CRED_AES256_GCM_BY_TPM2_HMAC`.
 
@@ -36,6 +37,17 @@ Before persisting or decrypting a credential, check the systemd format identifie
 Accept only the two TPM-only types observed above, not a host key, a combined key, a null key or an unknown type.
 At enrollment, also verify that decrypting the result recovers the same age identity.
 The system tools perform all sealing, authentication and unsealing.
+
+#### Identity association
+
+`installer.initrd_identity` in a declaration file and `installer.initrdIdentity` in a flake name an existing subject.
+The subject supplies an expected public recipient, not another grant.
+Require a separate age recipient per protected machine so that compromising one boot identity does not open another machine's entries.
+Keep projects without an association working under the existing explicit plaintext consent.
+Compare the recipient at setup and when reporting on an installed machine.
+For NixOS, compare it with the identity selected by `safix.initrd.identity` rather than declaring a second key.
+
+#### Recovery
 
 Decide from tests which measurements to bind to.
 Binding to none still protects a stolen disk and survives updates.
