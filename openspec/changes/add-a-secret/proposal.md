@@ -20,4 +20,6 @@ A failed write can leave an unusable declaration.
 ## Impact
 
 The command, declaration editors, write and signing paths, tutorials and command reference change.
-Existing declarations and stored formats do not change.
+Existing declarations and stored secrets need no conversion.
+The private recovery record now carries a version and identifies its checkout.
+Older writers refuse the new record.
