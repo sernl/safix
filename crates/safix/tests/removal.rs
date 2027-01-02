@@ -503,3 +503,134 @@ fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io
     assert_eq!(f.run(&["get", "alice", "token"]).output().trim(), "before");
     Ok(())
 }
+
+fn references(source: Option<&str>) -> std::io::Result<()> {
+    let f = Fixture::new();
+    let key = f.work.join("paper.age");
+    harness::mint_identity(&key);
+    let recovery = harness::recipient_of(&key);
+    let signing = f.signing_key("other").1;
+    let cases = [
+        (
+            "[profiles.default]\nAPI={held_by='bob'}",
+            "users.bob.private.api = { };",
+            "api",
+        ),
+        (
+            "[profiles.default]\nAPI={held_by='alice',shared_with=['bob']}",
+            "users.alice.private.api = { }; users.alice.sharedWith.bob.api = { };",
+            "api",
+        ),
+        (
+            "[profiles.default]\nAPI={carried_by=['bob']}",
+            "catalogue.api = { }; users.bob.carries.api = { };",
+            "api",
+        ),
+        (
+            "[groups.ops]\nmembers=['alice','bob']",
+            "groups.ops.members = [ \"alice\" \"bob\" ];",
+            "groups.ops.members",
+        ),
+        (
+            "[machines.web]\npending=true\nowner='bob'",
+            "machines.web = { pending = true; owner = \"bob\"; };",
+            "machines.web.owner",
+        ),
+        (
+            "[machines.web]\npending=true\n[services.api]\nmachines=['web']\nowner='bob'",
+            "machines.web.pending = true; services.api = { machines = [ \"web\" ]; owner = \"bob\"; };",
+            "services.api.owner",
+        ),
+        (
+            "[organizations.office]\nmanagers=['bob']",
+            "organizations.office.managers = [ \"bob\" ];",
+            "organizations.office.managers",
+        ),
+        (
+            "recovery_recipients.paper.key='RECOVERY'",
+            "users.bob.recoveryRecipients.paper.key = \"RECOVERY\";",
+            "paper",
+        ),
+        (
+            "signing_key='SIGNING'",
+            "users.bob.signingKey = \"SIGNING\";",
+            "signing",
+        ),
+    ];
+    for (toml, nix, label) in cases {
+        let file = if let Some(source) = source {
+            let text = format!(
+                r#"{{
+  inputs.safix.url = "path:{source}";
+  outputs = {{ self, safix }}: {{
+    safix.lib = safix.lib.mkVault {{
+      root = self;
+      modules = [ {{ flake.safix = {{
+        users.alice = {{ recipient = "{}"; }};
+        users.bob.recipient = "{}";
+        {nix}
+      }}; }} ];
+    }};
+  }};
+}}"#,
+                f.alice, f.bob
+            );
+            std::fs::write(
+                f.repo.join("flake.nix"),
+                text.replace("RECOVERY", &recovery)
+                    .replace("SIGNING", signing.trim()),
+            )?;
+            f.git(&["add", "--force", "flake.nix"]);
+            commit(&f);
+            if !f.repo.join("flake.lock").exists() {
+                assert!(
+                    harness::confined("nix")
+                        .current_dir(&f.repo)
+                        .args(["flake", "lock"])
+                        .status()?
+                        .success()
+                );
+            }
+            commit(&f);
+            "flake.nix"
+        } else {
+            declare(
+                &f,
+                &toml
+                    .replace("RECOVERY", &recovery)
+                    .replace("SIGNING", signing.trim()),
+            )?;
+            "safix.toml"
+        };
+        let args = ["removeuser", "bob", "--successor", "alice", "--yes"];
+        let result = f
+            .run_env(&args, None, &[("SAFIX_NIX", "nix")])
+            .expect_success(label);
+        if label != "api" {
+            result.says(label);
+        }
+        let text = std::fs::read_to_string(f.repo.join(file))?;
+        assert!(
+            !text.contains("bob") && !text.contains(&recovery),
+            "{label}"
+        );
+        if label == "api" {
+            assert!(text.to_lowercase().contains("api"));
+        }
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+    }
+    Ok(())
+}
+
+#[test]
+fn removal_handles_each_reference_alone_in_toml() -> std::io::Result<()> {
+    references(None)
+}
+
+#[test]
+fn removal_handles_each_reference_alone_in_nix() -> std::io::Result<()> {
+    let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
+        return Ok(());
+    };
+    references(Some(&source))
+}
