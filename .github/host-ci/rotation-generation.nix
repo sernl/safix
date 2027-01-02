@@ -20,7 +20,8 @@ let
     inherit root;
     modules = [
       {
-        flake.safix.declarationFile = /. + builtins.unsafeDiscardStringContext (toString root) + "/safix.toml";
+        flake.safix.declarationFile =
+          /. + builtins.unsafeDiscardStringContext (toString root) + "/safix.toml";
       }
     ];
   };
