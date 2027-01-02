@@ -74,7 +74,13 @@ fi
 if echo x >"$state/probe"; then exit 1; fi
 test -L /run/safix
 unlink /run/safix
-"$1" host boot
+if [ "$1" = /opt/released/safix ] && [ "$2" = readonly ]; then
+    # The release installed the file, then failed unlinking an absent journal.
+    if "$1" host boot 2>/run/released-error; then exit 1; fi
+    grep -F 'next.json: Read-only' /run/released-error
+else
+    "$1" host boot
+fi
 test -s /run/safix/token
 if [ "$1" = safix ]; then
     "$1" host status --json | jq -e '.installation == null'
