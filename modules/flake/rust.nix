@@ -355,7 +355,7 @@
         safix-service-rotation = craneLib.cargoTest (
           withArtifacts
           // {
-            cargoTestExtraArgs = "--test service_rotation -- --ignored --test-threads=1";
+            cargoTestExtraArgs = "--test service_rotation -- --include-ignored --test-threads=1";
             nativeBuildInputs = [
               (pkgs.python3.withPackages (p: [
                 p.psycopg2

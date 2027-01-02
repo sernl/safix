@@ -3,6 +3,8 @@
 mod harness;
 #[path = "service_rotation/sql.rs"]
 mod sql;
+#[path = "service_rotation/parts.rs"]
+mod parts;
 
 use harness::Fixture;
 use std::fs;
