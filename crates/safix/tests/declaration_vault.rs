@@ -133,7 +133,10 @@ fn removal_publishes_the_vault_pointer_and_keeps_names_opaque() -> std::io::Resu
             "HIDDEN_LABEL = {}",
             "HIDDEN_LABEL = { held_by='alice', shared_with=['bob'] }",
         )
-        .replace("MINTED_LABEL = {", "MINTED_LABEL = { held_by='alice',");
+        .replace(
+            "MINTED_LABEL = { type = \"password\", generate = true }",
+            "",
+        );
     fs::write(path, text)?;
     f.git(&["commit", "-qam", "share label"]);
     run(&f, &["fix", "--yes"], None).expect_success("policy");

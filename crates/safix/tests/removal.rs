@@ -248,6 +248,7 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     };
     let file = if let Some(source) = source {
         std::fs::write(f.repo.join("flake.nix"), people.nix(&f, source))?;
+        f.git(&["add", "--force", "flake.nix"]);
         commit(&f);
         assert!(
             harness::confined("nix")
@@ -272,7 +273,11 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     run(&["fix", "--yes"], None).expect_success("policy");
     let names = ["token", "other", "both"];
     for name in names {
-        run(&["set", "alice", name], Some("before")).expect_success("write");
+        run(
+            &["--accept-recipients", "set", "alice", name],
+            Some("before"),
+        )
+        .expect_success("write");
     }
     let removed = |identity: &str, name: &str| {
         let path = f.work.join(identity);
