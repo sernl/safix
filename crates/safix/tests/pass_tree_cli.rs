@@ -347,17 +347,26 @@ fn gopass_contract() {
 }
 
 fn check_store(tool: &'static str) {
-        cases::modes(tool, |mode| {
-            let store = Store::new(tool, mode, &json!({}));
-            cases::Cases {
-                fixture: &store.fixture,
-                target: tool,
-                env: &store.env,
-                feed: "",
-                other: &|text| store.person_stores("team/web", text),
-            }.at_address(mode, |moved| {
-                let name = if tool == "passage" { "store/team/web.age" } else { "store/team/web.gpg" };
+    cases::modes(tool, |mode| {
+        let store = Store::new(tool, mode, &json!({}));
+        cases::Cases {
+            fixture: &store.fixture,
+            target: tool,
+            env: &store.env,
+            feed: "",
+            other: &|text| store.person_stores("team/web", text),
+        }
+        .at_address(
+            mode,
+            |moved| {
+                let name = if tool == "passage" {
+                    "store/team/web.age"
+                } else {
+                    "store/team/web.gpg"
+                };
                 Fixture::relocate(&store.fixture.scratch(name), moved);
-            }, None);
-        });
+            },
+            None,
+        );
+    });
 }

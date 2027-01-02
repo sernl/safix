@@ -38,7 +38,9 @@ use std::process::Command;
 
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments == ["get"] && let Some(socket) = std::env::var_os("SAFIX_TEST_BAO_SOCKET") {
+    if arguments == ["get"]
+        && let Some(socket) = std::env::var_os("SAFIX_TEST_BAO_SOCKET")
+    {
         let mut token = std::os::unix::net::UnixStream::connect(socket)
             .unwrap_or_else(|_| refuse("no token helper"));
         std::io::copy(&mut token, &mut std::io::stdout())
@@ -271,7 +273,10 @@ fn store(arguments: &[String]) -> ! {
         }
     }
     if arguments.contains(&verb)
-        || (verb == "edit" && arguments.iter().any(|word| matches!(word.as_str(), "create" | "add")))
+        || (verb == "edit"
+            && arguments
+                .iter()
+                .any(|word| matches!(word.as_str(), "create" | "add")))
     {
         write(&mark, "reached");
         match environment("SAFIX_SHIM_FAULT").as_str() {

@@ -1719,7 +1719,13 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut refused = false;
 
     if matches!(dispatch.target, None | Some(bridge::Target::Clan)) {
-        let run = bridge::sync(&workspace, progress, dispatch.direction, &dispatch.names, dispatch.dry_run)?;
+        let run = bridge::sync(
+            &workspace,
+            progress,
+            dispatch.direction,
+            &dispatch.names,
+            dispatch.dry_run,
+        )?;
         refused |= run.refused();
         out.push_str(&render::transfer(&run));
 

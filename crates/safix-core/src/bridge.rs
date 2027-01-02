@@ -419,8 +419,12 @@ pub fn sync(
     let mut transferred = Vec::with_capacity(mappings.len());
     for mapping in mappings {
         let outcome = match mapping.direction {
-            Direction::ClanToSafix => one_import(workspace, progress, &addressing, mapping, dry_run),
-            Direction::SafixToClan => one_export(workspace, progress, &addressing, mapping, dry_run),
+            Direction::ClanToSafix => {
+                one_import(workspace, progress, &addressing, mapping, dry_run)
+            }
+            Direction::SafixToClan => {
+                one_export(workspace, progress, &addressing, mapping, dry_run)
+            }
             // Converged by `bridge_sync::converge`, reached separately from
             // the same `sync clan` dispatch; this run reports only the two
             // one-way directions.

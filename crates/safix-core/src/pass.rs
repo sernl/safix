@@ -416,8 +416,12 @@ pub(crate) fn checked_body(
         return Err(Error::StoreWriteRefused {
             target,
             address: address.to_owned(),
-            reason: String::from("the record would read back as an empty value or a different field block"),
-            remedy: String::from("Encode the value or change its trailing field lines before syncing."),
+            reason: String::from(
+                "the record would read back as an empty value or a different field block",
+            ),
+            remedy: String::from(
+                "Encode the value or change its trailing field lines before syncing.",
+            ),
         });
     }
     Ok(body)
@@ -661,7 +665,13 @@ impl Endpoint for Store {
         Store::capabilities(self)
     }
 
-    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
         self.vouch(address, existing == Existing::Present)?;
         crate::endpoint::unchanged(self, address, existing, value, fields)
     }

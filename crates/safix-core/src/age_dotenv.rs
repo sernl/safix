@@ -247,7 +247,12 @@ impl AgeDotenv {
         let (side, place) = self.declared(address)?;
         let seen = Self::ciphertext(&side.file, place)?;
         let current = self.decrypt(&side.file, place.path.clone())?;
-        if self.texts.borrow().get(&side.file).is_some_and(|before| **before != *current) {
+        if self
+            .texts
+            .borrow()
+            .get(&side.file)
+            .is_some_and(|before| **before != *current)
+        {
             return Err(Error::StoreMoved {
                 target: TARGET,
                 address: address.to_owned(),

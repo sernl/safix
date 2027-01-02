@@ -94,11 +94,23 @@ fn supported_store_contract() {
     cases::modes("ejson", |mode| {
         let mut f = Fixture::new();
         let keys = f.scratch_dir("matrix-keys");
-        let generated = harness::confined("ejson").arg("--keydir").arg(&keys).args(["keygen", "--write"]).output().unwrap();
+        let generated = harness::confined("ejson")
+            .arg("--keydir")
+            .arg(&keys)
+            .args(["keygen", "--write"])
+            .output()
+            .unwrap();
         assert!(generated.status.success());
         let public = String::from_utf8(generated.stdout).unwrap();
         f.seed_output("token", ALICE_FILE);
-        f.seed_store_mapping("ejson", "item", mode, ("alice", "token"), &json!({"file":"app.ejson", "key":"token"}), &json!({}));
+        f.seed_store_mapping(
+            "ejson",
+            "item",
+            mode,
+            ("alice", "token"),
+            &json!({"file":"app.ejson", "key":"token"}),
+            &json!({}),
+        );
         f.store_settings_are("ejson", json!({"keydir": keys}));
         cases::Cases {
             fixture: &f,
@@ -107,11 +119,19 @@ fn supported_store_contract() {
             feed: "",
             other: &|text| {
                 use std::io::Write as _;
-                let plain = serde_json::to_vec(&json!({"_public_key": public.trim(), "token":text})).unwrap();
+                let plain =
+                    serde_json::to_vec(&json!({"_public_key": public.trim(), "token":text}))
+                        .unwrap();
                 // ejson reopens its input to write ciphertext. Unlink the pipe
                 // once the reader has opened it: only ciphertext gets a file.
                 let input = f.scratch("encrypt.ejson");
-                assert!(harness::confined("mkfifo").arg(&input).status().unwrap().success());
+                assert!(
+                    harness::confined("mkfifo")
+                        .arg(&input)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
                 let mut child = harness::confined("ejson")
                     .arg("encrypt")
                     .arg(&input)
@@ -119,13 +139,21 @@ fn supported_store_contract() {
                     .stderr(std::process::Stdio::null())
                     .spawn()
                     .unwrap();
-                let mut writer = std::fs::OpenOptions::new().write(true).open(&input).unwrap();
+                let mut writer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&input)
+                    .unwrap();
                 std::fs::remove_file(&input).unwrap();
                 writer.write_all(&plain).unwrap();
                 drop(writer);
                 assert!(child.wait().unwrap().success());
                 std::fs::rename(&input, f.repo.join("app.ejson")).unwrap();
             },
-        }.at_address(mode, |moved| Fixture::relocate(&f.repo.join("app.ejson"), moved), None);
+        }
+        .at_address(
+            mode,
+            |moved| Fixture::relocate(&f.repo.join("app.ejson"), moved),
+            None,
+        );
     });
 }

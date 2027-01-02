@@ -747,9 +747,9 @@ fn affected(
     fields: &crate::model::Fields,
 ) -> bool {
     let selected = |name: &str| {
-        entries.iter().any(|entry| {
-            entry.split_once('/') == Some((side.user.as_str(), name))
-        })
+        entries
+            .iter()
+            .any(|entry| entry.split_once('/') == Some((side.user.as_str(), name)))
     };
     selected(&side.name)
         || fields.named().into_iter().any(|(_, field)| {

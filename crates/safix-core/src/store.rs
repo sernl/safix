@@ -598,8 +598,18 @@ impl Endpoint for Database {
         }))
     }
 
-    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
-        let count = self.listing()?.lines().filter(|line| *line == address).count();
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
+        let count = self
+            .listing()?
+            .lines()
+            .filter(|line| *line == address)
+            .count();
         if count != usize::from(existing == Existing::Present) {
             return Err(Error::StoreMoved {
                 target: self.target(),
@@ -670,20 +680,37 @@ impl Endpoint for Database {
     fn write_together(&mut self, writes: &[crate::endpoint::Write<'_>]) -> Vec<Result<()>> {
         // Keep saves consecutive. All rechecks precede this burst, and all
         // readbacks follow it, including those for companion records.
-        let mut results: Vec<_> = writes.iter().map(|write| {
-            let value = write.record.value.as_ref().ok_or(Error::NoValueRead)?;
-            self.write_knowing(write.address, value, &write.record.fields, write.existing == Existing::Present)?;
-            if let Some(memory) = write.memory {
-                let companion = companion_of(write.address);
-                self.write_knowing(&companion, memory, &ResolvedFields::default(), self.holds(&companion))?;
-            }
-            Ok(())
-        }).collect();
+        let mut results: Vec<_> = writes
+            .iter()
+            .map(|write| {
+                let value = write.record.value.as_ref().ok_or(Error::NoValueRead)?;
+                self.write_knowing(
+                    write.address,
+                    value,
+                    &write.record.fields,
+                    write.existing == Existing::Present,
+                )?;
+                if let Some(memory) = write.memory {
+                    let companion = companion_of(write.address);
+                    self.write_knowing(
+                        &companion,
+                        memory,
+                        &ResolvedFields::default(),
+                        self.holds(&companion),
+                    )?;
+                }
+                Ok(())
+            })
+            .collect();
         for (write, result) in writes.iter().zip(&mut results) {
             if let (Ok(()), Some(value)) = (&*result, &write.record.value) {
                 *result = self.confirm(write.address, value, &write.record.fields);
                 if let (Ok(()), Some(memory)) = (&*result, write.memory) {
-                    *result = self.confirm(&companion_of(write.address), memory, &ResolvedFields::default());
+                    *result = self.confirm(
+                        &companion_of(write.address),
+                        memory,
+                        &ResolvedFields::default(),
+                    );
                 }
             }
         }

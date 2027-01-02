@@ -401,7 +401,13 @@ fn supported_store_contract() {
         let scratch = Scratch::new("matrix");
         let mut f = harness::Fixture::new();
         f.seed_output("token", harness::ALICE_FILE);
-        f.seed_pass_mapping("item", mode, ("alice", "token"), "web", serde_json::json!({}));
+        f.seed_pass_mapping(
+            "item",
+            mode,
+            ("alice", "token"),
+            "web",
+            serde_json::json!({}),
+        );
         f.pass_store_is(&scratch.store());
         cases::Cases {
             fixture: &f,
@@ -409,6 +415,11 @@ fn supported_store_contract() {
             env: &[("GNUPGHOME".into(), scratch.gnupg().display().to_string())],
             feed: "",
             other: &|text| assert!(scratch.insert("web", text.as_bytes()).status.success()),
-        }.at_address(mode, |moved| harness::Fixture::relocate(&scratch.store().join("web.gpg"), moved), None);
+        }
+        .at_address(
+            mode,
+            |moved| harness::Fixture::relocate(&scratch.store().join("web.gpg"), moved),
+            None,
+        );
     });
 }

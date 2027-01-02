@@ -481,8 +481,17 @@ fn supported_store_contract() {
         let db = Scratch::new("matrix").unwrap();
         let mut f = harness::Fixture::new();
         f.seed_output("token", harness::ALICE_FILE);
-        f.seed_sync_mapping("item", mode, ("alice", "token"), "web", serde_json::json!({}));
-        assert!(db.run(&["mkdir", "DATABASE", "safix"], &format!("{UNLOCK}\n")).status);
+        f.seed_sync_mapping(
+            "item",
+            mode,
+            ("alice", "token"),
+            "web",
+            serde_json::json!({}),
+        );
+        assert!(
+            db.run(&["mkdir", "DATABASE", "safix"], &format!("{UNLOCK}\n"))
+                .status
+        );
         std::fs::copy(db.database(), f.kdbx()).unwrap();
         let edit = |args: &[&str]| {
             std::fs::copy(f.kdbx(), db.database()).unwrap();
@@ -496,21 +505,35 @@ fn supported_store_contract() {
             feed: &format!("{UNLOCK}\n"),
             other: &|text| {
                 std::fs::copy(f.kdbx(), db.database()).unwrap();
-                let existing = db.run(&["show", "DATABASE", "safix/web"], &format!("{UNLOCK}\n")).status;
-                let args = safix_core::store::write_arguments(Path::new("DATABASE"), "safix/web", &safix_core::endpoint::ResolvedFields::default(), existing, None, None);
+                let existing = db
+                    .run(&["show", "DATABASE", "safix/web"], &format!("{UNLOCK}\n"))
+                    .status;
+                let args = safix_core::store::write_arguments(
+                    Path::new("DATABASE"),
+                    "safix/web",
+                    &safix_core::endpoint::ResolvedFields::default(),
+                    existing,
+                    None,
+                    None,
+                );
                 assert!(db.run(&words(&args), &format!("{UNLOCK}\n{text}\n")).status);
                 std::fs::copy(db.database(), f.kdbx()).unwrap();
             },
-        }.at_address(mode, |moved| {
-            if moved {
-                edit(&["mkdir", "DATABASE", "other"]);
-                edit(&["mv", "DATABASE", "safix/web", "other"]);
-            } else {
-                edit(&["edit", "--title", "old", "DATABASE", "safix/web"]);
-            }
-        }, Some(&|| {
-            edit(&["mv", "DATABASE", "other/web", "safix"]);
-            edit(&["edit", "--title", "web", "DATABASE", "safix/old"]);
-        }));
+        }
+        .at_address(
+            mode,
+            |moved| {
+                if moved {
+                    edit(&["mkdir", "DATABASE", "other"]);
+                    edit(&["mv", "DATABASE", "safix/web", "other"]);
+                } else {
+                    edit(&["edit", "--title", "old", "DATABASE", "safix/web"]);
+                }
+            },
+            Some(&|| {
+                edit(&["mv", "DATABASE", "other/web", "safix"]);
+                edit(&["edit", "--title", "web", "DATABASE", "safix/old"]);
+            }),
+        );
     });
 }

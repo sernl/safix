@@ -361,7 +361,9 @@ impl Endpoint for Store<'_> {
     }
 
     fn check_write(&self, address: &str, record: &Record) -> Result<()> {
-        if self.kind == StoreTarget::OpenBao && record.value.as_ref().is_some_and(|value| !value.is_utf8()) {
+        if self.kind == StoreTarget::OpenBao
+            && record.value.as_ref().is_some_and(|value| !value.is_utf8())
+        {
             return Err(Error::SecretStoreValueNotText {
                 target: self.kind.word(),
                 address: address.to_owned(),

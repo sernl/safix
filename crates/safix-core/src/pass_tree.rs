@@ -55,7 +55,8 @@ use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::pass::{
-    checked_body, collect_names, companion_of, confirm_record, expanded, is_companion, nothing_at, record_from,
+    checked_body, collect_names, companion_of, confirm_record, expanded, is_companion, nothing_at,
+    record_from,
 };
 use crate::secret::Secret;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, said};
@@ -356,7 +357,13 @@ impl Endpoint for PassTree {
         }
     }
 
-    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
         self.vouch(address, existing == Existing::Present)?;
         crate::endpoint::unchanged(self, address, existing, value, fields)
     }
@@ -381,7 +388,10 @@ impl Endpoint for PassTree {
                 if !output.status.success() {
                     return Err(self.failure(address, &arguments, said(&output)));
                 }
-                if String::from_utf8_lossy(&output.stdout).lines().any(|line| line == address) {
+                if String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line == address)
+                {
                     return Err(Error::StoreMoved {
                         target: self.target(),
                         address: address.to_owned(),

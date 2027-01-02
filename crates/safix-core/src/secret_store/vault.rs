@@ -136,14 +136,18 @@ impl Kv {
     /// [`Error::SecretStoreSignedOut`] when it holds no token the server
     /// accepts, and [`Error::SecretStoreCommandFailed`] for any other refusal.
     pub(crate) fn open(kind: StoreTarget, location: &Location) -> Result<Self> {
-        let verification = if kind == StoreTarget::OpenBao && std::env::var_os("BAO_SKIP_VERIFY").is_some() {
-            ("BAO_SKIP_VERIFY", "BAO_CACERT")
-        } else {
-            ("VAULT_SKIP_VERIFY", "VAULT_CACERT")
-        };
+        let verification =
+            if kind == StoreTarget::OpenBao && std::env::var_os("BAO_SKIP_VERIFY").is_some() {
+                ("BAO_SKIP_VERIFY", "BAO_CACERT")
+            } else {
+                ("VAULT_SKIP_VERIFY", "VAULT_CACERT")
+            };
         let (skip, ca) = verification;
         if let Some(setting) = std::env::var_os(skip)
-            && !matches!(setting.to_str(), Some("" | "0" | "f" | "F" | "false" | "False" | "FALSE"))
+            && !matches!(
+                setting.to_str(),
+                Some("" | "0" | "f" | "F" | "false" | "False" | "FALSE")
+            )
         {
             return Err(Error::StoreUnusable {
                 target: kind.word(),

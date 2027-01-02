@@ -54,7 +54,11 @@ impl Cases<'_> {
         let (variable, tool, operation) = self.client();
         let mark = self.fixture.scratch("boundary");
         let _ = fs::remove_file(&mark);
-        let tool_path = if fault == "missing" { "/missing/client" } else { harness::shim() };
+        let tool_path = if fault == "missing" {
+            "/missing/client"
+        } else {
+            harness::shim()
+        };
         let mut env = harness::borrowed(self.env);
         let tool = if matches!(tool, "bw" | "op") {
             let path = env.iter().find(|(key, _)| *key == variable).unwrap().1;
@@ -93,16 +97,20 @@ impl Cases<'_> {
     }
 
     fn set(&self, text: &str) {
-        self.fixture.run_with(&["set", "alice", "token"], text).expect_success("set");
+        self.fixture
+            .run_with(&["set", "alice", "token"], text)
+            .expect_success("set");
     }
 
     fn sync(&self, word: &str) {
         self.run("sync", "").expect_success("sync").says(word);
     }
 
-
     fn row(&self, case: &str, result: &str) {
-        let provider = self.env.iter().find(|(key, _)| key == "SAFIX_TEST_PROVIDER");
+        let provider = self
+            .env
+            .iter()
+            .find(|(key, _)| key == "SAFIX_TEST_PROVIDER");
         let prefix = provider.map_or_else(String::new, |(_, name)| format!("{name}/"));
         self::result(self.target, &format!("{prefix}{case}"), result);
     }
@@ -133,7 +141,11 @@ impl Cases<'_> {
             }
         });
         ok &= self.check(&format!("{mode}/create"), || {
-            if pull { (self.other)(FIRST); } else { self.set(FIRST); }
+            if pull {
+                (self.other)(FIRST);
+            } else {
+                self.set(FIRST);
+            }
             let head = self.fixture.head();
             let plan = self.run("preview", "").expect_success("preview");
             let doc: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
@@ -151,9 +163,15 @@ impl Cases<'_> {
             assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
         });
         ok &= self.check(&format!("{mode}/change"), || {
-            if pull { (self.other)(OTHER); } else { self.set(OTHER); }
+            if pull {
+                (self.other)(OTHER);
+            } else {
+                self.set(OTHER);
+            }
             if mode == "backup" {
-                self.run("sync", "").expect_refusal("populated backup").says("conflict");
+                self.run("sync", "")
+                    .expect_refusal("populated backup")
+                    .says("conflict");
             } else {
                 self.sync(if pull { "pulled" } else { "updated" });
                 self.run("audit", "").expect_success("updated bytes");
@@ -164,10 +182,15 @@ impl Cases<'_> {
             self.set(LAST);
             if pull || pushing {
                 self.sync(if pull { "pulled" } else { "updated" });
-                self.run("audit", "").expect_success("authoritative side won");
+                self.run("audit", "")
+                    .expect_success("authoritative side won");
             } else {
-                self.run("preview", "").expect_refusal("diverged plan").says("conflict");
-                self.run("sync", "").expect_refusal("diverged").says("conflict");
+                self.run("preview", "")
+                    .expect_refusal("diverged plan")
+                    .says("conflict");
+                self.run("sync", "")
+                    .expect_refusal("diverged")
+                    .says("conflict");
                 assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(LAST));
             }
         });
@@ -202,7 +225,8 @@ impl Cases<'_> {
 
     fn refuses_changed_address(&self) {
         let head = self.fixture.head();
-        self.run("sync", "").expect_refusal("source missing or ambiguous");
+        self.run("sync", "")
+            .expect_refusal("source missing or ambiguous");
         assert_eq!(self.fixture.head(), head);
         assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(FIRST));
     }
@@ -214,7 +238,10 @@ impl Cases<'_> {
             let command = scope.spawn(|| self.run("sync", "race"));
             let start = std::time::Instant::now();
             while !mark.with_extension("read").exists() {
-                assert!(!command.is_finished() && start.elapsed().as_secs() < 30, "no read barrier");
+                assert!(
+                    !command.is_finished() && start.elapsed().as_secs() < 30,
+                    "no read barrier"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             (self.other)(OTHER);
@@ -224,7 +251,6 @@ impl Cases<'_> {
         self.set(OTHER);
         self.run("audit", "").expect_success("competing write kept");
     }
-
 
     fn probe(&self) -> bool {
         let reading = self.target == "ejson";
@@ -240,14 +266,23 @@ impl Cases<'_> {
             ("nul", "matrix-canary-nul\0suffix"),
         ] {
             ok &= self.observe(name, || {
-                if reading { (self.other)(text); } else { self.set(text); }
+                if reading {
+                    (self.other)(text);
+                } else {
+                    self.set(text);
+                }
                 let run = self.run("sync", "");
                 if run.succeeded() {
                     self.run("audit", "").expect_success("exact bytes");
-                    if reading { assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(text)); }
+                    if reading {
+                        assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(text));
+                    }
                     "exact"
                 } else {
-                    assert!(!reading && !self.fixture.scratch("boundary").exists(), "refused too late");
+                    assert!(
+                        !reading && !self.fixture.scratch("boundary").exists(),
+                        "refused too late"
+                    );
                     assert!(!matches!(name, "non-ascii"));
                     "refused before write"
                 }
@@ -267,21 +302,33 @@ impl Cases<'_> {
                     let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
                     let encrypted = pipe(
                         harness::confined("sops").args([
-                            "--config", "/dev/null", "encrypt", "--age", &self.fixture.alice,
-                            "--input-type", "yaml", "--output-type", "yaml", "/dev/stdin",
+                            "--config",
+                            "/dev/null",
+                            "encrypt",
+                            "--age",
+                            &self.fixture.alice,
+                            "--input-type",
+                            "yaml",
+                            "--output-type",
+                            "yaml",
+                            "/dev/stdin",
                         ]),
                         yaml.as_bytes(),
                     );
                     assert!(encrypted.status.success());
                     fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
                     self.fixture.git(&["add", "--", ALICE_FILE]);
-                    self.fixture.git(&["commit", "-q", "-m", "fixture: encrypted byte value"]);
+                    self.fixture
+                        .git(&["commit", "-q", "-m", "fixture: encrypted byte value"]);
                     let run = self.run("sync", "");
                     if run.succeeded() {
                         self.run("audit", "").expect_success("exact bytes");
                         "exact"
                     } else {
-                        assert!(!self.fixture.scratch("boundary").exists(), "refused too late");
+                        assert!(
+                            !self.fixture.scratch("boundary").exists(),
+                            "refused too late"
+                        );
                         "refused before write"
                     }
                 });
@@ -290,7 +337,11 @@ impl Cases<'_> {
         for fault in ["before", "during", "after", "readonly", "full", "lost"] {
             ok &= self.check(&format!("client/{fault}"), || {
                 let next = format!("matrix-canary-{fault}");
-                if reading { (self.other)(&next); } else { self.set(&next); }
+                if reading {
+                    (self.other)(&next);
+                } else {
+                    self.set(&next);
+                }
                 let run = self.run("sync", fault);
                 let mark = fs::read_to_string(self.fixture.scratch("boundary")).unwrap();
                 assert!(fault != "after" || mark == "accepted");
@@ -313,7 +364,12 @@ impl Cases<'_> {
 
 pub fn modes(target: &str, mut run: impl FnMut(&str)) {
     let mut passed = true;
-    for mode in [format!("safix-to-{target}"), format!("{target}-to-safix"), "backup".into(), "two-way".into()] {
+    for mode in [
+        format!("safix-to-{target}"),
+        format!("{target}-to-safix"),
+        "backup".into(),
+        "two-way".into(),
+    ] {
         if target != "ejson" || mode == "ejson-to-safix" {
             passed &= std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mode))).is_ok();
         }
@@ -322,5 +378,9 @@ pub fn modes(target: &str, mut run: impl FnMut(&str)) {
 }
 
 pub fn result(target: &str, case: &str, result: &str) {
-    println!("\nSTORE\t{target}\t{case}\t{}-{}\t{result}", std::env::consts::ARCH, std::env::consts::OS);
+    println!(
+        "\nSTORE\t{target}\t{case}\t{}-{}\t{result}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
 }

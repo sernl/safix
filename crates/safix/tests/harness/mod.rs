@@ -4434,7 +4434,8 @@ impl Fixture {
             std::fs::create_dir(&dir).unwrap();
             dir.join(path.file_name().unwrap())
         } else {
-            path.with_file_name("renamed").with_extension(path.extension().unwrap())
+            path.with_file_name("renamed")
+                .with_extension(path.extension().unwrap())
         };
         std::fs::rename(path, dest).unwrap();
     }
@@ -5021,7 +5022,11 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
         assert!(named == Some(shim()) || named == Some("/missing/client"));
         assert!(fixture.kdbx().is_file());
     } else {
-        assert_eq!(named, Some(card_stub()), "expected the fixture database stub");
+        assert_eq!(
+            named,
+            Some(card_stub()),
+            "expected the fixture database stub"
+        );
     }
 
     let declared = std::fs::read_to_string(fixture.work.join("keepassxc.json")).unwrap_or_default();

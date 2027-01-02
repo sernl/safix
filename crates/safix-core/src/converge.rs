@@ -298,12 +298,14 @@ pub fn converge(
 ) -> Vec<Outcome> {
     let mut legs = decisions(workspace, endpoints, links);
     if dry_run {
-        return links.iter().zip(legs).map(|(link, leg)| {
-            match endpoints.get(link.endpoint) {
+        return links
+            .iter()
+            .zip(legs)
+            .map(|(link, leg)| match endpoints.get(link.endpoint) {
                 Some(endpoint) => preview(&**endpoint, link, leg),
                 None => Outcome::NotJudged(Error::NoValueRead),
-            }
-        }).collect();
+            })
+            .collect();
     }
 
     let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
@@ -396,7 +398,12 @@ fn write_stores(
                 ) => match prepare(progress, link, leg, value, remember, drifted) {
                     Err(reason) => Outcome::Refused(reason),
                     Ok(prepared) => {
-                        if let Err(reason) = endpoint.recheck(&link.address, prepared.existing, leg.theirs.as_ref(), &leg.held) {
+                        if let Err(reason) = endpoint.recheck(
+                            &link.address,
+                            prepared.existing,
+                            leg.theirs.as_ref(),
+                            &leg.held,
+                        ) {
                             *slot = Some(Outcome::Refused(reason));
                             continue;
                         }

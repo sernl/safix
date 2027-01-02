@@ -491,8 +491,18 @@ fn supported_store_contract() {
             env: &[],
             feed: "",
             other: &|text| encrypt(&shared.path, &format!("TOKEN={text}\n"), &[&alice], false),
-        }.at_address(mode, |moved| Fixture::relocate(&shared.path, moved), Some(&|| {
-            encrypt(&shared.path, "TOKEN=first\nTOKEN=second\n", &[&alice], false);
-        }));
+        }
+        .at_address(
+            mode,
+            |moved| Fixture::relocate(&shared.path, moved),
+            Some(&|| {
+                encrypt(
+                    &shared.path,
+                    "TOKEN=first\nTOKEN=second\n",
+                    &[&alice],
+                    false,
+                );
+            }),
+        );
     });
 }

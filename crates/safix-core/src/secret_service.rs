@@ -354,28 +354,29 @@ impl SecretService {
 
     fn check_attributes(&self, address: &str) -> Result<()> {
         let side = self.declared(address)?;
-            let held = self
-                .found
-                .borrow()
-                .get(address)
-                .cloned()
-                .unwrap_or_default();
-            let extra: Vec<String> = held
-                .keys()
-                .filter(|name| !side.attributes.contains_key(*name))
-                .cloned()
-                .collect();
-            if !extra.is_empty() {
-                return Err(Error::SecretServiceNotExact {
-                    address: address.to_owned(),
-                    extra,
-                });
-            }
+        let held = self
+            .found
+            .borrow()
+            .get(address)
+            .cloned()
+            .unwrap_or_default();
+        let extra: Vec<String> = held
+            .keys()
+            .filter(|name| !side.attributes.contains_key(*name))
+            .cloned()
+            .collect();
+        if !extra.is_empty() {
+            return Err(Error::SecretServiceNotExact {
+                address: address.to_owned(),
+                extra,
+            });
+        }
         Ok(())
     }
 
     fn check_secret(&self, address: &str, value: &Secret) -> Result<()> {
-        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul() {
+        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul()
+        {
             return Err(Error::StoreWriteRefused {
                 target: self.target(),
                 address: address.to_owned(),
@@ -383,7 +384,9 @@ impl SecretService {
                     "secret-tool needs non-empty UTF-8 without NUL, at most {STORE_LIMIT} bytes; the input is {} bytes",
                     value.len(),
                 ),
-                remedy: String::from("Use a shorter text value or choose a store that carries these bytes."),
+                remedy: String::from(
+                    "Use a shorter text value or choose a store that carries these bytes.",
+                ),
             });
         }
         Ok(())
@@ -603,7 +606,13 @@ impl Endpoint for SecretService {
         }
     }
 
-    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
         crate::endpoint::unchanged(self, address, existing, value, fields)
     }
 

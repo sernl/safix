@@ -388,7 +388,9 @@ pub(crate) fn unchanged(
                 (None, None) => true,
                 _ => false,
             };
-            equal && fields.diff(&now.record.fields).is_empty() && now.record.fields.diff(fields).is_empty()
+            equal
+                && fields.diff(&now.record.fields).is_empty()
+                && now.record.fields.diff(fields).is_empty()
         }
         _ => false,
     };
@@ -402,7 +404,6 @@ pub(crate) fn unchanged(
         })
     }
 }
-
 
 /// The far side of a mapping, as the questions a convergence asks it.
 ///
@@ -437,7 +438,13 @@ pub trait Endpoint {
     ///
     /// # Errors
     /// The item moved or the new reading failed.
-    fn recheck(&self, _address: &str, _existing: Existing, _value: Option<&Secret>, _fields: &ResolvedFields) -> Result<()> {
+    fn recheck(
+        &self,
+        _address: &str,
+        _existing: Existing,
+        _value: Option<&Secret>,
+        _fields: &ResolvedFields,
+    ) -> Result<()> {
         Ok(())
     }
 
