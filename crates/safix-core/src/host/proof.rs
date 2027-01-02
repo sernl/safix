@@ -180,7 +180,7 @@ pub(super) struct Proof {
     roster: String,
     chain: BTreeMap<String, String>,
     plan: String,
-    sources: Vec<String>,
+    pub(super) sources: Vec<String>,
     directories: BTreeMap<String, String>,
     statements: BTreeMap<String, String>,
     ancestors: BTreeMap<String, String>,

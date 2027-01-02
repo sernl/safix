@@ -5,6 +5,8 @@ mod bundle;
 mod checkout;
 pub mod deploy;
 mod proof;
+mod report;
+pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 pub(crate) use proof::Policy;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
@@ -747,6 +749,16 @@ impl Host<'_> {
     }
 }
 
+fn state_root(user: bool) -> Result<PathBuf> {
+    Ok(if user {
+        home()?.join(".local/state/safix/host")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/var/db/safix")
+    } else {
+        PathBuf::from("/var/lib/safix")
+    })
+}
+
 /// Execute one host operation under an exclusive lock on the state directory.
 ///
 /// # Errors
@@ -771,13 +783,7 @@ pub fn execute(
             "--user-store requires macOS and cannot be combined with --user",
         ));
     }
-    let root = if user {
-        home()?.join(".local/state/safix/host")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from("/var/db/safix")
-    } else {
-        PathBuf::from("/var/lib/safix")
-    };
+    let root = state_root(user)?;
     if !user && !rustix::process::geteuid().is_root() && !matches!(action, Action::Status) {
         return Err(fail("machine setup needs root; for one person use --user"));
     }
@@ -842,7 +848,14 @@ pub fn execute(
     if matches!(action, Action::Forget) {
         return host.forget();
     }
-    host.apply(&config, action)
+    if matches!(action, Action::Update { .. } | Action::Receive | Action::Rollback) {
+        host.attempt("pending")?;
+        let result = host.apply(&config, action);
+        host.attempt(if result.is_ok() { "succeeded" } else { "failed" })?;
+        result
+    } else {
+        host.apply(&config, action)
+    }
 }
 
 #[cfg(test)]

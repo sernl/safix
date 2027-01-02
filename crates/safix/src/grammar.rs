@@ -940,7 +940,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
-           | host rollback|status [--user] | host remove [--user] [--yes]",
+           | host rollback [--user] | host status [--user] [--json] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",
     forms: &[
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
@@ -970,7 +970,8 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         ),
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
-        form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
+        form(&[USER_SCOPE], &[Kind::Words(&["rollback"])]),
+        form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
     ],
 };
 

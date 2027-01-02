@@ -125,7 +125,7 @@ machine status --json | jq -e --arg id "$generation" '.installation.generation =
 rm "$work/first/untracked"
 sed 's/"web"/"another"/g' "$work/header" >"$work/first/bundle.json"
 if machine update --from "$work/first"; then exit 1; fi
-sed 's/"version": 1/"version": 99/' "$work/header" >"$work/first/bundle.json"
+jq '.version = 99' "$work/header" >"$work/first/bundle.json"
 if machine update --from "$work/first"; then exit 1; fi
 cp "$work/header" "$work/first/bundle.json"
 verify

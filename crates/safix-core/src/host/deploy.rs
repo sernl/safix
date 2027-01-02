@@ -1,6 +1,6 @@
 //! Prepare a complete rollout before opening the first SSH connection.
 
-mod ssh;
+pub(super) mod ssh;
 
 use super::{Bundle, Result, Workspace, bundle, fail, proof, require, valid_address};
 use crate::{
