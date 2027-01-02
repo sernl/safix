@@ -274,6 +274,8 @@ EOF
         target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
         if safix deploy --status web --json >"$work/status"; then exit 1; fi
         jq -e '.machines[0].status == "unknown"' "$work/status"
+        target web /usr/bin/safix host remove --yes
+        target web /usr/local/bin/safix host setup web --generate-key --yes
     fi
     safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
     verify
