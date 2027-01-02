@@ -905,23 +905,27 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
     {
         return get_elsewhere(&workspace, &access, placement, &user, name);
     }
-    let Some(path) = workspace.stored_at(placement)? else {
-        return Err(Workspace::no_value_yet(&user, &name, placement).into());
-    };
 
-    access.record(
-        &Terminal,
-        access::Mode::Named,
-        &user,
-        &[name.as_str()],
-        None,
-    )?;
+    let record = || {
+        access.record(
+            &Terminal,
+            access::Mode::Named,
+            &user,
+            &[name.as_str()],
+            None,
+        )
+    };
     let (value, status) = if let Some(which) = alternate {
+        record()?;
         (
             safix_core::service_rotation::read(&workspace, &user, &name, which)?,
             0,
         )
     } else {
+        let path = workspace
+            .stored_at(placement)?
+            .ok_or_else(|| Workspace::no_value_yet(&user, &name, placement))?;
+        record()?;
         let decrypted = workspace.stored_value(placement, &path)?;
         (decrypted.value, decrypted.status)
     };
