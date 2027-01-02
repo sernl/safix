@@ -260,6 +260,25 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
 pub(super) fn host(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
+    if json::requested() {
+        if args.words != ["status"] {
+            return Err(args.usage());
+        }
+        args.finish()?;
+        host::secure_cli(user, &Action::Status)?;
+        #[derive(Serialize)]
+        struct StatusReport {
+            #[serde(flatten)]
+            envelope: json::Envelope,
+            #[serde(flatten)]
+            state: host::HostStatus,
+        }
+        json::emit(&StatusReport {
+            envelope: json::Envelope::new("host-status/1", true),
+            state: host::status(user)?,
+        });
+        return Ok(ExitCode::SUCCESS);
+    }
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
     let forget = args.words == ["trust"] && args.flag("--forget");
     let subject = args.words.get(1).map(|word| (*word).to_owned());

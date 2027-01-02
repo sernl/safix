@@ -15,7 +15,7 @@ use crate::digest::sha256_hex;
 use crate::install::{self, CheckMode, Delivery, Manifest, Options, Phase};
 use crate::progress::{Progress, Silent, log};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 pub(super) const LIMIT: u64 = 512 * 1024 * 1024;
 const HEADER: &str = "bundle.json";
 const MANIFEST: &str = "manifest.json";
@@ -38,6 +38,8 @@ struct Header {
     manifest_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     proof: Option<Box<super::proof::Proof>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sources: Option<Vec<String>>,
 }
 
 pub(super) struct Bundle {
@@ -135,6 +137,7 @@ impl Bundle {
             accept_hibernation: resolved.accept_hibernation,
             manifest_sha256: String::new(),
             proof: None,
+            sources: None,
         };
         Ok(Self {
             header,
@@ -178,6 +181,17 @@ impl Bundle {
         read: impl Fn(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         self.header.proof = proof.map(Box::new);
+        if self.header.proof.is_none() {
+            self.header.sources = Some(
+                self.manifest
+                    .secrets
+                    .iter()
+                    .map(|entry| entry.sops_file.to_string_lossy().into_owned())
+                    .collect(),
+            );
+        } else {
+            self.header.version = 1;
+        }
         let mut names = BTreeMap::<String, String>::new();
         for entry in &mut self.manifest.secrets {
             let path = &mut entry.sops_file;
@@ -252,6 +266,26 @@ impl Bundle {
                 &entry.reload_units,
             );
         }
+    }
+
+    pub(super) fn entries(&self) -> Result<Option<BTreeMap<String, String>>> {
+        let Some(sources) = self.proof().map(|proof| &proof.sources).or(self.header.sources.as_ref()) else {
+            return Ok(None);
+        };
+        if sources.len() != self.manifest.secrets.len() {
+            return Err(fail("bundle source count does not match its entries"));
+        }
+        let mut entries = BTreeMap::new();
+        for (entry, path) in self.manifest.secrets.iter().zip(sources) {
+            if matches!(entry.needed_for, Phase::Initrd | Phase::Bootloader) {
+                continue;
+            }
+            let digest = entry.sops_file.to_string_lossy();
+            if path.is_empty() || entries.insert(path.clone(), digest.to_string()).is_some_and(|old| old != digest) {
+                return Err(fail("inconsistent bundle source path"));
+            }
+        }
+        Ok(Some(entries))
     }
 
     fn validate(&mut self) -> Result<()> {
@@ -535,8 +569,13 @@ impl Bundle {
             }
             fail("unrecognized bundle header; check the safix version")
         })?;
-        if header.version != VERSION {
+        if !matches!(header.version, 1 | VERSION) {
             return Err(unsupported(header.version));
+        }
+        if (header.version == VERSION) != header.sources.is_some()
+            || (header.sources.is_some() && header.proof.is_some())
+        {
+            return Err(fail("inconsistent source paths in bundle header"));
         }
         let bytes = read(MANIFEST)?;
         if sha256_hex(&bytes) != header.manifest_sha256 {
@@ -608,6 +647,8 @@ impl Bundle {
 
     pub(super) fn attach(&mut self, proof: super::proof::Proof) -> Result<()> {
         self.verified = Some(proof.verify(self, &self.documents, false)?);
+        self.header.version = 1;
+        self.header.sources = None;
         self.header.proof = Some(Box::new(proof));
         Ok(())
     }
