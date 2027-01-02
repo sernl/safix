@@ -60,10 +60,25 @@
     clippy::too_many_lines
 )]
 
+#[path = "support/store_cases.rs"]
+mod cases;
 mod harness;
+#[path = "support/password_manager.rs"]
+mod manager;
 
 use harness::{ALICE_FILE, BW_FIXTURE_PASSWORD, Fixture, Run};
 use serde_json::{Value, json};
+
+#[test]
+fn supported_store_contract() {
+    manager::matrix("bitwarden", false);
+}
+
+#[test]
+#[ignore = "isolated Vaultwarden or protected test account only"]
+fn live_store_contract() {
+    manager::matrix("bitwarden", true);
+}
 
 /// The master password the locked-client runs type, as a person types it.
 const UNLOCK: &str = "fixture-vault-master-password\n";

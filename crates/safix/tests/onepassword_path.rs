@@ -36,10 +36,25 @@
     clippy::too_many_lines
 )]
 
+#[path = "support/store_cases.rs"]
+mod cases;
 mod harness;
+#[path = "support/password_manager.rs"]
+mod manager;
 
 use harness::{ALICE_FILE, Fixture, real_sops, shim};
 use serde_json::json;
+
+#[test]
+fn supported_store_contract() {
+    manager::matrix("1password", false);
+}
+
+#[test]
+#[ignore = "protected test vault only"]
+fn live_store_contract() {
+    manager::matrix("1password", true);
+}
 
 /// The vault every mapping in this suite names.
 ///
