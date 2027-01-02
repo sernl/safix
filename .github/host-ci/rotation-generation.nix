@@ -18,7 +18,11 @@ let
       };
   vault = source.lib.mkVault {
     inherit root;
-    modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
+    modules = [
+      {
+        flake.safix.declarationFile = /. + builtins.unsafeDiscardStringContext (toString root) + "/safix.toml";
+      }
+    ];
   };
   package = source.packages.${platform}.safix-standalone;
   account = if mac then builtins.getEnv "USER" else "alice";
