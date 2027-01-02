@@ -6,11 +6,7 @@ let
   pkgs = nixpkgs.legacyPackages.${platform};
   mac = pkgs.stdenv.isDarwin;
   initial = builtins.getEnv "PROJECT" == "";
-  root = builtins.path {
-    name = "rotation-ciphertexts";
-    path = /. + builtins.getEnv "PROJECT";
-    filter = path: _: baseNameOf path != ".git";
-  };
+  root = /. + builtins.getEnv "PROJECT";
   vault = source.lib.mkVault {
     inherit root;
     modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
