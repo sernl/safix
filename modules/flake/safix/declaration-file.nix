@@ -1034,6 +1034,7 @@ let
                 builtins.elem k [
                   "verify"
                   "uses"
+                  "create"
                   "change"
                   "retire"
                   "unattended"
@@ -1058,6 +1059,7 @@ let
                 else
                   shaped.entry
               ) (strings file at "generate.service.uses" (s.uses or [ ]));
+              create = optional s "create" (string file at "generate.service.create");
               change = optional s "change" (string file at "generate.service.change");
               retire = optional s "retire" (string file at "generate.service.retire");
               unattended = flag file at "generate.service.unattended" (s.unattended or false);

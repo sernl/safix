@@ -192,6 +192,8 @@ pub enum Decision {
 struct Record {
     version: u8,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    creating: bool,
     binding: String,
     audience: String,
     digest: String,
@@ -275,6 +277,7 @@ impl Record {
         Ok(Self {
             version: credential::version(entry),
             phase,
+            creating: false,
             binding: binding(entry),
             audience: audience(ws, entry)?,
             digest: age_audience::ciphertext_digest(&bytes),
@@ -308,7 +311,10 @@ impl Record {
             });
         }
         let record: Self = serde_json::from_slice(text).map_err(|_| invalid())?;
-        if record.version != credential::version(entry) || record.binding != binding(entry) {
+        if record.version != credential::version(entry)
+            || record.binding != binding(entry)
+            || (record.creating && record.phase != Phase::Pending)
+        {
             return Err(invalid());
         }
         Ok(record)
@@ -413,11 +419,12 @@ pub(crate) fn rewrap(ws: &Workspace, progress: &dyn Progress) -> Result<()> {
         }
         // A declined SOPS update must not widen access to the companion alone.
         let file = ws.vault_absolute(&entry.file)?;
-        if entry.format != Format::Age {
+        if entry.format != Format::Age && (!record.creating || file.exists()) {
             set::refuse_recipient_drift(ws, &entry.file, &file)?;
         }
         let value = record.open(entry, None)?;
-        let sealed = Record::seal(ws, entry, &value, record.phase)?;
+        let mut sealed = Record::seal(ws, entry, &value, record.phase)?;
+        sealed.creating = record.creating;
         let encoded = serde_json::to_string(&sealed).map_err(|_| invalid())?;
         age_audience::write(ws, &relative, &encoded)?;
         note(
@@ -499,6 +506,7 @@ impl Rotation<'_> {
             .service
             .retire
             .as_ref()
+            .filter(|_| !old.is_empty())
             .map(|_| Record::prepare(self.ws, self.user, entry, old, Phase::Previous))
             .transpose()?;
         let generator = entry.generator.as_ref().ok_or_else(invalid)?;
@@ -508,6 +516,28 @@ impl Rotation<'_> {
             note(self.progress, &Phase::Previous.notice(self.user, self.name));
         }
         Ok(())
+    }
+
+    fn abandon(&self, accepted: Accepted) -> Result<bool> {
+        match accepted {
+            Accepted::None => Err(fail(
+                "Cannot abandon the first credential: there is no working old credential. Finish creation instead.",
+            )),
+            Accepted::Old => {
+                self.publish(Files::new(), None, true)?;
+                note(
+                    self.progress,
+                    "Only the old credential works. Removed the pending candidate.",
+                );
+                Ok(false)
+            }
+            Accepted::New => Err(fail(
+                "Cannot abandon: the service accepts only the new credential.",
+            )),
+            Accepted::Both => Err(fail(
+                "Cannot abandon: the service accepts both credentials.",
+            )),
+        }
     }
 
     fn resume(&self, current: &[Secret], decision: Option<Decision>) -> Result<bool> {
@@ -520,13 +550,17 @@ impl Rotation<'_> {
             }
             None => {
                 let value = self.scripts.mint(current)?;
-                let pending =
+                let mut pending =
                     Record::prepare(self.ws, self.user, self.entry, &value, Phase::Pending)?;
+                pending.creating = current.is_empty();
                 self.publish(Files::new(), Some(&pending), false)?;
                 Record::load(self.ws, self.entry)?.ok_or_else(invalid)?
             }
             Some(record) => record,
         };
+        if record.creating != current.is_empty() {
+            return Err(invalid());
+        }
         if record.phase == Phase::Previous && decision.is_none() {
             note(self.progress, &Phase::Previous.notice(self.user, self.name));
             return Ok(false);
@@ -549,26 +583,11 @@ impl Rotation<'_> {
             }
             let mut accepted = self.scripts.verify(current, &other)?;
             if decision == Some(Decision::Abandon) {
-                match accepted {
-                    Accepted::Old => {
-                        self.publish(Files::new(), None, true)?;
-                        note(
-                            self.progress,
-                            "Only the old credential works. Removed the pending candidate.",
-                        );
-                        return Ok(false);
-                    }
-                    Accepted::New => {
-                        return Err(fail(
-                            "Cannot abandon: the service accepts only the new credential.",
-                        ));
-                    }
-                    Accepted::Both => {
-                        return Err(fail(
-                            "Cannot abandon: the service accepts both credentials.",
-                        ));
-                    }
-                }
+                return self.abandon(accepted);
+            }
+            if accepted == Accepted::None {
+                let create = self.service.create.as_deref().ok_or_else(invalid)?;
+                accepted = self.scripts.mutate(create, current, &other)?;
             }
             if accepted == Accepted::Old
                 && let Some(change) = &self.service.change
@@ -581,7 +600,7 @@ impl Rotation<'_> {
                 }
                 accepted = self.scripts.mutate(change, current, &other)?;
             }
-            let expected = if self.service.retire.is_none() {
+            let expected = if current.is_empty() || self.service.retire.is_none() {
                 Accepted::New
             } else {
                 Accepted::Both
@@ -638,9 +657,12 @@ pub(crate) fn rotate(
     }
     set::refuse_bad_repository_state(ws, &[(ws.vault_root(), &companion)])?;
     journal::require_committed(ws, &companion)?;
-    let current = credential::names(name, generator)
-        .map(|output| credential::current(ws, ws.resolve(user, output)?))
-        .collect::<Result<Vec<_>>>()?;
+    let current = credential::load(ws, user, name, generator)?;
+    if current.is_empty() && service.create.is_none() {
+        return Err(fail(format!(
+            "Seed the current service credential with safix set {user} {name} or declare generate.service.create."
+        )));
+    }
     let scripts = Scripts::new(ws, user, name, generator, service)?;
     Rotation {
         ws,

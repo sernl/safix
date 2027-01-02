@@ -196,6 +196,9 @@ fn canonical(record: &Generator) -> String {
         for authority in &service.uses {
             field(&mut out, "service.uses", authority);
         }
+        if let Some(create) = &service.create {
+            field(&mut out, "service.create", create);
+        }
     }
 
     count(&mut out, "runtimeInputs", record.runtime_inputs.len());

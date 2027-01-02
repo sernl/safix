@@ -52,6 +52,7 @@ enum Runner {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Accepted {
+    None,
     Old,
     New,
     Both,
@@ -99,7 +100,11 @@ impl<'a> Scripts<'a> {
                             "First finish rotating {user} {owner} before using it as an authority."
                         )));
                     }
-                    super::credential::current(ws, entry)
+                    super::credential::current(ws, entry)?.ok_or_else(|| {
+                        fail(format!(
+                            "Store the authority with safix set {user} {key} before rotating."
+                        ))
+                    })
                 })
                 .collect::<Result<_>>()?,
             runner,
@@ -242,9 +247,10 @@ impl<'a> Scripts<'a> {
         let (ok, word) = self.call(&self.service.verify, old, new, false)?;
         let answer = word.expose();
         match (ok, answer.strip_suffix(b"\n").unwrap_or(answer)) {
-            (true, b"old") => Ok(Accepted::Old),
+            (true, b"none") if old.is_empty() => Ok(Accepted::None),
+            (true, b"old") if !old.is_empty() => Ok(Accepted::Old),
             (true, b"new") => Ok(Accepted::New),
-            (true, b"both") => Ok(Accepted::Both),
+            (true, b"both") if !old.is_empty() => Ok(Accepted::Both),
             _ => Err(fail(
                 "Unknown service state. Check connectivity and verify both credentials, then retry safix rotate.",
             )),

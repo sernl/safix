@@ -14,6 +14,7 @@ It does not cover the Rust API.
 ### Added
 
 - Rotate key pairs as a unit, including the public half, and recover each part with `safix get --pending` or `--previous`.
+- Declare `generate.service.create` to install a first credential after saving it, and `uses` to authorize service calls with a separate secret.
 
 ## [0.10.1] — 2027-01-02
 

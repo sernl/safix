@@ -1248,11 +1248,9 @@ let
                 else
                   entry.generator
                   // {
-                    service =
-                      if (entry.generator.service.uses or [ ]) == [ ] then
-                        removeAttrs entry.generator.service [ "uses" ]
-                      else
-                        entry.generator.service;
+                    service = lib.filterAttrs (
+                      k: v: !(k == "uses" && v == [ ] || k == "create" && v == null)
+                    ) entry.generator.service;
                   }
               )
               // {
@@ -1561,6 +1559,7 @@ let
                     || g.dependencies != [ ]
                     || lib.any (k: !(p ? ${k}) || lib.elem k (outputsOf n)) uses
                     || lib.length uses != lib.length (lib.unique (map (builtins.replaceStrings [ "-" ] [ "_" ]) uses))
+                    || (g.network && s ? create)
                     || (g.network && s.retire == null)
                     || (!g.network && s.change == null)
                   )

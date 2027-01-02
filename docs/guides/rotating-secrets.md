@@ -184,6 +184,12 @@ For a separate administrator password, add `uses = ["ADMIN"]` to the service tab
 Give the administrator credential to the rotating person, not the machines that use the login.
 Changing the administrator password does not regenerate this credential.
 
+For an empty entry, declare a `create` script alongside `change` before running `safix rotate`.
+Safix commits the first candidate before calling `verify` without old files.
+Return `none` only for confirmed absence, `new` when that candidate works, and exit unsuccessfully for anything uncertain.
+Only `none` triggers `create`; after a lost reply retry the same command, not a manual installation.
+There is no old credential to retain or fall back to.
+
 ### PostgreSQL with one login
 
 Start with a [project without Nix](../tutorials/first-secret-without-nix.md), a disposable PostgreSQL server on `127.0.0.1:5432`, and Python 3 with `psycopg2` installed for the system interpreter.

@@ -837,6 +837,8 @@ retire = "exit 1"
         f.run(GET).expect_refusal("unpromoted first credential");
         let pending = token(&f, PENDING);
         assert!(!f.repo.join(STAMP).exists());
+        api.run_refused(&f, ABANDON);
+        assert!(token(&f, PENDING).eq(&pending));
         api.run(&f, ROTATE, None);
         assert!(token(&f, GET).eq(&pending));
         assert_eq!(api.changes, 1);
@@ -844,4 +846,21 @@ retire = "exit 1"
         f.run(PREVIOUS)
             .expect_refusal("first credential has no previous value");
     }
+}
+
+#[test]
+fn empty_login_without_creation_never_enters_the_service() {
+    let f = project(
+        r#"type = "hex"
+[profiles.default.TOKEN.generate.service]
+verify = "echo none"
+change = "exit 1"
+"#,
+        "",
+        "",
+    );
+    f.run(ROTATE)
+        .expect_refusal("cannot initialize without create")
+        .says("safix set");
+    assert!(!f.repo.join(RECORD).exists());
 }

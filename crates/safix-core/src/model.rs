@@ -295,6 +295,9 @@ pub struct Service {
     /// Additional credentials for service calls, never generator dependencies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
+    /// Install an initial credential after verifying its absence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create: Option<String>,
     /// Install the candidate, absent when the generator issues it.
     pub change: Option<String>,
     /// Observe the service without mutating it.

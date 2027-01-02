@@ -10,6 +10,7 @@ type = "hex"
 
 [profiles.default.API_TOKEN.generate.service]
 uses = ["ADMIN"]
+create = "exit 1"
 verify = "echo old"
 change = "cat > /dev/null < \"$new\""
 retire = "true"

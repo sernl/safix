@@ -313,6 +313,10 @@ let
                 description = "Authorities read only by service calls, not by the generator.";
               };
               verify = lib.mkOption { type = lib.types.nonEmptyStr; };
+              create = lib.mkOption {
+                type = lib.types.nullOr lib.types.nonEmptyStr;
+                default = null;
+              };
               change = lib.mkOption {
                 type = lib.types.nullOr lib.types.nonEmptyStr;
                 default = null;

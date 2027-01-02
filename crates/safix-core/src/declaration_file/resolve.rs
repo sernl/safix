@@ -780,6 +780,10 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
             || (generator.network && service.retire.is_none())
             || (!generator.network && service.change.is_none())
             || service.verify.is_empty()
+            || service
+                .create
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || generator.network)
             || service.change.as_ref().is_some_and(String::is_empty)
             || service.retire.as_ref().is_some_and(String::is_empty)
             || service.runtime_inputs.iter().any(String::is_empty)

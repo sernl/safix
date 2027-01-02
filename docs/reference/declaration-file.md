@@ -412,6 +412,10 @@ Only service scripts receive the corresponding `$use_<name>` paths, not the gene
 Authorities must be held, distinct from each other and from the outputs, committed and free of outstanding rotation.
 `verify` must print `old`, `new` or `both` and exit successfully; `change` installs the candidate, and optional `retire` revokes the previous credential after deployment.
 The scripts receive read-once file paths `$old` and `$new`, their own `runtime_inputs` and a separate `network` grant, off by default.
+With `create`, the first rotation commits the candidate before contacting the service.
+There is no `$old`; return `none` only after verifying absence or `new` if the candidate already works.
+After `none` safix calls `create` and requires `new` before promotion.
+A generator with network access cannot use `create`: issuance must not precede the commit.
 A `command` generator can read `$old`; giving the generator itself network access requires `retire` and permits omitting `change` for server-issued tokens.
 See [Rotating secrets](../guides/rotating-secrets.md#change-a-password-at-the-service) for setup, script requirements and recovery.
 

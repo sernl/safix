@@ -103,7 +103,7 @@ pub(super) fn unpack(
     Ok(values)
 }
 
-pub(super) fn current(ws: &Workspace, entry: &Placement) -> Result<Secret> {
+pub(super) fn current(ws: &Workspace, entry: &Placement) -> Result<Option<Secret>> {
     let path = entry.public.as_ref().unwrap_or(&entry.file);
     for member in [path, &entry.stamp_record, &entry.definition_record]
         .into_iter()
@@ -112,9 +112,9 @@ pub(super) fn current(ws: &Workspace, entry: &Placement) -> Result<Secret> {
         set::refuse_bad_repository_state(ws, &[(ws.vault_root(), member)])?;
         journal::require_committed(ws, member)?;
     }
-    let file = ws.stored_at(entry)?.ok_or_else(|| {
-        fail("Seed the current service credential with safix set before adding service scripts.")
-    })?;
+    let Some(file) = ws.stored_at(entry)? else {
+        return Ok(None);
+    };
     if entry.public.is_none() {
         if let Some(record) = &entry.audience_record {
             let expected = age_audience::line(
@@ -130,11 +130,40 @@ pub(super) fn current(ws: &Workspace, entry: &Placement) -> Result<Secret> {
             set::refuse_recipient_drift(ws, &entry.file, &file)?;
         }
     }
+    if entry.public.is_none()
+        && !entry.key.is_empty()
+        && let Some(text) = ws.read_vault_relative(&entry.file)?
+        && crate::sops::document::keys_of(&text)?
+            .get(&entry.key)
+            .is_none_or(|state| state.empty)
+    {
+        return Ok(None);
+    }
     let current = ws.stored_value(entry, &file)?;
     if current.status != 0 || current.value.is_empty() || current.value.contains_nul() {
         return Err(invalid());
     }
-    Ok(current.value)
+    Ok(Some(current.value))
+}
+
+pub(super) fn load(
+    ws: &Workspace,
+    user: &str,
+    name: &str,
+    generator: &Generator,
+) -> Result<Vec<Secret>> {
+    let mut values = Vec::new();
+    for output in names(name, generator) {
+        if let Some(value) = current(ws, ws.resolve(user, output)?)? {
+            values.push(value);
+        }
+    }
+    if !values.is_empty() && values.len() != generator.files.len().saturating_add(1) {
+        return Err(fail(
+            "Only part of the current credential is stored. Restore the complete credential before rotating.",
+        ));
+    }
+    Ok(values)
 }
 
 pub(super) fn promote(
