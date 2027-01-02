@@ -178,12 +178,34 @@ pub(super) fn insertion(text: &str) -> Option<(usize, &str, &'static str)> {
         }
         let tail = tokens.get(i.checked_add(1)?..)?;
         let (anchor, prefix) = match tail {
-            [dot, name, next, ..] if dot.text == "." && name.text == "safix" && next.text == "." => (token, "flake.safix."),
-            [dot, name, eq, open, ..] if dot.text == "." && name.text == "safix" && eq.text == "=" && open.text == "{" => (token, "  "),
-            [eq, open, name, assign, set, ..] if eq.text == "=" && open.text == "{" && name.text == "safix" && assign.text == "=" && set.text == "{" => (name, "  "),
+            [dot, name, next, ..]
+                if dot.text == "." && name.text == "safix" && next.text == "." =>
+            {
+                (token, "flake.safix.")
+            }
+            [dot, name, eq, open, ..]
+                if dot.text == "."
+                    && name.text == "safix"
+                    && eq.text == "="
+                    && open.text == "{" =>
+            {
+                (token, "  ")
+            }
+            [eq, open, name, assign, set, ..]
+                if eq.text == "="
+                    && open.text == "{"
+                    && name.text == "safix"
+                    && assign.text == "="
+                    && set.text == "{" =>
+            {
+                (name, "  ")
+            }
             _ => continue,
         };
-        let line = text.get(..anchor.start)?.rsplit_once('\n').map_or(0, |(before, _)| before.len().saturating_add(1));
+        let line = text
+            .get(..anchor.start)?
+            .rsplit_once('\n')
+            .map_or(0, |(before, _)| before.len().saturating_add(1));
         let indent = text.get(line..anchor.start)?;
         if !indent.trim().is_empty() {
             continue;
@@ -193,7 +215,11 @@ pub(super) fn insertion(text: &str) -> Option<(usize, &str, &'static str)> {
         }
         let (field, _) = text.get(anchor.start..)?.split_once('\n')?;
         if matches!(field.trim(), "flake.safix = {" | "safix = {") {
-            return Some((anchor.start.checked_add(field.len())?.checked_add(1)?, indent, prefix));
+            return Some((
+                anchor.start.checked_add(field.len())?.checked_add(1)?,
+                indent,
+                prefix,
+            ));
         }
     }
     None

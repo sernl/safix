@@ -132,7 +132,11 @@ impl Workspace {
     ///
     /// # Errors
     /// Refuses unverifiable files, after giving the recovery command.
-    pub fn discover_reading(nix: Nix, options: crate::signing::Options, progress: &dyn crate::Progress) -> Result<Self> {
+    pub fn discover_reading(
+        nix: Nix,
+        options: crate::signing::Options,
+        progress: &dyn crate::Progress,
+    ) -> Result<Self> {
         let ws = Self::discover_roots(nix)?;
         if let Some(notice) = crate::service_rotation::edit_notice(&ws)? {
             crate::progress::note(progress, notice);
@@ -144,14 +148,20 @@ impl Workspace {
     ///
     /// # Errors
     /// Refuses concurrent changes or unverifiable declarations.
-    pub fn discover_edit(nix: Nix, options: crate::signing::Options, progress: &dyn crate::Progress) -> Result<Self> {
+    pub fn discover_edit(
+        nix: Nix,
+        options: crate::signing::Options,
+        progress: &dyn crate::Progress,
+    ) -> Result<Self> {
         let ws = Self::discover_roots(nix.clone())?;
         let guard = crate::service_rotation::acquire(&ws)?;
         let mut fresh = if let Some((action, landed)) = &guard.recovered {
             crate::progress::note(progress, action.outcome(*landed));
             let recovered = Self::discover_roots(nix)?;
             if recovered.vault_root() != ws.vault_root() {
-                return Err(crate::service_rotation::fail("Vault location changed during recovery."));
+                return Err(crate::service_rotation::fail(
+                    "Vault location changed during recovery.",
+                ));
             }
             recovered
         } else {

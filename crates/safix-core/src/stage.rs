@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use crate::service_rotation::fail as refuse;
 use crate::merge::{Files, Repo};
+use crate::service_rotation::fail as refuse;
 use crate::{DeclarationSource, Progress, Result, Workspace, service_rotation, signing};
 
 pub(crate) struct Stage {

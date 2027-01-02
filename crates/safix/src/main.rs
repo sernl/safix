@@ -646,16 +646,18 @@ fn workspace() -> Result<Workspace, Refusal> {
 fn discover(rotating: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
     let nix = NIX.get().cloned().unwrap_or_default();
-    let options =
-        safix_core::signing::Options {
-            allow_older: ALLOW_OLDER.get().is_some(),
-            accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
-            unattended: UNATTENDED.get().copied().unwrap_or_default(),
-            scope: VERIFY.get().copied().unwrap_or_default(),
-        };
+    let options = safix_core::signing::Options {
+        allow_older: ALLOW_OLDER.get().is_some(),
+        accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
+        unattended: UNATTENDED.get().copied().unwrap_or_default(),
+        scope: VERIFY.get().copied().unwrap_or_default(),
+    };
     let workspace = match COMMAND.get().map(String::as_str) {
         Some("add") => Workspace::discover_edit(nix, options, &Terminal),
-        Some("get" | "view" | "run" | "env" | "credential" | "log" | "audit" | "bundle" | "deploy" | "install" | "upload") => Workspace::discover_reading(nix, options, &Terminal),
+        Some(
+            "get" | "view" | "run" | "env" | "credential" | "log" | "audit" | "bundle" | "deploy"
+            | "install" | "upload",
+        ) => Workspace::discover_reading(nix, options, &Terminal),
         _ if rotating => Workspace::discover_rotation(nix, options),
         _ => Workspace::discover_for(nix, options),
     }?

@@ -4,7 +4,9 @@ mod entry;
 use crate::declaration_file::edit;
 use crate::model::TypedKind;
 use crate::progress::{Progress, note};
-use crate::{Error, Result, Workspace, declaration, generate, service_rotation, set, signing, stage::Stage};
+use crate::{
+    Error, Result, Workspace, declaration, generate, service_rotation, set, signing, stage::Stage,
+};
 use entry::Entry;
 
 /// Public declaration metadata. A supplied value travels only through `ValueSource`.
@@ -37,10 +39,20 @@ pub struct Request {
 // Only the digest of the public arguments enters the local recovery record.
 fn fingerprint(ws: &Workspace, r: &Request) -> Result<String> {
     let bytes = serde_json::to_vec(&(
-        ws.profile(), &r.user, &r.key, &r.description, &r.rotation, &r.readers,
-        &r.machines, r.kind.map(TypedKind::as_str), &r.options, &r.public,
-        r.no_value, r.allow_disk_staging,
-    )).map_err(|_| invalid("cannot encode declaration arguments"))?;
+        ws.profile(),
+        &r.user,
+        &r.key,
+        &r.description,
+        &r.rotation,
+        &r.readers,
+        &r.machines,
+        r.kind.map(TypedKind::as_str),
+        &r.options,
+        &r.public,
+        r.no_value,
+        r.allow_disk_staging,
+    ))
+    .map_err(|_| invalid("cannot encode declaration arguments"))?;
     Ok(crate::digest::sha256_hex(&bytes))
 }
 
@@ -137,9 +149,14 @@ pub fn run(
     interaction: &mut dyn generate::Interaction,
     request: &Request,
 ) -> Result<i32> {
-    let guard = ws.rotation_guard.as_ref().ok_or_else(|| invalid("open an editing session first"))?;
+    let guard = ws
+        .rotation_guard
+        .as_ref()
+        .ok_or_else(|| invalid("open an editing session first"))?;
     let action = service_rotation::Edit::Add(fingerprint(ws, request)?);
-    if let Some((completed, true)) = &guard.recovered && completed == &action {
+    if let Some((completed, true)) = &guard.recovered
+        && completed == &action
+    {
         note(progress, "already added, completed just now");
         next(ws, progress, request, &entry::name(&request.key)?);
         return Ok(0);
@@ -162,7 +179,9 @@ pub fn run(
     let fresh = &mut stage.workspace;
     let path = fresh.absolute(file)?;
     if fresh.read_relative(file)?.as_deref() != Some(&original) {
-        return Err(invalid("the declaration changed while preparing the edit; retry"));
+        return Err(invalid(
+            "the declaration changed while preparing the edit; retry",
+        ));
     }
     edit::atomic_write(&path, &edited)?;
     let explain = |_: &Error| {
@@ -178,7 +197,9 @@ pub fn run(
         || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
         || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()
     {
-        return Err(invalid("the edited declaration does not resolve to the requested entry"));
+        return Err(invalid(
+            "the edited declaration does not resolve to the requested entry",
+        ));
     }
     require_tools(fresh, request, &entry.name)?;
     if let Some(session) = &ws.signed {

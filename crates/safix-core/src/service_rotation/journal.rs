@@ -77,11 +77,17 @@ pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
     } else {
         dir
     };
-    let Some(bytes) = optional(&git.join("safix-rotation.json"))? else { return Ok(None) };
+    let Some(bytes) = optional(&git.join("safix-rotation.json"))? else {
+        return Ok(None);
+    };
     let record: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
     Ok(record.edit.map(|p| match p.action {
-        Edit::Add(_) => "Interrupted addition. Repeat safix add with the same arguments to recover.",
-        Edit::Remove => "Interrupted removal. Repeat safix removeuser with the same arguments to recover.",
+        Edit::Add(_) => {
+            "Interrupted addition. Repeat safix add with the same arguments to recover."
+        }
+        Edit::Remove => {
+            "Interrupted removal. Repeat safix removeuser with the same arguments to recover."
+        }
     }))
 }
 
@@ -241,7 +247,9 @@ impl Guard {
             && let Some(bytes) = optional(&self.marker)?
         {
             let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
-            if let Some(edit) = &journal.edit && !edit.declarations.is_empty() {
+            if let Some(edit) = &journal.edit
+                && !edit.declarations.is_empty()
+            {
                 undo_vault_commit(ws, edit, &journal.changes)?;
             }
             self.finish(ws, &journal, progress, true)?;
@@ -467,12 +475,7 @@ impl Guard {
             repo.run(&reset)?;
             for (path, bytes) in restore {
                 let target = beneath(repo.root, &path, false)?;
-                install(
-                    &target,
-                    bytes.as_deref(),
-                    &tmp,
-                    repo.root,
-                )?;
+                install(&target, bytes.as_deref(), &tmp, repo.root)?;
             }
         }
         Ok(landed || published == Some(true))
@@ -480,18 +483,28 @@ impl Guard {
 }
 
 fn outer_temp(repo: &Repo<'_>) -> Result<PathBuf> {
-    Ok(PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?).join("safix-declarations.tmp"))
+    Ok(
+        PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?)
+            .join("safix-declarations.tmp"),
+    )
 }
 
 // A rejected outer commit must not leave a new vault tip. Move the ref only
 // if it is still our one commit, then let the normal journal repair the files.
-fn undo_vault_commit(ws: &Workspace, edit: &Publication, changes: &BTreeMap<String, Change>) -> Result<()> {
+fn undo_vault_commit(
+    ws: &Workspace,
+    edit: &Publication,
+    changes: &BTreeMap<String, Change>,
+) -> Result<()> {
     let repo = Repo::vault(ws);
     let head = repo.git.head_oid(repo.root)?;
     if head == edit.vault_head || changes.is_empty() {
         return Ok(());
     }
-    let outer = Repo { git: ws.git(), root: ws.root() };
+    let outer = Repo {
+        git: ws.git(),
+        root: ws.root(),
+    };
     for (path, change) in &edit.declarations {
         if digest(committed(&outer, path)?.as_deref()) != change.before {
             return Err(changed(path));
@@ -501,7 +514,10 @@ fn undo_vault_commit(ws: &Workspace, edit: &Publication, changes: &BTreeMap<Stri
         return Err(conflict());
     }
     let diff = repo.text(&["diff", "--name-only", "-z", "HEAD^", "HEAD"])?;
-    if !diff.split_terminator('\0').eq(changes.keys().map(String::as_str)) {
+    if !diff
+        .split_terminator('\0')
+        .eq(changes.keys().map(String::as_str))
+    {
         return Err(conflict());
     }
     for (path, change) in changes {
