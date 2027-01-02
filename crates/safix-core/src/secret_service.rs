@@ -352,6 +352,28 @@ impl SecretService {
         Ok(value)
     }
 
+    fn check_attributes(&self, address: &str) -> Result<()> {
+        let side = self.declared(address)?;
+            let held = self
+                .found
+                .borrow()
+                .get(address)
+                .cloned()
+                .unwrap_or_default();
+            let extra: Vec<String> = held
+                .keys()
+                .filter(|name| !side.attributes.contains_key(*name))
+                .cloned()
+                .collect();
+            if !extra.is_empty() {
+                return Err(Error::SecretServiceNotExact {
+                    address: address.to_owned(),
+                    extra,
+                });
+            }
+        Ok(())
+    }
+
     fn check_secret(&self, address: &str, value: &Secret) -> Result<()> {
         if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul() {
             return Err(Error::StoreWriteRefused {
@@ -581,8 +603,13 @@ impl Endpoint for SecretService {
         }
     }
 
+    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
     fn check_write(&self, address: &str, record: &Record) -> Result<()> {
         let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.check_attributes(address)?;
         self.check_secret(address, value)
     }
 
@@ -614,23 +641,7 @@ impl Endpoint for SecretService {
         };
         let side = self.declared(address)?.clone();
         if existing == Existing::Present {
-            let held = self
-                .found
-                .borrow()
-                .get(address)
-                .cloned()
-                .unwrap_or_default();
-            let extra: Vec<String> = held
-                .keys()
-                .filter(|name| !side.attributes.contains_key(*name))
-                .cloned()
-                .collect();
-            if !extra.is_empty() {
-                return Err(Error::SecretServiceNotExact {
-                    address: address.to_owned(),
-                    extra,
-                });
-            }
+            self.check_attributes(address)?;
         }
         let label = side.label.clone().unwrap_or_else(|| address.to_owned());
         self.store(address, &label, &side.attributes, value)?;

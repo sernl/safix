@@ -661,6 +661,11 @@ impl Endpoint for Store {
         Store::capabilities(self)
     }
 
+    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+        self.vouch(address, existing == Existing::Present)?;
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
     fn check_write(&self, address: &str, record: &Record) -> Result<()> {
         checked_body(self.target(), address, record).map(drop)
     }

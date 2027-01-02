@@ -133,17 +133,17 @@ impl Cases<'_> {
             let head = self.fixture.head();
             let plan = self.run("preview", "").expect_success("preview");
             let doc: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
-            assert!(doc["dry_run"] == true);
-            assert!(self.fixture.head() == head);
+            assert_eq!(doc["dry_run"], true);
+            assert_eq!(self.fixture.head(), head);
             assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
             self.sync(if pull { "pulled" } else { "updated" });
-            assert!(self.fixture.exact_value(ALICE_FILE, "token") == FIRST);
+            assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(FIRST));
             self.run("audit", "").expect_success("agreed bytes");
         });
         ok &= self.check(&format!("{mode}/unchanged"), || {
             let before = self.fixture.head();
             self.sync("unchanged");
-            assert!(self.fixture.head() == before);
+            assert_eq!(self.fixture.head(), before);
             assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
         });
         ok &= self.check(&format!("{mode}/change"), || {
@@ -164,7 +164,7 @@ impl Cases<'_> {
             } else {
                 self.run("preview", "").expect_refusal("diverged plan").says("conflict");
                 self.run("sync", "").expect_refusal("diverged").says("conflict");
-                assert!(self.fixture.exact_value(ALICE_FILE, "token") == LAST);
+                assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(LAST));
             }
         });
         if pushing || self.target == "ejson" {
@@ -210,7 +210,7 @@ impl Cases<'_> {
                 let run = self.run("sync", "");
                 if run.succeeded() {
                     self.run("audit", "").expect_success("exact bytes");
-                    if reading { assert!(self.fixture.exact_value(ALICE_FILE, "token") == text); }
+                    if reading { assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(text)); }
                 } else {
                     assert!(!reading && !self.fixture.scratch("boundary").exists(), "refused too late");
                     self.row(name, "refused before write");
@@ -258,7 +258,7 @@ impl Cases<'_> {
         }
         ok &= self.check("private-channels", || {
             assert!(self.fixture.holds_anywhere("matrix-canary-").is_none());
-            assert!(self.fixture.scratch_files().is_empty());
+            assert_eq!(self.fixture.scratch_files().len(), 0);
             assert!(!self.fixture.scratch("boundary.leak").exists());
         });
         ok

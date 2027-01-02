@@ -356,6 +356,11 @@ impl Endpoint for PassTree {
         }
     }
 
+    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+        self.vouch(address, existing == Existing::Present)?;
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
     fn check_write(&self, address: &str, record: &Record) -> Result<()> {
         self.body(address, record).map(drop)
     }
@@ -370,6 +375,21 @@ impl Endpoint for PassTree {
     fn vouch(&self, address: &str, found: bool) -> Result<()> {
         match &self.tool {
             Tool::Passage { root } if !found => nothing_at(self.word(), root, address, ".age"),
+            Tool::Gopass if !found => {
+                let arguments = ["ls", "--flat"];
+                let output = self.run(&arguments, None)?;
+                if !output.status.success() {
+                    return Err(self.failure(address, &arguments, said(&output)));
+                }
+                if String::from_utf8_lossy(&output.stdout).lines().any(|line| line == address) {
+                    return Err(Error::StoreMoved {
+                        target: self.target(),
+                        address: address.to_owned(),
+                        reason: String::from("an entry appeared at that path"),
+                    });
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

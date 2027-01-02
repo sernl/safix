@@ -235,6 +235,15 @@ impl SopsFile {
             path: candidate.path().to_path_buf(),
             ..place.source()
         };
+        if let Some(held) = self.documents.borrow().get(&place.path)
+            && !held.equals(&self.decrypt(place, &source)?)
+        {
+            return Err(Error::StoreMoved {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("the file changed after safix read it"),
+            });
+        }
         for (key, value) in sets {
             let index = document::index_of(&before, key)?;
             if !document::encrypts(&before, key)? {

@@ -372,6 +372,38 @@ pub struct Write<'a> {
     pub memory: Option<&'a Secret>,
 }
 
+/// For clients without conditional writes, compare another reading just before dispatch.
+pub(crate) fn unchanged(
+    endpoint: &dyn Endpoint,
+    address: &str,
+    existing: Existing,
+    value: Option<&Secret>,
+    fields: &ResolvedFields,
+) -> Result<()> {
+    let same = match (existing, endpoint.read(address, fields)?) {
+        (Existing::Absent, None) => true,
+        (Existing::Present, Some(now)) => {
+            let equal = match (value, now.record.value) {
+                (Some(before), Some(after)) => before.equals(&after),
+                (None, None) => true,
+                _ => false,
+            };
+            equal && fields.diff(&now.record.fields).is_empty() && now.record.fields.diff(fields).is_empty()
+        }
+        _ => false,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(Error::StoreMoved {
+            target: endpoint.target(),
+            address: address.to_owned(),
+            reason: String::from("the item changed after safix read it"),
+        })
+    }
+}
+
+
 /// The far side of a mapping, as the questions a convergence asks it.
 ///
 /// Every value and every field read from another entry crosses to the store on
@@ -399,6 +431,15 @@ pub trait Endpoint {
     /// The far side's own refusal over that address, including an address that
     /// names more than one item.
     fn read(&self, address: &str, declared: &ResolvedFields) -> Result<Option<Reading>>;
+
+    /// Recheck a non-versioned item immediately before replacing it.
+    /// Versioned stores check the revision as part of the write instead.
+    ///
+    /// # Errors
+    /// The item moved or the new reading failed.
+    fn recheck(&self, _address: &str, _existing: Existing, _value: Option<&Secret>, _fields: &ResolvedFields) -> Result<()> {
+        Ok(())
+    }
 
     /// Check a proposed replacement without writing it, for both plans and writes.
     ///

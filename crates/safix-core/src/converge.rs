@@ -150,6 +150,7 @@ struct Leg {
     existing: Existing,
     /// The store's value.
     theirs: Option<Secret>,
+    held: ResolvedFields,
     /// The declared fields the store's side did not match.
     drifted: Vec<&'static str>,
     /// Whether both sides were read, which a group needs before it may decide
@@ -164,6 +165,7 @@ impl Leg {
             resolved: None,
             existing: Existing::Absent,
             theirs: None,
+            held: ResolvedFields::default(),
             drifted: Vec::new(),
             seen: false,
             decision: Decision::Settled(outcome),
@@ -394,6 +396,10 @@ fn write_stores(
                 ) => match prepare(progress, link, leg, value, remember, drifted) {
                     Err(reason) => Outcome::Refused(reason),
                     Ok(prepared) => {
+                        if let Err(reason) = endpoint.recheck(&link.address, prepared.existing, leg.theirs.as_ref(), &leg.held) {
+                            *slot = Some(Outcome::Refused(reason));
+                            continue;
+                        }
                         if let Some(shared) = endpoint.together(&link.address) {
                             together.entry(shared).or_default().push((at, prepared));
                             continue;
@@ -611,6 +617,7 @@ fn read_leg(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) -> 
         resolved: Some(resolved),
         existing,
         theirs,
+        held,
         drifted,
         seen: true,
         decision,

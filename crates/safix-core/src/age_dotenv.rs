@@ -246,7 +246,15 @@ impl AgeDotenv {
     ) -> Result<()> {
         let (side, place) = self.declared(address)?;
         let seen = Self::ciphertext(&side.file, place)?;
-        let text = edit(&self.decrypt(&side.file, place.path.clone())?)?;
+        let current = self.decrypt(&side.file, place.path.clone())?;
+        if self.texts.borrow().get(&side.file).is_some_and(|before| **before != *current) {
+            return Err(Error::StoreMoved {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("the file changed after safix read it"),
+            });
+        }
+        let text = edit(&current)?;
         let armored = seen.trim_ascii_start().starts_with(b"-----BEGIN");
         let refused = |reason: String, remedy: &str| Error::StoreWriteRefused {
             target: TARGET,

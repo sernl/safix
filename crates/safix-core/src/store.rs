@@ -593,6 +593,18 @@ impl Endpoint for Database {
         }))
     }
 
+    fn recheck(&self, address: &str, existing: Existing, value: Option<&Secret>, fields: &ResolvedFields) -> Result<()> {
+        let count = self.listing()?.lines().filter(|line| *line == address).count();
+        if count != usize::from(existing == Existing::Present) {
+            return Err(Error::StoreMoved {
+                target: self.target(),
+                address: address.to_owned(),
+                reason: String::from("the number of entries at that path changed"),
+            });
+        }
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
     fn check_write(&self, address: &str, record: &Record) -> Result<()> {
         let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
         self.check_password(address, value)
