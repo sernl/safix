@@ -2,6 +2,7 @@
 
 mod documents;
 mod native;
+mod preflight;
 mod projection;
 mod stage;
 
@@ -195,7 +196,9 @@ fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
 /// # Errors
 /// Refuses concurrent edits or an unverifiable project.
 pub fn open(nix: crate::nix::Nix, options: crate::signing::Options) -> Result<Workspace> {
+    preflight::project(&nix)?;
     let ws = Workspace::discover_roots(nix.clone())?;
+    preflight::documents(&ws)?;
     let guard = service_rotation::acquire(&ws)?;
     let mut fresh = Workspace::discover_for(nix, options)?;
     if fresh.vault_root() != ws.vault_root() {
@@ -221,6 +224,10 @@ pub fn run(
         .ok_or_else(|| refuse("Open a removal session first."))?;
     projection::snapshot(ws)?;
     request.review(ws, progress)?;
+    let lockout = preflight::lockout(ws, request.name, progress)?;
+    if lockout && !request.preview && !confirm.scaffold("  risk locking yourself out? [y/N] ")? {
+        return Err(refuse("Ask another person to remove this identity."));
+    }
     let stage = stage::Stage::new(ws)?;
     let next = &stage.workspace;
     if !crate::declaration_file::edit::remove_person(ws, next, request, progress)? {

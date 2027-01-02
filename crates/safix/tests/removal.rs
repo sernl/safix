@@ -34,7 +34,7 @@ fn self_removal_checks_the_key_even_under_another_name() -> std::io::Result<()> 
     )?;
     let head = f.head();
     let key = key.to_string_lossy();
-    let env = [("SAFIX_AGE_KEY_FILE", key.as_ref())];
+    let env = [("SOPS_AGE_KEY_FILE", key.as_ref())];
     let args = ["removeuser", "carol", "--yes"];
     f.run_env(&args, None, &env)
         .expect_refusal("a different login with the same key")

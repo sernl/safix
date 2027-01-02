@@ -1343,15 +1343,28 @@ fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::FIX.form;
     let mut assume_yes = false;
     let mut rollback = false;
+    let mut lost = false;
     for argument in arguments {
         match argument.as_str() {
             word if word == grammar::YES.spelling => assume_yes = true,
             word if word == grammar::VAULT_ROLLBACK.spelling => rollback = true,
+            word if word == grammar::RECORD_KEY_LOSS.spelling => lost = true,
             _ => return Err(Refusal::Usage { form: FORM }),
         }
     }
+    if lost && rollback {
+        return Err(Refusal::Usage { form: FORM });
+    }
     let workspace = workspace()?;
-    let status = fix::run(&workspace, &Terminal, assume_yes, rollback)?;
+    let status = fix::run(&workspace, &Terminal, assume_yes, rollback, &mut || {
+        if lost || !crate::stream::stdin_is_a_terminal() {
+            return Ok(lost);
+        }
+        adduser::Confirm::scaffold(
+            &mut prompt::Prompted,
+            "Could an old key have been lost or seen? Yes records the values for replacement. [y/N] ",
+        )
+    })?;
     crate::output::err!(
         "{}",
         render::recovery_keys(&recovery_keys(&workspace, None)?)

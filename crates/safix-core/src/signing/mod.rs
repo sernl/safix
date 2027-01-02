@@ -21,7 +21,7 @@ pub use machine::{MachinePlan, MachineScope, MachineTarget};
 pub(crate) use trust::Chain;
 pub(crate) use trust::{place, uncommitted};
 mod ssh;
-pub(crate) use ssh::Directory;
+pub(crate) use ssh::{Directory, SSH_KEYGEN};
 #[cfg(test)]
 mod tests;
 

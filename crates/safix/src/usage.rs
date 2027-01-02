@@ -172,10 +172,13 @@ report and your `git rm`.
 
 /// `safix fix -h`.
 pub const FIX: &str = "\
-safix fix [--yes] [--vault-rollback]
+safix fix [--yes] [--vault-rollback | --record-key-loss]
 
 Regenerate .sops.yaml from the declarations, then re-wrap each governed file's
 data key to the audience that policy declares. --yes answers sops' confirmation.
+Use --record-key-loss to record exposures if a replaced key was lost or seen.
+Otherwise a key replacement with the same readers asks once in a terminal,
+or reports the change without marking exposures when unattended.
 Raw age names its SSH recipients only by tag and its other recipients not at
 all. For those files, --yes explicitly authorizes replacement with the declared
 audience; decryption verifies bytes, not the previous roster. After each raw age

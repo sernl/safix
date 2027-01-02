@@ -6,7 +6,10 @@ use std::io::Write as _;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Placement;
-use crate::{Error, Progress, Result, Workspace, age_audience, fix, service_rotation, stamps};
+use crate::{Error, Progress, Result, Workspace, fix, service_rotation, stamps};
+
+mod readers;
+use readers::{Change, Readers};
 
 pub(crate) const PATH: &str = ".safix/exposures.json";
 
@@ -50,13 +53,16 @@ impl Record {
         }
         match ws.read_relative(PATH)? {
             Some(text) => serde_json::from_str(&text).map_err(|_| unsupported()),
-            None if ws.signed.is_some()
-                && !repository
-                    .run(&["log", "-1", "--format=%H", "--", PATH])?
-                    .is_empty() =>
+            None if !repository.run(&["rev-parse", "--revs-only", "HEAD"])?.is_empty()
+                && !repository.run(&["log", "--full-history", "-1", "--format=%H", "HEAD", "--", PATH])?.is_empty() =>
             {
                 Err(crate::removeuser::refuse(
                     "Restore the missing .safix/exposures.json from Git history.",
+                ))
+            }
+            None if repository.text(&["rev-parse", "--is-shallow-repository"])? == "true" => {
+                Err(crate::removeuser::refuse(
+                    "Cannot tell whether .safix/exposures.json was deleted in a shallow clone. Fetch the full history with git fetch --unshallow.",
                 ))
             }
             None => Ok(Self {
@@ -157,10 +163,17 @@ pub(crate) fn remedy(ws: &Workspace, user: &str, name: &str, entry: &Placement) 
     Ok(format!("safix {command} {user} {name}"))
 }
 
-pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<bool> {
+pub(crate) fn losses(
+    ws: &Workspace,
+    previous: Option<&Workspace>,
+    progress: &dyn Progress,
+    key_loss: &mut dyn FnMut() -> Result<bool>,
+) -> Result<bool> {
     let mut record = Record::load(ws)?;
     let mut documents = crate::check::Documents::default();
     let mut affected = BTreeSet::new();
+    let mut replacements = BTreeSet::new();
+    let mut readers = None;
     for file in &ws.governed_files()?.managed {
         if !ws.vault_exists(file)? {
             continue;
@@ -168,31 +181,35 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
         let Some(after) = fix::file_audience(ws.audiences()?, file) else {
             continue;
         };
-        let lost = if let Some(before) = previous {
-            fix::file_audience(before.audiences()?, file).is_some_and(|old| {
-                old.recipients
-                    .iter()
-                    .any(|key| !after.recipients.contains(key))
-            })
-        } else if after.format == crate::ciphertext::Format::Age
-            || std::path::Path::new(file)
-                .extension()
-                .is_some_and(|ext| ext == "age")
-        {
-            let Some(path) = age_audience::record_for(ws.placements()?, file) else {
-                continue;
-            };
-            let text = crate::records::Sidecar::Audience.read(ws, path)?;
-            text.as_deref()
-                .and_then(age_audience::recorded)
-                .is_some_and(|(old, _)| old != age_audience::audience_digest(&after.recipients))
-        } else {
-            fix::recipients(ws, file)?
-                .iter()
-                .any(|key| !after.recipients.contains(key))
+        if let Some(before) = previous {
+            if fix::file_audience(before.audiences()?, file).is_some_and(|old| {
+                old.recipients.iter().any(|key| !after.recipients.contains(key))
+            }) {
+                affected.insert(file);
+            }
+            continue;
+        }
+        let readers = match &readers {
+            Some(known) => known,
+            None => readers.insert(Readers::load(ws)?),
         };
-        if lost {
-            affected.insert(file);
+        match readers.change(ws, file, &after.recipients)? {
+            Change::Same => {}
+            Change::Lost => {
+                affected.insert(file);
+            }
+            Change::Replaced => {
+                replacements.insert(file);
+            }
+        }
+    }
+    if !replacements.is_empty() {
+        progress.write(&format!(
+            "Keys changed for {} file(s) without losing a reader. Use fix --record-key-loss if an old key may have been lost or seen.\n",
+            replacements.len()
+        ));
+        if key_loss()? {
+            affected.append(&mut replacements);
         }
     }
     if affected.is_empty() {
