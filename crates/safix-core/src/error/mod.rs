@@ -1765,6 +1765,10 @@ pub enum Error {
         output: String,
     },
 
+    /// The service has exhausted a request allowance.
+    #[error("{}", prose::ONEPASSWORD_RATE_LIMITED)]
+    OnePasswordRateLimited,
+
     /// An edit might discard a Login's passkey.
     #[error("{}", prose::onepassword_passkey_risk(mapping))]
     OnePasswordPasskeyRisk {

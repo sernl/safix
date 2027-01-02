@@ -335,7 +335,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::onepassword_unavailable` | The service's own command could not be run | Install it, or point safix at the one you have with `SAFIX_OP` |
 | `safix::onepassword_signed_out` | The command would not answer for the account | Check `op whoami`, unlock the desktop app or refresh the service account token |
-| `safix::onepassword_command_failed` | A command failed or the item changed | Check `op service-account ratelimit` for the reset time if limited, then run `safix audit 1password` before retrying |
+| `safix::onepassword_command_failed` | A command failed or the item changed | Run `safix audit 1password` before retrying |
+| `safix::onepassword_rate_limited` | The service rejected a request because a limit was reached | Check `op service-account ratelimit`, wait for the reported reset, then audit and retry |
 | `safix::onepassword_passkey_risk` | A JSON edit could remove a Login's passkey | Use a dedicated item without a passkey or accept the risk for that mapping with `onepassword.replaces_passkey = true` (Nix: `onepassword.replacesPasskey = true`) |
 | `safix::onepassword_item_absent` | A pulling mapping's vault holds no item under its title | Create the item, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |

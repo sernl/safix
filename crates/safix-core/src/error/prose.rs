@@ -1404,6 +1404,8 @@ pub(super) fn onepassword_signed_out(account: Option<&str>, output: &str) -> Str
     )
 }
 
+pub(super) const ONEPASSWORD_RATE_LIMITED: &str = "1Password request limit reached. No further requests will be made this run. Check op service-account ratelimit and retry after the reported reset. Run safix audit 1password first if a write was not confirmed.";
+
 pub(super) fn onepassword_passkey_risk(mapping: &str) -> String {
     format!(
         "mapping '{mapping}' would edit an existing 1Password Login. A JSON edit can remove its passkey. Use a dedicated item without a passkey, or accept this risk for this mapping only with onepassword.replaces_passkey = true (Nix: onepassword.replacesPasskey = true). Restore a previous item version from 1Password history if needed."

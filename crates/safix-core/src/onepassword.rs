@@ -55,7 +55,7 @@
 //! has no reserved-name refusal: keepassxc's companion entry exists only because
 //! `keepassxc-cli` cannot write a custom attribute on any verb, and `op` can.
 
-use std::cell::RefCell;
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -195,6 +195,8 @@ pub struct OnePassword<'a> {
     /// The item JSON last read per address, which is what the edit leg starts
     /// from.
     items: RefCell<BTreeMap<String, Item>>,
+    listings: RefCell<BTreeMap<String, VaultIndex>>,
+    limited: Cell<bool>,
     /// The mapping id each declared address belongs to.
     ///
     /// A refusal about a vault names the mapping, and the trait hands this
@@ -228,6 +230,8 @@ impl<'a> OnePassword<'a> {
             declared,
             progress,
             items: RefCell::new(BTreeMap::new()),
+            listings: RefCell::new(BTreeMap::new()),
+            limited: Cell::new(false),
         }
     }
 
@@ -245,7 +249,7 @@ impl<'a> OnePassword<'a> {
     /// program's own message for anything else.
     pub fn read_address(&self, id: &str) -> Result<Option<Reading>> {
         let (vault, title) = address(id);
-        let arguments = read_arguments(self.account.as_deref(), vault, title);
+        let arguments = self.item_arguments(id, read_arguments)?;
         let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             let complaint = trimmed(&String::from_utf8_lossy(&finished.stderr));
@@ -261,6 +265,13 @@ impl<'a> OnePassword<'a> {
         // comparison and the other is what the edit leg round-trips through.
         let printed = Zeroizing::new(finished.stdout);
         let held: Item = parse(&printed, id, &arguments)?;
+        if held.title.as_deref().is_some_and(|name| name != title) {
+            return Err(Error::OnePasswordCommandFailed {
+                item: id.to_owned(),
+                arguments: arguments.join(" "),
+                output: "The item was renamed. Run safix audit 1password before retrying.".into(),
+            });
+        }
         let retained: Item = parse(&printed, id, &arguments)?;
         self.items.borrow_mut().insert(id.to_owned(), retained);
         Ok(Some(Reading::of(held)))
@@ -299,7 +310,7 @@ impl<'a> OnePassword<'a> {
         let (vault, title) = address(id);
         let arguments = match existing {
             Existing::Absent => create_arguments(self.account.as_deref(), vault, title),
-            Existing::Present => edit_arguments(self.account.as_deref(), vault, title),
+            Existing::Present => self.item_arguments(id, edit_arguments)?,
         };
 
         // Retain the original edit base; a newer revision invalidates the decision.
@@ -374,6 +385,46 @@ impl<'a> OnePassword<'a> {
     ///
     /// The program's own refusal to enumerate one declared vault.
     pub fn items_under(&self, vault: &str) -> Result<Vec<String>> {
+        Ok(self
+            .index(vault)?
+            .keys()
+            .map(|title| format!("{vault}/{title}"))
+            .collect())
+    }
+
+    fn item_arguments(
+        &self,
+        id: &str,
+        command: fn(Option<&str>, &str, &str) -> Vec<String>,
+    ) -> Result<Vec<String>> {
+        let (vault, title) = address(id);
+        let account = self.account.as_deref();
+        if under_connect() {
+            return Ok(command(account, vault, title));
+        }
+        match self.index(vault)?.get(title) {
+            Some(Some(ids)) => Ok(command(account, &ids.vault.id, &ids.id)),
+            Some(None) => Err(Error::OnePasswordCommandFailed {
+                item: id.to_owned(),
+                arguments: list_arguments(account, vault).join(" "),
+                output: "Several items have that title. Give each a unique title before retrying."
+                    .into(),
+            }),
+            // Confirm absence with the client, including after a create: the listing predates it.
+            None => Ok(command(account, vault, title)),
+        }
+    }
+
+    fn index(&self, vault: &str) -> Result<Ref<'_, VaultIndex>> {
+        if !self.listings.borrow().contains_key(vault) {
+            let index = self.list_vault(vault)?;
+            self.listings.borrow_mut().insert(vault.to_owned(), index);
+        }
+        Ref::filter_map(self.listings.borrow(), |vaults| vaults.get(vault))
+            .map_err(|_| Error::NoValueRead)
+    }
+
+    fn list_vault(&self, vault: &str) -> Result<VaultIndex> {
         let arguments = list_arguments(self.account.as_deref(), vault);
         let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
@@ -383,20 +434,24 @@ impl<'a> OnePassword<'a> {
                 .unwrap_or(Error::OnePasswordCommandFailed {
                     item: vault.to_owned(),
                     arguments: arguments.join(" "),
-                    output: complaint,
+                    output: diagnostic(&complaint),
                 }));
         }
-        let listed: Vec<Listed> = serde_json::from_slice(&finished.stdout).map_err(|cause| {
+        let listed: Vec<Listed> = serde_json::from_slice(&finished.stdout).map_err(|_| {
             Error::OnePasswordCommandFailed {
                 item: vault.to_owned(),
                 arguments: arguments.join(" "),
-                output: format!("its listing did not parse as the documented shape: {cause}"),
+                output: "Unexpected listing JSON. Check op --version and install CLI 2.".into(),
             }
         })?;
-        Ok(listed
-            .into_iter()
-            .map(|item| format!("{vault}/{}", item.title))
-            .collect())
+        let mut index = VaultIndex::new();
+        for item in listed {
+            index
+                .entry(item.title)
+                .and_modify(|matching| *matching = None)
+                .or_insert(Some(item.ids));
+        }
+        Ok(index)
     }
 
     /// Which refusal one non-zero exit is, or none where it is an ordinary
@@ -440,6 +495,9 @@ impl<'a> OnePassword<'a> {
     /// standard input could read an operator's terminal, which is not a channel
     /// safix hands to a child.
     fn run(&self, arguments: &[String], payload: Option<&Payload<'_>>) -> Result<Output> {
+        if self.limited.get() {
+            return Err(Error::OnePasswordRateLimited);
+        }
         let encoded = payload
             .map(|payload| {
                 let mut bytes = Zeroizing::new(Vec::new());
@@ -484,6 +542,16 @@ impl<'a> OnePassword<'a> {
                 program: self.program.display().to_string(),
                 cause,
             })?;
+        if !output.status.success() {
+            let message = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+            if message.contains("rate limit")
+                || message.contains("too many requests")
+                || message.split_whitespace().any(|word| word == "429")
+            {
+                self.limited.set(true);
+                return Err(Error::OnePasswordRateLimited);
+            }
+        }
         written.map_err(|cause| Error::SecretRead { cause })?;
         Ok(output)
     }
@@ -645,6 +713,10 @@ impl Endpoint for OnePassword<'_> {
                 mode,
             },
         }
+    }
+
+    fn refuses(&self, error: &Error) -> bool {
+        matches!(error, Error::OnePasswordRateLimited)
     }
 
     fn failed(&self, address: &str, output: String) -> Error {
@@ -901,11 +973,26 @@ struct ItemField {
     rest: Map<String, Value>,
 }
 
-/// One item as a listing prints it: the title, and nothing else safix reads.
+// A duplicate title has no unique ID. Never choose one by list order.
+type VaultIndex = BTreeMap<String, Option<ItemIds>>;
+
+#[derive(Deserialize)]
+struct VaultId {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ItemIds {
+    id: String,
+    vault: VaultId,
+}
+
 #[derive(Deserialize)]
 struct Listed {
     /// The title, which is the half of the address a mapping declares.
     title: String,
+    #[serde(flatten)]
+    ids: ItemIds,
 }
 
 /// A value inside an item's JSON, held as a [`Secret`] from the moment it is
@@ -1406,10 +1493,6 @@ fn parse(printed: &[u8], id: &str, arguments: &[String]) -> Result<Item> {
 // Client errors can quote rejected input. Never echo them, even on a failed write.
 fn diagnostic(complaint: &str) -> String {
     let lower = complaint.to_ascii_lowercase();
-    if lower.contains("429") || lower.contains("rate limit") || lower.contains("too many requests")
-    {
-        return "1Password request limit reached. Check op service-account ratelimit and retry after the reported reset.".into();
-    }
     if lower.contains("unknown flag") || lower.contains("unknown command") {
         return "Unsupported 1Password CLI. Check op --version and install CLI 2.".into();
     }

@@ -224,6 +224,7 @@ refusal_codes! {
     OnePasswordSignedOut => "safix::onepassword_signed_out",
     OnePasswordCommandFailed => "safix::onepassword_command_failed",
     OnePasswordPasskeyRisk => "safix::onepassword_passkey_risk",
+    OnePasswordRateLimited => "safix::onepassword_rate_limited",
     OnePasswordItemAbsent => "safix::onepassword_item_absent",
     OnePasswordItemEmpty => "safix::onepassword_item_empty",
     OnePasswordVaultAbsent => "safix::onepassword_vault_absent",
