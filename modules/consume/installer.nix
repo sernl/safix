@@ -112,7 +112,11 @@ let
   sealed = cfg.initrd.identity.sealedFrom != null;
   sealedPath = "/etc/safix-initrd/identity.cred";
   declaredBootKey =
-    if cfg.machine != null && cfg.lib != null && cfg.lib ? machineSettings.${cfg.machine}.installer.initrdIdentity then
+    if
+      cfg.machine != null
+      && cfg.lib != null
+      && cfg.lib ? machineSettings.${cfg.machine}.installer.initrdIdentity
+    then
       (cfg.lib.installation { machine = cfg.machine; }).initrdRecipient
     else
       null;
