@@ -76,9 +76,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
@@ -91,6 +90,7 @@ use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
 use crate::model::{Bitwarden as Declared, BitwardenMapping, BitwardenMode};
 use crate::secret::Secret;
+use crate::store_process::Budget;
 use crate::sync::{Outcome, Tally};
 
 /// The environment variable naming the client, so a hermetic check can point
@@ -176,6 +176,7 @@ struct Claim {
 /// through the field.
 pub struct Bitwarden {
     program: PathBuf,
+    budget: Budget,
     /// The declared server, or none for whichever one the client is configured
     /// against.
     server: Option<String>,
@@ -213,6 +214,7 @@ impl Bitwarden {
         }
         Self {
             program: program(),
+            budget: Budget::new("bitwarden"),
             server: declared.server.clone(),
             session: None,
             unlocked_by_us: false,
@@ -504,40 +506,30 @@ impl Bitwarden {
     ///
     /// [`Error::BitwardenUnavailable`] when the client cannot be run, and
     /// [`Error::BitwardenCommandFailed`] with a safe diagnostic when it exits non-zero.
-    fn invoke(&self, arguments: &[String], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
+    fn invoke(&self, arguments: &[String], stdin: Option<&[u8]>) -> Result<Zeroizing<Vec<u8>>> {
+        self.call(arguments, stdin.as_slice(), stdin.is_some())
+    }
+
+    fn call(
+        &self,
+        arguments: &[String],
+        input: &[&[u8]],
+        writing: bool,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let mut command = Command::new(&self.program);
         command.arg("--nointeraction");
         command.args(arguments);
         for (name, value) in session_environment(self.session.as_ref().map(|key| key.as_str())) {
             command.env(name, value);
         }
-        command
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = command
-            .spawn()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        if let Some(payload) = stdin {
-            let mut pipe = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            pipe.write_all(payload)
-                .and_then(|()| pipe.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let unavailable = |cause| Error::BitwardenUnavailable {
+            program: self.program.display().to_string(),
+            cause,
+        };
+        let finished = self
+            .budget
+            .run(&mut command, input)
+            .map_err(|cause| self.budget.failure(cause, writing, unavailable))?;
         if !finished.status.success() {
             return Err(Error::BitwardenCommandFailed {
                 address: address_in(arguments),
@@ -551,41 +543,7 @@ impl Bitwarden {
     /// The unlock, with the master password on the child's standard input and
     /// the session key read off its standard output.
     fn unlock(&mut self, master: &Secret) -> Result<()> {
-        let mut child = Command::new(&self.program)
-            .arg("--nointeraction")
-            .args(unlock_arguments())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        {
-            let mut pipe = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            // The newline is what ends the line the client reads, and the
-            // module header records the measurement that it reads exactly one.
-            master
-                .write_to(&mut pipe)
-                .and_then(|()| pipe.write_all(b"\n"))
-                .and_then(|()| pipe.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        if !finished.status.success() {
-            return Err(Error::BitwardenCommandFailed {
-                address: String::from("<the vault>"),
-                arguments: unlock_arguments().join(" "),
-                output: diagnostic(&finished.stderr),
-            });
-        }
-        let output = Zeroizing::new(finished.stdout);
+        let output = self.call(&unlock_arguments(), &[master.expose(), b"\n"], false)?;
         let printed = std::str::from_utf8(&output).map_err(|_| Error::BitwardenCommandFailed {
             address: "<the vault>".into(),
             arguments: unlock_arguments().join(" "),

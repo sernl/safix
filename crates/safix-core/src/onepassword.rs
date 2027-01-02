@@ -57,9 +57,9 @@
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -73,6 +73,7 @@ use crate::error::{Error, Result};
 use crate::model::{OnePassword as Mirror, OnePasswordMapping, OnePasswordMode};
 use crate::progress::{Progress, log};
 use crate::secret::Secret;
+use crate::store_process::{Budget, Reply};
 use crate::sync::Outcome;
 
 /// The environment variable that replaces the 1Password command, for checks.
@@ -182,6 +183,7 @@ const CATEGORY: &str = "LOGIN";
 pub struct OnePassword<'a> {
     /// The program, as [`OP_OVERRIDE`] named it or as `op`.
     program: PathBuf,
+    budget: Budget,
     /// The account shorthand every invocation names, or none to let the program
     /// resolve its own.
     account: Option<String>,
@@ -224,6 +226,7 @@ impl<'a> OnePassword<'a> {
         }
         Self {
             program: op_binary(),
+            budget: Budget::new("1password"),
             account: mirror.account.clone(),
             vaults,
             declared,
@@ -269,7 +272,7 @@ impl<'a> OnePassword<'a> {
         // cloned: a `Secret` has no clone by construction, and the second pass
         // is over a buffer that is wiped either way. One parse answers the
         // comparison and the other is what the edit leg round-trips through.
-        let printed = Zeroizing::new(finished.stdout);
+        let printed = finished.stdout;
         let held: Item = parse(&printed, id, &arguments)?;
         if held.title.as_deref().is_some_and(|name| name != title) {
             return Err(Error::OnePasswordCommandFailed {
@@ -492,15 +495,11 @@ impl<'a> OnePassword<'a> {
         })
     }
 
-    /// One invocation, with all three descriptors set explicitly and the payload
-    /// — when there is one — written to standard input before anything is read
-    /// back.
-    ///
     /// Standard input is a pipe for a write and closed for a read, rather than
     /// inherited in either case: a command that inherited this process's own
     /// standard input could read an operator's terminal, which is not a channel
     /// safix hands to a child.
-    fn run(&self, arguments: &[String], payload: Option<&Payload<'_>>) -> Result<Output> {
+    fn run(&self, arguments: &[String], payload: Option<&Payload<'_>>) -> Result<Reply> {
         if self.limited.get() {
             return Err(Error::OnePasswordRateLimited);
         }
@@ -517,37 +516,17 @@ impl<'a> OnePassword<'a> {
                 Ok::<_, Error>(bytes)
             })
             .transpose()?;
-        let mut child = Command::new(&self.program)
-            .args(arguments)
-            .env_remove("OP_INCLUDE_ARCHIVE")
-            .stdin(if payload.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::OnePasswordUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-
-        let written = if let Some(encoded) = &encoded {
-            match child.stdin.take() {
-                Some(mut stdin) => stdin.write_all(encoded).and_then(|()| stdin.flush()),
-                None => Err(io::Error::other("1Password input pipe is unavailable")),
-            }
-        } else {
-            Ok(())
+        let input = encoded.as_ref().map(|bytes| bytes.as_slice());
+        let mut command = Command::new(&self.program);
+        command.args(arguments).env_remove("OP_INCLUDE_ARCHIVE");
+        let unavailable = |cause| Error::OnePasswordUnavailable {
+            program: self.program.display().to_string(),
+            cause,
         };
-
-        let output = child
-            .wait_with_output()
-            .map_err(|cause| Error::OnePasswordUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let output = self
+            .budget
+            .run(&mut command, input.as_slice())
+            .map_err(|cause| self.budget.failure(cause, input.is_some(), unavailable))?;
         if !output.status.success() {
             let message = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
             if message.contains("rate limit")
@@ -558,7 +537,6 @@ impl<'a> OnePassword<'a> {
                 return Err(Error::OnePasswordRateLimited);
             }
         }
-        written.map_err(|cause| Error::SecretRead { cause })?;
         Ok(output)
     }
 }
