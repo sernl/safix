@@ -154,7 +154,11 @@ impl Bundle {
     pub(super) fn reviewed(machine: &str, recipient: String, policy: super::Policy) -> Self {
         Self {
             header: Header {
-                version: if policy.initrd_recipient.is_some() { VERSION } else { 1 },
+                version: if policy.initrd_recipient.is_some() {
+                    VERSION
+                } else {
+                    1
+                },
                 initrd_recipient: policy.initrd_recipient,
                 subject: machine.into(),
                 machine: machine.into(),

@@ -973,20 +973,6 @@ macro_rules! setup {
                 ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
-        ),
-        form(
-            &[
-                YES,
-                FROM,
-                TRUSTED_ROSTER,
-                GENERATE_KEY,
-                HOST_NOTIFY,
-                Flag::valued("--fetch", Kind::Free),
-                Flag::valued("--every", Kind::Free),
-                Flag::valued("--max-age", Kind::Free),
-                Flag::valued("--credential-file", Kind::Path),
-            ],
-            &[Kind::Words(&["setup"]), Kind::Machine],
         )
     };
 }
@@ -1012,6 +998,20 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
         setup!(USER_SCOPE, MACHINE, INITRD_KEY, ACCEPT_KEY),
         setup!(SEALED_INITRD_KEY),
+        form(
+            &[
+                YES,
+                FROM,
+                TRUSTED_ROSTER,
+                GENERATE_KEY,
+                HOST_NOTIFY,
+                Flag::valued("--fetch", Kind::Free),
+                Flag::valued("--every", Kind::Free),
+                Flag::valued("--max-age", Kind::Free),
+                Flag::valued("--credential-file", Kind::Path),
+            ],
+            &[Kind::Words(&["setup"]), Kind::Machine],
+        ),
         form(
             &[USER_SCOPE, FROM, MACHINE],
             &[Kind::Words(&["update"]), Kind::Machine],
