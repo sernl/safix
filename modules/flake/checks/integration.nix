@@ -280,7 +280,11 @@ let
               binary=${suite}/bin/${target}
               "$binary" --list --format terse | cut -d: -f1 | while read -r test; do
                 echo "starting $test"
-                timeout -k 5s 90s "$binary" "$test" --exact --nocapture --test-threads 1 2>&1 || exit $?
+                command=("$binary" "$test" --exact --nocapture --test-threads 1)
+                if [ "$test" = an_unanswered_prompt_and_a_silent_service_are_bounded ]; then
+                  command=(xvfb-run -a env SAFIX_TEST_PRIVATE_DISPLAY=1 "''${command[@]}")
+                fi
+                timeout -k 5s 90s "''${command[@]}" 2>&1 || exit $?
               done | tee results
               output=$(<results)
               status=0

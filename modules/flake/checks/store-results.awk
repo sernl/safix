@@ -19,7 +19,7 @@ BEGIN {
         if (!distribution) {
             require_store("secret-service", "keepassxc/")
             require_cases("secret-service", "gnome/", "unlocked-session size-boundary uncertain-write")
-            require_cases("secret-service", "keepassxc/", "size-boundary locked silent")
+            require_cases("secret-service", "keepassxc/", "size-boundary locked silent late-unlock")
         }
     } else {
         print "secret-service", "all", platform, "not applicable: Linux session service"

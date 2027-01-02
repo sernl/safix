@@ -2226,6 +2226,8 @@
           )
           pkgs.gnome-keyring
           integration.keepassxc
+          pkgs.xvfb-run
+          pkgs.xdotool
           pkgs.dbus
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
       })

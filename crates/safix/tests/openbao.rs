@@ -328,7 +328,7 @@ fn disabling_tls_verification_is_rejected_before_token_lookup() {
         ("openbao", "VAULT_SKIP_VERIFY", "VAULT_CACERT"),
         ("hashicorp-vault", "VAULT_SKIP_VERIFY", "VAULT_CACERT"),
     ] {
-        let f = declared(target, &format!("safix-to-{target}"), "private");
+        let f = declared(target, &format!("safix-to-{target}"), "bao-fixture-canary");
         let env = if target == "openbao" {
             f.openbao_env()
         } else {

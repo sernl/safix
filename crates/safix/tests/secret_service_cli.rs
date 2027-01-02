@@ -205,10 +205,15 @@ impl Keyring {
         )
         .unwrap();
         eprintln!("starting KeePassXC and waiting for its default collection");
+        let platform = if std::env::var_os("SAFIX_TEST_PRIVATE_DISPLAY").is_some() {
+            "xcb"
+        } else {
+            "offscreen"
+        };
         let mut child = harness::confined("keepassxc")
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
             .env("HOME", &self.root)
-            .env("QT_QPA_PLATFORM", "offscreen")
+            .env("QT_QPA_PLATFORM", platform)
             .env("XDG_RUNTIME_DIR", self.root.join("runtime"))
             .args(["--pw-stdin", "--config"])
             .arg(config)
@@ -220,6 +225,10 @@ impl Keyring {
             .unwrap();
         writeln!(child.stdin.take().unwrap(), "{KEYRING_PASSWORD}").unwrap();
         self.service = Some(child);
+        self.wait_unlocked();
+    }
+
+    fn wait_unlocked(&self) {
         let start = std::time::Instant::now();
         loop {
             let answer = harness::confined("dbus-send")
@@ -650,6 +659,32 @@ fn keepassxc_service_contract() {
     }
 }
 
+fn answer_late_prompt(keyring: &Keyring) {
+    let pid = keyring.service.as_ref().unwrap().id().to_string();
+    let windows = harness::confined("xdotool")
+        .args(["search", "--onlyvisible", "--pid", &pid])
+        .output()
+        .unwrap();
+    let visible = String::from_utf8(windows.stdout).unwrap();
+    let prompt = visible.lines().last().expect("no unlock window");
+    let typed = cases::pipe(
+        harness::confined("xdotool").args(["windowfocus", prompt, "type", "--file", "-"]),
+        KEYRING_PASSWORD.as_bytes(),
+    );
+    assert!(typed.status.success(), "could not answer the unlock window");
+    assert!(
+        harness::confined("xdotool")
+            .args(["key", "Return"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    keyring.wait_unlocked();
+    let items = keyring.tool(&["search", "--all", "account", "alice"], None);
+    assert!(items.status.success() && items.stdout.is_empty());
+    cases::result("secret-service", "keepassxc/late-unlock", "pass");
+}
+
 #[test]
 fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     if !cases::enabled() {
@@ -674,6 +709,10 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
             .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
             .expect_refusal("unanswered keyring");
         let said = run.combined();
+        run.silent_about("matrix-canary-before");
+        if case == "keepassxc/locked" {
+            run.says("cannot release a value to this run");
+        }
         assert!(
             said.contains("keyring")
                 && (said.contains("locked") || said.contains("within 5 seconds")),
@@ -692,6 +731,9 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
         .unwrap();
     assert!(locked.success(), "libsecret could not lock the database");
     refuse("keepassxc/locked");
+    if std::env::var_os("SAFIX_TEST_PRIVATE_DISPLAY").is_some() {
+        answer_late_prompt(&keyring);
+    }
 }
 
 #[test]
