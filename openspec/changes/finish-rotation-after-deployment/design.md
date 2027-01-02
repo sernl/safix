@@ -10,10 +10,11 @@ Nothing connects these steps, warns before a deadline or reports a scheduled run
 ### One command finishes a rotation
 
 `safix rotate --deploy` performs the remaining steps in order and resumes from whichever is open:
+If a managed system does not accept updates, report that it needs a rebuild and resume after the operator has activated it.
 
 1. rotate the credential as today;
 2. converge the sync mappings that copy this entry out of safix;
-3. deploy to the standalone machines that install it, first one and then the rest;
+3. deploy to standalone machines and managed machines that accept updates, first one and then the rest;
 4. ask every machine that installs it which version it holds;
 5. retire the previous credential, if that is allowed.
 
@@ -84,8 +85,8 @@ A scheduled run that fails, or that leaves work for a person, runs a declared `n
 It receives one JSON document on standard input with names, states and the next command, never a value.
 A failing notification is reported and never changes the result of the rotation.
 The argument vector comes from home-manager, `host setup --user --rotate` or the caller's `rotate --due --notify` command, never from a fetched declaration.
-Run as the person who owns the checkout and the identity.
-Do not register a system-wide rotation job, or run another person's checkout as root.
+Use the same account job in home-manager, NixOS and nix-darwin.
+Run as the person who owns the checkout and the identity, never as root.
 
 ### Alpine gets a schedule
 
