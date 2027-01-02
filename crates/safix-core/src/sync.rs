@@ -781,6 +781,43 @@ impl Selection<'_> {
     }
 }
 
+pub(crate) fn copy_names(ws: &Workspace, entries: &[String]) -> Result<Vec<String>> {
+    let mut selection = Selection::of(ws, None, &[])?;
+    selection.restrict_to(entries);
+    let mut copies = Vec::new();
+    let mut visit = |target: &str, mode: &str, id: &str| {
+        if !matches!(flow(mode, target), Flow::ToSafix) {
+            copies.push(format!("{target}:{id}"));
+        }
+    };
+    if let Some((_, chosen)) = selection.keepassxc {
+        for m in chosen {
+            visit("keepassxc", m.mode.as_str(), &m.id);
+        }
+    }
+    if let Some((_, chosen)) = selection.pass {
+        for m in chosen {
+            visit("pass", m.mode.as_str(), &m.id);
+        }
+    }
+    if let Some((_, chosen)) = selection.bitwarden {
+        for m in chosen {
+            visit("bitwarden", m.mode.as_str(), &m.id);
+        }
+    }
+    if let Some((_, chosen)) = selection.onepassword {
+        for m in chosen {
+            visit("1password", m.mode.as_str(), &m.id);
+        }
+    }
+    for (store, _, chosen) in selection.stores {
+        for m in chosen {
+            visit(store.word(), &m.mode, &m.id);
+        }
+    }
+    Ok(copies)
+}
+
 /// Publish rotated `user/name` entries and their field references, then reopen
 /// the selected stores and verify agreement. `verify_only` skips publication.
 /// No decision can import a value into safix.

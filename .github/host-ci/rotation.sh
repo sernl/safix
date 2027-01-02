@@ -21,8 +21,10 @@ revision = "1.0"
 recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [rotation.daily]
 every = "1d"
+warn = "1d"
 [profiles.default]
 DEPLOY_KEY = { held_by = "alice", type = "ssh_private_key", generate = true, rotation = "daily" }
+EXTERNAL = { held_by = "alice", rotation = "daily" }
 EOF
 git add safix.toml
 git commit -qm declare
@@ -41,6 +43,13 @@ safix generate --yes alice deploy_key
 git rm -- ':(glob)**/deploy_key.stamps'
 git commit -qm 'Make the key due'
 old=$(git rev-parse HEAD)
+cat >"$work/notify" <<'SH'
+#!/bin/sh
+cat >"$1"
+exit 1
+SH
+chmod 700 "$work/notify"
+export NOTIFY_DIR=$work
 expr=$(cat <<'NIX'
 let
   flake = builtins.getFlake (builtins.getEnv "SOURCE");
@@ -55,6 +64,7 @@ let
       safix.rotation = {
         enable = true;
         repository = builtins.getEnv "REPO";
+        notify = [ "${builtins.getEnv "NOTIFY_DIR"}/notify" "${builtins.getEnv "NOTIFY_DIR"}/outcome" ];
         environment = {
           PATH = "/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin";
           SAFIX_AGE_KEY_FILE = builtins.getEnv "SAFIX_AGE_KEY_FILE";
@@ -85,5 +95,9 @@ done
 launchctl print "$job" | grep -F 'last exit code = 0'
 [[ $(git rev-parse HEAD) != "$old" ]]
 git ls-files --error-unmatch ':(glob)**/deploy_key.stamps'
+[[ $(plutil -extract state raw "$work/outcome") == manual ]]
+[[ $(plutil -extract entries.0.name raw "$work/outcome") == external ]]
+safix rotate --due --dry-run --json >"$work/preview"
+[[ $(plutil -extract upcoming.0.name raw "$work/preview") == deploy_key ]]
 launchctl bootout "$job"
 sudo "$(command -v safix)" host remove --user-store "$account" --yes

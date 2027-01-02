@@ -6,10 +6,14 @@ source .github/host-ci/sign.sh
 source .github/host-ci/fetch.sh
 sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+source_dir=$PWD/.github/host-ci
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
-if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
-if [[ $1 != alpine ]]; then
+if [[ $1 == alpine ]]; then
+    cp .github/host-ci/{openrc-rotation,rotation-pair}.sh "$work/"
+fi
+if [[ $1 != alpine && ${2:-} != rotation ]]; then
+    if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
     cp .github/host-ci/package-guest.sh "$work/"
@@ -80,7 +84,7 @@ alpine)
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
-if [[ $1 != alpine ]]; then
+if [[ $1 != alpine && ${2:-} != rotation ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
     if [[ $1 != fedora && $1 != debian ]]; then exit 0; fi
@@ -88,8 +92,28 @@ fi
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
+if [[ ${2:-} == rotation ]]; then
+    sudo apt-get install -y bubblewrap postgresql python3-psycopg2
+    if [[ $1 == debian ]]; then
+        remote apt-get update -q
+        remote apt-get install -y age git jq bubblewrap dbus-user-session
+    elif [[ $1 == alpine ]]; then
+        remote install -d /usr/local/bin
+    else
+        remote dnf -y install age git jq bubblewrap openssh-clients
+        remote getenforce | grep -x Enforcing
+    fi
+    remote install safix sops /usr/local/bin/
+    export PATH=$work:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    source "$source_dir/rotation-machine.sh" "$1"
+    exit 0
+fi
 case $1 in
-alpine) remote install safix sops /usr/local/bin/ ;;
+alpine)
+    remote install safix sops /usr/local/bin/
+    scp "${options[@]}" -P 2222 rotation-pair.sh tester@127.0.0.1:/tmp/
+    remote sh -s <openrc-rotation.sh
+    ;;
 fedora) remote dnf -y install age openssh-clients ;;
 debian)
     remote apt-get install -y curl ca-certificates jq

@@ -763,6 +763,10 @@
         "every"
       ],
       "properties": {
+        "warn": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[hdw]$"
+        },
         "every": {
           "type": "string",
           "pattern": "^[1-9][0-9]*[hdw]$"
@@ -1029,6 +1033,21 @@
         },
         "sops_key": {
           "type": "string"
+        },
+        "automatic_retirement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["after", "machine_stores_only"],
+          "properties": {
+            "after": { "type": "string", "pattern": "^[1-9][0-9]*[hdw]$" },
+            "machine_stores_only": { "const": true },
+            "readers_reopen_file": { "type": "boolean" }
+          }
+        },
+        "expires": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "rotation": {
           "type": "string"

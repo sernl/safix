@@ -283,7 +283,10 @@ pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free
 pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
+pub(crate) const ROTATE_DEPLOY: Flag = Flag::switch("--deploy");
+pub(crate) const PUSH: Flag = Flag::switch("--push");
 pub(crate) const RETIRE: Flag = Flag::switch("--retire");
+pub(crate) const OFFLINE: Flag = Flag::switch("--offline");
 pub(crate) const PENDING: Flag = Flag::switch("--pending");
 pub(crate) const PREVIOUS: Flag = Flag::switch("--previous");
 /// `--directory <dir>`.
@@ -851,17 +854,30 @@ pub(crate) const GROUP: Grammar = Grammar {
 /// `safix rotate`.
 pub(crate) const ROTATE: Grammar = Grammar {
     name: "rotate",
-    form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
-           rotate --retire [<user>] <name> | \
+    form: "rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name> | \
+           rotate --retire [--offline] [--yes] [--json] [<user>] <name> | \
            rotate --abandon [<user>] <name> | \
-           rotate --due [--yes] [--allow-disk-staging] [<user>] | \
+           rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>] | \
            rotate --due --dry-run [--json] [<user>]",
     summary: "mint a new value for an aged one",
     forms: &[
-        leading(&[RETIRE], USER_ENTRY),
+        leading(&[RETIRE, OFFLINE, YES, JSON], USER_ENTRY),
         leading(&[ABANDON], USER_ENTRY),
-        leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
-        leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
+        leading(
+            &[YES, ALLOW_DISK_STAGING, ROTATE_DEPLOY, PUSH, JSON],
+            USER_ENTRY,
+        ),
+        leading(
+            &[
+                DUE,
+                YES,
+                ALLOW_DISK_STAGING,
+                ROTATE_DEPLOY,
+                PUSH,
+                HOST_NOTIFY,
+            ],
+            &[Kind::User],
+        ),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
     ],
 };
@@ -901,7 +917,7 @@ const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
-const HOST_NOTIFY: Flag = Flag::valued("--notify", Kind::Free);
+pub(crate) const HOST_NOTIFY: Flag = Flag::valued("--notify", Kind::Free);
 const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {

@@ -3,6 +3,7 @@
 mod boot;
 mod bundle;
 mod checkout;
+mod cron;
 pub mod deploy;
 mod evidence;
 pub use evidence::EntryEvidence;
@@ -14,7 +15,7 @@ pub use publish::publish;
 mod proof;
 mod report;
 pub(crate) use proof::Policy;
-pub(crate) use report::Attempt;
+pub(crate) use report::{Attempt, observe_until};
 pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
@@ -707,8 +708,12 @@ impl Host<'_> {
             check_schedule(repo, options.allow_disk_staging)?;
             log(self.progress, rotation_policy(options.allow_disk_staging));
         }
-        let mut files =
-            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging)?;
+        let mut files = manager.files(
+            self.user,
+            rotation.as_deref(),
+            options.allow_disk_staging,
+            options.notify.as_deref(),
+        )?;
         if options.fetch.is_some() {
             manager.fetch_files(&mut files)?;
         }
@@ -924,6 +929,9 @@ fn dispatch(
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
     let config = host.checked_config(matches!(action, Action::Status))?;
+    if host.user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
+        cron::check()?;
+    }
     units::check(&config.files, matches!(action, Action::Remove))?;
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);

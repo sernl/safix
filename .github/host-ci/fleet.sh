@@ -15,6 +15,25 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/client"
 cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
+if test -e "$work/stop-promoted"; then
+    touch "$work/hit-promoted"
+    while test -e "$work/stop-promoted"; do sleep .05; done
+    exit 1
+fi
+case "\$*" in
+    *'host receive'*)
+        if test -e "$work/stop-copied"; then
+            touch "$work/hit-copied"
+            while test -e "$work/stop-copied"; do sleep .05; done
+            exit 1
+        fi
+        if test -e "$work/stop-installed"; then
+            /usr/bin/ssh -F "$work/config" "\$@" || exit 1
+            touch "$work/hit-installed"
+            while test -e "$work/stop-installed"; do sleep .05; done
+            exit 1
+        fi ;;
+esac
 if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
 if test -e "$work/foreground"; then
     test "\$(ps -o pgid= -p \$\$)" = "\$(ps -o pgid= -p \$PPID)" || exit 1
@@ -58,7 +77,7 @@ if [[ $(uname) == Linux ]]; then
             -p 127.0.0.1::22 --mount "type=bind,src=$work/bundles,dst=/delivery,readonly" \
             --mount type=bind,src=/usr/local/bin/sops,dst=/usr/local/bin/sops,readonly \
             --mount type=bind,src=/usr/local/bin/safix,dst=/usr/local/bin/safix,readonly alpine:latest sh >"$work/$name.id"
-        target "$name" apk add --no-cache age openrc openssh diffutils
+        target "$name" apk add --no-cache age openrc openssh diffutils git
         target "$name" sh -eu -c '
             ! command -v nix
             mkdir -m 700 /root/.ssh
@@ -90,6 +109,60 @@ done
 verify() {
     for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
 }
+if [[ ${1:-} == rollout ]]; then
+    sudo apt-get install -y pass bubblewrap postgresql libpq-dev python3-psycopg2
+    export PATH=$work/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+    (
+        mkdir "$work/noop"
+        cd "$work/noop"
+        git init -q
+        git config user.name alice
+        git config user.email alice@example.invalid
+        cat >safix.toml <<EOF
+[project]
+name = "noop"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[rotation.daily]
+every = "1d"
+[profiles.default]
+EOF
+        for key in ONE TWO THREE; do
+            printf '%s = { held_by = "alice", shared_with = ["db","web"], type = "hex", generate = true, rotation = "daily" }\n' "$key" >>safix.toml
+        done
+        for name in "${names[@]}"; do
+            printf '[machines.%s]\nrecipient = "%s"\ndeploy_to = "root@%s"\n' "$name" "$(cat "$work/$name.pub")" "$name" >>safix.toml
+        done
+        git add safix.toml
+        git commit -qm declare
+        safix fix --yes
+        git add -A
+        git commit -qm policy --allow-empty
+        cp safix.toml "$work/working"
+        cat >>safix.toml <<'EOF'
+[profiles.default.BROKEN]
+held_by = "alice"
+rotation = "daily"
+generate.script = 'touch "$out/broken"; exit 42'
+generate.runtime_inputs = ["coreutils"]
+EOF
+        git commit -qam 'Include an independent failing generator'
+        if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
+        cat "$work/fault" >&2
+        grep -F broken "$work/fault"
+        safix get alice three | target db cmp -s - "$store/three"
+        mv "$work/working" safix.toml
+        git commit -qam 'Remove the failure'
+        safix rotate --due --deploy --yes
+        : >"$work/calls"
+        safix rotate --due --deploy --yes
+        [[ $(wc -l <"$work/calls") == 2 ]]
+    )
+    source .github/host-ci/rollout.sh
+    exit 0
+fi
 refused() {
     if safix deploy --json "$@" >"$work/report"; then exit 1; fi
     jq -e '.ok == false' "$work/report" >/dev/null

@@ -21,7 +21,7 @@ pub(super) fn program() -> Result<String> {
     safe(&path)
 }
 
-fn safe(path: &Path) -> Result<String> {
+pub(super) fn safe(path: &Path) -> Result<String> {
     path.to_str().filter(|s| s.starts_with('/') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_/-+ .@".contains(&b)))
         .map(str::to_owned).ok_or_else(|| fail("use an absolute executable or repository path without shell or service-manager metacharacters"))
 }
@@ -43,7 +43,7 @@ fn plist(user: bool, label: &str) -> Result<PathBuf> {
     Ok(base.join(format!("{label}.plist")))
 }
 
-fn launchd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
+fn launchd(user: bool, rotation: Option<&Path>, disk: bool, notify: &str) -> Result<Files> {
     let exe = program()?;
     let search = if user {
         "/opt/homebrew/bin:/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -63,7 +63,7 @@ fn launchd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
             };
             (
                 format!(
-                    "<string>rotate</string><string>--due</string><string>--yes</string>{flag}"
+                    "<string>rotate</string><string>--due</string><string>--yes</string>{flag}{notify}"
                 ),
                 format!(
                     "<key>WorkingDirectory</key><string>{}</string><key>StartInterval</key><integer>86400</integer>",
@@ -94,7 +94,7 @@ fn launchd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
     Ok(files)
 }
 
-fn systemd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
+fn systemd(user: bool, rotation: Option<&Path>, disk: bool, notify: &str) -> Result<Files> {
     let exe = program()?;
     let dir = if user {
         home()?.join(".config/systemd/user")
@@ -114,7 +114,7 @@ fn systemd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
     files.insert(dir.join("safix.service"), format!("[Unit]\nDescription=Install safix values\n{ordering}\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=\"{exe}\" host boot{flag}\nLimitCORE=0\nUMask=0077\n\n[Install]\nWantedBy={target}\n"));
     if let Some(repo) = rotation {
         let flag = if disk { " --allow-disk-staging" } else { "" };
-        files.insert(dir.join("safix-rotate.service"), format!("[Unit]\nDescription=Rotate due safix values\n\n[Service]\nType=oneshot\nWorkingDirectory={}\nExecStart=\"{exe}\" rotate --due --yes{flag}\nLimitCORE=0\n", safe(repo)?));
+        files.insert(dir.join("safix-rotate.service"), format!("[Unit]\nDescription=Rotate due safix values\n\n[Service]\nType=oneshot\nWorkingDirectory={}\nExecStart=\"{exe}\" rotate --due --yes{flag}{notify}\nLimitCORE=0\n", safe(repo)?));
         files.insert(dir.join("safix-rotate.timer"), "[Unit]\nDescription=Check safix rotation each day\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".into());
     }
     Ok(files)
@@ -154,6 +154,11 @@ impl Manager {
             require("systemctl")?;
             return Ok(Self::Systemd);
         }
+        if user && Path::new("/sbin/openrc-run").exists() {
+            require("crontab")?;
+            run(Command::new("rc-service").args(["crond", "status"]))?;
+            return Ok(Self::OpenRc);
+        }
         if user {
             return Err(fail(
                 "no systemd user manager or launchd agent is available",
@@ -167,10 +172,46 @@ impl Manager {
         Err(fail("this machine has neither systemd, OpenRC nor launchd"))
     }
 
-    pub(super) fn files(self, user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
+    fn notification(self, argv: Option<&[String]>) -> Result<String> {
+        let Some(argv) = argv else {
+            return Ok(String::new());
+        };
+        let json = serde_json::to_string(argv).map_err(|_| crate::Error::InvalidNotification)?;
+        Ok(match self {
+            Self::Systemd => format!(
+                " --notify \"{}\"",
+                json.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('%', "%%")
+                    .replace('$', "$$")
+            ),
+            Self::Launchd => format!(
+                "<string>--notify</string><string>{}</string>",
+                json.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            ),
+            Self::OpenRc => format!(" --notify '{}'", json.replace('\'', "'\\''")),
+        })
+    }
+
+    pub(super) fn files(
+        self,
+        user: bool,
+        rotation: Option<&Path>,
+        disk: bool,
+        argv: Option<&[String]>,
+    ) -> Result<Files> {
+        let notify = self.notification(argv)?;
         match self {
-            Self::Systemd => systemd(user, rotation, disk),
-            Self::Launchd => launchd(user, rotation, disk),
+            Self::Systemd => systemd(user, rotation, disk, &notify),
+            Self::Launchd => launchd(user, rotation, disk, &notify),
+            Self::OpenRc if user => {
+                let repo =
+                    rotation.ok_or_else(|| fail("OpenRC user setup requires --rotate DIR"))?;
+                let flag = if disk { " --allow-disk-staging" } else { "" };
+                super::cron::files(repo, flag, &notify)
+            }
             Self::OpenRc => Ok(Files::from([(
                 PathBuf::from("/etc/init.d/safix"),
                 format!(
@@ -198,6 +239,7 @@ impl Manager {
                         .arg(plist(user, label)?))?;
                 }
             }
+            Self::OpenRc if user => super::cron::register(true)?,
             Self::OpenRc => run(Command::new("rc-update").args(["add", "safix", "boot"]))?,
         }
         Ok(())
@@ -206,7 +248,7 @@ impl Manager {
     pub(super) fn start_registered(self, user: bool) -> Result<()> {
         match self {
             Self::Systemd if !user => run(systemctl(false).args(["start", "safix.service"])),
-            Self::OpenRc if Path::new("/run/openrc/softlevel").exists() => {
+            Self::OpenRc if !user && Path::new("/run/openrc/softlevel").exists() => {
                 run(Command::new("rc-service").args(["safix", "start"]))
             }
             _ => Ok(()),
@@ -236,6 +278,7 @@ impl Manager {
                     }
                 }
             }
+            Self::OpenRc if user => super::cron::register(false)?,
             Self::OpenRc => {
                 if Path::new("/etc/runlevels/boot/safix").is_symlink() {
                     run(Command::new("rc-update").args(["del", "safix", "boot"]))?;

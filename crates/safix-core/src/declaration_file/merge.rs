@@ -64,6 +64,8 @@ pub(crate) struct Storing {
     pub(crate) format: String,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
+    pub(crate) expires: Option<String>,
+    pub(crate) retirement: Option<crate::model::AutomaticRetirement>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -145,7 +147,7 @@ pub struct Declarations {
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
-    pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) rotation: BTreeMap<String, crate::model::Interval>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
     pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
@@ -496,6 +498,8 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         format: own.format.clone().or_else(|| base.format.clone()),
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
+        expires: own.expires.clone().or_else(|| base.expires.clone()),
+        retirement: own.retirement.or(base.retirement),
         mode: own.mode.clone().or_else(|| base.mode.clone()),
         path: own.path.clone().or_else(|| base.path.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
@@ -523,7 +527,7 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    fn override_policies(&self, rotation: &BTreeMap<String, String>) -> Result<()> {
+    fn override_policies(&self, rotation: &BTreeMap<String, crate::model::Interval>) -> Result<()> {
         for (name, user) in self.users {
             for scope in user.per_host.values().chain(user.per_tag.values()) {
                 for update in scope.add.values().chain(scope.force.values()) {
@@ -987,6 +991,8 @@ impl Judge<'_> {
             format: written.format.clone().unwrap_or_else(|| "yaml".to_owned()),
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
+            expires: written.expires.clone(),
+            retirement: written.retirement,
             mode: written.mode.clone(),
             path: written.path.clone(),
             owner: written.owner.clone(),
@@ -1208,6 +1214,8 @@ fn placement_written(written: &Declaration) -> bool {
         || written.format.is_some()
         || written.sops_key.is_some()
         || written.rotation.is_some()
+        || written.expires.is_some()
+        || written.retirement.is_some()
         || written.mode.is_some()
         || written.path.is_some()
         || written.owner.is_some()

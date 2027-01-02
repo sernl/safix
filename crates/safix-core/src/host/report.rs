@@ -344,6 +344,9 @@ pub fn status(user: bool) -> Result<HostStatus> {
     let _lock = host.lock(false, LOCK_PATIENCE)?;
     let config = host.checked_config(true)?;
     super::units::check(&config.files, false)?;
+    if user && config.manager == super::units::Manager::OpenRc {
+        super::cron::check()?;
+    }
     host.report(&config)
 }
 
@@ -450,9 +453,25 @@ pub fn observe(
     address: &str,
     user: bool,
 ) -> std::result::Result<Installation, ObservationError> {
+    observe_until(
+        machine,
+        address,
+        user,
+        std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(30))
+            .ok_or(ObservationError::Unknown)?,
+    )
+}
+
+pub(crate) fn observe_until(
+    machine: &str,
+    address: &str,
+    user: bool,
+    deadline: std::time::Instant,
+) -> std::result::Result<Installation, ObservationError> {
     if !super::valid_address(address) {
         return Err(ObservationError::Unknown);
     }
-    let bytes = super::deploy::ssh::query(address, user)?;
+    let bytes = super::deploy::ssh::query(address, user, deadline)?;
     decode(machine, user, &bytes)
 }

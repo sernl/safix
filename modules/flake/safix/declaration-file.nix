@@ -748,12 +748,17 @@ let
         inherit file;
         table = at;
         attrs = table file at value;
-        known = [ "every" ];
+        known = [
+          "every"
+          "warn"
+        ];
       };
       every = if r ? every then string file at "every" r.every else invalid file at "`every` is missing";
     in
-    if validInterval every then
-      every
+    if r ? warn && !validInterval r.warn then
+      invalid file at "`warn` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w"
+    else if validInterval every then
+      r
     else
       invalid file at
         "`every` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w";
@@ -1141,6 +1146,8 @@ let
     "format"
     "sops_key"
     "rotation"
+    "expires"
+    "automatic_retirement"
     "mode"
     "path"
     "owner"
@@ -1255,6 +1262,38 @@ let
         shared = bool "shared";
         sopsKey = str "sops_key";
         rotation = str "rotation";
+        expires =
+          let
+            date = str "expires";
+          in
+          if date == null || resolve.validDate date then
+            date
+          else
+            invalid file at "`expires` needs a calendar date: YYYY-MM-DD";
+        automaticRetirement = optional d "automatic_retirement" (
+          v:
+          if !builtins.isAttrs v || (v.machine_stores_only or false) != true then
+            invalid file at
+              "machine_stores_only = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+          else if
+            (builtins.removeAttrs v [
+              "after"
+              "machine_stores_only"
+              "readers_reopen_file"
+            ]) != { }
+            || !(v ? after)
+            || !validInterval v.after
+            || !builtins.isBool (v.readers_reopen_file or false)
+          then
+            invalid file at
+              "automatic_retirement takes after (a positive interval such as 24h), machine_stores_only and optionally readers_reopen_file"
+          else
+            {
+              inherit (v) after;
+              machineStoresOnly = true;
+              readersReopenFile = v.readers_reopen_file or false;
+            }
+        );
         mode = str "mode";
         path = str "path";
         owner = str "owner";
@@ -1722,6 +1761,8 @@ let
     "format"
     "sopsKey"
     "rotation"
+    "expires"
+    "automaticRetirement"
     "mode"
     "path"
     "owner"
@@ -2065,6 +2106,8 @@ let
                   inherit (d)
                     sopsKey
                     rotation
+                    expires
+                    automaticRetirement
                     mode
                     path
                     owner
@@ -2281,6 +2324,8 @@ let
       inherit (storing)
         sopsKey
         rotation
+        expires
+        automaticRetirement
         mode
         owner
         group
@@ -2419,7 +2464,7 @@ let
         // lib.optionalAttrs (judged.storage ? generator_records) {
           generatorRecords = judged.storage.generator_records;
         };
-      rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
+      inherit (judged) rotation;
       contract = contractOf judged;
       inherit (judged.project) requireReason;
       inherit (judged) stores;

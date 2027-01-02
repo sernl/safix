@@ -27,6 +27,7 @@ use crate::progress::{Progress, log, note};
 use crate::stamps::Deadline;
 use crate::workspace::Workspace;
 use crate::{declaration, delegation, generate, git, stamps};
+use std::collections::BTreeSet;
 
 /// One entry whose deadline has passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,15 +85,30 @@ impl Due {
 /// [`Error::StampRecordUnparsable`] for a record that cannot be read.
 pub fn due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
     workspace.verify_rules(|| crate::signing::declarations::Selection::rotation(only, &[]))?;
-    collect_due(workspace, only)
+    Ok(collect_due(workspace, only)?.due)
 }
 
-fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
+/// A deadline that has not triggered a rotation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Upcoming {
+    /// Holder of this entry.
+    pub user: String,
+    /// Entry name.
+    pub name: String,
+    /// Seconds until the deadline.
+    pub remaining_seconds: u64,
+    /// The issuer's date, absent for policy warnings.
+    pub expires: Option<String>,
+}
+
+fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
     let placements = workspace.placements()?;
     let plan = workspace.generator_plan()?;
     let now = stamps::now();
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut found = Vec::new();
+    let mut upcoming = Vec::new();
 
     for user in placements.users() {
         if only.is_some_and(|wanted| wanted != user) {
@@ -101,14 +117,44 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             let open = crate::service_rotation::declared(placement)
                 && workspace.vault_exists(&crate::service_rotation::path(placement))?;
-            if !open && placement.rotation.is_none() {
+            if !open && placement.rotation.is_none() && placement.expires.is_none() {
                 continue;
             }
             if !seen.insert(placement.stamp_record.clone()) {
                 continue;
             }
             let recorded = stamps::read(workspace, placement)?;
-            let overdue = match Deadline::at(recorded, placement, now).overdue() {
+            let deadline = Deadline::at(recorded, placement, now);
+            if !open && let Some(left) = deadline.warning(placement) {
+                upcoming.push(Upcoming {
+                    user: user.to_owned(),
+                    name: name.clone(),
+                    remaining_seconds: left,
+                    expires: None,
+                });
+            }
+            if let Some(date) = &placement.expires
+                && let Some(at) = stamps::expiration(date)
+            {
+                if at > now {
+                    upcoming.push(Upcoming {
+                        user: user.to_owned(),
+                        name: name.clone(),
+                        remaining_seconds: at.saturating_sub(now),
+                        expires: Some(date.clone()),
+                    });
+                } else {
+                    found.push(Due {
+                        user: user.to_owned(),
+                        name: name.clone(),
+                        policy: format!("expires {date}"),
+                        overdue_seconds: now.saturating_sub(at),
+                        minted_by: None,
+                        producer: None,
+                    });
+                }
+            }
+            let overdue = match deadline.overdue() {
                 Some(seconds) => seconds,
                 None if open => 0,
                 None => continue,
@@ -136,7 +182,11 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             });
         }
     }
-    Ok(found)
+    Ok(Plan {
+        due: found,
+        upcoming,
+        runs: Vec::new(),
+    })
 }
 
 /// Re-mint one generator-backed entry now, with the cascade its dependents
@@ -187,6 +237,8 @@ pub struct Run {
 pub struct Plan {
     /// Every entry past its deadline, as [`due`] lists them.
     pub due: Vec<Due>,
+    /// Warnings and external dates that have not passed.
+    pub upcoming: Vec<Upcoming>,
     /// One run per holder with at least one due generated entry, in the order
     /// the holders were found.
     pub runs: Vec<Run>,
@@ -215,18 +267,15 @@ impl Plan {
 ///
 /// Every refusal [`due`] raises, and every refusal [`runs`] raises.
 pub fn plan(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
-    plan_for(workspace, due(workspace, only)?)
+    workspace.verify_rules(|| crate::signing::declarations::Selection::rotation(only, &[]))?;
+    plan_for(workspace, collect_due(workspace, only)?)
 }
 
-fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
-    if overdue.is_empty() {
-        return Ok(Plan {
-            due: overdue,
-            runs: Vec::new(),
-        });
+fn plan_for(workspace: &Workspace, mut plan: Plan) -> Result<Plan> {
+    if !plan.due.is_empty() {
+        plan.runs = select_runs(Some(workspace), &plan.due, workspace.generator_plan()?)?;
     }
-    let runs = select_runs(Some(workspace), &overdue, workspace.generator_plan()?)?;
-    Ok(Plan { due: overdue, runs })
+    Ok(plan)
 }
 
 /// The generators a rotation of `overdue` runs, per holder.
@@ -290,6 +339,123 @@ fn select_runs(
     Ok(runs)
 }
 
+pub(crate) fn prepared(
+    workspace: &Workspace,
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<Plan> {
+    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
+    if workspace.signed.is_some() {
+        let mut files = Vec::new();
+        for run in &plan.runs {
+            let regenerating = generate::Options {
+                regenerate: true,
+                ..options
+            };
+            files.extend(generate::writes(
+                workspace,
+                &run.user,
+                &run.order,
+                regenerating,
+            )?);
+        }
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::rotation(only, &plan.runs),
+            &files,
+        )?;
+    }
+    Ok(plan)
+}
+
+pub(crate) fn report_manual(progress: &dyn Progress, plan: &Plan) {
+    report_typed(progress, &plan.due);
+    for item in plan.manual() {
+        note(progress, &item.manual_command());
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Batch {
+    first_error: Option<Error>,
+    status: i32,
+    pub(crate) failures: Vec<String>,
+    pub(crate) blocked: BTreeSet<String>,
+}
+
+pub(crate) fn mint_due(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    interaction: &mut dyn generate::Interaction,
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<Batch> {
+    let plan = prepared(ws, only, options)?;
+    if plan.due.is_empty() {
+        note(progress, "Nothing is past its rotation deadline.");
+    }
+    let mut batch = Batch::default();
+    for run in &plan.runs {
+        let user = &run.user;
+        let graph = ws
+            .generator_plan()?
+            .for_user(user)
+            .ok_or_else(|| crate::service_rotation::fail("Missing generator plan."))?;
+        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
+        let mut skip = BTreeSet::new();
+        for name in &run.order {
+            if skip.contains(name) {
+                continue;
+            }
+            let result = generate::run_order(
+                ws,
+                progress,
+                interaction,
+                user,
+                std::slice::from_ref(name),
+                generate::Options {
+                    regenerate: true,
+                    ..options
+                },
+            );
+            if crate::scratch::interrupted().is_some() {
+                return Err(crate::service_rotation::fail("Rotation interrupted."));
+            }
+            let reason = match result {
+                Ok(0) => continue,
+                Ok(status) => {
+                    batch.status = status;
+                    format!("generator exited {status}")
+                }
+                Err(
+                    error @ (crate::Error::GeneratorFailed { .. }
+                    | crate::Error::GeneratorOutputMissing { .. }
+                    | crate::Error::GeneratorToolFailed { .. }
+                    | crate::Error::GeneratorProducedNothing { .. }
+                    | crate::Error::ValidationRejected { .. }
+                    | crate::Error::ServiceRotation { .. }),
+                ) => {
+                    if let Some(guard) = &ws.rotation_guard {
+                        guard.require_published()?;
+                    }
+                    let reason = error.to_string();
+                    batch.first_error.get_or_insert(error);
+                    reason
+                }
+                Err(error) => return Err(error),
+            };
+            batch.failures.push(format!("{user}/{name}: {reason}"));
+            for producer in graph.cascade(name) {
+                for output in graph.outputs.get(&producer).into_iter().flatten() {
+                    batch.blocked.insert(format!("{user}/{output}"));
+                }
+                skip.insert(producer);
+            }
+        }
+    }
+    report_manual(progress, &plan);
+    Ok(batch)
+}
+
 /// Re-mint everything past its deadline that a generator can mint, and list
 /// what it cannot.
 ///
@@ -312,55 +478,14 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
-    if workspace.signed.is_some() {
-        let mut files = Vec::new();
-        for run in &plan.runs {
-            let regenerating = generate::Options {
-                regenerate: true,
-                ..options
-            };
-            files.extend(generate::writes(
-                workspace,
-                &run.user,
-                &run.order,
-                regenerating,
-            )?);
+    let batch = mint_due(workspace, progress, interaction, only, options)?;
+    if let Some(error) = batch.first_error {
+        for failure in batch.failures.iter().skip(1) {
+            note(progress, failure);
         }
-        workspace.review_writes(
-            &crate::signing::declarations::Selection::rotation(only, &plan.runs),
-            &files,
-        )?;
+        return Err(error);
     }
-    if plan.due.is_empty() {
-        note(progress, "Nothing is past its rotation deadline.");
-        return Ok(0);
-    }
-
-    let mut status = 0;
-    for run in &plan.runs {
-        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
-        let ran = generate::run_order(
-            workspace,
-            progress,
-            interaction,
-            &run.user,
-            &run.order,
-            generate::Options {
-                regenerate: true,
-                ..options
-            },
-        )?;
-        if ran != 0 {
-            status = ran;
-        }
-    }
-
-    report_typed(progress, &plan.due);
-    for item in plan.manual() {
-        note(progress, &item.manual_command());
-    }
-    Ok(status)
+    Ok(batch.status)
 }
 
 /// Return normal deployment overlaps separately from failures.

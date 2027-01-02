@@ -356,6 +356,26 @@ pub enum Finding {
         /// The repository-relative path of the dependency's stamp record.
         record: String,
     },
+    /// A warning, not a reason to rotate yet.
+    RotationUpcoming {
+        /// Person holding the value.
+        user: String,
+        /// Entry approaching a deadline.
+        name: String,
+        /// Time until that deadline.
+        remaining_seconds: u64,
+        /// Calendar date when the issuer set this deadline.
+        expires: Option<String>,
+    },
+    /// A value the issuer no longer accepts.
+    Expired {
+        /// Person holding the value.
+        user: String,
+        /// Entry needing replacement.
+        name: String,
+        /// First day the entry cannot be used.
+        expires: String,
+    },
 
     /// A service change is pending and clients may be unable to authenticate.
     RotationPending {
@@ -572,6 +592,7 @@ impl Finding {
                 | Self::RecoveryKeyPending { .. }
                 | Self::RecoveryAudienceChanged { .. }
                 | Self::AskedEachRun { .. }
+                | Self::RotationUpcoming { .. }
         )
     }
 }
@@ -2169,9 +2190,39 @@ fn entry_records(
                 });
             }
 
-            if placement.rotation.is_some() && dated.insert(placement.stamp_record.clone()) {
+            if (placement.rotation.is_some() || placement.expires.is_some())
+                && dated.insert(placement.stamp_record.clone())
+            {
                 let recorded = stamps::read(workspace, placement)?;
-                if let Some(overdue) = Deadline::at(recorded, placement, now).overdue() {
+                let deadline = Deadline::at(recorded, placement, now);
+                let holder = placements.minted_by(user, name).unwrap_or(user);
+                if let Some(date) = &placement.expires
+                    && let Some(at) = stamps::expiration(date)
+                {
+                    if now >= at {
+                        findings.push(Finding::Expired {
+                            user: holder.to_owned(),
+                            name: name.clone(),
+                            expires: date.clone(),
+                        });
+                    } else {
+                        findings.push(Finding::RotationUpcoming {
+                            user: holder.to_owned(),
+                            name: name.clone(),
+                            remaining_seconds: at.saturating_sub(now),
+                            expires: Some(date.clone()),
+                        });
+                    }
+                }
+                if let Some(left) = deadline.warning(placement) {
+                    findings.push(Finding::RotationUpcoming {
+                        user: holder.to_owned(),
+                        name: name.clone(),
+                        remaining_seconds: left,
+                        expires: None,
+                    });
+                }
+                if let Some(overdue) = deadline.overdue() {
                     let minter = placements.minted_by(user, name);
                     let policy = placement
                         .rotation

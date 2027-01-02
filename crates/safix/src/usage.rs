@@ -2310,10 +2310,10 @@ Global options
 
 /// `safix rotate -h`.
 pub const ROTATE: &str = "\
-safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
-safix rotate --retire [<user>] <name>
+safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
+safix rotate --retire [--offline] [--yes] [--json] [<user>] <name>
 safix rotate --abandon [<user>] <name>
-safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
@@ -2322,8 +2322,19 @@ For a service with one password, clients fail until redeployed. With two
 credentials, deploy and check all consumers before --retire revokes the old
 one. Retry interrupted work in the same checkout. --abandon removes a
 pending candidate only when the service accepts the old credential alone.
---due never authorizes retirement. --due --yes starts a one-password change
+--retire reports installations before asking on a terminal (default no).
+Use --yes to skip the question or --offline to skip SSH. A non-terminal
+continues without a question even if machines cannot be checked.
+--deploy reconciles stores and machines, and retires only after the declared
+wait and fresh confirmations. An unfinished delivery makes no new value.
+Once all copies agree, repeating named --deploy starts a new change.
+Use --due --deploy for retries in scripts. --push pushes to the upstream
+without force only after successful delivery. Plain --due never authorizes
+retirement. --due --yes starts a one-password change
 only with service.unattended = true; it can always resume pending work.
+--notify takes a JSON argument vector starting with an absolute path. On
+failure or manual work the program reads a public JSON report on stdin.
+Notification failure does not change the rotation result.
 
 The value travels exactly the path `safix generate` writes one on: the same
 sandbox, the same pipe, the same per-generator commit, the same definition and
@@ -2351,8 +2362,10 @@ Nothing due is a quiet success: it says so and exits zero.
 their deadline, the generators that would run for each person in the order they
 would run, and the typed entries with the `safix set` each needs. It mints,
 stages and commits nothing, needs no identity, and exits zero. --json prints the
-listing as one rotate-due/1 document. A named entry, --yes and
---allow-disk-staging are refused with it, and --json is refused without it.
+listing as one rotate-due/1 document, including upcoming warnings when present.
+A named entry, --yes and --allow-disk-staging are refused with --dry-run.
+With a named --deploy, --json reports whether safix rotated, resumed or
+finished delivery and when to retry for retirement.
 ";
 
 /// `safix rotation -h`.

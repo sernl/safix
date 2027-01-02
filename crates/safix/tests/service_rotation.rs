@@ -731,6 +731,20 @@ fn abandon_only_when_the_service_accepts_the_old_credential_alone() {
         assert!(token(&f, PENDING).eq(&pending));
         api.run(&f, TIMER, None);
         if overlap {
+            let notice = f.repo.join(".git/notice");
+            let command = serde_json::json!(["/bin/sh", "-c", "cat > \"$1\"", "notify", notice]);
+            api.run(
+                &f,
+                &["rotate", "--due", "--yes", "--notify", &command.to_string()],
+                None,
+            );
+            let report: serde_json::Value =
+                serde_json::from_slice(&fs::read(notice).unwrap()).unwrap();
+            assert_eq!(
+                report.pointer("/entries/0/next").and_then(serde_json::Value::as_str),
+                Some("safix rotate --retire alice token")
+            );
+            assert_eq!(api.retirements, 0);
             f.run(&["check"])
                 .expect_success("normal overlap")
                 .says("safix rotate --retire alice token");

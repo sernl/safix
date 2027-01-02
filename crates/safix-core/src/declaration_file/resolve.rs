@@ -573,9 +573,85 @@ fn recovery_key_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<(
 }
 
 /// The rules of `violationsIn` about entries and files, in its order.
+fn retirement_consumers(
+    refuse: &Refuse<'_>,
+    registry: &Registry,
+    owner: &str,
+    name: &String,
+    entry: &Entry,
+    reopen: bool,
+) -> Result<()> {
+    for (user, person) in &registry.users {
+        for (at, scope) in &person.personal_scopes {
+            if scope.force.contains_key(name)
+                || (!scope.omit.contains_key(name)
+                    && (scope.add.contains_key(name)
+                        || registry
+                            .sources(user)
+                            .get(name)
+                            .is_some_and(|(_, o)| o.as_str() == owner)))
+            {
+                return Err(refuse.at(name, format!("machine_stores_only conflicts with users.{user}.{at}. Use safix rotate --retire instead.")));
+            }
+        }
+    }
+    let person = registry
+        .users
+        .get(owner)
+        .ok_or_else(|| refuse.at(name, "unknown credential owner"))?;
+    let mut installed = false;
+    for (reference, granted) in &person.shared_with {
+        if !granted.contains(name) {
+            continue;
+        }
+        for (leaf, service) in registry.fleet.routes(reference) {
+            let Some(machine) = registry.fleet.machines.get(leaf) else {
+                continue;
+            };
+            installed = true;
+            let output = service.map_or_else(|| name.clone(), |s| format!("{s}/{name}"));
+            let units = !entry.restart_units.is_empty()
+                || !entry.reload_units.is_empty()
+                || machine.requires_action(&output);
+            if units == reopen {
+                return Err(refuse.at(name, format!("{leaf}: set readers_reopen_file = true only when no restart or reload is declared and every reader reopens the file. Otherwise use safix rotate --retire.")));
+            }
+        }
+    }
+    if !installed {
+        return Err(refuse.at(
+            name,
+            "automatic_retirement needs at least one installing machine",
+        ));
+    }
+    Ok(())
+}
+
 fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     // entryErrors
     for (owner, name) in registry.owned() {
+        if let Some(entry) = registry.own_entry(owner, name)
+            && let Some(policy) = entry.retirement
+        {
+            if entry.intermediary
+                || entry
+                    .generator
+                    .as_ref()
+                    .and_then(|g| g.service.as_ref())
+                    .and_then(|s| s.retire.as_ref())
+                    .is_none()
+            {
+                return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
+            }
+            retirement_consumers(
+                refuse,
+                registry,
+                owner,
+                name,
+                entry,
+                policy.readers_reopen_file,
+            )?;
+        }
         if let Some(entry) = registry.own_entry(owner, name)
             && (entry.format == "binary" || entry.format == "age")
             && entry.sops_key.as_deref().is_some_and(|key| !key.is_empty())
@@ -1150,8 +1226,11 @@ impl Resolved<'_> {
             }
         });
         let rotation = entry.rotation.as_ref().and_then(|policy| {
-            let every = registry.rotation.get(policy)?;
-            Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
+            let mut resolved = json!(registry.rotation.get(policy)?);
+            resolved
+                .as_object_mut()?
+                .insert("policy".to_owned(), json!(policy));
+            Some(resolved)
         });
         let vault = registry.fleet.vault.is_some();
         let file = entry_file(&registry.audience_file(&audience), entry, name);
@@ -1183,6 +1262,14 @@ impl Resolved<'_> {
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
         if let Some(fields) = placement.as_object_mut() {
+            if let Some(policy) = entry.retirement
+                && let Some(Value::Object(generator)) = fields.get_mut("generator")
+            {
+                generator.insert("automaticRetirement".to_owned(), json!(policy));
+            }
+            if let Some(date) = &entry.expires {
+                fields.insert("expires".to_owned(), json!(date));
+            }
             if !entry.recoverable_by.is_empty() {
                 fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
             }
@@ -1315,18 +1402,7 @@ impl Resolved<'_> {
 
     /// `policy -> { everySeconds }`.
     pub(crate) fn rotation(&self) -> Value {
-        Value::Object(
-            self.registry
-                .rotation
-                .iter()
-                .map(|(policy, every)| {
-                    (
-                        policy.clone(),
-                        json!({ "everySeconds": interval_seconds(every) }),
-                    )
-                })
-                .collect(),
-        )
+        json!(self.registry.rotation)
     }
 }
 
