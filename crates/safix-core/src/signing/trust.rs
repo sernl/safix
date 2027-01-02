@@ -57,7 +57,7 @@ fn directory(ws: &Workspace) -> Result<PathBuf> {
 }
 
 // The record is replaced by rename, so lock a stable neighbour, not its inode.
-pub(super) fn lock(ws: &Workspace) -> Result<fs::File> {
+pub(crate) fn lock(ws: &Workspace) -> Result<fs::File> {
     let file = fs::File::options()
         .create(true)
         .truncate(false)

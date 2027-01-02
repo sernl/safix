@@ -18,7 +18,7 @@ mod machine;
 pub(crate) mod plans;
 pub(crate) use commands::describe;
 pub use machine::{MachinePlan, MachineScope, MachineTarget};
-pub(crate) use trust::{Chain, local_path};
+pub(crate) use trust::{Chain, local_path, lock as lock_trust};
 pub(crate) use trust::{place, uncommitted};
 mod ssh;
 pub(crate) use ssh::Directory;

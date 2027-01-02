@@ -81,10 +81,11 @@ fn add_never_commits_a_declaration_without_an_ignored_value() {
     f.git(&["add", ".gitignore"]);
     f.git(&["commit", "-qm", "ignore new YAML files"]);
     let before = f.head();
+    let status = f.git(&["status", "--porcelain", "--ignored", "-uall"]);
     f.run_env(&["add", "alice", "token", "--type", "hex"], None, &[NO_NIX])
         .expect_refusal("ignored ciphertext");
     assert_eq!(f.head(), before);
-    assert_eq!(f.git(&["status", "--porcelain", "--ignored"]), "");
+    assert_eq!(f.git(&["status", "--porcelain", "--ignored", "-uall"]), status);
 }
 
 #[test]

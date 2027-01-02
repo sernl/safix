@@ -474,6 +474,13 @@ impl Guard {
         if landed && ws.root() != repo.root && journal.edit.is_none() {
             ws.record_vault_commit(progress)?;
         }
+        // A signed reader holds this lock from its first version check through
+        // the decision to save. It must not miss a whole edit and its undo.
+        let _lock = journal
+            .edit
+            .as_ref()
+            .map(|_| crate::signing::lock_trust(ws))
+            .transpose()?;
         fs::remove_file(&self.marker).map_err(disk)?;
         sync(self.marker.parent().ok_or_else(conflict)?)?;
         Ok(landed)
