@@ -1,0 +1,21 @@
+## ADDED Requirements
+
+### Requirement: Account for exposure independently of rotation deadlines
+
+`removeuser`, `group remove` and `fix` SHALL record lost access to stored values without storing the values or their digests.
+`check` SHALL fail and `list` SHALL mark exposed entries until rewritten, including retirement of a service credential, or explicitly accepted with a committed reason.
+
+#### Scenario: A shared document loses a reader
+
+- **WHEN** a group member leaves and the operator rewraps the file
+- **THEN** each value in that document remains exposed until settled independently
+
+#### Scenario: Bulk replacement
+
+- **WHEN** an operator runs `rotate --exposed`
+- **THEN** generators run in dependency order and the report names commands for remaining entries
+
+#### Scenario: Explicit acceptance
+
+- **WHEN** an operator runs `rotate --accept-exposure alice token --reason TEXT`
+- **THEN** the reason is committed and a later removal opens a new exposure
