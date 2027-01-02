@@ -177,8 +177,11 @@ if [ "${1:-}" != prereqs ]; then
     rm -f /etc/safix-initrd/identity.txt /etc/safix-initrd/identity.cred /run/safix-for-initrd ||
         echo 'safix: failed to retire initrd identity or link' >&2 || :
     if [ -d /run/safix.d-for-initrd ]; then
-        umount /run/safix.d-for-initrd ||
+        if umount /run/safix.d-for-initrd; then
+            rmdir /run/safix.d-for-initrd || echo 'safix: initrd store not empty' >&2 || :
+        else
             echo 'safix: initrd store still mounted' >&2 || :
+        fi
     fi
 fi
 "#;
@@ -228,7 +231,7 @@ install() {{
     local PATH={search}
     '{exe}' host image "$initdir" || exit 1
     inst '{exe}' /usr/bin/safix || exit 1
-    inst_multiple age sops || exit 1
+    inst_multiple age sops rmdir || exit 1
     if [ -f "$initdir/etc/safix-initrd/identity.cred" ]; then
         local libdir
         for libdir in /usr/lib/*-linux-gnu /usr/lib64 /usr/lib; do

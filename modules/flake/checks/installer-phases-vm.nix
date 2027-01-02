@@ -327,12 +327,21 @@ in
                           " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/$1.yaml; };"
                           " cryptsetup luksAddKey --pbkdf pbkdf2 --iter-time 50 --key-file <(key initrd) /dev/vdb <(key rotated)"
                       )
+                  systems = ${builtins.toJSON roots}
+
+                  def select_generation(name, generation):
+                      target = systems[name]
+                      link = f"system-{generation}-link"
+                      machine.succeed(
+                          f"cd /nix/var/nix/profiles && ln -sfn {target} {link} && ln -sfn {link} system"
+                      )
+
+                  select_generation("initrd", 2)
                   machine.succeed(
                       "mkfs.ext4 -q /dev/mapper/safixroot && mount --mkdir /dev/mapper/safixroot /run/new-root"
                       " && cp -ax /. /run/new-root && umount /run/new-root && cryptsetup close safixroot"
                   )
-                  systems = ${builtins.toJSON roots}
-                  machine.succeed("${roots.initrd}/bin/switch-to-configuration boot")
+                  machine.succeed(f"{systems['initrd']}/bin/switch-to-configuration boot")
                   machine.succeed("sync")
                   machine.crash()
                   machine.wait_for_unit("multi-user.target")
@@ -351,6 +360,7 @@ in
                   old_kernel = machine.succeed("uname -r")
 
                   def boot_generation(name, key):
+                      select_generation(name, {"initrd": 2, "upgrade": 3, "rotated": 4}[name])
                       machine.succeed(f"{systems[name]}/bin/switch-to-configuration boot && sync")
                       machine.crash()
                       machine.wait_for_unit("multi-user.target")
@@ -370,11 +380,13 @@ in
                       tree = "find /boot -type f -exec sha256sum {} + | sort"
                       before = machine.succeed(tree)
                       machine.succeed(f"mv {path} {path}.saved")
+                      select_generation("rotated", 4)
                       for damage in (False, True):
                           if damage:
                               machine.succeed(f"head -c 32 {path}.saved > {path}")
                           machine.fail(f"{systems['rotated']}/bin/switch-to-configuration boot")
                           assert machine.succeed(tree) == before
+                      select_generation("initrd", 2)
                       machine.succeed(f"mv {path}.saved {path} && sync")
                       machine.crash()
                       machine.wait_for_unit("multi-user.target")
