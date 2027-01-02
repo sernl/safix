@@ -3,6 +3,7 @@ set -euo pipefail
 [[ ${SAFIX_HOST_CI:-} == disposable && -f /root/safix-ci-guest && $(id -u) == 0 ]]
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 if command -v nix; then exit 1; fi
+install -d -m 755 /usr/local/bin
 install -m 755 safix /usr/local/bin/safix
 if [[ -e /etc/debian_version ]]; then
     export DEBIAN_FRONTEND=noninteractive
@@ -17,6 +18,8 @@ if [[ -e /etc/debian_version ]]; then
         [[ ${#clients[@]} -ge 2 ]]
         printf 'Distribution client: %s\n' "${clients[@]}"
     fi
+elif [[ -e /etc/alpine-release ]]; then
+    apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community git bubblewrap openssl coreutils postgresql postgresql-client mariadb mariadb-client
 else
     dnf -y install git-core age bubblewrap openssl postgresql postgresql-server mariadb mariadb-server
 fi

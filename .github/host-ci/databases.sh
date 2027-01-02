@@ -3,6 +3,14 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 walk=$PWD/modules/flake/checks/service-rotation.sh
 if [[ $(uname) == Darwin ]]; then
+    if [[ ${1:-} == nix ]]; then
+        disk=$(hdiutil attach -nomount ram://1048576 | tr -d '[:space:]')
+        trap 'hdiutil detach "$disk"' EXIT
+        diskutil eraseVolume HFS+ SafixDB "$disk"
+        nix shell --inputs-from . .#safix nixpkgs#age nixpkgs#bash nixpkgs#postgresql nixpkgs#mariadb nixpkgs#openssl nixpkgs#coreutils \
+            -c bash -eu -c 'for program in safix psql mariadb openssl; do [[ $(command -v "$program") == /nix/store/* ]]; done; exec bash "$1" /Volumes/SafixDB' bash "$walk"
+        exit
+    fi
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
     brew install postgresql@17 mariadb openssl@3 age
     prefix=$(brew --prefix)
