@@ -332,9 +332,23 @@ pub fn observe(
     address: &str,
     user: bool,
 ) -> std::result::Result<Installation, ObservationError> {
+    observe_until(
+        machine,
+        address,
+        user,
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    )
+}
+
+pub(crate) fn observe_until(
+    machine: &str,
+    address: &str,
+    user: bool,
+    deadline: std::time::Instant,
+) -> std::result::Result<Installation, ObservationError> {
     if !super::valid_address(address) {
         return Err(ObservationError::Unknown);
     }
-    let bytes = super::deploy::ssh::query(address, user)?;
+    let bytes = super::deploy::ssh::query(address, user, deadline)?;
     decode(machine, user, &bytes).ok_or(ObservationError::Unknown)
 }

@@ -223,3 +223,12 @@ safix rotate --yes --deploy --json alice token | jq -e '.result.action == "deliv
 verify
 safix rotate --yes --deploy --json alice token | jq -e '.result.action == "rotate" and .result.writtenAt'
 [[ $(cat "$work/events") == $'change\nretire\nchange' ]]
+target web safix host rollback
+touch "$work/block-retirement"
+if safix rotate --retire --json alice token >"$work/warning" 2>"$work/err"; then exit 1; fi
+jq -e '.ok == false and .result.outcome == "refused" and .result.stale == ["web"] and .result.current == ["db","worker"] and (.result.unchecked | index("pass:api"))' "$work/warning"
+grep -F 'will lose access' "$work/err"
+rm "$work/block-retirement"
+: >"$work/calls"
+safix rotate --retire --yes --offline --json alice token | jq -e '.ok and .result.outcome == "retired" and .result.current == [] and (.result.unchecked | index("db"))'
+[[ ! -s $work/calls ]]

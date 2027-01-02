@@ -56,6 +56,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         "rotate-due",
         include_str!("../../../../schema/rotate-due.schema.json"),
     ),
+    (
+        "rotate-retire",
+        include_str!("../../../../schema/rotate-retire.schema.json"),
+    ),
     ("sync", include_str!("../../../../schema/sync.schema.json")),
 ];
 

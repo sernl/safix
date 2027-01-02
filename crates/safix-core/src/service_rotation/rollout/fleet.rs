@@ -45,13 +45,24 @@ impl Snapshot {
     pub(super) fn query<'a>(machines: impl Iterator<Item = &'a Machines<'a>>) -> Self {
         let addresses: BTreeMap<_, _> = machines.flat_map(Machines::addresses).collect();
         let mut snapshot = Self::default();
-        snapshot.refresh(addresses);
+        snapshot.refresh(addresses, None);
         snapshot
     }
 
-    fn refresh(&mut self, addresses: BTreeMap<&str, &str>) {
+    pub(super) fn advisory(machines: &Machines<'_>) -> Self {
+        let mut snapshot = Self::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        snapshot.refresh(machines.addresses().collect(), Some(deadline));
+        snapshot
+    }
+
+    fn refresh(
+        &mut self,
+        addresses: BTreeMap<&str, &str>,
+        deadline: Option<std::time::Instant>,
+    ) {
         let mut pending = addresses.into_iter();
-        while pending.len() > 0 {
+        while pending.len() > 0 && deadline.is_none_or(|d| std::time::Instant::now() < d) {
             thread::scope(|scope| {
                 let requests: Vec<_> = pending
                     .by_ref()
@@ -59,7 +70,10 @@ impl Snapshot {
                     .map(|(name, address)| {
                         (
                             name,
-                            scope.spawn(move || host::observe(name, address, false)),
+                            scope.spawn(move || match deadline {
+                                Some(d) => host::observe_until(name, address, false, d),
+                                None => host::observe(name, address, false),
+                            }),
                         )
                     })
                     .collect();
@@ -110,7 +124,7 @@ impl Snapshot {
                 }
             },
         );
-        self.refresh(stale);
+        self.refresh(stale, None);
         Ok(())
     }
 }

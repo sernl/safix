@@ -14,7 +14,7 @@ pub use publish::publish;
 mod proof;
 mod report;
 pub(crate) use proof::Policy;
-pub(crate) use report::Attempt;
+pub(crate) use report::{Attempt, observe_until};
 pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;

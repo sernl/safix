@@ -16,6 +16,17 @@ pub(crate) struct Deployment {
     pub(crate) envelope: Envelope,
     pub(crate) result: safix_core::service_rotation::rollout::Report,
 }
+#[derive(Serialize)]
+pub(crate) struct Retirement {
+ #[serde(flatten)] pub(crate) envelope: Envelope,
+ pub(crate) result: Decision,
+}
+#[derive(Serialize)]
+pub(crate) struct Decision {
+ #[serde(flatten)] pub(crate) groups: safix_core::service_rotation::rollout::Advisory,
+ pub(crate) outcome: &'static str,
+ pub(crate) refusal: Option<String>,
+}
 
 /// One entry past its deadline.
 #[derive(Debug, Serialize)]

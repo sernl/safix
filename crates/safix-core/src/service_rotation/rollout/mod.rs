@@ -9,6 +9,7 @@ use crate::progress::note;
 use crate::{Progress, Result, Workspace, definition, generate, rotate, stamps, sync};
 use fleet::Snapshot;
 use machines::{Inventory, Machines, Receipt};
+pub use machines::Advisory;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -457,4 +458,35 @@ pub fn push(ws: &Workspace) -> Result<()> {
         .map_err(refusal)?;
     }
     Ok(())
+}
+/// Inspect consumers before an explicit retirement without requiring network access.
+/// A policy that cannot be verified never supplies an SSH destination.
+#[must_use]
+pub fn advisory(ws: &Workspace, progress: &dyn Progress, user: &str, name: &str, offline: bool) -> Advisory {
+ let mut groups = Advisory::default();
+ if advise(ws,progress,user,name,offline,&mut groups).is_err() {
+ groups.unchecked.insert("incomplete declarations or unverified deployment policy".to_owned());
+ }
+ groups
+}
+
+fn advise(ws: &Workspace, progress: &dyn Progress, user: &str, name: &str, offline: bool, groups: &mut Advisory) -> Result<()> {
+ let credential = Credential::new(ws,progress,user,name,0)?;
+ let placements = ws.placements()?;
+ let outputs = credential.entries.iter().map(|pair| {
+ let (who,key) = pair.split_once('/').ok_or_else(invalid)?;
+ ws.resolve(who,key)
+ }).collect::<Result<Vec<_>>>()?;
+ for person in placements.holders() {
+ if placements.held_by(person).is_some_and(|held| held.values().any(|entry| !entry.intermediary && outputs.iter().any(|output| output.file == entry.file && output.key == entry.key))) {
+ groups.unchecked.insert(format!("personal:{person}"));
+ }
+ }
+ groups.unchecked.extend(sync::copy_names(ws,&credential.entries)?);
+ let inventory = Inventory::load(ws)?;
+ let machines = Machines::for_entries(ws,&inventory,&credential.entries)?;
+ let approved = offline || review(ws).is_ok();
+ machines.advise(groups,offline || !approved);
+ if !approved { return Err(invalid()); }
+ Ok(())
 }

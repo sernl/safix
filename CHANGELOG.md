@@ -22,6 +22,12 @@ It does not cover the Rust API.
 - Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
   Inspect installation and update evidence with `safix host status --json`.
 
+### Changed
+
+- `safix rotate --retire` reports consumer status and asks before retiring on a terminal.
+  Use `--yes` to skip the question or `--offline` to skip SSH.
+  Non-interactive calls still proceed without asking.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

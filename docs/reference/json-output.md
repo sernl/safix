@@ -17,6 +17,7 @@ These invocations print JSON on standard output:
 | `safix sync --json` | `sync/1` |
 | `safix rotate --due --dry-run --json` | `rotate-due/1` |
 | `safix rotate --deploy --json USER NAME` | `rotate-deploy/1` |
+| `safix rotate --retire --json USER NAME` | `rotate-retire/1` |
 | `safix deploy --json` | `deploy/1` |
 | `safix deploy --status --all --json` | `deploy-status/1` |
 | `safix host status --json` | `host-status/1` |
@@ -124,6 +125,11 @@ A mapping of a `sync/1` document carries `staged` where the value was written to
 `rotate-due/1` includes `upcoming` when a warning interval has started.
 Each warning gives the `user`, `name`, `remainingSeconds` and an `expires` date for externally issued credentials.
 For an interval measured from the last rotation, `expires` is null.
+
+In `rotate-retire/1`, `result.current`, `result.stale` and `result.unchecked` describe consumers before the decision.
+`outcome` is `retired`, `declined` or `refused`.
+Only `retired` exits successfully.
+`refusal` carries the refusal code for `refused` and is null otherwise.
 
 In `rotate-deploy/1`, `result.action` says what the command did: `rotate` started a new rotation, `resume` continued an open one and `deliver` installed an existing value without minting another.
 `writtenAt` is when the value found at the start was written, or null if there was no timestamp.

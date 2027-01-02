@@ -82,7 +82,7 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 
 ```text
 safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
-safix rotate --retire [<user>] <name>
+safix rotate --retire [--offline] [--yes] [--json] [<user>] <name>
 safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
@@ -95,6 +95,12 @@ The candidate is committed under encryption before changing the service and prom
 With one password, clients cannot reconnect until deployment.
 `--due` reports a single password for manual rotation unless `service.unattended` is true.
 With two, deploy and check every client before `--retire` invalidates the previous credential.
+Manual retirement lists machines with the current ciphertext and completed actions, machines still using an older installation or awaiting a restart, and consumers it could not check.
+It reads status over SSH in parallel for up to five seconds in total, after validating deployment policy.
+Use `--offline` to skip these connections.
+Check personal installations, outgoing copies and retained boot choices yourself.
+On a terminal the question defaults to no; `--yes` skips it.
+Non-interactive calls still continue without a question, even when no machine answers.
 A timer without `--deploy` can finish a manual retirement decision but cannot authorize one.
 `--abandon` removes a pending candidate only when verification confirms that just the old credential works.
 
@@ -136,11 +142,12 @@ See the revocation rule in [Custody](../../concepts/custody.md).
 --push                with --deploy, push to the configured upstream without force
 --notify JSON         with --due, run an argument vector on failure or manual work
 --retire              authorize retiring the previous credential for one entry
+--offline             with --retire, skip SSH observations
 --abandon             discard an unaccepted candidate for one entry
---yes                 answer the cascade confirmation in advance
+--yes                 answer the cascade or retirement confirmation in advance
 --allow-disk-staging  accept a disk-backed staging filesystem
 --dry-run             with --due, list what would run and change nothing
---json                print a due preview or a named deployment as JSON
+--json                print a due preview, named deployment or manual retirement as JSON
 ```
 
 ### What it writes

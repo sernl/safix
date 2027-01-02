@@ -2308,7 +2308,7 @@ Global options
 /// `safix rotate -h`.
 pub const ROTATE: &str = "\
 safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
-safix rotate --retire [<user>] <name>
+safix rotate --retire [--offline] [--yes] [--json] [<user>] <name>
 safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
@@ -2319,6 +2319,9 @@ For a service with one password, clients fail until redeployed. With two
 credentials, deploy and check all consumers before --retire revokes the old
 one. Retry interrupted work in the same checkout. --abandon removes a
 pending candidate only when the service accepts the old credential alone.
+--retire reports installations before asking on a terminal (default no).
+Use --yes to skip the question or --offline to skip SSH. A non-terminal
+continues without a question even if machines cannot be checked.
 --deploy reconciles stores and machines, and retires only after the declared
 wait and fresh confirmations. An unfinished delivery makes no new value.
 Once all copies agree, repeating named --deploy starts a new change.
