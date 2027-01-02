@@ -437,6 +437,14 @@ impl Endpoint for AgeDotenv {
         let Some(value) = &record.value else {
             return Err(Error::NoValueRead);
         };
+        if value.is_empty() {
+            return Err(Error::StoreWriteRefused {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("an empty assignment would read back as absent"),
+                remedy: String::from("Use a non-empty value or a different store."),
+            });
+        }
         let key = self.declared(address)?.0.key.clone();
         self.rewrite(address, |text| {
             let assigned = Self::assigned(address, &key, value, text)?;

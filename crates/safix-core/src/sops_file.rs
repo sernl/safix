@@ -398,11 +398,11 @@ impl Endpoint for SopsFile {
         let Some(value) = &record.value else {
             return Err(Error::NoValueRead);
         };
-        if !value.is_utf8() {
+        if value.is_empty() || !value.is_utf8() {
             return Err(Error::StoreWriteRefused {
                 target: TARGET,
                 address: address.to_owned(),
-                reason: String::from("the value is not UTF-8 text, and a SOPS value is text"),
+                reason: String::from("a mapped SOPS value must be non-empty UTF-8 text"),
                 remedy: String::from("Store an encoding of it, such as base64, as the entry."),
             });
         }

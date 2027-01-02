@@ -55,7 +55,7 @@ use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::pass::{
-    body_of, collect_names, companion_of, expanded, is_companion, nothing_at, record_from,
+    checked_body, collect_names, companion_of, confirm_record, expanded, is_companion, nothing_at, record_from,
 };
 use crate::secret::Secret;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, said};
@@ -305,14 +305,14 @@ impl PassTree {
 
     /// Write one entry and read it back.
     fn put(&mut self, path: &str, record: &Record) -> Result<()> {
-        let mut body = body_of(record);
+        let mut body = checked_body(self.word(), path, record)?;
         if self.tool == Tool::Gopass {
-            if body.contains(&b'\r') {
+            if body.contains(&b'\r') || body.starts_with(GOPASS_ATTACHMENT) {
                 return Err(Error::StoreWriteRefused {
                     target: self.word(),
                     address: path.to_owned(),
                     reason: String::from(
-                        "the value holds a carriage return, which gopass does not keep",
+                        "gopass treats the record as an attachment or changes a carriage return",
                     ),
                     remedy: String::from("Store an encoding of it, such as base64, as the entry."),
                 });
@@ -328,22 +328,7 @@ impl PassTree {
             return Err(self.failure(path, &arguments, said(&finished)));
         }
         self.names.insert(path.to_owned());
-        let held = self.entry(path)?.is_some_and(|held| {
-            let same = match (&record.value, &held.value) {
-                (Some(ours), Some(theirs)) => ours.equals(theirs),
-                (None, None) => true,
-                _ => false,
-            };
-            same && record.fields.diff(&held.fields).is_empty()
-        });
-        if held {
-            Ok(())
-        } else {
-            Err(Error::StoreWriteNotHeld {
-                target: self.word(),
-                address: path.to_owned(),
-            })
-        }
+        confirm_record(self.word(), path, record, self.entry(path)?)
     }
 }
 

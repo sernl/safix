@@ -382,11 +382,11 @@ impl Database {
         fields: &ResolvedFields,
         existing: bool,
     ) -> Result<()> {
-        if !value.is_utf8() {
+        if !value.is_utf8() || value.contains_nul() || value.is_empty() {
             return Err(Error::DocumentOperation {
                 operation: "write KeePassXC value",
                 path: entry.to_owned(),
-                cause: "destination requires UTF-8 text".into(),
+                cause: "destination requires non-empty UTF-8 text without NUL".into(),
             });
         }
         if !self.capabilities().multiline && value.spans_lines() {
@@ -394,6 +394,7 @@ impl Database {
                 entry: entry.to_owned(),
             });
         }
+        self.vouch(entry, existing)?;
         if !existing {
             self.create_groups(entry)?;
         }
@@ -407,6 +408,14 @@ impl Database {
         );
         self.feed(entry, &arguments, value)?;
         self.entries.insert(entry.to_owned());
+        if !self.read(entry)?.is_some_and(|held| held.equals(value))
+            || !fields.diff(&self.read_fields(entry, fields)?).is_empty()
+        {
+            return Err(Error::StoreWriteNotHeld {
+                target: self.target(),
+                address: entry.to_owned(),
+            });
+        }
         Ok(())
     }
 

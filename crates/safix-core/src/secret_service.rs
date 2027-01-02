@@ -104,6 +104,10 @@ const LOCKED_COLLECTION: &str = "Cannot create an item in a locked collection";
 /// run is the remedy.
 const TRANSFER_FAILED: &str = "The secret was transferred or encrypted in an invalid way";
 
+// libsecret's secret-tool.c, read_password_stdin: a fixed buffer, then
+// a zero-length read. The provider receives only the prefix, even on success.
+const STORE_LIMIT: usize = 8192;
+
 /// How many times a value is stored before a refusal of the kind
 /// [`TRANSFER_FAILED`] names, or a value that does not read back, is reported.
 const STORES: usize = 4;
@@ -360,6 +364,17 @@ impl SecretService {
         attributes: &BTreeMap<String, String>,
         value: &Secret,
     ) -> Result<()> {
+        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul() {
+            return Err(Error::StoreWriteRefused {
+                target: self.target(),
+                address: address.to_owned(),
+                reason: format!(
+                    "secret-tool needs non-empty UTF-8 without NUL, at most {STORE_LIMIT} bytes; the input is {} bytes",
+                    value.len(),
+                ),
+                remedy: String::from("Use a shorter text value or choose a store that carries these bytes."),
+            });
+        }
         for _ in 1..STORES {
             match self.store_once(address, label, attributes, value) {
                 Err(Error::SecretServiceCommandFailed { output, .. })

@@ -230,11 +230,7 @@ fn append_field(body: &mut Vec<u8>, field: &Field) {
 pub(crate) fn body_of(record: &Record) -> Zeroizing<Vec<u8>> {
     let mut body: Vec<u8> = Vec::new();
     if let Some(value) = record.value.as_ref() {
-        let mut written = Vec::new();
-        if value.write_to(&mut written).is_ok() {
-            body.extend_from_slice(&written);
-        }
-        written.fill(0);
+        let _ = value.write_to(&mut body);
     }
     if !record.fields.declares() {
         return Zeroizing::new(body);
@@ -401,6 +397,48 @@ pub(crate) fn record_from(bytes: &[u8]) -> Result<Record> {
     Ok(Record { value, fields })
 }
 
+fn matches_record(expected: &Record, held: &Record) -> bool {
+    let same = match (&expected.value, &held.value) {
+        (Some(ours), Some(theirs)) => ours.equals(theirs),
+        (None, None) => true,
+        _ => false,
+    };
+    same && expected.fields.diff(&held.fields).is_empty()
+}
+
+pub(crate) fn checked_body(
+    target: &'static str,
+    address: &str,
+    record: &Record,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let body = body_of(record);
+    if !matches_record(record, &record_from(&body)?) {
+        return Err(Error::StoreWriteRefused {
+            target,
+            address: address.to_owned(),
+            reason: String::from("the record would read back as an empty value or a different field block"),
+            remedy: String::from("Encode the value or change its trailing field lines before syncing."),
+        });
+    }
+    Ok(body)
+}
+
+pub(crate) fn confirm_record(
+    target: &'static str,
+    address: &str,
+    record: &Record,
+    held: Option<Record>,
+) -> Result<()> {
+    if held.is_some_and(|held| matches_record(record, &held)) {
+        Ok(())
+    } else {
+        Err(Error::StoreWriteNotHeld {
+            target,
+            address: address.to_owned(),
+        })
+    }
+}
+
 /// One `pass` store, for the length of one run.
 ///
 /// No `Debug`: nothing here is a value, but a listing of an operator's entry
@@ -543,7 +581,7 @@ impl Store {
             String::from("--force"),
             entry.to_owned(),
         ];
-        let body = body_of(record);
+        let body = checked_body(self.target(), entry, record)?;
         let mut child = self
             .command(&arguments)
             .stdin(Stdio::piped())
@@ -584,7 +622,7 @@ impl Store {
             });
         }
         self.names.insert(entry.to_owned());
-        Ok(())
+        confirm_record(self.target(), entry, record, self.read_record(entry)?)
     }
 
     /// One invocation, with the store root in its environment and nothing else.
