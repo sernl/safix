@@ -279,7 +279,8 @@ Keep the recovery passphrase at hand for the first boot.
 If you remove safix while the row still names the script, removal keeps it so the disk can still prompt.
 To remove the script too, restore the original passphrase mapping before `sudo safix host remove`.
 
-With systemd cryptsetup in dracut on Debian 13, Ubuntu 24.04 or Ubuntu 26.04, use the path to the early file instead of a keyscript.
+With systemd cryptsetup in dracut on Debian 13, Ubuntu 24.04, Ubuntu 26.04 or Fedora 45, use the path to the early file instead of a keyscript.
+The Fedora test uses the cloud image’s Btrfs `/boot` subvolume with SELinux enforcing.
 Check the builder that setup reports: on Ubuntu 26.04, dracut also supplies an `update-initramfs` command.
 Include the crypt module, systemd and your crypttab in the image.
 For example:

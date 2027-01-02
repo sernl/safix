@@ -6,26 +6,26 @@ A completed subtest counts only up to the first failed assertion.
 
 | Case | NixOS | Debian 13 initramfs-tools | Debian 13 dracut | Ubuntu 24.04 | Ubuntu 26.04 | Fedora |
 | --- | --- | --- | --- | --- | --- | --- |
-| TPM-only credential decrypted in the initrd | 53256675102 / `b3109971` | 53257247718 / `fc7e341a` | 53257247718 / `fc7e341a` | 53258777622 / `d014ddd6` | 53259180470 / `d014ddd6` | 53281452095 / `403977f7` |
+| TPM-only credential decrypted in the initrd | 53256675102 / `b3109971` | 53257247718 / `fc7e341a` | 53257247718 / `fc7e341a` | 53258777622 / `d014ddd6` | 53259180470 / `d014ddd6` | 53282524828 / `39bb8100` |
 | Unencrypted baseline opens LUKS; wrong key fails | 53269639359 / `64a0c026` | 53269463300 / `e126468b` | — | 53274113897 / `ea49eebd` | 53276703247 / `9f21ad5f` | — |
-| Sealed first boot opens the encrypted root | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Boot files retired before switching roots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| New kernel boots with the first slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Rotation boots with the second slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Rollback boots the previous kernel and slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Missing credential leaves a bootable image | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Damaged credential leaves a bootable image | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Raw boot scan finds marker but neither identity nor key | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Unpacked boot image contains no key | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Snapshot without TPM asks for passphrase | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Snapshot with fresh TPM asks for passphrase | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Original TPM still boots after both snapshots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| TPM clear invalidates credential; re-enrolment boots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
-| Removal returns to passphrase prompt | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53276492246 / `44fb0e67` | 53277375043 / `ae9e6177` | — |
-| Null credential refused | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Setup reports builder and usable TPM | Not applicable: NixOS configures the systemd initrd in the module, not `host setup`. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Mismatched recipient refused before setup writes | Not applicable to setup: the module checks the declared recipient before installing the boot generation. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
-| Status detects missing and stale kernel images | Not applicable: NixOS keeps generation-specific images instead of rebuilding a kernel list. Managed updates signal `pendingRebuild` instead. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53281452095 / `403977f7` |
+| Sealed first boot opens the encrypted root | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Boot files retired before switching roots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| New kernel boots with the first slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Rotation boots with the second slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Rollback boots the previous kernel and slot | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Missing credential leaves a bootable image | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Damaged credential leaves a bootable image | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Raw boot scan finds marker but neither identity nor key | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Unpacked boot image contains no key | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Snapshot without TPM asks for passphrase | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Snapshot with fresh TPM asks for passphrase | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Original TPM still boots after both snapshots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| TPM clear invalidates credential; re-enrolment boots | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Removal returns to passphrase prompt | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53276492246 / `44fb0e67` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Null credential refused | 53280770963 / `0f819e7e` | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Setup reports builder and usable TPM | Not applicable: NixOS configures the systemd initrd in the module, not `host setup`. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Mismatched recipient refused before setup writes | Not applicable to setup: the module checks the declared recipient before installing the boot generation. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
+| Status detects missing and stale kernel images | Not applicable: NixOS keeps generation-specific images instead of rebuilding a kernel list. Managed updates signal `pendingRebuild` instead. | 53280771541 / `0f819e7e` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53282524828 / `39bb8100` |
 | Managed keyscript and broken line report | Not applicable: systemd cryptsetup reads the file directly. | 53280771541 / `0f819e7e` | — | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
 | Referenced script retained after removal | Not applicable: there is no keyscript to retain. | 53280771541 / `0f819e7e` | — | — | 53277375043 / `ae9e6177` | — |
 | Unreferenced script removed before reboot | Not applicable: there is no keyscript to remove. | — | — | 53276492246 / `44fb0e67` | — | — |
@@ -67,3 +67,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53280770963 / `0f819e7e` passed the installer, boot loader, GRUB, phases and sealed VMs after merging `fa719d36`.
 - 53281452095 / `403977f7` booted the encrypted Fedora 45 root with SELinux enforcing and passed the raw and unpacked boot scans. DNF reported that both packages were already installed, so this run stopped before a kernel upgrade.
 - 53280771187 / `0f819e7e` failed the Clippy line limit in the merged `host` parser.
+- 53282524828 / `39bb8100` passed the Fedora 45 dracut sequence with SELinux enforcing, the cloud image’s Btrfs `/boot` subvolume and an ext4 root on LUKS. DNF upgraded 7.2.11 to 7.3.11. After rotating the slot, the previous kernel and slot booted again, including after both failed rebuilds. Both snapshots and removal reached a passphrase prompt, and re-enrolment after clearing the TPM booted the rotated slot.
