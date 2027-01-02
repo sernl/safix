@@ -41,7 +41,16 @@ Only `--push` SHALL request a non-forced push to the current upstream.
 ### Requirement: Retirement depends on fresh evidence
 
 Automatic retirement SHALL require a declared delay, at least one installing machine, every current digest, successful unit actions and agreement of all mapped copies.
-Safix SHALL wait from the last confirmation and commit the machine names and digests with the decision.
+A holder MUST assert that personal installations and manual reads do not rely on this credential.
+Safix SHALL refuse a known personal installation or a machine with neither unit actions nor an explicit promise that readers reopen the file.
+Safix SHALL count unit actions on templates and conversions, not just direct installations.
+Safix SHALL wait from the last confirmation and commit the machine names, continuous installation identifiers and digests with the decision.
+
+#### Scenario: A machine is temporarily unreachable
+
+- **WHEN** a confirmed machine cannot be reached
+- **THEN** retirement is refused and the machine is named
+- **AND** an unchanged continuous installation identifier on retry preserves the waiting period
 
 #### Scenario: A machine rolls back
 

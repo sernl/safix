@@ -150,7 +150,13 @@ TOKEN = {{ held_by = "alice", rotation = "daily", expires = "{expires}" }}
         .says("does not move the expiry date");
     assert_eq!(preview()["typed"][0]["remedy"], "safix set alice token");
     let notice = fixture.repo.join(".git/notice");
-    let command = serde_json::json!(["/bin/sh", "-c", "cat > \"$1\"; exit 1", "notify", notice]);
+    let command = serde_json::json!([
+        "/bin/sh",
+        "-c",
+        r#"IFS= read -r report; printf '%s' "$report" > "$1"; exit 1"#,
+        "notify",
+        notice
+    ]);
     run(
         &fixture,
         &["rotate", "--due", "--notify", &command.to_string()],

@@ -278,13 +278,31 @@ It checks the installed ciphertext and the results of required restarts and relo
 Safix cannot observe people who read the value with `get` or `run`, or clients that keep it in memory.
 If you must check those clients yourself, keep retirement manual.
 
-To permit automatic retirement, add `automatic_retirement = { after = "24h" }` to the entry in `safix.toml` before rotating, or `automaticRetirement.after = "24h";` to its Nix declaration.
-This requires `service.retire` and at least one installing machine.
-Safix commits the confirmed machine names, installation generations and ciphertext digests and reports when to retry.
+Automatic retirement requires two promises from you.
+First, no personal installation and no manual call to `get` or `run` relies on this credential.
+Second, each running client must either restart or reload when its file changes, or reopen the file before it needs the credential again.
+If you cannot promise both, leave out the setting and use `safix rotate --retire` after checking clients yourself.
+
+For clients with restart or reload units, put this in the entry's `safix.toml` table **before** rotating:
+
+```toml
+automatic_retirement = { after = "24h", machine_stores_only = true }
+```
+
+In Nix, use `automaticRetirement = { after = "24h"; machineStoresOnly = true; };`.
+If the clients reopen the file instead, include `readers_reopen_file = true` (`readersReopenFile = true;` in Nix).
+This setting is incompatible with a declared restart or reload.
+
+Safix requires a service with a retirement script, at least one installing machine and no known personal installation.
+It checks units on secrets, conversions and templates.
+It commits the machine names, ciphertext digests and evidence of uninterrupted installation with the time of the last confirmation, then reports when to retry.
 Run the same command after that time.
 Safix checks the machines and copies again before authorizing retirement.
-An unreachable machine or a rollback blocks retirement and interrupts the waiting period.
-Fix the reported problem and run the command again to confirm a new interval.
+An unreachable machine blocks retirement but does not erase the confirmation.
+A rollback invalidates the wait, even if the same bytes are later installed again.
+An unrelated deployment preserves the wait if the machine can still prove continuous installation.
+A machine that loses this evidence at reboot must confirm again.
+Correct the problem on the named machine and retry.
 Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
 
 Use `safix rotate --deploy alice db_login` for a named rotation.
@@ -360,6 +378,15 @@ Activation checks the scheduled generators, including their tools and staging re
 
 Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac, Linux with a systemd user manager, or Alpine with OpenRC and `crond`.
 Configure `safix.rotation.notify` in home-manager or pass `--notify '["/home/alice/bin/report-rotation"]'` at setup to receive a [public JSON report](../reference/cli/generating-and-rotating.md#rotate) when the run fails or needs a person.
+The notifier runs as the same user and receives only public arguments.
+Do not put credentials in those arguments.
+
+For an unattended server, give a dedicated unprivileged account its own checkout, identity and Git author.
+On systemd, enable lingering for the account with `loginctl enable-linger alice` and enable its user timer.
+On OpenRC, enable and start `crond`; setup adds a daily job at 03:17 local time to the account's crontab.
+A launchd agent on a Mac requires a login session.
+Anyone who can change executable declarations in the checkout can run programs as this account.
+In signed projects, approve changed rules before the scheduled job runs.
 
 The identity in `environment` must decrypt without a prompt and without a card.
 A unit has no terminal and no pinentry, so a rotation needing either fails the unit with the underlying refusal rather than hanging, and leaves the repository uncommitted.

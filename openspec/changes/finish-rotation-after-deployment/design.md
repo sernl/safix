@@ -20,6 +20,10 @@ Nothing connects these steps, warns before a deadline or reports a scheduled run
 Derive each step's state from the repository, the stores and the machines.
 Do not add a second record of progress that could disagree with them.
 A failure stops before the next step, names it and leaves the old credential working where the service allows two.
+Batch outbound installations after screening all copies.
+Observe each affected machine once, in parallel up to four at a time.
+Recheck machines that received a deployment and recheck again immediately before retirement.
+A machine failure blocks only credentials it installs; report all failures.
 `--push` additionally pushes the current branch to its upstream, without force; never push otherwise.
 The same flags work with `--due`.
 
@@ -54,7 +58,8 @@ The archived rotation model reaches `retained` with two working credentials.
 Either machine can answer late, remain unreachable or roll back.
 The checkout records a confirmation only after the last required action succeeds.
 Only a break in continuous installation of the document or its unit results invalidates the wait.
-An outage blocks retirement without discarding the last confirmation; reboots and unrelated updates preserve it.
+An outage blocks retirement without discarding the last confirmation.
+Unrelated updates preserve it, but a reboot that loses evidence restarts the wait.
 The model represents continuity by a current or stale observation and tests two additional faults: ignoring personal stores and comparing digests alone.
 After waiting, read the stores and machines again, including on a retry after committing authorization.
 A crash drops observations but not the confirmation or service state.
@@ -67,7 +72,7 @@ There is no distributed lock over the service, SSH machines and external stores.
 
 A policy takes `warn`, such as `"7d"`, and an entry takes `expires`, a date, for a value somebody else issued.
 `check` and `list` report both before the deadline, without failing `check` for a warning.
-`rotate --due --json` gains the upcoming entries as an optional field.
+`rotate --due --dry-run --json` gains the upcoming entries as an optional field.
 
 A scheduled run that fails, or that leaves work for a person, runs a declared `notify` argument vector.
 It receives one JSON document on standard input with names, states and the next command, never a value.

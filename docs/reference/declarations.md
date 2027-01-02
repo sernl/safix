@@ -472,11 +472,14 @@ Update the date when renewing the value.
 
 #### `flake.safix.catalogue.<name>.automaticRetirement`
 
-*Type:* null or a set with `after`, a positive interval in the units of `every`. *Default:* `null`.
+*Type:* null or a set. *Default:* `null`.
 
-`automaticRetirement.after = "24h";` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment).
+`automaticRetirement = { after = "24h"; machineStoresOnly = true; };` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment).
+`after` is a positive interval in the units of `every`.
+`machineStoresOnly = true;` promises no personal installation and no manual `get` or `run` depends on this credential.
 The generator must have `service.retire` and at least one machine must install the entry.
-Safix cannot confirm readers using `get` or `run`.
+If no restart or reload is declared, also set `readersReopenFile = true;` to promise that each client reopens the file.
+If either promise is unsafe, use manual retirement instead.
 
 #### `flake.safix.catalogue.<name>.recoverableBy`
 

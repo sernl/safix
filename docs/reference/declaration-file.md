@@ -237,7 +237,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `expires` | string | An issuer's expiry date, `YYYY-MM-DD` at midnight UTC, independent of the last write. |
-| `automatic_retirement` | table | `{ after = "24h" }` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment) for a generator with `service.retire` and at least one installing machine. Readers using `get` or `run` cannot be confirmed. |
+| `automatic_retirement` | table | `{ after = "24h", machine_stores_only = true }` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment) for a generator with `service.retire` and at least one installing machine. You promise no personal installation or manual `get` or `run` depends on the credential. Only when no restart or reload is declared, include `readers_reopen_file = true` to promise every reader reopens the file. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
 | `path` | string | Where to install the value instead of its name under the store’s current generation. |
 | `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation`, `initrd` or `bootloader`. |

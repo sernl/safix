@@ -117,7 +117,9 @@ Expiry asks for manual renewal and never triggers generation by itself.
 On a named request, `--json` reports `rotate-deploy/1` with `result.action` (`rotate`, `resume` or `deliver`), the last write time `writtenAt`, an optional `next` command and `waitingUntil` for a pending retirement.
 `--due --deploy` also reconciles previously written, policy-governed values so a retry finishes interrupted delivery.
 
-`--notify '["/home/alice/bin/report-rotation","daily"]'` invokes the executable directly, with an empty environment and one JSON document on standard input.
+`--notify '["/home/alice/bin/report-rotation","daily"]'` invokes the executable directly with one JSON document on standard input.
+It inherits only `PATH`, `HOME`, `USER`, `LANG` and `XDG_RUNTIME_DIR`, when set.
+Safix discards its output and stops waiting after 30 seconds.
 The version is `1`, the `state` is `failed` or `manual`, `next` suggests a command and `entries` lists known names, users, states and any individual next commands.
 The program receives no values.
 An unsuccessful notification is reported but does not change the rotation's exit status.
