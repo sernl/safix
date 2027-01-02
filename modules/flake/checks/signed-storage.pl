@@ -83,6 +83,8 @@ my %reviewed = (
     # Probe only the companion's existence, even after a declaration was removed.
     'service_rotation/mod.rs:refuse_replacement' => 1,
     'service_rotation/scripts.rs:command' => 1, 'service_rotation/scripts.rs:new' => 1,
+    # The X.509 generator runs in a fresh memory-backed staging root.
+    'service_rotation/scripts.rs:identity' => 1,
     # Git status/staging and Nix shell setup, not the generator's dependencies.
     'generate.rs:preflight' => 1, 'generate.rs:command' => 1,
     'generate.rs:prepare_fragments' => 1, 'import.rs:plan' => 1,

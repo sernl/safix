@@ -511,7 +511,7 @@ impl Rotation<'_> {
     }
 
     fn resume(&self, current: &[Secret], decision: Option<Decision>) -> Result<bool> {
-        let mut record = match Record::load(self.ws, self.entry)? {
+        let record = match Record::load(self.ws, self.entry)? {
             None if decision.is_some() => {
                 return Err(fail(format!(
                     "{} {}: no saved rotation. Run safix list {} to inspect current entries.",
@@ -594,8 +594,12 @@ impl Rotation<'_> {
             self.promote(current, &other)?;
             return Ok(true);
         }
+        self.retire(record, &other, current)
+    }
+
+    fn retire(&self, mut record: Record, other: &[Secret], current: &[Secret]) -> Result<bool> {
         let script = self.service.retire.as_deref().ok_or_else(invalid)?;
-        let mut accepted = self.scripts.verify(&other, current)?;
+        let mut accepted = self.scripts.verify(other, current)?;
         if record.phase == Phase::Previous {
             if accepted != Accepted::Both {
                 return Err(invalid());
@@ -604,7 +608,7 @@ impl Rotation<'_> {
             self.publish(Files::new(), Some(&record), false)?;
         }
         if accepted == Accepted::Both {
-            accepted = self.scripts.mutate(script, &other, current)?;
+            accepted = self.scripts.mutate(script, other, current)?;
         }
         if accepted != Accepted::New {
             return Err(fail(
