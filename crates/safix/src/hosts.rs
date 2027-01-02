@@ -29,8 +29,8 @@ impl<'a> Args<'a> {
         let mut words = input.iter().map(String::as_str);
         while let Some(word) = words.next() {
             let value = match word {
-                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate" | "--notify"
-                | "--fetch" | "--every" | "--max-age" | "--credential-file"
+                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
+                | "--notify" | "--fetch" | "--every" | "--max-age" | "--credential-file"
                 | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -195,7 +195,9 @@ struct Report {
 }
 
 fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
-    let ok = machines.iter().all(|machine| machine.status == deploy::State::Current);
+    let ok = machines
+        .iter()
+        .all(|machine| machine.status == deploy::State::Current);
     if json::requested() {
         #[derive(Serialize)]
         struct Fleet {
@@ -203,7 +205,10 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
             envelope: json::Envelope,
             machines: Vec<deploy::Comparison>,
         }
-        json::emit(&Fleet { envelope: json::Envelope::new("deploy-status/1", ok), machines });
+        json::emit(&Fleet {
+            envelope: json::Envelope::new("deploy-status/1", ok),
+            machines,
+        });
     } else {
         for machine in machines {
             let status = match machine.status {
@@ -216,7 +221,11 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
             output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
         }
     }
-    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 pub(super) fn deploy(input: &[String]) -> Outcome {
@@ -371,14 +380,24 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),
-                notify: args.flags.remove("--notify")
+                notify: args
+                    .flags
+                    .remove("--notify")
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(|_| safix_core::Error::InvalidNotification)?,
-                fetch: args.flags.remove("--fetch").map(|url| host::Fetch::parse(
-                    url, args.flags.remove("--every"), args.flags.remove("--max-age"),
-                    args.flags.remove("--credential-file").map(Into::into),
-                )).transpose()?,
+                fetch: args
+                    .flags
+                    .remove("--fetch")
+                    .map(|url| {
+                        host::Fetch::parse(
+                            url,
+                            args.flags.remove("--every"),
+                            args.flags.remove("--max-age"),
+                            args.flags.remove("--credential-file").map(Into::into),
+                        )
+                    })
+                    .transpose()?,
                 allow_disk_staging: args.flag("--allow-disk-staging"),
                 allow_disk_store: args.flag("--allow-disk-store"),
             })
@@ -401,7 +420,9 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 Action::Receive
             }
         }
-        ["fetch"] if !user => Action::Fetch { scheduled: args.flag("--due") },
+        ["fetch"] if !user => Action::Fetch {
+            scheduled: args.flag("--due"),
+        },
         ["image", tree] if !user => Action::Image((*tree).into()),
         ["boot"] => Action::Boot,
         ["remove"] => Action::Remove,

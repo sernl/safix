@@ -1,5 +1,7 @@
 //! Evidence of publication, never a digest of an installed value.
-use super::{Bundle, Host, LOCK_PATIENCE, Result, fail, io, json, private, sync, unlink, write_new};
+use super::{
+    Bundle, Host, LOCK_PATIENCE, Result, fail, io, json, private, sync, unlink, write_new,
+};
 use crate::progress::Silent;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,10 +43,7 @@ pub(super) fn now() -> Result<u64> {
 }
 
 impl Installation {
-    pub(crate) fn new(
-        entries: BTreeMap<String, String>,
-        bundle: Option<String>,
-    ) -> Result<Self> {
+    pub(crate) fn new(entries: BTreeMap<String, String>, bundle: Option<String>) -> Result<Self> {
         let mut nonce = [0; 16];
         crate::random::fill(&mut nonce)?;
         Ok(Self {
@@ -73,7 +72,9 @@ impl Installation {
     }
 
     pub(super) fn for_bundle(bundle: &Bundle) -> Result<Option<Self>> {
-        let Some(entries) = bundle.entries()? else { return Ok(None) };
+        let Some(entries) = bundle.entries()? else {
+            return Ok(None);
+        };
         let mut record = Self::new(entries, Some(bundle.fingerprint()?))?;
         record.lineage = super::proof::Lineage::of(bundle)?;
         Ok(Some(record))
@@ -171,7 +172,10 @@ struct Reply {
 }
 
 fn digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
@@ -185,7 +189,10 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || !digest(&installation.generation)
         || installation.installed_at == 0
         || installation.bundle.as_deref().is_some_and(|id| !digest(id))
-        || installation.entries.iter().any(|(path, hash)| path.is_empty() || !digest(hash))
+        || installation
+            .entries
+            .iter()
+            .any(|(path, hash)| path.is_empty() || !digest(hash))
         || installation.actions.iter().any(|action| {
             action.unit.is_empty()
                 || !matches!(action.action.as_str(), "restart" | "reload")

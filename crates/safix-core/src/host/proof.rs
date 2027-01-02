@@ -363,7 +363,13 @@ impl Proof {
         self.walk(Some(from), to, path, &mut seen)
     }
 
-    fn walk(&self, from: Option<&str>, to: &str, path: Option<&str>, seen: &mut BTreeSet<String>) -> Result<bool> {
+    fn walk(
+        &self,
+        from: Option<&str>,
+        to: &str,
+        path: Option<&str>,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<bool> {
         let mut pending = vec![to.to_owned()];
         let mut gap = false;
         while let Some(hash) = pending.pop() {
@@ -418,7 +424,9 @@ pub(super) struct Lineage {
 
 impl Lineage {
     pub(super) fn of(bundle: &Bundle) -> Result<Option<Self>> {
-        let Some(verified) = &bundle.verified else { return Ok(None) };
+        let Some(verified) = &bundle.verified else {
+            return Ok(None);
+        };
         let proof = bundle.proof().ok_or_else(invalid)?;
         let tip = &verified.versions;
         let mut ancestors = verified.chain.clone();
@@ -426,7 +434,10 @@ impl Lineage {
         for (file, hash) in &tip.statements {
             proof.walk(None, hash, Some(file), &mut ancestors)?;
         }
-        Ok(Some(Self { tip: tip.clone(), ancestors }))
+        Ok(Some(Self {
+            tip: tip.clone(),
+            ancestors,
+        }))
     }
 
     pub(super) fn succeeds(&self, old: &Self) -> bool {

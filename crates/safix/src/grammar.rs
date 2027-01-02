@@ -920,9 +920,29 @@ pub(crate) const DEPLOY: Grammar = Grammar {
     form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--status | --dry-run | --changed] [--rollback-on-failure] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
-        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON, DEPLOY_STATUS, CHANGED, ROLLBACK], &[Kind::Machine]),
+        form(
+            &[
+                TO,
+                USER_SCOPE,
+                MACHINE,
+                DRY_RUN,
+                JSON,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
+            ],
+            &[Kind::Machine],
+        ),
         Form {
-            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON, DEPLOY_STATUS, CHANGED, ROLLBACK],
+            flags: &[
+                JOBS,
+                KEEP_GOING,
+                DRY_RUN,
+                JSON,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
+            ],
             slots: &[Kind::Machine],
             repeats_last: true,
             flags_first: false,

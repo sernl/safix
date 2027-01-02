@@ -269,7 +269,11 @@ impl Bundle {
     }
 
     pub(super) fn entries(&self) -> Result<Option<BTreeMap<String, String>>> {
-        let Some(sources) = self.proof().map(|proof| &proof.sources).or(self.header.sources.as_ref()) else {
+        let Some(sources) = self
+            .proof()
+            .map(|proof| &proof.sources)
+            .or(self.header.sources.as_ref())
+        else {
             return Ok(None);
         };
         if sources.len() != self.manifest.secrets.len() {
@@ -281,7 +285,11 @@ impl Bundle {
                 continue;
             }
             let digest = entry.sops_file.to_string_lossy();
-            if path.is_empty() || entries.insert(path.clone(), digest.to_string()).is_some_and(|old| old != digest) {
+            if path.is_empty()
+                || entries
+                    .insert(path.clone(), digest.to_string())
+                    .is_some_and(|old| old != digest)
+            {
                 return Err(fail("inconsistent bundle source path"));
             }
         }

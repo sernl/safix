@@ -1,5 +1,8 @@
 //! Managers wake a short-lived, lock-protected due check. No URL or credential in unit files.
-use super::super::{Result, run, units::{Files, Manager, program}};
+use super::super::{
+    Result, run,
+    units::{Files, Manager, program},
+};
 use std::{path::Path, process::Command};
 
 const PLIST: &str = "/Library/LaunchDaemons/org.safix.fetch.plist";
@@ -27,7 +30,10 @@ impl Manager {
 "#));
             }
             Self::OpenRc => {
-                files.insert("/etc/init.d/safix-fetch".into(), format!(r"#!/sbin/openrc-run
+                files.insert(
+                    "/etc/init.d/safix-fetch".into(),
+                    format!(
+                        r"#!/sbin/openrc-run
 description='Fetch signed safix updates'
 supervisor=supervise-daemon
 command='{exe}'
@@ -38,7 +44,9 @@ depend() {{
     need safix
     after net
 }}
-"));
+"
+                    ),
+                );
             }
         }
         Ok(())

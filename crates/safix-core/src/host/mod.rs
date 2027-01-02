@@ -10,8 +10,8 @@ mod publish;
 pub use publish::publish;
 mod proof;
 mod report;
-pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 pub(crate) use proof::Policy;
+pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
@@ -892,10 +892,17 @@ pub fn execute(
     if let Action::Fetch { scheduled } = action {
         return host.fetch(&config, scheduled);
     }
-    if matches!(action, Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback) {
+    if matches!(
+        action,
+        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
+    ) {
         host.attempt("pending")?;
         let result = host.apply(&config, action);
-        host.attempt(if result.is_ok() { "succeeded" } else { "failed" })?;
+        host.attempt(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?;
         result
     } else {
         host.apply(&config, action)

@@ -1144,7 +1144,9 @@ pub enum Error {
     HostWithoutHook,
 
     /// The scheduled job cannot safely invoke the requested notifier.
-    #[error("notify needs a JSON array of strings with an absolute program path first and no NUL bytes")]
+    #[error(
+        "notify needs a JSON array of strings with an absolute program path first and no NUL bytes"
+    )]
     InvalidNotification,
 
     /// The configured machine update could not safely proceed.

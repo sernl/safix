@@ -32,10 +32,13 @@ impl Deployment {
     /// Consume a status-only deployment without sending any payloads.
     #[must_use]
     pub fn comparisons(self) -> Vec<Comparison> {
-        self.ready.into_iter().map(|target| Comparison {
-            name: target.report.name,
-            status: target.comparison.unwrap_or(State::Unknown),
-        }).collect()
+        self.ready
+            .into_iter()
+            .map(|target| Comparison {
+                name: target.report.name,
+                status: target.comparison.unwrap_or(State::Unknown),
+            })
+            .collect()
     }
 }
 

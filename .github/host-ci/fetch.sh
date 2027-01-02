@@ -12,7 +12,10 @@ fetch_test() (
     umask 077
     if [[ $guest == local ]]; then
         export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-        if [[ $(uname) == Darwin ]]; then state=/var/db/safix; store=/var/run/safix; fi
+        if [[ $(uname) == Darwin ]]; then
+            state=/var/db/safix
+            store=/var/run/safix
+        fi
         privileged() { sudo "$@"; }
         machine() { privileged "$(command -v safix)" host "$@"; }
         bootstrap="$scratch/base/web"
@@ -126,7 +129,10 @@ server.serve_forever()
 PY
     server=$!
     trap 'kill "$server"' EXIT
-    for _ in {1..15}; do [[ -e ready ]] && break; sleep 1; done
+    for _ in {1..15}; do
+        [[ -e ready ]] && break
+        sleep 1
+    done
     [[ -e ready ]]
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
         --fetch "https://$ip:18443" --every 1h --credential-file "$source" --max-age 2h

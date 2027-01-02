@@ -39,7 +39,11 @@ impl Index {
     fn encode(&mut self) -> Result<Vec<u8>> {
         self.version = self.installation.as_ref().map(|_| 2);
         self.checksum = None;
-        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() || self.installation.is_some() {
+        if self.trust.is_some()
+            || self.accepted.is_some()
+            || self.retained.is_some()
+            || self.installation.is_some()
+        {
             self.checksum = Some(sha256_hex(&json(self)?));
         }
         json(self)
@@ -49,7 +53,9 @@ impl Index {
         let mut state: Self = serde_json::from_slice(bytes)
             .map_err(|_| fail("invalid deployment index; if a newer release wrote it, upgrade safix; otherwise restore a trusted copy"))?;
         if state.version != state.installation.as_ref().map(|_| 2) {
-            return Err(fail("unsupported deployment index; check the safix version"));
+            return Err(fail(
+                "unsupported deployment index; check the safix version",
+            ));
         }
         let checksum = state.checksum.take();
         state.encode()?;
@@ -370,44 +376,62 @@ impl Host<'_> {
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,
-            installation: if interrupted { None } else { index.installation },
+            installation: if interrupted {
+                None
+            } else {
+                index.installation
+            },
             last_attempt: self.last_attempt()?,
-            fetch: config.fetch.as_ref().map(|fetch| self.freshness(fetch)).transpose()?,
+            fetch: config
+                .fetch
+                .as_ref()
+                .map(|fetch| self.freshness(fetch))
+                .transpose()?,
         })
     }
 
     fn show_status(&self, config: &Config, index: &Index) -> Result<()> {
+        log(
+            self.progress,
+            &format!(
+                "configured for {}; current: {:?}; previous: {:?}",
+                config.subject, index.current, index.previous
+            ),
+        );
+        if let Some(fetch) = &config.fetch {
             log(
                 self.progress,
                 &format!(
-                    "configured for {}; current: {:?}; previous: {:?}",
-                    config.subject, index.current, index.previous
+                    "fetch: {}",
+                    serde_json::to_string(&self.freshness(fetch)?)
+                        .map_err(|_| fail("cannot encode fetch status"))?
                 ),
             );
-            if let Some(fetch) = &config.fetch {
-                log(self.progress, &format!("fetch: {}", serde_json::to_string(&self.freshness(fetch)?)
-                    .map_err(|_| fail("cannot encode fetch status"))?));
-            }
-            if config.rotation.is_some() {
-                log(
-                    self.progress,
-                    super::rotation_policy(config.allow_disk_staging),
-                );
-            }
-            if self.root.join("next.json").exists() {
-                log(
-                    self.progress,
-                    "Interrupted deployment; run host boot to restore the selected bundle.",
-                );
-            }
+        }
+        if config.rotation.is_some() {
+            log(
+                self.progress,
+                super::rotation_policy(config.allow_disk_staging),
+            );
+        }
+        if self.root.join("next.json").exists() {
+            log(
+                self.progress,
+                "Interrupted deployment; run host boot to restore the selected bundle.",
+            );
+        }
         Ok(())
     }
 
     fn recover(&self, config: &Config, index: &Index, live: Option<&Bundle>) -> Result<bool> {
         let pending = self.root.join("next.json");
-        if !pending.try_exists().map_err(io(&pending))? { return Ok(false); }
+        if !pending.try_exists().map_err(io(&pending))? {
+            return Ok(false);
+        }
         let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
-        let slot = journal.current.ok_or_else(|| fail("missing interrupted deployment"))?;
+        let slot = journal
+            .current
+            .ok_or_else(|| fail("missing interrupted deployment"))?;
         let candidate = Bundle::open(&self.slot(slot))?;
         config.check_target(&candidate, self.user)?;
         journal.selected(&candidate, false)?;
@@ -434,16 +458,28 @@ impl Host<'_> {
         }
         let protected = matches!(action, Action::ReceiveProtected);
         if protected && index.current.is_none() {
-            return Err(fail("--rollback-on-failure requires an installed generation"));
+            return Err(fail(
+                "--rollback-on-failure requires an installed generation",
+            ));
         }
         let incoming = match action {
             Action::Fetch { .. } => {
-                let trust = index.trust.as_ref().ok_or_else(|| refuse("establish trust before fetching"))?;
-                let fetch = config.fetch.as_ref().ok_or_else(|| fail("no fetch source"))?;
+                let trust = index
+                    .trust
+                    .as_ref()
+                    .ok_or_else(|| refuse("establish trust before fetching"))?;
+                let fetch = config
+                    .fetch
+                    .as_ref()
+                    .ok_or_else(|| fail("no fetch source"))?;
                 let incoming = fetch.download(config.machine())?;
                 config.check_target(&incoming, self.user)?;
-                if let Some(current) = &live && current.fingerprint()? == incoming.fingerprint()?
-                    && index.installation.as_ref().is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded")) {
+                if let Some(current) = &live
+                    && current.fingerprint()? == incoming.fingerprint()?
+                    && index.installation.as_ref().is_some_and(|record| {
+                        record.actions.iter().all(|a| a.result == "succeeded")
+                    })
+                {
                     trust.advance(&incoming)?;
                     return Ok(());
                 }
@@ -486,10 +522,15 @@ impl Host<'_> {
         let result = self.stage(config, &index, live.as_ref(), &incoming);
         if protected && let Err(error) = &result {
             let installed = self.index()?;
-            if installed.current != index.current && let Some(previous) = index.current {
-                self.commit(config, &installed, previous, Some(&incoming)).map_err(|restore| {
-                    fail(format!("{error}; rollback also failed: {restore}; check safix host status"))
-                })?;
+            if installed.current != index.current
+                && let Some(previous) = index.current
+            {
+                self.commit(config, &installed, previous, Some(&incoming))
+                    .map_err(|restore| {
+                        fail(format!(
+                            "{error}; rollback also failed: {restore}; check safix host status"
+                        ))
+                    })?;
                 return Err(fail(format!("{error}; restored previous installation")));
             }
         }
@@ -585,7 +626,9 @@ impl Host<'_> {
 
     fn finish_hooks(&self, config: &Config, mut proposed: Index, hooks: &Hooks) -> Result<()> {
         let Some(record) = &mut proposed.installation else {
-            return config.manager.hooks(&hooks.restart, &hooks.reload, self.user);
+            return config
+                .manager
+                .hooks(&hooks.restart, &hooks.reload, self.user);
         };
         let mut failed = Vec::new();
         for action in &mut record.actions {
@@ -600,7 +643,10 @@ impl Host<'_> {
         if failed.is_empty() {
             Ok(())
         } else {
-            Err(fail(format!("published but these service actions failed: {}", failed.join(", "))))
+            Err(fail(format!(
+                "published but these service actions failed: {}",
+                failed.join(", ")
+            )))
         }
     }
 
