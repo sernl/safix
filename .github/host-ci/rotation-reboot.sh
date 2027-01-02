@@ -5,7 +5,7 @@ reboot_guest() {
     local before after
     before=$(remote cat /proc/sys/kernel/random/boot_id)
     if [[ $platform == nixos ]]; then
-        BOOT_VM=1 PROJECT=$PWD "$nix" build --impure --file "$source_dir/rotation-generation.nix" --out-link "$work/booted"
+        if [[ ! -e $work/booted ]]; then BOOT_VM=1 build_generation booted; fi
         remote systemctl poweroff --no-block || [[ $? == 255 ]]
         wait "$vm_pid"
         (cd "$work" && exec booted/bin/run-web-vm >console-after 2>&1) &
@@ -34,7 +34,11 @@ standalone_schedule() {
 }
 
 if [[ $platform == debian || $platform == fedora ]]; then standalone_schedule; fi
-if [[ $platform != nixos ]]; then source "$source_dir/rotation-faults.sh"; fi
+if [[ $platform != nixos ]]; then
+    source "$source_dir/rotation-faults.sh"
+elif [[ -n ${BOOT_MODE:-} ]]; then
+    source "$source_dir/rotation-managed-faults.sh"
+fi
 cp "$record" "$work/pre-boot"
 reboot_guest
 if [[ $platform == alpine ]]; then
