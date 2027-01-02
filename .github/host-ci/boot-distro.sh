@@ -89,6 +89,7 @@ printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 case $1 in
 alpine) remote install safix sops /usr/local/bin/ ;;
+fedora) remote dnf -y install age openssh-clients ;;
 debian)
     remote apt-get install -y curl ca-certificates
     remote install safix /usr/local/bin/

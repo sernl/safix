@@ -6,12 +6,14 @@ set -euo pipefail
 fetch_test() (
     set -euo pipefail
     local guest=${1:-local} ip=127.0.0.1 state=/var/lib/safix store=/run/safix
+    local tls
+    tls=$(command -v openssl)
     local scratch source server bootstrap
     scratch=$(mktemp -d)
     cd "$scratch"
     umask 077
     if [[ $guest == local ]]; then
-        export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+        export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
         if [[ $(uname) == Darwin ]]; then
             state=/var/db/safix
             store=/var/run/safix
@@ -56,7 +58,7 @@ EOF
     safix fix --yes
     git add -A
     git commit --allow-empty -qm policy
-    mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice token; }
+    mint() { "$tls" rand -hex 32 | tr -d '\n' | safix set alice token; }
     mint
     sign_installation --machine web
     safix bundle --all --output ../base
@@ -78,8 +80,9 @@ basicConstraints = critical,CA:TRUE
 keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
 extendedKeyUsage = serverAuth
 EOF
-    openssl req -config cert.conf -x509 -newkey rsa:2048 -nodes -days 1 -keyout key.pem -out cert.crt 2>/dev/null
-    openssl rand -hex 24 >access
+    echo 'Issuing the disposable HTTPS certificate'
+    "$tls" req -config cert.conf -x509 -newkey rsa:2048 -nodes -days 1 -keyout key.pem -out cert.crt
+    "$tls" rand -hex 24 >access
     if [[ $guest != local ]]; then
         scp -F /dev/null -i "$work/guest" -o BatchMode=yes -o IdentitiesOnly=yes -o "UserKnownHostsFile=$work/known" -o StrictHostKeyChecking=yes -P 2222 -r base access cert.crt tester@127.0.0.1:
         privileged install -m 600 access /root/safix-credential
@@ -89,7 +92,7 @@ EOF
         privileged install -m 600 access "$source"
     fi
     python3 - <<'PY' &
-import http.server, pathlib, ssl, time
+import http.server, ssl, time
 from pathlib import Path
 
 class Server(http.server.BaseHTTPRequestHandler):
@@ -101,6 +104,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         parts = self.path.split('/')
         if len(parts) != 3 or parts[1] != 'web' or parts[2] in ('', '.', '..'):
             return self.send_error(404)
+        print('Serving requested bundle file', flush=True)
         mode = Path('mode').read_text() if Path('mode').exists() else 'live'
         if mode == 'redirect':
             self.send_response(302)
@@ -135,7 +139,7 @@ PY
     done
     [[ -e ready ]]
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
-        --fetch "https://$ip:18443" --every 1h --credential-file "$source" --max-age 2h
+        --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h
     if machine fetch; then exit 1; fi
     machine status --json | jq -e '.installation == null and .fetch.record.result == "failed"'
     if [[ $(uname) == Darwin ]]; then
@@ -153,7 +157,12 @@ PY
         if machine status --json | jq -e '.fetch.record.result == "succeeded"' >/dev/null; then break; fi
         sleep 3
     done
-    machine status --json | jq -e '.fetch.ageSeconds != null and (.fetch.stale | not)'
+    if ! machine status --json | jq -e '.fetch.ageSeconds != null and (.fetch.stale | not)'; then
+        machine status --json | jq '.fetch'
+        if [[ $guest != alpine && $(uname) != Darwin ]]; then privileged journalctl -u safix-fetch --no-pager; fi
+        machine fetch
+        exit 1
+    fi
     cd repo
     safix get alice token | privileged cmp -s - "$store/token"
     if [[ $guest != local ]]; then
