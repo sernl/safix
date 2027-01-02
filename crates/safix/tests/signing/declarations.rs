@@ -160,6 +160,10 @@ fn a_first_record_requires_a_full_review_and_warns_about_incomplete_history() {
         result.stderr
     );
     p.run(&["check"], None)
+        .expect_refusal("a roster approval cannot establish the missing exposure history")
+        .says(".safix/exposures.json");
+    fs::remove_file(p.fixture.repo.join(".git/shallow")).unwrap();
+    p.run(&["check"], None)
         .expect_success("check initial approvals");
 }
 
