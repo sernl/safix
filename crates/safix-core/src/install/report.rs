@@ -93,7 +93,7 @@ pub(crate) fn managed_attempt(user: bool) -> Result<Option<Attempt>> {
 
 pub(super) fn prepare(
     manifest: &Manifest,
-    options: &super::Options,
+    options: super::Options,
 ) -> Result<Option<Installation>> {
     if options.check_mode != super::CheckMode::Off || options.dry_run {
         return Ok(None);
@@ -145,8 +145,8 @@ pub(super) fn record(
     let (Some(target), Some(mut installation)) = (&manifest.report, installation) else {
         return Ok(());
     };
-    installation.mark_published();
     installation.pending(restart, reload);
+    installation.mark_published(manifest.user_mode);
     let link = PathBuf::from(&manifest.symlink_path);
     save(
         &path(manifest)?,

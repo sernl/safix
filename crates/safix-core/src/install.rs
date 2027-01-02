@@ -580,7 +580,7 @@ pub(crate) fn install(
     label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
-    let mut report = report::prepare(&manifest, &options)?;
+    let mut report = report::prepare(&manifest, options)?;
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)

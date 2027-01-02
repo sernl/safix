@@ -31,6 +31,8 @@ pub struct Installation {
     /// Continuous installation evidence by the same key as `entries`.
     pub(crate) evidence: BTreeMap<String, super::EntryEvidence>,
     pub(crate) published: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) processes: BTreeMap<String, u32>,
     /// One result per service operation.
     pub actions: Vec<UnitAction>,
     /// Complete standalone bundle identity, including the plan.
@@ -55,6 +57,7 @@ impl Installation {
             entries,
             evidence: BTreeMap::new(),
             published: 0,
+            processes: BTreeMap::new(),
             actions: Vec::new(),
             bundle,
             lineage: None,
