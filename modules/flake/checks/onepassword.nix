@@ -68,17 +68,8 @@
 # between the two `safix-examples` consumers meaningful, since a function is
 # invisible to it and a root-dependent string resolves to two different values.
 #
-# ── no check anywhere drives a real `op`, and none ever will ──
-# Three grounds, each sufficient alone: `_1password-cli` at this flake's pin is
-# unfree, so naming it from a check, a package or a development shell makes
-# evaluation fail for every consumer who has not allowed unfree packages; there
-# is no self-hostable 1Password server to point a sandboxed node at; and every
-# authentication path needs the network, which no `nix build` and no hermetic VM
-# node has. None of the three is a condition that may later be satisfied, so the
-# absence is permanent rather than deferred — and it is written here, in
-# ../safix/onepassword.nix's header and in ../../crates/safix-core/src/onepassword.rs's
-# rather than left to be inferred from a missing file, because an unstated
-# absence is a claim nobody decided to stop making.
+# The unfree client and service account belong only in the separate hosted
+# workflow, never in the flake checks or a development shell.
 {
   perSystem =
     {

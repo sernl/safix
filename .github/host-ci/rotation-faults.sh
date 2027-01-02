@@ -34,7 +34,7 @@ kick_install() {
 
 repair() {
     case $platform in
-        debian) remote systemctl restart safix.service client.service ;;
+        debian | noble | fedora) remote systemctl restart safix.service client.service ;;
         alpine)
             remote rc-service safix restart
             remote rc-service client restart
@@ -68,7 +68,7 @@ failed_start() {
 
 begin_fault 'startup job never ran'
 case $platform in
-    debian)
+    debian | noble | fedora)
         remote systemctl disable client.service safix.service
         reboot_guest
         remote systemctl enable safix.service client.service
@@ -114,7 +114,7 @@ remote umount "$store.d"
 remote rmdir "$store.d"
 remote touch "$store.d"
 case $platform in
-    debian) if remote systemctl restart safix.service; then exit 1; fi ;;
+    debian | noble | fedora) if remote systemctl restart safix.service; then exit 1; fi ;;
     alpine) if remote rc-service safix restart; then exit 1; fi ;;
     macos) kick_install ;;
 esac
@@ -138,16 +138,21 @@ unconfirmed pending 'last attempt interrupted'
 remote mv "$sops.disabled" "$sops"
 repair
 
-if [[ $platform == debian ]]; then
-    begin_fault 'index replaced before installation'
-    remote bash -eu <<'SH'
+if [[ $platform == debian || $platform == fedora ]]; then
+    replace_index() {
+        remote bash -eu <<'SH'
 mkdir -p /etc/systemd/system/safix.service.d
 cat >/etc/systemd/system/safix.service.d/index.conf <<'UNIT'
 [Service]
-ExecStartPre=/bin/cp /var/lib/safix/index.json /var/lib/safix/another.json
+ExecStartPre=/bin/cp -p /var/lib/safix/index.json /var/lib/safix/another.json
 ExecStartPre=/bin/mv /var/lib/safix/another.json /var/lib/safix/index.json
-ExecStartPre=/bin/false
 UNIT
+SH
+    }
+    begin_fault 'index replaced and installer never ran'
+    replace_index
+    remote bash -eu <<'SH'
+echo 'ExecStartPre=/bin/false' >>/etc/systemd/system/safix.service.d/index.conf
 SH
     failed_start
     remote systemctl is-failed safix.service
@@ -155,4 +160,18 @@ SH
     remote rm /etc/systemd/system/safix.service.d/index.conf
     remote systemctl daemon-reload
     repair
+
+    begin_fault 'index replaced before successful installation'
+    replace_index
+    reboot_guest
+    remote systemctl is-active safix.service client.service
+    verify
+    refuse
+    jq -e '.confirmation.since == null' "$record"
+    remote rm /etc/systemd/system/safix.service.d/index.conf
+    remote systemctl daemon-reload
+    named | jq -e '.result.waitingUntil != null'
+    jq -e --slurpfile old "$work/confirmed" '
+        .confirmation.since > $old[0].confirmation.since and .confirmation.machines != $old[0].confirmation.machines' "$record"
+    database both
 fi

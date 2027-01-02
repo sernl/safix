@@ -110,6 +110,41 @@ let
       cp ${cfg.installer.package}/bin/safix "$out/bin/safix"
     fi
   '';
+  sealed = cfg.initrd.identity.sealedFrom != null;
+  sealedPath = "/etc/safix-initrd/identity.cred";
+  declaredBootKey =
+    if
+      cfg.machine != null
+      && cfg.lib != null
+      && cfg.lib ? machineSettings.${cfg.machine}.installer.initrdIdentity
+    then
+      (cfg.lib.installation { machine = cfg.machine; }).initrdRecipient
+    else
+      null;
+  checkCredential = pkgs.writeShellScript "safix-verify-initrd" ''
+    set -euo pipefail
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.age
+        pkgs.sops
+        pkgs.systemd
+      ]
+    }
+    recipient=$(${initrdPackage}/bin/safix host verify-initrd ${lib.escapeShellArg (toString cfg.initrd.identity.sealedFrom)} --from ${initrdManifest})
+    ${lib.optionalString (declaredBootKey != null) ''
+      if [ "$recipient" != ${lib.escapeShellArg declaredBootKey} ]; then
+        echo 'safix: the boot identity does not match the declared initrd recipient.' >&2
+        exit 1
+      fi
+    ''}
+  '';
+  checkBeforeBoot =
+    loader:
+    pkgs.writeShellScript "safix-check-before-boot" ''
+      set -euo pipefail
+      ${checkCredential}
+      exec ${loader} "$@"
+    '';
   initrdIdentity = {
     inherit (cfg.initrd.identity) keyFile;
     sshKeyCommand = null;
@@ -139,21 +174,38 @@ let
             pkgs.sops
             pkgs.coreutils
           ]
+          ++ lib.optional sealed pkgs.systemd
         );
         SAFIX_SOPS = "${pkgs.sops}/bin/sops";
         SAFIX_AGE = "${pkgs.age}/bin/age";
       }
       // cfg.installer.environment
     )}
-    ${common.identityPreflight {
-      inherit cfg;
-      sshKeyPaths = [ ];
-      identity = initrdIdentity;
-      remedy = initrdOrderingRemedy;
-    }}
-    ${common.boundedInstall {
-      inherit cfg pkgs;
-    } "${initrdPackage}/bin/safix install --ignore-passwd ${initrdManifest}"}
+    ${
+      if sealed then
+        ''
+          for attempt in {1..50}; do
+            [ ! -e /dev/tpmrm0 ] || break
+            ${pkgs.coreutils}/bin/sleep 0.1
+          done
+          if ! ${initrdPackage}/bin/safix host early --from ${initrdManifest}; then
+            echo 'safix: cannot open the TPM boot identity or its entries; use the disk recovery passphrase.' >/dev/console
+            exit 1
+          fi
+        ''
+      else
+        ''
+          ${common.identityPreflight {
+            inherit cfg;
+            sshKeyPaths = [ ];
+            identity = initrdIdentity;
+            remedy = initrdOrderingRemedy;
+          }}
+          ${common.boundedInstall {
+            inherit cfg pkgs;
+          } "${initrdPackage}/bin/safix install --ignore-passwd ${initrdManifest}"}
+        ''
+    }
   '';
   initrdOrderingRemedy = ''
 
@@ -391,10 +443,14 @@ let
   };
 
   # Declared by NixOS without `apply`, which is what lets this one reach every
-  # boot loader's definition; a host with no bootloader-phase entry gets the
-  # definition back untouched.
+  # boot loader's definition. Check a sealed identity before writing boot files.
   declarations.system.build.installBootLoader = lib.mkOption {
-    apply = loader: if hasBootloader then withBootloaderSecrets loader else loader;
+    apply =
+      loader:
+      let
+        install = if hasBootloader then withBootloaderSecrets loader else loader;
+      in
+      if cfg.enable && sealed && hasInitrd then checkBeforeBoot install else install;
   };
 
   declarations.safix.initrd = {
@@ -409,6 +465,12 @@ let
       default = null;
       example = "/var/lib/safix/initrd-identity";
       description = "A path on the host, outside the Nix store, whose file the bootloader installation copies into the initrd at identity.keyFile through boot.initrd.secrets. On most machines the initrd lies unencrypted on the boot partition, so this needs acceptUnencryptedIdentity.";
+    };
+    identity.sealedFrom = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/safix/early.cred";
+      description = "A TPM-only credential made with safix host seal-initrd. It protects a copy of the disk, not a whole machine or another OS booted on it. Keep a separate disk recovery passphrase.";
     };
     acceptUnencryptedIdentity = lib.mkOption {
       type = lib.types.bool;
@@ -506,8 +568,18 @@ let
             message = "safix: ${toString (builtins.length initrdEntries)} secrets are installed in the initrd phase, which needs a systemd initrd. Set boot.initrd.systemd.enable.";
           }
           {
-            assertion = !hasInitrd || cfg.initrd.identity.keyFile != null;
-            message = "safix: secrets are installed in the initrd phase but safix.initrd.identity.keyFile names no identity inside the initrd to decrypt them with.";
+            assertion = !hasInitrd || sealed || cfg.initrd.identity.keyFile != null;
+            message = "safix: set safix.initrd.identity.sealedFrom or safix.initrd.identity.keyFile for the initrd phase.";
+          }
+          {
+            assertion =
+              !sealed
+              || (
+                cfg.initrd.identity.keyFile == null
+                && cfg.initrd.identity.embedFrom == null
+                && !cfg.initrd.acceptUnencryptedIdentity
+              );
+            message = "safix: with safix.initrd.identity.sealedFrom remove keyFile, embedFrom and acceptUnencryptedIdentity.";
           }
           {
             assertion = cfg.initrd.identity.embedFrom == null || cfg.initrd.identity.keyFile != null;
@@ -518,6 +590,7 @@ let
               lib.filter (p: p != null) [
                 cfg.initrd.identity.keyFile
                 cfg.initrd.identity.embedFrom
+                cfg.initrd.identity.sealedFrom
               ]
             );
             message = "safix: the initrd identity's paths must be absolute and must never be in the Nix store.";
@@ -609,10 +682,22 @@ let
         }
       );
 
+      system.activationScripts.safixVerifyInitrd = lib.mkIf (hasInitrd && sealed) (
+        lib.stringAfter [ "specialfs" ] ''
+          ${checkCredential}
+        ''
+      );
       boot.initrd = lib.mkIf hasInitrd {
-        secrets = lib.mkIf (cfg.initrd.identity.embedFrom != null) {
-          ${toString cfg.initrd.identity.keyFile} = cfg.initrd.identity.embedFrom;
-        };
+        secrets = lib.mkMerge [
+          (lib.mkIf (cfg.initrd.identity.embedFrom != null) {
+            ${toString cfg.initrd.identity.keyFile} = cfg.initrd.identity.embedFrom;
+          })
+          (lib.mkIf sealed { ${sealedPath} = cfg.initrd.identity.sealedFrom; })
+        ];
+        kernelModules = lib.optionals sealed [
+          "tpm_tis"
+          "tpm_crb"
+        ];
         systemd = {
           # make-initrd-ng copies what is listed here, with the libraries
           # its executables link, and nothing a script or a manifest merely
@@ -629,6 +714,7 @@ let
             pkgs.findutils
             pkgs.util-linux
           ]
+          ++ lib.optional sealed pkgs.systemd
           ++ cfg.installer.agePlugins
           ++ map (e: "${e.sopsFile}") initrdEntries;
           # Before sysinit.target, so before anything in the initrd that opens
@@ -637,13 +723,15 @@ let
           services.safix-install-initrd-secrets = {
             description = "Install safix secrets for the initrd";
             wantedBy = [ "sysinit.target" ];
+            # This passive target orders cryptsetup only when pulled into the boot transaction.
+            wants = [ "cryptsetup-pre.target" ];
             before = [
               "sysinit.target"
               "cryptsetup-pre.target"
               "local-fs-pre.target"
               "initrd-switch-root.target"
             ];
-            after = cfg.initrd.afterUnits;
+            after = [ "initrd-nixos-copy-secrets.service" ] ++ cfg.initrd.afterUnits;
             conflicts = [ "initrd-switch-root.target" ];
             unitConfig.DefaultDependencies = false;
             serviceConfig = {

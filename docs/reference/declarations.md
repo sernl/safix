@@ -962,6 +962,8 @@ Use absolute paths on the target, outside the Nix store, and never include priva
 - `useTmpfs` requests tmpfs with swap disabled instead of ramfs on Linux.
 - `acceptHibernation` acknowledges exposure of installed values on the resume device.
 - `acceptUnencryptedIdentity` acknowledges exposure of the early boot identity in the initrd.
+- `initrdIdentity` names an existing subject with a separate age recipient dedicated to this machine's early entries.
+  It does not grant access; grant the subject each early entry explicitly.
 
 The three switches default to false for bundles.
 Leave unsupported settings unset, including Linux boot settings on macOS.
@@ -1350,6 +1352,13 @@ The vault the mapped item lives in, by name; there is no default, because a serv
 *Type:* string. *No default.*
 
 The item's title inside that vault.
+
+#### `flake.safix.onepassword.mappings.<name>.onepassword.replacesPasskey`
+
+*Type:* boolean. *Default:* `false`.
+
+Allow a JSON edit of a Login without the `safix-created` marker, even though it may remove a passkey.
+Use a dedicated Login without a passkey instead.
 
 #### `flake.safix.onepassword.mappings.<name>.onepassword.fields`
 

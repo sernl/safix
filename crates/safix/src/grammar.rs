@@ -957,6 +957,7 @@ pub(crate) const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
 const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
+const SEALED_INITRD_KEY: Flag = Flag::valued("--sealed-initrd-identity", Kind::Path);
 const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
@@ -1017,35 +1018,46 @@ pub(crate) const DEPLOY: Grammar = Grammar {
         form(&[ALL_ENTRIES, DEPLOY_TAG, DEPLOY_STATUS, JOBS, JSON], &[]),
     ],
 };
-pub(crate) const HOST_VERB: Grammar = Grammar {
-    name: "host",
-    form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
-           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] [--notify JSON] | host fetch [--due] \
-           | host setup|remove --user-store NAME [--yes] \
-           | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
-           | host update [name] --from DIR [--user [--machine NAME]] \
-           | host rollback [--user] | host status [--user] [--json] | host remove [--user] [--yes]",
-    summary: "manage local installation at boot or login",
-    forms: &[
-        form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
+macro_rules! setup {
+    ($($flag:expr),*) => {
         form(
             &[
-                USER_SCOPE,
-                MACHINE,
+                $($flag,)*
                 YES,
                 FROM,
                 TRUSTED_ROSTER,
                 GENERATE_KEY,
-                INITRD_KEY,
-                ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
                 HOST_NOTIFY,
                 ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
+        )
+    };
+}
+
+pub(crate) const HOST_VERB: Grammar = Grammar {
+    name: "host",
+    form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
+           [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity] \
+           [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] [--notify JSON] | host fetch [--due] \
+           | host seal-initrd PATH [--generate] [--replace] | host verify-initrd PATH [--from MANIFEST] \
+           | host setup|remove --user-store NAME [--yes] \
+           | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
+           | host update [name] --from DIR [--user [--machine NAME]] \
+           | host rollback [--user] | host status [--user] [--json] | host remove [--user] [--yes]",
+    summary: "manage local installation at boot or login",
+    forms: &[
+        form(
+            &[Flag::switch("--generate"), Flag::switch("--replace")],
+            &[Kind::Words(&["seal-initrd"]), Kind::Path],
         ),
+        form(&[FROM], &[Kind::Words(&["verify-initrd"]), Kind::Path]),
+        form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
+        setup!(USER_SCOPE, MACHINE, INITRD_KEY, ACCEPT_KEY),
+        setup!(SEALED_INITRD_KEY),
         form(
             &[
                 YES,

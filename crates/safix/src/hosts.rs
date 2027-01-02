@@ -29,7 +29,8 @@ impl<'a> Args<'a> {
         let mut words = input.iter().map(String::as_str);
         while let Some(word) = words.next() {
             let value = match word {
-                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
+                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity"
+                | "--sealed-initrd-identity" | "--rotate"
                 | "--notify" | "--fetch" | "--every" | "--max-age" | "--credential-file"
                 | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
@@ -48,6 +49,8 @@ impl<'a> Args<'a> {
                 | "--forget"
                 | "--yes"
                 | "--generate-key"
+                | "--generate"
+                | "--replace"
                 | "--accept-unencrypted-identity"
                 | "--allow-disk-staging"
                 | "--allow-disk-store" => "",
@@ -356,6 +359,47 @@ fn status(args: &Args<'_>, user: bool) -> Outcome {
     Ok(ExitCode::SUCCESS)
 }
 
+fn setup(args: &mut Args<'_>, user: bool, subject: String) -> Result<Action, Refusal> {
+    let initrd_identity = args.flags.remove("--initrd-identity").map(Into::into);
+    let sealed_initrd_identity = args.flags.remove("--sealed-initrd-identity").map(Into::into);
+    if sealed_initrd_identity.is_some() && initrd_identity.is_some() {
+        return Err(args.usage());
+    }
+    if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
+        return Err(args.usage());
+    }
+    Ok(Action::Setup(Box::new(Setup {
+        subject,
+        machine: args.machine(user).map(str::to_owned),
+        from: args.flags.remove("--from").map(Into::into),
+        trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
+        initrd_identity,
+        sealed_initrd_identity,
+        generate_key: args.flag("--generate-key"),
+        rotation: args.flags.remove("--rotate").map(Into::into),
+        notify: args
+            .flags
+            .remove("--notify")
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| safix_core::Error::InvalidNotification)?,
+        fetch: args
+            .flags
+            .remove("--fetch")
+            .map(|url| {
+                host::Fetch::parse(
+                    url,
+                    args.flags.remove("--every"),
+                    args.flags.remove("--max-age"),
+                    args.flags.remove("--credential-file").map(Into::into),
+                )
+            })
+            .transpose()?,
+        allow_disk_staging: args.flag("--allow-disk-staging"),
+        allow_disk_store: args.flag("--allow-disk-store"),
+    })))
+}
+
 pub(super) fn host(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
@@ -366,6 +410,23 @@ pub(super) fn host(input: &[String]) -> Outcome {
     let forget = args.words == ["trust"] && args.flag("--forget");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
     let action = match args.words.as_slice() {
+        ["seal-initrd", path] if !user => {
+            let path = Path::new(*path);
+            let generate = args.flag("--generate");
+            let replace = args.flag("--replace");
+            args.finish()?;
+            let recipient = host::seal_initrd(path, generate, replace)?;
+            output::outln!("{recipient}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        ["verify-initrd", path] if !user => {
+            let path = Path::new(*path);
+            let manifest = args.flags.remove("--from").map(Path::new);
+            args.finish()?;
+            let recipient = host::verify_initrd(path, manifest)?;
+            output::outln!("{recipient}");
+            return Ok(ExitCode::SUCCESS);
+        }
         ["check-rotation"] if !user => {
             let disk = args.flag("--allow-disk-staging");
             args.finish()?;
@@ -384,46 +445,21 @@ pub(super) fn host(input: &[String]) -> Outcome {
         }
         ["setup", name] if !name.is_empty() => {
             let subject = (*name).to_owned();
-            let initrd_identity = args.flags.remove("--initrd-identity").map(Into::into);
-            if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
-                return Err(args.usage());
-            }
-            Action::Setup(Setup {
-                subject,
-                machine: args.machine(user).map(str::to_owned),
-                from: args.flags.remove("--from").map(Into::into),
-                trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
-                initrd_identity,
-                generate_key: args.flag("--generate-key"),
-                rotation: args.flags.remove("--rotate").map(Into::into),
-                notify: args
-                    .flags
-                    .remove("--notify")
-                    .map(serde_json::from_str)
-                    .transpose()
-                    .map_err(|_| safix_core::Error::InvalidNotification)?,
-                fetch: args
-                    .flags
-                    .remove("--fetch")
-                    .map(|url| {
-                        host::Fetch::parse(
-                            url,
-                            args.flags.remove("--every"),
-                            args.flags.remove("--max-age"),
-                            args.flags.remove("--credential-file").map(Into::into),
-                        )
-                    })
-                    .transpose()?,
-                allow_disk_staging: args.flag("--allow-disk-staging"),
-                allow_disk_store: args.flag("--allow-disk-store"),
-            })
+            setup(&mut args, user, subject)?
         }
         ["trust"] if forget => Action::Forget,
         ["trust"] => Action::Trust {
             from: args.required("--from")?.into(),
             trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
         },
+        ["early"] if !user && args.flags.contains_key("--from") => {
+            let manifest = Path::new(args.required("--from")?);
+            args.finish()?;
+            host::early_manifest(manifest, &Terminal)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         ["early"] if !user => Action::Early,
+        ["early", "tpm2"] if !user => Action::EarlySealed,
         ["update"] | ["update", _] => Action::Update {
             subject,
             from: args.required("--from")?.into(),
@@ -483,5 +519,21 @@ mod tests {
         ]);
         json::corpus(report.envelope.schema, "incomplete", &report);
         assert!(!report.envelope.ok);
+    }
+
+    #[test]
+    fn generate_and_replace_are_independent_explicit_choices() {
+        let input = ["seal-initrd", "/run/boot.cred", "--generate"].map(str::to_owned);
+        let mut args = Args::parse(&input, grammar::HOST_VERB.form).unwrap();
+        assert_eq!(args.words, ["seal-initrd", "/run/boot.cred"]);
+        assert!(args.flag("--generate"));
+        assert!(!args.flag("--replace"));
+        assert!(args.finish().is_ok());
+
+        let input = ["seal-initrd", "/run/boot.cred", "--replace"].map(str::to_owned);
+        let mut args = Args::parse(&input, grammar::HOST_VERB.form).unwrap();
+        assert!(!args.flag("--generate"));
+        assert!(args.flag("--replace"));
+        assert!(args.finish().is_ok());
     }
 }

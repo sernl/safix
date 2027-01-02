@@ -332,7 +332,7 @@ secret-service = { mode = "backup", secret-service = { attributes = { applicatio
 [mirrors.everyone]
 users = ["alice", "bob"]
 names = ["api-*", "deploy-*"]
-onepassword = { mode = "safix-to-1password", onepassword = { vault = "Private", item = "{user}/{name}" } }
+onepassword = { mode = "safix-to-1password", onepassword = { vault = "Private", item = "{user}/{name}", replaces_passkey = true } }
 bitwarden = { mode = "two-way", bitwarden = { folder = "{user}", item = "{name}", fields = { username = "{user}" } } }
 
 [mirrors.scoped]

@@ -327,7 +327,7 @@ impl Cases<'_> {
         let mut ok = self.check("missing-client", || {
             self.run("sync", "missing").expect_refusal("missing client");
         });
-        if !packaged() && !matches!(self.target, "1password" | "bitwarden") {
+        if !packaged() && std::env::var_os("SAFIX_TEST_MANAGER_RUN").is_none() {
             ok &= self.check("client/silent", || self.silent_client());
         }
         for (name, text) in [

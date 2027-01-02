@@ -116,6 +116,9 @@ impl Fleet {
                 if let Some(address) = &m.deploy_to {
                     row.insert("deployTo".to_owned(), json!(address));
                 }
+                if let Some(name) = &m.installer.initrd_identity {
+                    row.insert("initrdIdentity".to_owned(), json!(name));
+                }
                 (n.clone(), row)
             })
             .collect();
@@ -244,7 +247,36 @@ impl Registry {
         }
         json!({"subjects":subjects,"groups":groups,"managedBy":managed,"managers":managers})
     }
+    pub(super) fn boot_recipient(&self, name: &str) -> Option<&str> {
+        self.users
+            .get(name)
+            .and_then(|p| p.recipient.as_deref())
+            .or_else(|| self.fleet.machines.get(name)?.recipient.as_deref())
+    }
+
+    fn validate_boot_identities(&self, refuse: &Refuse<'_>) -> Result<()> {
+        let mut used = BTreeSet::new();
+        for (machine, host) in &self.fleet.machines {
+            let Some(name) = &host.installer.initrd_identity else {
+                continue;
+            };
+            let key = self.boot_recipient(name);
+            if name == machine
+                || key == host.recipient.as_deref()
+                || !key.is_some_and(|k| k.starts_with("age1"))
+                || !used.insert(key)
+            {
+                return Err(refuse.at(
+                    format!("[machines.{machine}.installer]"),
+                    "initrd_identity must name a separate subject with a dedicated age recipient",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_subjects(&self, refuse: &Refuse<'_>) -> Result<()> {
+        self.validate_boot_identities(refuse)?;
         let f = &self.fleet;
         let mut names = BTreeMap::new();
         let subjects = self

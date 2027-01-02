@@ -340,6 +340,9 @@ fn contract_fields(finding: &Finding) -> Option<Value> {
         Finding::MachinePending { machine, files } => {
             json!({ "machine": machine, "files": files })
         }
+        Finding::InitrdIdentityMissing { machine, name, identity } => {
+            json!({ "machine": machine, "name": name, "identity": identity })
+        }
         Finding::AskedEachRun {
             profile,
             name,
@@ -610,6 +613,11 @@ mod tests {
             Finding::MachinePending {
                 machine: text("web"),
                 files: vec![text("secrets/safix/shared/alice,web/secrets.yaml")],
+            },
+            Finding::InitrdIdentityMissing {
+                machine: text("web"),
+                name: text("unlock"),
+                identity: text("early"),
             },
             Finding::AskedEachRun {
                 profile: text("default"),

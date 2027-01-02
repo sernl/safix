@@ -568,6 +568,16 @@ pub enum Finding {
         files: Vec<String>,
     },
 
+    /// A machine's dedicated early identity cannot open this entry.
+    InitrdIdentityMissing {
+        /// Machine installing the entry.
+        machine: String,
+        /// Installed entry name.
+        name: String,
+        /// Subject missing from its audience.
+        identity: String,
+    },
+
     /// An entry declared `stored = false`, which `run` asks for each time.
     ///
     /// Said so that nobody looks for its value; it does not fail the run.
@@ -639,6 +649,7 @@ pub fn run_with_history(
 
     policy(workspace, &mut findings)?;
     pending(workspace, &mut findings)?;
+    initrd_identities(workspace, &mut findings)?;
     let fences = fenced(
         workspace,
         workspace.governed_files()?,
@@ -691,6 +702,28 @@ fn pending(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
                 .map(|(file, _)| file.clone())
                 .collect(),
         });
+    }
+    Ok(())
+}
+
+fn initrd_identities(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
+    for (machine, host) in &workspace.subjects()?.machines {
+        let Some(identity) = &host.initrd_identity else {
+            continue;
+        };
+        let audiences = workspace.audiences()?;
+        for entry in workspace.machine_install(machine, None)?.secrets {
+            if entry.needed_for == crate::install::Phase::Initrd
+                && !entry.sops_file.to_str().and_then(|file| audiences.0.get(file))
+                    .is_some_and(|audience| audience.audience.contains(identity))
+            {
+                findings.push(Finding::InitrdIdentityMissing {
+                    machine: machine.clone(),
+                    name: entry.name,
+                    identity: identity.clone(),
+                });
+            }
+        }
     }
     Ok(())
 }

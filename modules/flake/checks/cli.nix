@@ -1230,10 +1230,8 @@
           mode "safix-onepassword-multiline" "onepassword_path"
             "a_multi_line_value_crosses_whole";
 
-        # A passkey, a one-time-password field and a section no declaration names
-        # are byte-identical after a push rewrote the value. Reddened by
-        # assembling the edit's payload from a template instead of from the item's
-        # own JSON, which is the published danger the round trip removes.
+        # Only members returned by the client can be round-tripped.
+        # An unacknowledged Login edit must stop before op receives JSON.
         checks.safix-onepassword-round-trip =
           mode "safix-onepassword-round-trip" "onepassword_path"
             "an_edit_preserves_what_the_declaration_does_not_name";
@@ -1468,14 +1466,10 @@
           mode "safix-bitwarden-audit" "bitwarden"
             "audit_bitwarden_writes_nothing";
 
-        # An item under a declared folder that no mapping names is reported as
-        # information, and the run still exits zero: no mode deletes an item, so a
-        # mapping that was removed leaves its last value behind on purpose.
-        # Reddened by counting a lingering item as a finding, which turns a clean
-        # run into a failure.
+        # An unfiltered list would hand safix every password just to find leftovers.
         checks.safix-bitwarden-lingering =
           mode "safix-bitwarden-lingering" "bitwarden"
-            "a_lingering_item_is_information_and_does_not_move_the_exit_status";
+            "only_mapped_titles_are_searched";
 
         # A field-only divergence names the field and never either side's
         # content. Reddened by interpolating a field's value into the report,

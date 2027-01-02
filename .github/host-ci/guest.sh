@@ -11,14 +11,50 @@ inspect() (
     mkdir -p /run/inspection
     mount -t ramfs -o mode=0700 ramfs /run/inspection
     trap 'umount /run/inspection' EXIT
-    for name in session unlock loader before; do
+    names=(session unlock before)
+    if [[ ! -f /etc/fedora-release ]]; then names+=(loader); fi
+    for name in "${names[@]}"; do
         safix get alice "$name" >>/run/inspection/patterns
         printf '\n' >>/run/inspection/patterns
     done
     grep -v '^$' /run/inspection/patterns >/run/inspection/values
-    [[ $(wc -l </run/inspection/values) == 4 ]]
+    [[ $(wc -l </run/inspection/values) == ${#names[@]} ]]
+    if [[ -f /etc/safix/early.cred ]]; then
+        systemd-creds decrypt --name=safix-initrd /etc/safix/early.cred - |
+            grep '^AGE-SECRET-KEY-' >>/run/inspection/values
+        [[ $(wc -l </run/inspection/values) == $((${#names[@]} + 1)) ]]
+        device=$(findmnt -n -o SOURCE /boot)
+        cat /proc/sys/kernel/random/uuid >/boot/safix-inspection-marker
+        sync /boot/safix-inspection-marker
+        python3 - "${device%%\[*}" <<'PY'
+import sys
+
+with open('/run/inspection/values', 'rb') as source:
+    patterns = source.read().splitlines()
+with open('/boot/safix-inspection-marker', 'rb') as source:
+    marker = source.read().strip()
+if not marker or not all(patterns):
+    sys.exit('Empty inspection pattern')
+overlap = max(map(len, [marker, *patterns])) - 1
+tail = b''
+found = False
+with open(sys.argv[1], 'rb') as source:
+    while chunk := source.read(4 << 20):
+        data = tail + chunk
+        if any(pattern in data for pattern in patterns):
+            sys.exit('Found a credential on the boot partition')
+        found |= marker in data
+        tail = data[-overlap:]
+if not found:
+    sys.exit('Inspection missed the boot partition marker')
+PY
+        rm /boot/safix-inspection-marker
+        echo 'Found marker but no identity or value on the raw boot partition.'
+    fi
     image=/boot/initrd.img-$(uname -r)
-    if command -v unmkinitramfs; then
+    if [[ -f /etc/fedora-release ]]; then image=/boot/initramfs-$(uname -r).img; fi
+    stat -c 'Boot image mode: %a, owner: %u, group: %g' "$image"
+    if command -v update-initramfs >/dev/null; then
         TMPDIR=/run/inspection unmkinitramfs "$image" /run/inspection/files
     else
         mkdir /run/inspection/files
@@ -31,11 +67,30 @@ inspect() (
       [[ $rc == 1 ]]
     ' _ {} +
     echo 'No installed values in regular files or unpacked image.'
+    if [[ -f /etc/safix/early.cred ]]; then
+        unshare --mount --propagation private bash -eu <<'SH'
+root=/run/inspection/files
+if [[ -d $root/main ]]; then root=$root/main; fi
+test -f "$root/etc/safix-initrd/identity.cred"
+mkdir -p "$root"/{proc,sys,dev,run}
+for tree in proc sys dev; do mount --bind "/$tree" "$root/$tree"; done
+mount -t ramfs -o mode=0700 ramfs "$root/run"
+cp /home/tester/null.cred "$root/etc/safix-initrd/identity.cred"
+if chroot "$root" /usr/bin/safix host early tpm2 >/run/inspection/refusal 2>&1; then exit 1; fi
+grep -F 'Expected a TPM-only systemd credential' /run/inspection/refusal
+SH
+    fi
 )
 case $1 in
 prepare)
-    apt-get update -q
-    apt-get install -y --no-install-recommends age git initramfs-tools grub2-common python3 openssh-client libdigest-sha-perl
+    if [[ -f /etc/fedora-release ]]; then
+        getenforce | grep -Fx Enforcing
+        restorecon /usr/local/bin/{safix,sops}
+        dnf -qy install age git-core openssh-clients tpm2-tools cryptsetup
+    else
+        apt-get update -q
+        apt-get install -y --no-install-recommends age git initramfs-tools grub2-common python3 openssh-client libdigest-sha-perl
+    fi
     for key in operator web early; do age-keygen -o "/root/$key.txt"; done
     mkdir repo
     cd repo
@@ -53,27 +108,44 @@ recipient = "$(age-keygen -y /root/early.txt)"
 [machines.web]
 recipient = "$(age-keygen -y /root/web.txt)"
 identity.key_file = "/root/web.txt"
-installer.accept_unencrypted_identity = true
+installer.accept_unencrypted_identity = ${plaintext:-true}
+installer.initrd_identity = "early"
 [profiles.default]
 SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
 UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }
-LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }
 BEFORE = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }
 EOF
+    names=(session unlock before)
+    if [[ ${2:-} != fat && ! -f /etc/fedora-release ]]; then
+        echo 'LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }' >>safix.toml
+        names+=(loader)
+    fi
     git add safix.toml
     git commit -qm declare
     safix fix --yes
     git add -A
     git commit --allow-empty -qm policy
-    for name in session unlock loader before; do
+    for name in "${names[@]}"; do
         head -c 24 /dev/urandom | base64 | safix set alice "$name"
     done
     safix bundle web --output /root/bundle
+    if [[ -f /etc/fedora-release ]]; then exit 0; fi
     cat >/etc/grub.d/41_safix_check <<'SH'
 #!/bin/sh
 if [ -s /run/safix-for-bootloader/loader ]; then touch /root/grub-read-value; fi
 SH
     chmod +x /etc/grub.d/41_safix_check
+    ;;
+no-tpm)
+    test ! -e /dev/tpmrm0
+    if safix host seal-initrd /root/absent.cred --generate; then exit 1; fi
+    test ! -e /root/absent.cred
+    systemd-creds encrypt --name=safix-initrd --with-key=auto-initrd - /root/weak.cred </dev/null
+    if safix host setup web --sealed-initrd-identity /root/weak.cred --yes >/run/refusal 2>&1; then exit 1; fi
+    grep -F 'safix::boot_identity' /run/refusal
+    grep -F 'Boot builder: initramfs-tools. TPM 2.0: unavailable.' /run/refusal
+    test ! -e /var/lib/safix/setup.json
+    rm /root/weak.cred
     ;;
 initramfs | dracut)
     if [[ $1 == dracut ]]; then

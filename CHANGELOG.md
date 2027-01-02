@@ -28,6 +28,9 @@ It does not cover the Rust API.
 - Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
 - Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
   Inspect installation and update evidence with `safix host status --json`.
+- Seal a dedicated early boot identity to a Linux TPM with `safix host seal-initrd`.
+  Select it with `safix.initrd.identity.sealedFrom` on NixOS or `host setup --sealed-initrd-identity` on Debian and Ubuntu.
+  Check the grants with `safix check` and inspect installed kernel images with `safix host status`.
 - Enable `safix.updates` on NixOS, System Manager or nix-darwin to receive signed service values over SSH or HTTPS without a rebuild.
 - `safix sync --dry-run` previews changes without updating either side or recording agreement.
 
@@ -38,6 +41,18 @@ It does not cover the Rust API.
 - `safix rotate --retire` reports consumer status and asks before retiring on a terminal.
   Use `--yes` to skip the question or `--offline` to skip SSH.
   Non-interactive calls still proceed without asking.
+- Bitwarden audit and sync no longer list every item to find unmapped ones.
+  This avoids asking the client for every password.
+  The JSON reports keep the empty `lingering` array and mark it `lingering_checked: false`.
+- Experimental 1Password sync now refuses edits to unmarked Logins unless the mapping accepts possible passkey loss.
+  Earlier help incorrectly promised that a JSON edit preserved passkeys.
+  Prefer a dedicated item without a passkey.
+- Both experimental targets now refuse a blank password before sending it to the client.
+  Restore a nonempty value on the authoritative side and audit before syncing again.
+- Bitwarden and 1Password check the client's revision before an edit and read back writes.
+  If a write cannot be confirmed, audit the store before retrying.
+- 1Password looks up existing items by ID, reuses one listing per vault and stops sending requests when the service reports a limit.
+  Wait for the reset shown by `op service-account ratelimit` before retrying.
 
 ### Fixed
 
@@ -47,7 +62,7 @@ It does not cover the Rust API.
   `gopass` and `passage` could report the problem after writing, and a failed Secret Service write could leave only the first 8192 bytes.
   Run `safix audit` before syncing again and [check the affected mappings](docs/guides/upgrading-to-0-11.md#check-values-synced-by-010).
 - A silent store program or an unanswered prompt could leave sync waiting indefinitely.
-  Safix now bounds each call to the nine supported stores, stops contacting a store after a timeout and warns when a write may have gone through.
+  Safix now bounds each call to the nine supported stores, Bitwarden and 1Password, stops contacting a store after a timeout and warns when a write may have gone through.
   See [wait times and recovery](docs/reference/cli/password-managers.md#what-support-covers).
 
 ## [0.10.1] — 2027-01-02

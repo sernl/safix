@@ -62,6 +62,7 @@
         "transfer": { "type": "array", "items": { "$ref": "#/$defs/mapping" }, "description": "The clan target's one-way transfers." },
         "converge": { "type": "array", "items": { "$ref": "#/$defs/mapping" }, "description": "The clan target's two-way convergences." },
         "mappings": { "type": "array", "items": { "$ref": "#/$defs/mapping" } },
+        "lingering_checked": { "type": "boolean", "description": "When false, an empty lingering array means unmapped entries were not checked, not that there are none." },
         "lingering": { "type": "array", "items": { "type": "string" } }
       }
     }

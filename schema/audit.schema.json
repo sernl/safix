@@ -106,6 +106,7 @@
         "location": { "type": "string", "description": "The database, store, server or account the target names." },
         "examined": { "type": "integer", "minimum": 0, "description": "How many mappings were compared, on the clan target." },
         "mappings": { "type": "array", "items": { "$ref": "#/$defs/mapping" } },
+        "lingering_checked": { "type": "boolean", "description": "When false, an empty lingering array means unmapped entries were not checked, not that there are none." },
         "lingering": { "type": "array", "items": { "type": "string" }, "description": "Entries no declared mapping names. Information, never a failure." }
       }
     }

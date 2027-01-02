@@ -20,6 +20,8 @@ pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
+mod sealed;
+pub use sealed::{early_manifest, seal_initrd, verify_initrd};
 mod tools;
 mod transaction;
 mod units;
@@ -263,6 +265,8 @@ pub struct Setup {
     pub generate_key: bool,
     /// Separate identity explicitly accepted for inclusion in boot images.
     pub initrd_identity: Option<PathBuf>,
+    /// Separate TPM-only systemd credential for boot images.
+    pub sealed_initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
     /// Absolute notification executable and its literal arguments.
@@ -290,7 +294,7 @@ pub enum Action {
     /// Manage a local account's macOS runtime without a system deployment.
     UserStore(String, UserStore),
     /// Register the host with its service manager.
-    Setup(Setup),
+    Setup(Box<Setup>),
     /// Establish a local signing requirement independently of future bundles.
     Trust {
         /// Signed bundle or local checkout.
@@ -302,6 +306,8 @@ pub enum Action {
     Forget,
     /// Verify and install the initrd projection of an accepted bundle.
     Early,
+    /// Install the initrd projection only after a successful TPM unseal.
+    EarlySealed,
     /// Install a local bundle or build one from a local clone.
     Update {
         /// Directory containing a bundle or safix.toml.
@@ -577,7 +583,7 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn check_source(&self, options: &Setup) -> Result<Option<proof::Trust>> {
+    fn check_source(&self, options: &Setup, image: Option<&boot::Image>) -> Result<Option<proof::Trust>> {
         let Some(path) = &options.from else {
             if options.trusted_roster.is_some()
                 || std::env::var_os("SAFIX_TRUSTED_ROSTER").is_some()
@@ -588,6 +594,9 @@ impl Host<'_> {
                 self.progress,
                 "No declarations checked; pass --from DIR to check a bundle or repository.",
             );
+            if let Some(image) = image {
+                log(self.progress, &image.disk_preview(None)?);
+            }
             return Ok(None);
         };
         let machine = options.machine.as_deref().unwrap_or(&options.subject);
@@ -600,6 +609,13 @@ impl Host<'_> {
         }
         let trust = self.establish(&bundle, options.trusted_roster.as_deref(), "")?;
         bundle.preview(self.progress);
+        if let Some(expected) = bundle.initrd_recipient() {
+            image.ok_or_else(|| fail("select the declared initrd identity at setup"))?
+                .check_recipient(expected)?;
+        }
+        if let Some(image) = image {
+            log(self.progress, &image.disk_preview(Some(&bundle))?);
+        }
         if !options.generate_key || self.key().exists() {
             runtime::identity(self, options.generate_key, &bundle)?;
         } else if bundle.manifest.pending_machine.is_none() {
@@ -610,7 +626,7 @@ impl Host<'_> {
         Ok(trust)
     }
 
-    fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
+    fn preview_setup(&self, files: &units::Files, generate: bool) -> Result<()> {
         for path in files.keys().flat_map(|p| [p.clone(), units::pending(p)]) {
             if path.symlink_metadata().is_ok() {
                 return Err(fail(format!(
@@ -632,9 +648,6 @@ impl Host<'_> {
                 "\nUse age identity {} (retained on removal).",
                 self.key().display()
             );
-        }
-        if early {
-            preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
         }
         log(self.progress, &preview);
         Ok(())
@@ -665,7 +678,7 @@ impl Host<'_> {
 
     fn setup(
         &self,
-        options: Setup,
+        mut options: Setup,
         confirm: impl FnOnce(&str) -> Result<bool>,
     ) -> Result<units::Manager> {
         self.validate_setup(&options)?;
@@ -681,10 +694,6 @@ impl Host<'_> {
         if self.user && !options.allow_disk_store {
             darwin::directory()?;
         }
-        let trust = self.check_source(&options)?;
-        if let Some(fetch) = &options.fetch {
-            fetch.check(&options.subject, !self.user && trust.is_some())?;
-        }
         if options.generate_key {
             require("age-keygen")?;
         }
@@ -693,13 +702,19 @@ impl Host<'_> {
                 "rotation needs a user timer or LaunchAgent; pass --user",
             ));
         }
-        if self.user && options.initrd_identity.is_some() {
+        if self.user && (options.initrd_identity.is_some() || options.sealed_initrd_identity.is_some()) {
             return Err(fail("a user service cannot build an initrd"));
         }
-        let initrd = options
-            .initrd_identity
-            .map(boot::Image::detect)
-            .transpose()?;
+        let initrd = match (options.initrd_identity.take(), options.sealed_initrd_identity.take()) {
+            (Some(_), Some(_)) => return Err(fail("select only one initrd identity")),
+            (Some(path), None) => Some(boot::Image::detect(path, false, self.progress)?),
+            (None, Some(path)) => Some(boot::Image::detect(path, true, self.progress)?),
+            (None, None) => None,
+        };
+        let trust = self.check_source(&options, initrd.as_ref())?;
+        if let Some(fetch) = &options.fetch {
+            fetch.check(&options.subject, !self.user && trust.is_some())?;
+        }
         let rotation = options
             .rotation
             .map(|dir| dir.canonicalize().map_err(io(&dir)))
@@ -720,7 +735,7 @@ impl Host<'_> {
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
-        self.preview_setup(&files, options.generate_key, initrd.is_some())?;
+        self.preview_setup(&files, options.generate_key)?;
         if !confirm("Proceed with host setup? [y/N] ")? {
             return Err(fail("setup cancelled"));
         }
@@ -781,7 +796,15 @@ impl Host<'_> {
                 "\nRebuild kernel images. Deleted disk blocks can still contain the identity.",
             );
         }
+        let script = Path::new(boot::crypttab::SCRIPT);
+        let retain = config.files.contains_key(script) && boot::crypttab::referenced()?;
+        if retain {
+            preview.push_str("\nKeep /lib/cryptsetup/scripts/safix because /etc/crypttab uses it. It will ask for the passphrase.");
+        }
         for path in config.files.keys() {
+            if retain && path == script {
+                continue;
+            }
             let _ = write!(preview, "\n  {}", path.display());
         }
         log(self.progress, &preview);
@@ -795,7 +818,9 @@ impl Host<'_> {
             .manager
             .unregister(self.user, config.rotation.is_some())?;
         for path in config.files.keys() {
-            unlink(path)?;
+            if !retain || path != script {
+                unlink(path)?;
+            }
             unlink(&units::pending(path))?;
         }
         if let Some(image) = &config.initrd {
@@ -834,8 +859,8 @@ pub fn execute(
     progress: &dyn Progress,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
-    if matches!(action, Action::Early) {
-        return boot::early(progress);
+    if matches!(action, Action::Early | Action::EarlySealed) {
+        return boot::early(progress, matches!(action, Action::EarlySealed));
     }
     if let Action::UserStore(name, operation) = action {
         #[cfg(target_os = "macos")]
@@ -887,7 +912,7 @@ pub fn execute(
         return managed::execute(&host, &action, lock);
     }
     if let Action::Setup(options) = action {
-        let manager = host.setup(options, confirm)?;
+        let manager = host.setup(*options, confirm)?;
         // A consumer with Requires=safix.service would otherwise start boot
         // while its first deployment holds this lock waiting for the consumer.
         drop(lock);

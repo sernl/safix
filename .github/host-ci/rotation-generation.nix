@@ -26,6 +26,17 @@ let
     ];
   };
   package = source.packages.${platform}.safix-standalone;
+  bootMode = builtins.getEnv "BOOT_MODE";
+  unit = bootMode == "unit";
+  faultSops = pkgs.writeShellScript "sops" ''
+    if test -f /root/no-sops; then exit 126; fi
+    if test -f /root/kill-installer; then
+      test "$(cat /proc/$PPID/comm)" = safix || exit 1
+      kill -KILL "$PPID"
+      exit 1
+    fi
+    exec ${pkgs.sops}/bin/sops "$@"
+  '';
   account = if mac then builtins.getEnv "USER" else "alice";
   directory = if mac then builtins.getEnv "SCHEDULE_DIR" else "/home/alice/scheduled";
   path =
@@ -92,6 +103,26 @@ let
       source.nixosModules.safix
       common
       (nixpkgs + "/nixos/modules/virtualisation/qemu-vm.nix")
+      (lib.mkIf (!initial && bootMode != "") {
+        safix.updates.enable = builtins.getEnv "WITH_UPDATES" == "yes";
+        safix.installer = {
+          useSystemdActivation = unit;
+          environment.SAFIX_SOPS = toString faultSops;
+          afterActivation = [ "rotationMount" ];
+        };
+        system.activationScripts.rotationMount = lib.stringAfter [ "specialfs" ] ''
+          if test -f /root/block-mount; then touch /run/safix.d; fi
+        '';
+        systemd.services.safix-install-secrets = lib.mkIf unit {
+          unitConfig.ConditionPathExists = "!/root/skip-install";
+        };
+        system.activationScripts.safixInstallSecrets = lib.mkIf (!unit) {
+          text = lib.mkMerge [
+            (lib.mkBefore "if ! test -f /root/skip-install; then")
+            (lib.mkAfter "fi")
+          ];
+        };
+      })
       {
         system.stateVersion = "25.11";
         virtualisation = {

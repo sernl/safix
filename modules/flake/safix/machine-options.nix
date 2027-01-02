@@ -63,6 +63,7 @@ in
     useTmpfs = optional types.bool "Use tmpfs with noswap instead of ramfs on Linux. Off by default.";
     acceptHibernation = optional types.bool "Accept that installed secrets may reach the resume device. Off by default.";
     acceptUnencryptedIdentity = optional types.bool "Accept exposure of the early boot identity on unencrypted storage. Off by default.";
+    initrdIdentity = optional types.str "Subject with the dedicated early boot recipient. Does not grant access.";
   };
   templates = mkOption {
     apply = deployment;
