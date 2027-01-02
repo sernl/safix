@@ -903,9 +903,12 @@ const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
     name: "bundle",
-    form: "bundle <name> --output DIR [--user [--machine NAME]]",
+    form: "bundle (<name> [--user [--machine NAME]] | --all) --output DIR",
     summary: "write a ciphertext-only installation bundle",
-    forms: &[form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine])],
+    forms: &[
+        form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine]),
+        form(&[OUTPUT, ALL_ENTRIES], &[]),
+    ],
 };
 const JOBS: Flag = Flag::valued("--jobs", Kind::Free);
 const KEEP_GOING: Flag = Flag::switch("--keep-going");

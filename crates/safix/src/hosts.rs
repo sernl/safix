@@ -99,8 +99,17 @@ pub(super) fn bundle(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::BUNDLE.form)?;
     let user = args.flag("--user");
     let machine = args.machine(user);
-    let destination = Destination::Directory(Path::new(args.required("--output")?));
+    let output = Path::new(args.required("--output")?);
+    let all = args.flag("--all");
     args.finish()?;
+    if all && !user && args.words.is_empty() {
+        host::publish(&workspace()?, output)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if all {
+        return Err(args.usage());
+    }
+    let destination = Destination::Directory(output);
     let [subject] = args.words.as_slice() else {
         return Err(args.usage());
     };

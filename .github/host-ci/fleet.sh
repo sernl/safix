@@ -262,11 +262,20 @@ signing_key = \"$(cat "$SAFIX_SIGNING_KEY.pub")\"
     git commit -qam signing
     printf 'yes\n' | safix sign --adopt
     roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+    if safix bundle --all --output "$work/unapproved" </dev/null; then exit 1; fi
     for name in "${names[@]}"; do
         approve sign --machine "$name"
         safix bundle "$name" --output "$work/bundles/$project-$name"
         target "$name" safix host trust --from "$directory/$project-$name" --trusted-roster "$roster"
     done
+    (
+        unset SAFIX_SIGNING_KEY SAFIX_AGE_KEY_FILE
+        safix bundle --all --output "$work/published-$project" </dev/null
+        for name in "${names[@]}"; do
+            diff -qr "$work/bundles/$project-$name" "$work/published-$project/$name"
+        done
+        [[ $(find "$work/published-$project" -mindepth 1 -maxdepth 1 | wc -l) -eq ${#names[@]} ]]
+    )
     : >"$work/calls"
     if [[ $project == toml ]]; then
         cp safix.toml "$work/original"

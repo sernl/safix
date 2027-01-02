@@ -4,6 +4,8 @@ mod boot;
 mod bundle;
 mod checkout;
 pub mod deploy;
+mod publish;
+pub use publish::publish;
 mod proof;
 mod report;
 pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
