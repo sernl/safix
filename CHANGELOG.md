@@ -18,6 +18,7 @@ It does not cover the Rust API.
 ### Changed
 
 - Sync refuses detected intervening edits and values that would read back differently, including passwords that look like pass fields and Secret Service writes over 8192 bytes.
+- OpenBao and HashiCorp Vault refuse `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` when it would disable certificate checks.
 
 ## [0.10.1] — 2027-01-02
 

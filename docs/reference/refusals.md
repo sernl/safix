@@ -375,7 +375,7 @@ The targets added since the Secret Service share these codes; each message names
 | --- | --- | --- |
 | `safix::store_declaration_unreadable` | A target's settings or a mapping's store half evaluated to something this command does not read | It names the option, the mapping and what did not read; bring the command and the flake input to one release |
 | `safix::store_tool_unavailable` | The target's own command could not be run | Install it, or name the one you have with the variable the message gives |
-| `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
+| `safix::store_unusable` | A store, file or item is absent, inaccessible, locked or governed by safix itself, or the client's TLS settings disable verification | Unlock or correct the store as directed. Unset `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` and trust the server's CA with `BAO_CACERT` or `VAULT_CACERT`. |
 | `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
 | `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly`, `cloudflare`, `cloudflare-worker` and `vercel` serve `backup` alone |

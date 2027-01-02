@@ -426,6 +426,10 @@ safix sync [openbao|hashicorp-vault|aws-secrets-manager|aws-parameter-store] [<m
 
 Both subcommands take these targets the way they take the password managers', with the modes `<target>-to-safix`, `safix-to-<target>`, `two-way` and `backup`; see [Syncing to secret servers and cloud secret stores](../../guides/secret-servers.md).
 Before any mapping is read the client is checked to be authenticated (`bao token lookup`, `vault token lookup`, `aws sts get-caller-identity`), and a client that is not is refused with `safix::secret_store_signed_out`, a sealed server with `safix::secret_store_sealed`; safix runs neither a login nor an unseal.
+The client must verify the server certificate over HTTPS.
+OpenBao uses `BAO_SKIP_VERIFY` when set, otherwise `VAULT_SKIP_VERIFY`; Vault uses `VAULT_SKIP_VERIFY`.
+Before token lookup safix refuses a setting other than an empty string, `0`, `f`, `F`, `false`, `False` or `FALSE`.
+Unset the switch and point `BAO_CACERT` or `VAULT_CACERT` at the trusted CA certificate instead.
 
 A value reaches the client on standard input as `kv put` or `kv patch` with `<key>=-`, and every write carries `-cas` with the version this run read, so a secret another writer changed in between is refused with `safix::secret_store_moved` and kept.
 A change patches the mapped key and keeps the secret's other keys.
