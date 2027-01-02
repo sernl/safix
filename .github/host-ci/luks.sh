@@ -88,7 +88,9 @@ fat_boot() {
     umount /mnt
     mount -t vfat -o umask=0077 /dev/vdc /boot
     if safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes >/run/refusal 2>&1; then exit 1; fi
-    tr -s '[:space:]' ' ' </run/refusal | grep -F 'requires hard links and Unix modes'
+    local refusal
+    refusal=$(</run/refusal)
+    printf '%s\n' "${refusal//│/ }" | tr -s '[:space:]' ' ' | grep -F 'requires hard links and Unix modes on /boot (found vfat)'
     test ! -e /var/lib/safix/setup.json
     install -d -m 0700 /etc/safix
     safix host seal-initrd /etc/safix/early.cred </root/early.txt >/dev/null
