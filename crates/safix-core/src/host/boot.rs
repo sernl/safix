@@ -89,7 +89,11 @@ fn memory(path: &Path) -> Result<()> {
 }
 
 impl Image {
-    pub(super) fn detect(path: PathBuf, protected: bool) -> Result<Self> {
+    pub(super) fn detect(
+        path: PathBuf,
+        protected: bool,
+        progress: &dyn crate::progress::Progress,
+    ) -> Result<Self> {
         if !cfg!(target_os = "linux") {
             return Err(fail("only Linux has an initrd phase"));
         }
@@ -117,15 +121,6 @@ impl Image {
         }
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;
-        }
-        let identity = if protected {
-            require("systemd-creds")?;
-            sealed::verify_initrd(&path, None)?;
-            Identity::Sealed { tpm2_v1: path }
-        } else {
-            check_identity(&path)?;
-            Identity::Plain(path)
-        };
         // Debian keeps mkinitramfs in initramfs-tools-core when dracut owns kernel updates.
         let builder = if install::available(Path::new("update-initramfs")) {
             require("mkinitramfs")?;
@@ -136,22 +131,33 @@ impl Image {
             require("lsinitrd")?;
             Builder::Dracut
         };
+        let usable = sealed::usable();
+        let tpm = if usable { "usable" } else { "unavailable" };
+        let detail = if protected {
+            "Embed only a sealed credential. A disk copy cannot open it. No PIN or boot measurements: a stolen machine or another system booted on it can open it. Keep a recovery passphrase."
+        } else {
+            "Embed the separate age identity unencrypted in root-only boot images on disk."
+        };
+        log(progress, &format!("Boot builder: {}. TPM 2.0: {tpm}. {detail}", builder.name()));
+        if protected && !usable {
+            return Err(crate::Error::BootIdentity {
+                reason: "Cannot seal and reopen a credential. Check the TPM 2.0 device and systemd-creds support.",
+            });
+        }
+        }
+        let identity = if protected {
+            require("systemd-creds")?;
+            sealed::verify_initrd(&path, None)?;
+            Identity::Sealed { tpm2_v1: path }
+        } else {
+            check_identity(&path)?;
+            Identity::Plain(path)
+        };
         Ok(Self { identity, builder })
     }
 
     fn protected(&self) -> bool {
         matches!(self.identity, Identity::Sealed { .. })
-    }
-
-    pub(super) fn preview(&self) -> String {
-        let builder = self.builder.name();
-        let tpm = if self.protected() || sealed::usable() { "usable" } else { "unavailable" };
-        let detail = if self.protected() {
-            "Embed only a sealed credential. A disk copy cannot open it. No PIN or boot measurements: a stolen machine or another system booted on it can open it. Keep a recovery passphrase."
-        } else {
-            "Embed the separate age identity unencrypted in root-only boot images on disk."
-        };
-        format!("Boot builder: {builder}. TPM 2.0: {tpm}. {detail}")
     }
 
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {

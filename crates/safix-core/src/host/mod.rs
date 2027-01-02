@@ -616,7 +616,7 @@ impl Host<'_> {
         Ok(trust)
     }
 
-    fn preview_setup(&self, files: &units::Files, generate: bool, early: Option<&boot::Image>) -> Result<()> {
+    fn preview_setup(&self, files: &units::Files, generate: bool) -> Result<()> {
         for path in files.keys().flat_map(|p| [p.clone(), units::pending(p)]) {
             if path.symlink_metadata().is_ok() {
                 return Err(fail(format!(
@@ -638,9 +638,6 @@ impl Host<'_> {
                 "\nUse age identity {} (retained on removal).",
                 self.key().display()
             );
-        }
-        if let Some(image) = early {
-            let _ = write!(preview, "\n{}", image.preview());
         }
         log(self.progress, &preview);
         Ok(())
@@ -696,8 +693,8 @@ impl Host<'_> {
         }
         let initrd = match (options.initrd_identity.take(), options.sealed_initrd_identity.take()) {
             (Some(_), Some(_)) => return Err(fail("select only one initrd identity")),
-            (Some(path), None) => Some(boot::Image::detect(path, false)?),
-            (None, Some(path)) => Some(boot::Image::detect(path, true)?),
+            (Some(path), None) => Some(boot::Image::detect(path, false, self.progress)?),
+            (None, Some(path)) => Some(boot::Image::detect(path, true, self.progress)?),
             (None, None) => None,
         };
         let trust = self.check_source(&options, initrd.as_ref())?;
@@ -720,7 +717,7 @@ impl Host<'_> {
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
-        self.preview_setup(&files, options.generate_key, initrd.as_ref())?;
+        self.preview_setup(&files, options.generate_key)?;
         if !confirm("Proceed with host setup? [y/N] ")? {
             return Err(fail("setup cancelled"));
         }

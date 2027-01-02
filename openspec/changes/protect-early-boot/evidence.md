@@ -44,3 +44,4 @@ A completed subtest counts only up to the first failed assertion.
 - Superseded runs cancelled: 53268739366 / `d87ccb4e`, 53269463050 / `e126468b`, 53269945162 / `46838f20`, 53270077427 / `94c2e8ac`, 53270214546 and 53270214917 / `b6a35e52`, 53270443757 / `d1323019`.
 - 53270713732 / `c63e6d60` passed the full Debian initramfs-tools lifecycle with the managed keyscript. The final boot asked for a passphrase while the disk mapping still referenced it.
 - 53270092432 / `0a84da68` passed Debian dracut using a systemd crypttab mapping with `x-initrd.attach` and a key file, without a keyscript.
+- 53271899291 / `de1ac929` rejected a null credential without a TPM but did not print the builder or TPM availability.
