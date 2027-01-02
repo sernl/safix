@@ -203,7 +203,7 @@ sudo safix host status --json
 ```
 
 The machine requests only `releases/web/` and verifies the plan, document signatures and history locally.
-A partial upload, a changed certificate or an older or divergent signed update fails without selecting a new bundle.
+A partial upload, an untrusted certificate or an older or divergent signed update fails without selecting a new bundle.
 Correct the server or the local clock and run `sudo safix host fetch` to retry immediately.
 The scheduled check retries automatically.
 You can still deploy over SSH; both paths use the same installation lock and trust history.
