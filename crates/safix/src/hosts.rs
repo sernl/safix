@@ -225,7 +225,12 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
                 deploy::State::Unhealthy => "unhealthy",
                 deploy::State::Unknown => "unknown",
             };
-            output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
+            let name = safix_core::terminal::inline(&machine.name);
+            if let Some(reason) = machine.reason {
+                output::outln!("{name}: {status} ({reason})");
+            } else {
+                output::outln!("{name}: {status}");
+            }
         }
     }
     if report.envelope.ok {
@@ -468,10 +473,12 @@ mod tests {
             deploy::Comparison {
                 name: "web".into(),
                 status: deploy::State::Current,
+                reason: None,
             },
             deploy::Comparison {
                 name: "db".into(),
                 status: deploy::State::Unknown,
+                reason: Some("last attempt failed"),
             },
         ]);
         json::corpus(report.envelope.schema, "incomplete", &report);

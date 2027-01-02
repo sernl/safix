@@ -400,6 +400,17 @@ impl Host<'_> {
                 config.subject, index.current, index.previous
             ),
         );
+        if index.installation.is_none() && index.current.is_some() {
+            let attempt = self.last_attempt()?;
+            log(
+                self.progress,
+                match attempt.as_ref().map(|a| a.result.as_str()) {
+                    Some("failed") => "last attempt failed",
+                    Some("pending") => "last attempt interrupted",
+                    _ => "not installed since startup",
+                },
+            );
+        }
         if let Some(fetch) = &config.fetch {
             log(
                 self.progress,
@@ -444,10 +455,11 @@ impl Host<'_> {
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
         let booting = matches!(action, Action::Boot);
-        let mut index = self.read_index(booting)?;
+        let mut index = self.read_index(booting && config.manager.starting(self.user))?;
         if booting {
             unlink(&self.root.join("installation.json"))?;
             sync(&self.root)?;
+            super::tools::verify(&config.programs, self.user)?;
         }
         let live = index
             .current
@@ -891,8 +903,9 @@ impl Host<'_> {
     fn boot(&self, config: &Config, index: &Index, live: Option<Bundle>) -> Result<()> {
         runtime::prepare(self, config)?;
         if let (Some(slot), Some(mut bundle)) = (index.current, live) {
-            self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
+            let hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
             let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+            record.pending(&hooks.restart, &hooks.reload);
             for action in record
                 .actions
                 .iter_mut()

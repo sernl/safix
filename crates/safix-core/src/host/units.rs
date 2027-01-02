@@ -129,6 +129,20 @@ fn systemctl(user: bool) -> Command {
 }
 
 impl Manager {
+    pub(super) fn starting(self, user: bool) -> bool {
+        match self {
+            Self::Systemd => systemctl(user)
+                .arg("is-system-running")
+                .output()
+                .is_ok_and(|out| {
+                    matches!(out.stdout.as_slice(), b"initializing\n" | b"starting\n")
+                }),
+            Self::OpenRc => fs::read_to_string("/run/openrc/softlevel")
+                .is_ok_and(|level| matches!(level.trim(), "sysinit" | "boot")),
+            Self::Launchd => false,
+        }
+    }
+
     pub(super) fn detect(user: bool) -> Result<Self> {
         if cfg!(target_os = "macos") {
             require("launchctl")?;

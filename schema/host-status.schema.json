@@ -33,6 +33,8 @@
           }
         },
         "actions": { "$ref": "#/$defs/actions" },
+        "channel": { "type": "boolean" },
+        "early": { "$ref": "#/$defs/uses" },
         "published": { "$ref": "#/$defs/time" },
         "processes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/time" } },
         "bundle": { "$ref": "#/$defs/optionalDigest" },
@@ -93,6 +95,19 @@
       }
     },
     "rejected": { "$ref": "#/$defs/optionalDigest" },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pendingRebuild", "olderConfiguration", "staleConfiguration", "refusedEntries", "changedAccess", "early"],
+      "properties": {
+        "pendingRebuild": { "$ref": "#/$defs/names" },
+        "olderConfiguration": { "type": "boolean" },
+        "staleConfiguration": { "type": "boolean" },
+        "refusedEntries": { "$ref": "#/$defs/names" },
+        "changedAccess": { "$ref": "#/$defs/names" },
+        "early": { "$ref": "#/$defs/uses" }
+      }
+    },
     "boot": {
       "type": "object",
       "additionalProperties": false,
@@ -106,6 +121,8 @@
     }
   },
   "$defs": {
+    "names": { "type": "array", "items": { "type": "string" } },
+    "uses": { "type": "object", "additionalProperties": { "$ref": "#/$defs/names" } },
     "time": { "type": "integer", "minimum": 0 },
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "optionalDigest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] },

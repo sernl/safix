@@ -17,6 +17,7 @@
         "required": ["name", "status"],
         "properties": {
           "name": { "type": "string" },
+          "reason": { "enum": ["not installed since startup", "last attempt failed", "last attempt interrupted"] },
           "status": { "enum": ["current", "behind", "ahead", "unknown", "unhealthy", "unreachable"] }
         }
       }

@@ -196,6 +196,74 @@ impl Installation {
         }
     }
 
+    pub(super) fn openrc_markers(
+        &self,
+        user: bool,
+    ) -> BTreeMap<String, Option<crate::install::Stamp>> {
+        use std::path::Path;
+        let root = Path::new("/run/openrc/started");
+        let mut markers = BTreeMap::new();
+        if user || !root.is_dir() {
+            return markers;
+        }
+        for action in self
+            .actions
+            .iter()
+            .chain(self.evidence.values().flat_map(|e| &e.actions))
+        {
+            if action.result == "succeeded"
+                || action.unit.contains('/')
+                || action.unit.starts_with('-')
+                || markers.contains_key(&action.unit)
+            {
+                continue;
+            }
+            let path = root.join(&action.unit);
+            let stamp = match path.symlink_metadata() {
+                Ok(_) => {
+                    let Ok(stamp) = crate::install::Stamp::of(&path) else {
+                        continue;
+                    };
+                    Some(stamp)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => continue,
+            };
+            markers.insert(action.unit.clone(), stamp);
+        }
+        markers
+    }
+
+    pub(super) fn confirm_openrc(
+        &mut self,
+        markers: &BTreeMap<String, Option<crate::install::Stamp>>,
+    ) {
+        let mut checked = BTreeMap::new();
+        for action in self
+            .actions
+            .iter_mut()
+            .chain(self.evidence.values_mut().flat_map(|e| &mut e.actions))
+        {
+            let Some(before) = markers.get(&action.unit) else {
+                continue;
+            };
+            let restarted = checked.entry(&action.unit).or_insert_with(|| {
+                let path = std::path::Path::new("/run/openrc/started").join(&action.unit);
+                let Ok(after) = crate::install::Stamp::of(&path) else {
+                    return false;
+                };
+                before.as_ref() != Some(&after)
+                    && std::process::Command::new("/sbin/rc-service")
+                        .args([&action.unit, "status"])
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+            });
+            if *restarted {
+                action.result = "succeeded".into();
+            }
+        }
+    }
+
     pub(crate) fn confirm_starts(&mut self, user: bool) {
         let mut checked = BTreeMap::new();
         let mut confirm = |action: &mut UnitAction| {
