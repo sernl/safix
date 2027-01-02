@@ -73,10 +73,12 @@ fn preview_does_not_publish_or_assume_a_planned_clan_import() {
     let head = fixture.head();
     let index = fixture.git(&["write-tree"]);
     let status = fixture.git(&["status", "--porcelain"]);
+    let mut stores = fixture.store_env();
+    stores.extend(fixture.pass_env());
     let run = converge(
         &fixture,
         &["sync", "--dry-run", "--json"],
-        &harness::borrowed(&fixture.pass_env()),
+        &harness::borrowed(&stores),
     )
     .expect_refusal("the pass mapping depends on a proposed import");
     run.says("updated_toward_safix");

@@ -82,7 +82,13 @@ fn main() {
             "secret-tool: Could not connect: No such file or directory",
         );
     }
-    if spool().join("no-service").exists() {
+    if spool().join("slow").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if spool().join("no-service").exists()
+        || (spool().join("silent-middle").exists()
+            && arguments.last().is_some_and(|name| name == "token-100"))
+    {
         eprintln!(
             "secret-tool: The name org.freedesktop.secrets was not provided by any .service files"
         );

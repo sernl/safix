@@ -646,6 +646,34 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     refuse("keepassxc/locked");
 }
 
+#[test]
+fn an_oversize_write_preserves_the_previous_item() {
+    if !cases::enabled() {
+        return;
+    }
+    let attributes = ["account", "alice"];
+    let fixture = declared(
+        "safix-to-secret-service",
+        "token",
+        &json!({"account":"alice"}),
+    );
+    let keyring = Keyring::start(&fixture, true);
+    keyring.store("test", &attributes, b"before");
+    fixture
+        .run_with(&["set", "alice", "token"], &"x".repeat(8193))
+        .expect_success("set long value");
+    let reply = fixture.run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()));
+    let item = keyring.lookup(&attributes);
+    eprintln!(
+        "8193-byte sync: status {:?}, stored length {}, prefix only: {}",
+        reply.code,
+        item.len(),
+        item == vec![b'x'; 8192]
+    );
+    reply.expect_refusal("oversize item").says("8192");
+    assert!(item == b"before");
+}
+
 fn provider_contract(keepassxc: bool) {
     cases::modes("secret-service", |mode| {
         let f = declared(mode, "token", &json!({"account": "alice"}));
