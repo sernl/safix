@@ -8,6 +8,26 @@ export SAFIX_AGE_KEY_FILE=/root/operator.txt
 
 unlock() (cd /root/repo && safix get alice unlock)
 
+select_kernel() {
+    local version=$1 prefix
+    prefix=$(</root/boot-prefix)
+    test -s "/boot/vmlinuz-$version"
+    test -s "/boot/initrd.img-$version"
+    cat >/boot/grub/grub.cfg <<GRUB
+serial --unit=0 --speed=115200
+terminal_output serial
+set timeout=0
+menuentry 'Encrypted root' {
+    echo 'safix: loading encrypted root kernel'
+    linux $prefix/vmlinuz-$version root=/dev/mapper/safixroot ro console=ttyS0
+    initrd $prefix/initrd.img-$version
+    echo 'safix: starting encrypted root kernel'
+}
+GRUB
+    echo "$version" >/root/selected-kernel
+    sync
+}
+
 check_status() {
     safix host status --json | python3 -c '
 import json, sys
@@ -38,7 +58,10 @@ prepare() {
     if ! mountpoint -q /boot; then prefix=/boot; fi
     cat >/lib/cryptsetup/scripts/safix-test <<'SH'
 #!/bin/sh
-if [ -r /run/safix-for-initrd/unlock ]; then exec cat /run/safix-for-initrd/unlock; fi
+if [ -r /run/safix-for-initrd/unlock ]; then
+    sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
+    exec cat /run/safix-for-initrd/unlock
+fi
 exec /lib/cryptsetup/askpass 'Unlock safixroot: '
 SH
     chmod 755 /lib/cryptsetup/scripts/safix-test
@@ -50,7 +73,8 @@ SH
         recipient=$(age-keygen -y /root/early.txt)
         [[ $(safix host seal-initrd /etc/safix/early.cred </root/early.txt) == "$recipient" ]]
         rm /root/early.txt
-        safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes
+        safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes 2>&1 | tee /run/preview
+        grep -F 'Boot builder: initramfs-tools. TPM 2.0: usable.' /run/preview
     fi
     safix host update --from /root/bundle
     if [[ ${1:-false} != true ]]; then
@@ -66,17 +90,10 @@ SH
         rm /boot/{initrd.img,vmlinuz}-ci-old
         check_status current
     fi
-    cat >/boot/grub/grub.cfg <<GRUB
-serial --unit=0 --speed=115200
-terminal_output serial
-set timeout=0
-menuentry 'Encrypted root' {
-    echo 'safix: loading encrypted root kernel'
-    linux $prefix/vmlinuz-$(uname -r) root=/dev/mapper/safixroot ro console=ttyS0
-    initrd $prefix/initrd.img-$(uname -r)
-    echo 'safix: starting encrypted root kernel'
-}
-GRUB
+    echo "$prefix" >/root/boot-prefix
+    uname -r >/root/first-kernel
+    unlock | sha256sum | cut -d' ' -f1 >/root/first.digest
+    select_kernel "$(uname -r)"
     mount /dev/mapper/safixroot /mnt
     cp -ax /. /mnt
     cp -a /root/. /mnt/root/
@@ -92,13 +109,70 @@ GRUB
     sync
 }
 
+upgrade() {
+    local package=linux-image-amd64 kernel
+    if grep -qx 'ID=ubuntu' /etc/os-release; then package=linux-image-kvm; fi
+    apt-get install -y --no-install-recommends "$package"
+    for kernel in /boot/vmlinuz-*; do
+        kernel=${kernel##*/vmlinuz-}
+        [[ $kernel == "$(uname -r)" ]] && continue
+        check_status current
+        select_kernel "$kernel"
+        return
+    done
+    echo 'No additional kernel installed' >&2
+    exit 1
+}
+
+rotate() (
+    cd /root/repo
+    exec 3< <(unlock)
+    wait "$!"
+    head -c 24 /dev/urandom | base64 | safix set alice unlock
+    unlock | sha256sum | cut -d' ' -f1 >/root/rotated.digest
+    if cmp -s /root/first.digest /root/rotated.digest; then exit 1; fi
+    safix bundle web --output /root/rotated
+    cryptsetup luksAddKey --pbkdf pbkdf2 --iter-time 50 --key-file /proc/self/fd/3 /dev/vdc <(unlock)
+    safix host update --from /root/rotated
+    check_status current
+    select_kernel "$(uname -r)"
+)
+
+failed_update() {
+    local cred=/etc/safix/early.cred image before
+    image=/boot/initrd.img-$(uname -r)
+    before=$(sha256sum "$image")
+    mv "$cred" "$cred.saved"
+    if [[ $1 == damaged ]]; then head -c 32 "$cred.saved" >"$cred"; fi
+    if update-initramfs -u -k "$(uname -r)"; then exit 1; fi
+    mv "$cred.saved" "$cred"
+    [[ $(sha256sum "$image") == "$before" ]]
+    select_kernel "$(uname -r)"
+}
+
 case $1 in
 prepare) prepare "${2:-false}" ;;
+upgrade) upgrade ;;
+rotate) rotate ;;
+rollback)
+    safix host rollback
+    check_status current
+    select_kernel "$(</root/first-kernel)"
+    ;;
+missing | damaged) failed_update "$1" ;;
 verify)
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
     findmnt -n -o SOURCE /boot | grep -E '^/dev/vda'
-    bash guest.sh verify
+    [[ $(uname -r) == "$(</root/selected-kernel)" ]]
+    [[ $(cut -d' ' -f1 /run/unlock.digest) == "$(cat "/root/${2:-first}.digest")" ]]
+    if [[ ${2:-first} == rotated ]]; then [[ $(uname -r) != "$(</root/first-kernel)" ]]; fi
+    if [[ ${3:-} == inspect ]]; then bash guest.sh verify; fi
+    dmesg | grep -F 'safix: initrd installation succeeded'
+    test ! -e /run/safix-for-initrd
+    test ! -e /run/safix.d-for-initrd
+    test -s /run/safix/session
+    echo "LUKS root opened: $(uname -r) slot ${2:-first}"
     ;;
 *) exit 1 ;;
 esac

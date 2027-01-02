@@ -146,7 +146,7 @@ impl Image {
         let builder = self.builder.name();
         let tpm = if self.protected() || sealed::usable() { "usable" } else { "unavailable" };
         let detail = if self.protected() {
-            "Embed only a sealed credential. A disk copy cannot open it. Keep a recovery passphrase."
+            "Embed only a sealed credential. A disk copy cannot open it. No PIN or boot measurements: a stolen machine or another system booted on it can open it. Keep a recovery passphrase."
         } else {
             "Embed the separate age identity unencrypted in root-only boot images on disk."
         };

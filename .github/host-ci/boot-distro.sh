@@ -119,7 +119,14 @@ if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
     remote install safix sops /usr/local/bin/
     remote bash luks.sh prepare
     reboot_guest
-    remote bash luks.sh verify
+    remote bash luks.sh verify first inspect
+    for action in upgrade rotate rollback missing damaged; do
+        remote bash luks.sh "$action"
+        reboot_guest
+        slot=first
+        if [[ $action == rotate ]]; then slot=rotated; fi
+        remote bash luks.sh verify "$slot"
+    done
     exit 0
 fi
 step prepare

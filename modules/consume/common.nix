@@ -387,6 +387,7 @@ let
       assertions =
         lib.optional (!linux) (unsupported "use_tmpfs" "useTmpfs")
         ++ lib.optional (!hibernation) (unsupported "accept_hibernation" "acceptHibernation")
+        ++ lib.optional (!nixos) (unsupported "initrd_identity" "initrdIdentity")
         ++ lib.optional (!nixos) (unsupported "accept_unencrypted_identity" "acceptUnencryptedIdentity");
     };
 

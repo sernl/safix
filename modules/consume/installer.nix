@@ -111,6 +111,11 @@ let
   '';
   sealed = cfg.initrd.identity.sealedFrom != null;
   sealedPath = "/etc/safix-initrd/identity.cred";
+  declaredBootKey =
+    if cfg.machine != null && cfg.lib != null && cfg.lib ? machineSettings.${cfg.machine}.installer.initrdIdentity then
+      (cfg.lib.installation { machine = cfg.machine; }).initrdRecipient
+    else
+      null;
   checkCredential = pkgs.writeShellScript "safix-verify-initrd" ''
     set -euo pipefail
     export PATH=${
@@ -120,7 +125,13 @@ let
         pkgs.systemd
       ]
     }
-    ${initrdPackage}/bin/safix host verify-initrd ${lib.escapeShellArg (toString cfg.initrd.identity.sealedFrom)} --from ${initrdManifest} >/dev/null
+    recipient=$(${initrdPackage}/bin/safix host verify-initrd ${lib.escapeShellArg (toString cfg.initrd.identity.sealedFrom)} --from ${initrdManifest})
+    ${lib.optionalString (declaredBootKey != null) ''
+      if [ "$recipient" != ${lib.escapeShellArg declaredBootKey} ]; then
+        echo 'safix: the boot identity does not match the declared initrd recipient.' >&2
+        exit 1
+      fi
+    ''}
   '';
   checkBeforeBoot =
     loader:
