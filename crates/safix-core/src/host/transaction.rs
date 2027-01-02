@@ -28,13 +28,18 @@ struct Index {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retained: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installation: Option<super::Installation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     checksum: Option<String>,
 }
 
 impl Index {
     fn encode(&mut self) -> Result<Vec<u8>> {
+        self.version = self.installation.as_ref().map(|_| 2);
         self.checksum = None;
-        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() {
+        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() || self.installation.is_some() {
             self.checksum = Some(sha256_hex(&json(self)?));
         }
         json(self)
@@ -43,6 +48,9 @@ impl Index {
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut state: Self = serde_json::from_slice(bytes)
             .map_err(|_| fail("invalid deployment index; if a newer release wrote it, upgrade safix; otherwise restore a trusted copy"))?;
+        if state.version != state.installation.as_ref().map(|_| 2) {
+            return Err(fail("unsupported deployment index; check the safix version"));
+        }
         let checksum = state.checksum.take();
         state.encode()?;
         if state.checksum != checksum {
@@ -97,6 +105,8 @@ impl Index {
                 .map(|_| bundle.fingerprint())
                 .transpose()?,
             retained: self.accepted.clone(),
+            version: None,
+            installation: None,
             checksum: None,
         })
     }
@@ -342,6 +352,29 @@ impl Host<'_> {
         Ok(bundle)
     }
 
+    pub(super) fn report(&self, config: &Config) -> Result<super::HostStatus> {
+        let index = self.index()?;
+        let pending = self.root.join("next.json");
+        let interrupted = pending.try_exists().map_err(io(&pending))?;
+        if let Some(slot) = index.current {
+            let bundle = Bundle::open(&self.slot(slot))?;
+            config.check_target(&bundle, self.user)?;
+            index.selected(&bundle, false)?;
+            if let Some(record) = &index.installation
+                && record.bundle.as_deref() != Some(&bundle.fingerprint()?)
+            {
+                return Err(fail("installed bundle differs from the publication record"));
+            }
+        }
+        Ok(super::HostStatus {
+            machine: Some(config.machine().into()),
+            user: self.user,
+            interrupted,
+            installation: if interrupted { None } else { index.installation },
+            last_attempt: self.last_attempt()?,
+        })
+    }
+
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
         let index = self.index()?;
         let live = self
@@ -394,6 +427,9 @@ impl Host<'_> {
                 runtime::prepare(self, config)?;
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
+                    let mut installed = index;
+                    installed.installation = super::Installation::for_bundle(&bundle)?;
+                    self.save_index(installed)?;
                 }
                 unlink(&self.root.join("next.json"))?;
                 return Ok(());
@@ -459,6 +495,7 @@ impl Host<'_> {
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
         let mut proposed = index.next(slot, &bundle)?;
+        proposed.installation = super::Installation::for_bundle(&bundle)?;
         let snapshot = bundle.snapshot()?;
         let manifests = self.prepare_bundle(
             config,
@@ -480,10 +517,17 @@ impl Host<'_> {
                 if let Some(old) = live {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
+                if let Some(record) = &mut proposed.installation
+                    && !(hooks.restart.is_empty() && hooks.reload.is_empty())
+                {
+                    record.pending(&hooks.restart, &hooks.reload);
+                    write_new(&temporary, &proposed.encode()?, 0o600)?;
+                    fs::rename(&temporary, &next).map_err(io(&next))?;
+                }
                 fs::rename(&next, &current).map_err(io(&next))?;
                 Ok(hooks)
             });
-        let mut hooks = match install {
+        let hooks = match install {
             Ok(hooks) => hooks,
             Err(error) => {
                 self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
@@ -497,10 +541,31 @@ impl Host<'_> {
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
         }
-        hooks.reload.retain(|unit| !hooks.restart.contains(unit));
-        config
-            .manager
-            .hooks(&hooks.restart, &hooks.reload, self.user)
+        if hooks.restart.is_empty() && hooks.reload.is_empty() {
+            return Ok(());
+        }
+        self.finish_hooks(config, proposed, &hooks)
+    }
+
+    fn finish_hooks(&self, config: &Config, mut proposed: Index, hooks: &Hooks) -> Result<()> {
+        let Some(record) = &mut proposed.installation else {
+            return config.manager.hooks(&hooks.restart, &hooks.reload, self.user);
+        };
+        let mut failed = Vec::new();
+        for action in &mut record.actions {
+            if config.manager.perform(action, self.user).is_ok() {
+                action.result = "succeeded".into();
+            } else {
+                action.result = "failed".into();
+                failed.push(format!("{} {:?}", action.action, action.unit));
+            }
+        }
+        self.save_index(proposed)?;
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(fail(format!("published but these service actions failed: {}", failed.join(", "))))
+        }
     }
 
     fn restore(
@@ -637,6 +702,8 @@ impl Host<'_> {
                 clean_bundle(&bundle, &runtime::directory(self, config)?)?;
             }
         }
+        unlink(&self.root.join("attempt.tmp"))?;
+        unlink(&self.root.join("attempt.json"))?;
         unlink(&self.root.join("journal.tmp"))?;
         unlink(&self.root.join("next.json"))?;
         unlink(&self.root.join("index.json"))?;

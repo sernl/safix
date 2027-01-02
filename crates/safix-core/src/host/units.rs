@@ -221,6 +221,26 @@ impl Manager {
         Ok(())
     }
 
+    pub(super) fn perform(self, action: &super::UnitAction, user: bool) -> Result<()> {
+        let verb = action.action.as_str();
+        let unit = action.unit.as_str();
+        match self {
+            Self::OpenRc => {
+                run(Command::new("rc-service").args([unit, verb]))?;
+                run(Command::new("rc-service").args([unit, "status"]))
+            }
+            Self::Systemd => {
+                run(systemctl(user).args([verb, "--", unit]))?;
+                run(systemctl(user).args(["is-active", "--quiet", "--", unit]))
+            }
+            Self::Launchd => {
+                let target = format!("{}/{unit}", domain(user));
+                run(Command::new("launchctl").args(["kickstart", "-k", &target]))?;
+                run(Command::new("launchctl").args(["print", &target]))
+            }
+        }
+    }
+
     pub(super) fn hooks(
         self,
         restart: &BTreeSet<String>,
