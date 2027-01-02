@@ -227,15 +227,15 @@ change = '''{}'''
 fn configure_server(root: &Path, pg: bool, port: u16) {
     let sql = if pg {
         r"DROP ROLE IF EXISTS blue, green, carol;
-CREATE ROLE carol LOGIN CREATEROLE PASSWORD 'authority';
-CREATE ROLE blue LOGIN PASSWORD 'initial';
+CREATE ROLE carol LOGIN CREATEROLE PASSWORD 'controlCanary47';
+CREATE ROLE blue LOGIN PASSWORD 'originalCanary58';
 CREATE ROLE green LOGIN PASSWORD 'inactive';
 GRANT blue,green TO carol WITH ADMIN OPTION;
 "
     } else {
         r"DROP USER IF EXISTS 'blue'@'127.0.0.1','green'@'127.0.0.1';
-CREATE OR REPLACE USER 'carol'@'127.0.%' IDENTIFIED BY 'authority';
-CREATE OR REPLACE USER 'blue'@'127.0.%' IDENTIFIED BY 'initial';
+CREATE OR REPLACE USER 'carol'@'127.0.%' IDENTIFIED BY 'controlCanary47';
+CREATE OR REPLACE USER 'blue'@'127.0.%' IDENTIFIED BY 'originalCanary58';
 CREATE OR REPLACE USER 'green'@'127.0.%' IDENTIFIED BY 'inactive';
 GRANT SELECT ON mysql.global_priv TO 'carol'@'127.0.%';
 GRANT UPDATE ON mysql.* TO 'carol'@'127.0.%';
@@ -282,14 +282,14 @@ fn guide_config(pg: bool, pair: bool, port: u16) -> String {
 
 fn database_project(pg: bool, port: u16, pair: bool) -> super::Fixture {
     let mut config = guide_config(pg, pair, port);
-    let f = project("", "initial", "");
+    let f = project("", "originalCanary58", "");
     let path = f.repo.join("safix.toml");
     let base = std::fs::read_to_string(&path).unwrap();
     if pair {
         let entries = "[profiles.default.LOGIN]\nheld_by = \"alice\"\n[profiles.default.ADMIN]\nheld_by = \"alice\"\n";
         std::fs::write(&path, format!("{base}{entries}")).unwrap();
         super::commit(&f);
-        for (key, seed) in [("login", "blue"), ("admin", "authority")] {
+        for (key, seed) in [("login", "blue"), ("admin", "controlCanary47")] {
             f.run_env(&["set", "alice", key], Some(seed), &[])
                 .expect_success("seed pair");
         }
@@ -408,35 +408,171 @@ fn refuse_trust(root: &Path, port: u16) {
     f.run(ROTATE)
         .expect_refusal("trust on resume")
         .says("does not check passwords");
-    assert!(token(&f, GET).eq("initial") && token(&f, PENDING) == pending);
+    assert!(token(&f, GET).eq("originalCanary58") && token(&f, PENDING) == pending);
     authentication(root, port, false);
     f.run(ROTATE)
         .expect_success("resume after restoring password authentication");
     assert!(token(&f, GET).eq(&pending));
 }
 
-fn locked_role(root: &Path, port: u16) {
+fn interrupted(root: &Path, pg: bool, port: u16, pair: bool) {
+    configure_server(root, pg, port);
+    let f = database_project(pg, port, pair);
+    let mut api = Api::new(pair);
+    // Checkout, index, commit: first the saved candidate, then promotion.
+    for barrier in 1..=6 {
+        let previous = token(&f, GET);
+        api.execute(&f, ROTATE, Some(barrier), false, true);
+        f.run(ROTATE).expect_success("recover database rotation");
+        let current = token(&f, GET);
+        assert!(!previous.eq(&current));
+        if pair {
+            assert!(previous.eq(&token(&f, PREVIOUS)));
+            // The same three barriers for the retirement decision and cleanup.
+            api.execute(&f, RETIRE, Some(barrier), false, true);
+            f.run(RETIRE).expect_success("recover database retirement");
+            assert!(current.eq(&token(&f, GET)));
+        }
+        assert!(!f.repo.join(super::RECORD).exists());
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+    }
+}
+
+fn refuse_plugin(root: &Path, port: u16) {
+    configure_server(root, false, port);
+    let f = database_project(false, port, true);
+    execute_sql(
+        root,
+        false,
+        port,
+        "ALTER USER 'green'@'127.0.%' IDENTIFIED VIA mysql_native_password USING PASSWORD('inactive') OR unix_socket;",
+    );
+    f.run(ROTATE)
+        .expect_refusal("two authentication methods")
+        .says("mysql_native_password");
+    assert!(!f.repo.join(super::RECORD).exists());
+    configure_server(root, false, port);
+    Api::new(true).execute(&f, ROTATE, Some(3), false, true);
+    let pending = token(&f, PENDING);
+    execute_sql(
+        root,
+        false,
+        port,
+        "ALTER USER 'green'@'127.0.%' IDENTIFIED VIA unix_socket;",
+    );
+    f.run(ROTATE)
+        .expect_refusal("plugin changed after preparation");
+    assert!(token(&f, GET).eq("originalCanary58") && token(&f, PENDING) == pending);
+    configure_server(root, false, port);
+    f.run(ROTATE).expect_success("retry after restoring plugin");
+    assert!(token(&f, GET).eq(&pending));
+}
+
+fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
+    let mut probe = admin(root, pg, port);
+    if pg {
+        probe.args(["-qAtc", "SELECT query FROM pg_stat_activity WHERE usename='carol' AND state='active' AND query LIKE 'ALTER %';"]);
+    } else {
+        probe.args(["-NBe", "SELECT INFO FROM information_schema.PROCESSLIST WHERE USER='carol' AND INFO LIKE 'SET PASSWORD%';"]);
+    }
+    let clock = Instant::now();
+    loop {
+        let result = probe.output().unwrap();
+        assert!(result.status.success());
+        if !result.stdout.is_empty() {
+            return result.stdout;
+        }
+        assert!(
+            clock.elapsed() < Duration::from_secs(10),
+            "never observed a password update"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_processes(pid: u32, canaries: &[&str], client: &str) -> bool {
+    let path = format!("/proc/{pid}");
+    let mut found =
+        std::fs::read_to_string(format!("{path}/comm")).is_ok_and(|s| s.trim() == client);
+    for field in ["cmdline", "environ"] {
+        let bytes = std::fs::read(format!("{path}/{field}")).unwrap();
+        for secret in canaries {
+            assert!(
+                !bytes.windows(secret.len()).any(|s| s == secret.as_bytes()),
+                "password in {field}"
+            );
+        }
+    }
+    let children = std::fs::read_to_string(format!("{path}/task/{pid}/children")).unwrap();
+    for child in children.split_whitespace() {
+        found |= check_processes(child.parse().unwrap(), canaries, client);
+    }
+    found
+}
+
+fn locked_role(root: &Path, pg: bool, port: u16) {
     use std::io::{BufRead, BufReader};
-    configure_server(root, true, port);
-    let f = database_project(true, port, true);
-    let mut locker = admin(root, true, port)
-        .args(["-qAt"])
+    configure_server(root, pg, port);
+    let f = database_project(pg, port, true);
+    let mut locker = admin(root, pg, port)
+        .args(if pg {
+            &["-qAt"][..]
+        } else {
+            &["-NB", "--unbuffered"][..]
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut input = locker.stdin.take().unwrap();
-    writeln!(input,"SET idle_in_transaction_session_timeout=15000; BEGIN; UPDATE pg_authid SET rolname=rolname WHERE rolname='green'; SELECT 1;").unwrap();
+    if pg {
+        writeln!(input,"SET idle_in_transaction_session_timeout=15000; BEGIN; UPDATE pg_authid SET rolname=rolname WHERE rolname='green'; SELECT 1;").unwrap();
+    } else {
+        writeln!(
+            input,
+            "SET wait_timeout=15; FLUSH TABLES WITH READ LOCK; SELECT 1;"
+        )
+        .unwrap();
+    }
     let mut output = BufReader::new(locker.stdout.take().unwrap());
     let mut line = String::new();
     output.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "1");
-    let result = f.run(ROTATE);
+    let rotation = f
+        .command(ROTATE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let statement = visible_statement(root, pg, port);
+    let pending = token(&f, PENDING);
+    let canaries = [pending.as_str(), "originalCanary58", "controlCanary47"];
+    #[cfg(target_os = "linux")]
+    assert!(
+        check_processes(
+            rotation.id(),
+            &canaries,
+            if pg { "psql" } else { "mariadb" }
+        ),
+        "did not inspect a blocked client"
+    );
+    let result = rotation.wait_with_output().unwrap();
+    for bytes in [&statement, &result.stdout, &result.stderr] {
+        for value in canaries {
+            assert!(
+                !bytes.windows(value.len()).any(|s| s == value.as_bytes()),
+                "password in process list or diagnostics"
+            );
+        }
+    }
     drop(input);
     assert!(locker.wait().unwrap().success());
-    result.expect_refusal("role lock").says("timeout");
-    let pending = token(&f, PENDING);
-    assert!(token(&f, GET).eq("initial"));
+    assert!(
+        !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("timeout")
+    );
+    assert!(token(&f, GET).eq("originalCanary58"));
     f.run(ROTATE).expect_success("retry unlocked");
     assert!(token(&f, GET).eq(&pending));
     f.run(RETIRE).expect_success("retire");
@@ -499,11 +635,14 @@ fn exercise(pg: bool) {
     }
     for pair in [false, true] {
         builtin(&root, pg, port, pair);
+        interrupted(&root, pg, port, pair);
     }
     if pg {
         refuse_trust(&root, port);
-        locked_role(&root, port);
+    } else {
+        refuse_plugin(&root, port);
     }
+    locked_role(&root, pg, port);
 }
 
 #[test]
