@@ -16,6 +16,7 @@ These invocations print JSON on standard output:
 | `safix audit --json` | `audit/1` |
 | `safix sync --json` | `sync/1` |
 | `safix rotate --due --dry-run --json` | `rotate-due/1` |
+| `safix rotate --deploy --json USER NAME` | `rotate-deploy/1` |
 | `safix deploy --json` | `deploy/1` |
 | `safix deploy --status --all --json` | `deploy-status/1` |
 | `safix host status --json` | `host-status/1` |
@@ -117,6 +118,17 @@ An entry's `strandedIn` lists the files no placement names that hold an earlier 
 A mapping of a `sync/1` document carries `staged` where the value was written to a version the store has not deployed, which only the `cloudflare-worker` target does.
 `outcome` is `updated` for it, as for any written value.
 `version` is the version's id, `number` its number, and `deploy` the command that deploys it with everything else the run staged there.
+
+## Rotation
+
+`rotate-due/1` includes `upcoming` when a warning interval has started.
+Each warning gives the `user`, `name`, `remainingSeconds` and an `expires` date for externally issued credentials.
+For an interval measured from the last rotation, `expires` is null.
+
+In `rotate-deploy/1`, `result.action` says what the command did: `rotate` started a new rotation, `resume` continued an open one and `deliver` installed an existing value without minting another.
+`writtenAt` is when the value found at the start was written, or null if there was no timestamp.
+`next` gives a manual command and `waitingUntil` gives the earliest time to check for retirement.
+Each is null when it does not apply.
 
 ## Deployments
 

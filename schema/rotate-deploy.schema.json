@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/rotate-deploy.schema.json",
+  "title": "safix named rotation and deployment",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "result"],
+  "properties": {
+    "schema": { "const": "rotate-deploy/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "const": true },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "writtenAt", "next", "waitingUntil"],
+      "properties": {
+        "action": { "enum": ["rotate", "resume", "deliver"] },
+        "writtenAt": { "type": ["string", "null"], "format": "date-time" },
+        "next": { "type": ["string", "null"] },
+        "waitingUntil": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}

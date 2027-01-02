@@ -102,6 +102,47 @@ fn automatic_retirement_requires_explicit_consumer_guarantees() {
     }
 }
 
+fn rotating_token(mappings: &str) -> Fixture {
+    let fixture = Fixture::new();
+    let declaration = format!(
+        r#"[project]
+name = "rotation"
+revision = "1.0"
+[users.alice]
+recipient = "{}"
+[rotation.daily]
+every = "1d"
+[profiles.default]
+TOKEN = {{ type = "hex", generate = true, held_by = "alice", rotation = "daily" }}
+{mappings}"#,
+        fixture.alice
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declaration).unwrap();
+    commit(&fixture, "declare a rotation");
+    run(&fixture, &["fix", "--yes"], None).expect_success("policy");
+    commit(&fixture, "policy");
+    fixture
+}
+
+#[test]
+fn a_confirmed_named_deployment_reports_a_fresh_rotation() {
+    let fixture = rotating_token("");
+    run(&fixture, &["generate", "--yes", "alice", "token"], None)
+        .expect_success("mint the first value");
+    let initial = fixture.head();
+    let document = run(
+        &fixture,
+        &["rotate", "--yes", "--deploy", "--json", "alice", "token"],
+        None,
+    )
+    .json();
+    assert_eq!(document["schema"], "rotate-deploy/1");
+    assert_eq!(document["safixVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(document["result"]["action"], "rotate");
+    assert!(document["result"]["writtenAt"].is_string());
+    assert_ne!(fixture.head(), initial);
+}
+
 #[test]
 fn warnings_do_not_rotate_and_an_expired_value_needs_a_person() {
     let fixture = Fixture::new();

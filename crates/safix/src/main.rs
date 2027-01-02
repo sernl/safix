@@ -2442,9 +2442,10 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             rollout::push(&workspace)?;
         }
         if json::requested() {
-            json::emit(
-                &serde_json::json!({"schema":"rotate-deploy/1", "ok":true, "result":report}),
-            );
+            json::emit(&json::rotate::Deployment {
+                envelope: json::Envelope::new("rotate-deploy/1", true),
+                result: report,
+            });
         }
         return Ok(ExitCode::SUCCESS);
     }

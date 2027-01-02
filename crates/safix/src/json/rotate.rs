@@ -10,6 +10,13 @@ use super::Envelope;
 /// The schema a dry-run listing names.
 pub const SCHEMA: &str = "rotate-due/1";
 
+#[derive(Serialize)]
+pub(crate) struct Deployment {
+    #[serde(flatten)]
+    pub(crate) envelope: Envelope,
+    pub(crate) result: safix_core::service_rotation::rollout::Report,
+}
+
 /// One entry past its deadline.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
