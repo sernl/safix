@@ -884,6 +884,11 @@ pub fn execute(
     if !host.configured()? {
         return Err(unconfigured());
     }
+    if let Action::Fetch { scheduled } = action {
+        let config = host.config()?;
+        units::check(&config.files, false)?;
+        return host.fetch(&config, scheduled, lock);
+    }
     let tracked = matches!(
         action,
         Action::Boot
@@ -895,7 +900,7 @@ pub fn execute(
     if tracked {
         host.attempt("pending")?;
     }
-    let result = dispatch(&host, action, lock, confirm);
+    let result = dispatch(&host, action, confirm);
     if tracked {
         host.attempt(if result.is_ok() {
             "succeeded"
@@ -909,7 +914,6 @@ pub fn execute(
 fn dispatch(
     host: &Host<'_>,
     action: Action,
-    lock: File,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
     let config = host.checked_config(matches!(action, Action::Status | Action::Boot))?;
@@ -934,9 +938,6 @@ fn dispatch(
     }
     if matches!(action, Action::Forget) {
         return host.forget();
-    }
-    if let Action::Fetch { scheduled } = action {
-        return host.fetch(&config, scheduled, lock);
     }
     host.apply(&config, action)
 }
