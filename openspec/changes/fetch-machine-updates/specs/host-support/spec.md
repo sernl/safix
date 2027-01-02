@@ -1,0 +1,45 @@
+## ADDED Requirements
+
+### Requirement: A machine reports its installation
+
+Standalone and module installations SHALL report the generation, installation time, ciphertext digest by stored path, service actions and the last update attempt without disclosing a value or its digest.
+
+#### Scenario: No reliable evidence
+
+- **WHEN** SSH fails or the report is incomplete, interrupted or for another machine
+- **THEN** the observation is unreachable or unknown, never current
+
+### Requirement: A deployment can compare and restore machines
+
+The operator SHALL be able to list current, behind, ahead, unreachable and unknown machines, skip current machines, and request restoration after a failed restart.
+
+#### Scenario: A failed first restart
+
+- **WHEN** the first machine cannot restart a service under rollback protection
+- **THEN** it restores the previous installation without weakening trust and no later transfer begins
+
+### Requirement: A timer installs authenticated updates
+
+A machine with established trust SHALL fetch only its published bundle over HTTPS, with bounded resources and no installation authority in the fetch account.
+It SHALL verify the roster, plan, ciphertext and ancestry before publication, retry with backoff and jitter, report failures and the age of its last success, and fail the unit past a configured age.
+The machine SHALL support a credential read from a root-only file without exposing it in arguments, URLs or diagnostics.
+
+#### Scenario: Publication in CI
+
+- **WHEN** a project publishes machine bundles without signing or decryption identities
+- **THEN** only approved plans can be published and no fleet index is written
+
+#### Scenario: A hostile or unavailable source
+
+- **WHEN** a bundle is tampered with, older, forked, for another machine or incomplete, or the server is unresponsive or has the wrong certificate
+- **THEN** the old installation remains and the failure is reported
+
+#### Scenario: Publication is interrupted
+
+- **WHEN** storage fills, power fails or another update runs at the same time
+- **THEN** recovery selects a complete verified generation and its corresponding trust record
+
+#### Scenario: The clock moves back
+
+- **WHEN** the last success is in the future
+- **THEN** the timer reports a clock failure rather than certifying freshness
