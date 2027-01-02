@@ -17,13 +17,13 @@ fn table() -> Result<String> {
 }
 
 fn rows(text: &str) -> impl Iterator<Item = (usize, [&str; 4])> {
-    text.lines().enumerate().filter_map(|(index, line)| {
+    (1..).zip(text.lines()).filter_map(|(number, line)| {
         let mut fields = line.split_ascii_whitespace();
         let target = fields.next()?;
         if target.starts_with('#') {
             return None;
         }
-        Some((index + 1, [target, fields.next()?, fields.next()?, fields.next()?]))
+        Some((number, [target, fields.next()?, fields.next()?, fields.next()?]))
     })
 }
 
