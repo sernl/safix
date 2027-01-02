@@ -2559,6 +2559,17 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    pub fn accept_passkey_replacement(&mut self, id: &str) {
+        let mapping = self.onepassword["mappings"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|mapping| mapping["id"] == id)
+            .unwrap();
+        mapping["onepassword"]["replacesPasskey"] = json!(true);
+        self.write_fixtures();
+    }
+
     /// Declare one mapping on a store target added since the first four, in
     /// the uniform shape `modules/flake/safix/default.nix` projects under
     /// `flake.safix.lib.stores.<target>`: `store` is the target's own address
@@ -2815,8 +2826,7 @@ impl Fixture {
     ///
     /// The person's own item, which is what every divergence and every
     /// round-trip fixture is: the JSON is stored exactly as given, so a test
-    /// can seed a passkey, a one-time-password field or a section no
-    /// declaration names and assert afterwards that all three survived.
+    /// can seed custom fields and sections independently of the transport.
     pub fn onepassword_seed_item(&self, vault: &str, item: &str, document: &serde_json::Value) {
         let directory = self.onepassword_spool().join("store").join(to_hex(vault));
         std::fs::create_dir_all(&directory).unwrap();

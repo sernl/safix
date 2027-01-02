@@ -218,6 +218,15 @@ fn item_get(rest: &[&str], title: &str) -> ! {
         record("exit", "absent");
         refuse(&not_an_item(title));
     };
+    match named("SAFIX_OP_STUB_READ").as_deref() {
+        Some("limit") => refuse("429 too many requests: rejected-payload"),
+        Some("change") => {
+            let mut next: serde_json::Value = serde_json::from_str(&held).unwrap();
+            next["version"] = serde_json::json!(2);
+            store(&vault, title, &next.to_string());
+        }
+        _ => {}
+    }
     record("exit", "item-get");
     println!("{held}");
     std::process::exit(0);

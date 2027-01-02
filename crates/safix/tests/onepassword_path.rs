@@ -378,6 +378,56 @@ fn a_multi_line_value_crosses_whole() {
     second.says("0 updated, 0 pulled, 1 unchanged");
 }
 
+#[test]
+fn unmanaged_login_requires_permission_only_for_an_edit() {
+    let fixture = declared();
+    let env = fixture.onepassword_env();
+    let extra = borrowed(&env);
+    fixture.onepassword_seed_item(VAULT, "both", &item("both", "held-by-op"));
+    let before = fixture.head();
+    for verb in ["audit", "sync"] {
+        let run = fixture
+            .run_env(&[verb, "1password", "both"], None, &extra)
+            .expect_refusal("a two-way pull also edits the Login to record agreement");
+        run.says("replaces_passkey");
+        run.says("both");
+        run.silent_about("held-by-op");
+        assert_eq!(before, fixture.head());
+    }
+    fixture
+        .run_with(&["set", "alice", "both-ways"], "held-by-op")
+        .expect_success("match the item");
+    fixture
+        .run_env(&["sync", "1password", "both"], None, &extra)
+        .expect_success("no edit");
+    assert!(fixture.onepassword_recorded("stdin").is_empty());
+}
+
+#[test]
+fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
+    let mut fixture = declared();
+    fixture.accept_passkey_replacement("push");
+    fixture
+        .run_with(&["set", "alice", "push-me"], "new")
+        .expect_success("seed value");
+    let mut login = item("pushed", "old");
+    login["version"] = json!(1);
+    fixture.onepassword_seed_item(VAULT, "pushed", &login);
+    for (fault, reason) in [
+        ("limit", "reported reset"),
+        ("change", "changed after it was read"),
+    ] {
+        let mut extra = fixture.onepassword_env();
+        extra.push(("SAFIX_OP_STUB_READ".into(), fault.into()));
+        let run = fixture
+            .run_env(&["sync", "1password", "push"], None, &borrowed(&extra))
+            .expect_refusal(reason);
+        run.says(reason);
+        run.silent_about("rejected-payload");
+        assert!(fixture.onepassword_recorded("stdin").is_empty());
+    }
+}
+
 /// An edit preserves what the declaration does not name.
 #[test]
 fn an_edit_preserves_what_the_declaration_does_not_name() {
@@ -394,8 +444,7 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
     let extra = fixture.onepassword_env();
     let extra = borrowed(&extra);
 
-    // Three members no declaration names: a passkey, a one-time-password
-    // field, and a section a person made.
+    // The client exposes an unknown member, a custom section and an OTP.
     fixture.onepassword_seed_item(
         VAULT,
         "rich",
@@ -403,7 +452,7 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
             "id": "rich",
             "title": "rich",
             "category": "LOGIN",
-            "passkey": {"credentialId": "kept-credential", "rpId": "example.invalid"},
+            "unknown": {"kept": true},
             "sections": [{"id": "custom", "label": "notes from a person"}],
             "fields": [
                 {
@@ -435,14 +484,16 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
 
     fixture
         .run_env(&["sync", "1password"], None, &extra)
-        .expect_success("a push onto an item carrying a passkey");
+        .expect_refusal("an unmarked Login without consent")
+        .says("replaces_passkey");
+    assert!(fixture.onepassword_recorded("stdin").is_empty());
+    fixture.accept_passkey_replacement("rotate");
+    fixture
+        .run_env(&["sync", "1password"], None, &extra)
+        .expect_success("an acknowledged edit");
 
     let after = stored_item(&fixture, VAULT, "rich");
-    assert_eq!(
-        after["passkey"],
-        json!({"credentialId": "kept-credential", "rpId": "example.invalid"}),
-        "the passkey did not survive the edit"
-    );
+    assert_eq!(after["unknown"], json!({"kept":true}));
     assert_eq!(
         after["sections"],
         json!([{"id": "custom", "label": "notes from a person"}]),
@@ -960,6 +1011,8 @@ fn audit_compares_without_writing_and_names_a_field_without_printing_it() {
         "value",
         json!({"notes": "ALSO-DECLARED"}),
     );
+    fixture.accept_passkey_replacement("fields");
+    fixture.accept_passkey_replacement("value");
     let extra = fixture.onepassword_env();
     let extra = borrowed(&extra);
 
