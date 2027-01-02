@@ -10,13 +10,13 @@ Nothing connects these steps, warns before a deadline or reports a scheduled run
 ### One command finishes a rotation
 
 `safix rotate --deploy` performs the remaining steps in order and resumes from whichever is open:
-If a managed system does not accept updates, report that it needs a rebuild and resume after the operator has activated it.
 
 1. rotate the credential as today;
 2. converge the sync mappings that copy this entry out of safix;
 3. deploy to standalone machines and managed machines that accept updates, first one and then the rest;
 4. ask every machine that installs it which version it holds;
 5. retire the previous credential, if that is allowed.
+If a managed system does not accept updates, report that it needs a rebuild and resume after the operator has activated it.
 
 Derive each step's state from the repository, the stores and the machines.
 Do not add a second record of progress that could disagree with them.

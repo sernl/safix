@@ -53,7 +53,13 @@ fn run(
     let mut rebuilds = None;
     let status = if deploy {
         use safix_core::service_rotation::rollout;
-        rebuilds = Some(rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only, options)?);
+        rebuilds = Some(rollout::due(
+            &workspace,
+            &Terminal,
+            &mut prompt::Prompted,
+            only,
+            options,
+        )?);
         if push {
             rollout::push(&workspace)?;
         }
@@ -69,8 +75,22 @@ fn run(
             out.push(json!({"machine": machine, "state": "waitingForRebuild", "next": "Rebuild with your usual tool, then repeat this command."}));
         }
         for item in rotate::due(&workspace, only)? {
-            let next = if item.producer.is_some() {
-                format!("safix rotate {} {}", item.user, item.name)
+            let next = if let Some(producer) = &item.producer {
+                let entry = workspace.resolve(&item.user, producer)?;
+                let automatic = entry
+                    .generator
+                    .as_ref()
+                    .is_some_and(|g| g.automatic_retirement.is_some());
+                let flag = match safix_core::service_rotation::phase(&workspace, entry)? {
+                    Some(_) if automatic && deploy => continue,
+                    Some(_) if automatic => " --deploy",
+                    Some(
+                        safix_core::service_rotation::Phase::Previous
+                        | safix_core::service_rotation::Phase::Retiring,
+                    ) => " --retire",
+                    _ => "",
+                };
+                format!("safix rotate{flag} {} {producer}", item.user)
             } else {
                 item.remedy()
             };
