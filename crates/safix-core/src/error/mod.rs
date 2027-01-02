@@ -1143,6 +1143,10 @@ pub enum Error {
     #[error("{HOST_WITHOUT_HOOK}")]
     HostWithoutHook,
 
+    /// The scheduled job cannot safely invoke the requested notifier.
+    #[error("notify needs a JSON array of strings with an absolute program path first and no NUL bytes")]
+    InvalidNotification,
+
     /// A generated file does not parse, so nothing is staged.
     #[error("generated {path} does not parse; nothing was staged")]
     Unparsable {
