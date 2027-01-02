@@ -188,7 +188,13 @@ if $managed; then
     refuse
     unblock
     activate after
-    if [[ $platform == nixos ]]; then remote systemctl restart client.service; fi
+    if [[ $platform == nixos ]]; then
+        remote systemctl restart client.service
+    else
+        # The failed install saw no launchd label. Restart only after a
+        # successful activation has captured the restored job's PID.
+        remote launchctl kickstart -kp "system/$unit"
+    fi
 fi
 named | jq -e '.result.action == "resume" and .result.waitingUntil != null'
 verify
