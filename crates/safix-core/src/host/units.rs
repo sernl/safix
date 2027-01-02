@@ -245,6 +245,16 @@ impl Manager {
         Ok(())
     }
 
+    pub(super) fn start_registered(self, user: bool) -> Result<()> {
+        match self {
+            Self::Systemd if !user => run(systemctl(false).args(["start", "safix.service"])),
+            Self::OpenRc if Path::new("/run/openrc/softlevel").exists() => {
+                run(Command::new("rc-service").args(["safix", "start"]))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn unregister(self, user: bool, rotation: bool) -> Result<()> {
         match self {
             Self::Systemd => {

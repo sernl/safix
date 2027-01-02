@@ -87,6 +87,7 @@ It returns zero only if every compared machine is current.
 `deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unhealthy`, `unknown` or `unreachable`.
 An authenticated descendant of the local version is ahead.
 A fork or missing report is unknown; pending or failed service actions are unhealthy.
+For a machine without an installation this boot, `reason` distinguishes `not installed since startup`, `last attempt failed` and `last attempt interrupted`.
 `--changed` skips only current machines.
 `--rollback-on-failure` requires an installed generation and restores it when a service action fails.
 Restoring the previous selection does not reset the highest trusted version.
@@ -155,6 +156,7 @@ safix host remove [--user] [--yes]
 ```
 
 `setup` registers boot or login installation.
+On a running Linux system, machine setup starts the installer so services that depend on it can restart during the first deployment.
 For an existing setup, `trust --from` compares the repository, roster and fingerprints and offers to install the signed bundle.
 Forgetting trust requires local confirmation and allows unsigned updates again.
 `update` installs from a bundle directory or a trusted checkout with `safix.toml`.
@@ -172,7 +174,9 @@ Each `evidence` entry carries a `since` identifier for uninterrupted use of that
 On a module-managed machine a reboot restarts this waiting period, because the runtime record cannot prove continuity across a reboot.
 Service starts after publication can confirm a pending action; queuing a restart alone does not.
 An unsigned version 1 bundle carries no stored paths, so its entries use ciphertext digests as keys.
-It is null without evidence of a completed publication.
+`installation` is null without evidence of a completed publication in this boot session.
+`lastAttempt` is null before the first recorded attempt this boot; `pending` after the writer exits means the operation was interrupted.
+On machines with [signed service updates](../profile-options.md#safixupdatesenable), `updates` lists early uses, changes that require a rebuild, withheld entries and changes of access.
 `fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.
 `fetch.ageSeconds` is null until the first success.
 `fetch.stale` and `fetch.clockError` report an exceeded age limit or a clock that has gone backwards.

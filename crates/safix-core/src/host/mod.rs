@@ -663,7 +663,11 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn setup(
+        &self,
+        options: Setup,
+        confirm: impl FnOnce(&str) -> Result<bool>,
+    ) -> Result<units::Manager> {
         self.validate_setup(&options)?;
         let record = self.root.join("setup.json");
         if record.exists() {
@@ -761,7 +765,7 @@ impl Host<'_> {
         if config.fetch.is_some() {
             manager.start_fetch()?;
         }
-        Ok(())
+        Ok(manager)
     }
 
     fn remove(&self, config: &Config, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
@@ -883,7 +887,11 @@ pub fn execute(
         return managed::execute(&host, &action, lock);
     }
     if let Action::Setup(options) = action {
-        return host.setup(options, confirm);
+        let manager = host.setup(options, confirm)?;
+        // A consumer with Requires=safix.service would otherwise start boot
+        // while its first deployment holds this lock waiting for the consumer.
+        drop(lock);
+        return manager.start_registered(user);
     }
     // The operation this one waited for may have been a removal.
     if !host.configured()? {
@@ -894,13 +902,12 @@ pub fn execute(
         units::check(&config.files, false)?;
         return host.fetch(&config, scheduled, lock);
     }
+    if matches!(action, Action::Boot) {
+        return host.startup();
+    }
     let tracked = matches!(
         action,
-        Action::Boot
-            | Action::Update { .. }
-            | Action::Receive
-            | Action::ReceiveProtected
-            | Action::Rollback
+        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
     );
     if tracked {
         host.attempt("pending")?;
@@ -921,19 +928,11 @@ fn dispatch(
     action: Action,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
-    let config = host.checked_config(matches!(action, Action::Status | Action::Boot))?;
+    let config = host.checked_config(matches!(action, Action::Status))?;
     if host.user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
         cron::check()?;
     }
-    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
-        if !matches!(action, Action::Boot) {
-            return Err(error);
-        }
-        log(
-            host.progress,
-            &format!("safix: warning: {error}; continuing at boot"),
-        );
-    }
+    units::check(&config.files, matches!(action, Action::Remove))?;
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
     }

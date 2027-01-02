@@ -21,6 +21,7 @@ It does not cover the Rust API.
 - Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
 - Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
   Inspect installation and update evidence with `safix host status --json`.
+- Enable `safix.updates` on NixOS, System Manager or nix-darwin to receive signed service values over SSH or HTTPS without a rebuild.
 
 ### Changed
 

@@ -371,6 +371,14 @@ EOF
         privileged rm "$state/alert" "$state/alerts"
     fi
     if [[ $guest == debian ]]; then
+        local since
+        since=$(machine status --json | jq -er '.installation.evidence[].since')
+        privileged mv /usr/local/bin/sops /usr/local/bin/sops.missing
+        if machine boot; then exit 1; fi
+        machine status --json | jq -e '.installation == null and .lastAttempt.result == "failed"'
+        privileged mv /usr/local/bin/sops.missing /usr/local/bin/sops
+        machine boot
+        machine status --json | jq -e --arg since "$since" '.installation.evidence[].since != $since'
         cp -R repo successor
         (cd successor && mint && safix bundle --all --output ../next)
         interrupt_publication "$(machine status --json)"

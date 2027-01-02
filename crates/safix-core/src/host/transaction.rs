@@ -453,14 +453,7 @@ impl Host<'_> {
         Ok(true)
     }
 
-    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let booting = matches!(action, Action::Boot);
-        let mut index = self.read_index(booting && config.manager.starting(self.user))?;
-        if booting {
-            unlink(&self.root.join("installation.json"))?;
-            sync(&self.root)?;
-            super::tools::verify(&config.programs, self.user)?;
-        }
+    fn open_live(&self, config: &Config, index: &Index) -> Result<Option<Bundle>> {
         let live = index
             .current
             .map(|slot| Bundle::open(&self.slot(slot)))
@@ -469,13 +462,17 @@ impl Host<'_> {
             config.check_target(bundle, self.user)?;
             index.selected(bundle, false)?;
         }
+        Ok(live)
+    }
+
+    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
+        let mut index = self.index()?;
+        let live = self.open_live(config, &index)?;
         if matches!(action, Action::Status) {
             return self.show_status(config, &index);
         }
         self.recover(config, &index, live.as_ref())?;
-        if !matches!(action, Action::Boot)
-            && let Some(record) = &mut index.installation
-        {
+        if let Some(record) = &mut index.installation {
             record.confirm_starts(self.user);
         }
         let protected = matches!(action, Action::ReceiveProtected);
@@ -492,7 +489,6 @@ impl Host<'_> {
                 };
                 incoming
             }
-            Action::Boot => return self.boot(config, &index, live),
             Action::Rollback => {
                 let slot = index
                     .previous
@@ -900,7 +896,39 @@ fn retire(old: &Bundle, new: &Bundle, runtime: &str) -> Result<()> {
 }
 
 impl Host<'_> {
-    fn boot(&self, config: &Config, index: &Index, live: Option<Bundle>) -> Result<()> {
+    pub(super) fn startup(&self) -> Result<()> {
+        // Keep continuity only in memory. A failed or interrupted startup must
+        // leave neither its predecessor's proof nor a new one on disk.
+        let config = self.checked_config(true);
+        let index = self.read_index(config.as_ref().is_ok_and(|c| c.manager.starting(self.user)));
+        unlink(&self.root.join("installation.json"))?;
+        sync(&self.root)?;
+        self.attempt("pending")?;
+        let result = config.and_then(|c| self.boot(&c, &index?));
+        let record = match result {
+            Ok(record) => record,
+            Err(error) => {
+                self.attempt("failed")?;
+                return Err(error);
+            }
+        };
+        self.attempt("succeeded")?;
+        if let Some(record) = record {
+            self.save_receipt(&record)?;
+        }
+        Ok(())
+    }
+
+    fn boot(&self, config: &Config, index: &Index) -> Result<Option<super::Installation>> {
+        if let Err(error) = super::units::check(&config.files, false) {
+            log(
+                self.progress,
+                &format!("safix: warning: {error}; continuing at boot"),
+            );
+        }
+        super::tools::verify(&config.programs, self.user)?;
+        let live = self.open_live(config, index)?;
+        self.recover(config, index, live.as_ref())?;
         runtime::prepare(self, config)?;
         if let (Some(slot), Some(mut bundle)) = (index.current, live) {
             let hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
@@ -914,8 +942,8 @@ impl Host<'_> {
                 action.result = "pending".into();
             }
             record.mark_published(self.user);
-            self.save_receipt(&record)?;
+            return Ok(Some(record));
         }
-        unlink(&self.root.join("next.json"))
+        Ok(None)
     }
 }
