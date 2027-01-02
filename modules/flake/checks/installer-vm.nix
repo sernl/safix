@@ -426,6 +426,7 @@
                 assert g.succeed("cat /run/safix/shared-token") == "first-shared"
                 report = json.loads(g.succeed("${self'.packages.safix}/bin/safix host status --json"))
                 assert report["machine"] == "vm"
+                assert report["lastAttempt"]["result"] == "succeeded"
                 document = "${fixture}/first.yaml"
                 digest = g.succeed(f"sha256sum {document}").split()[0]
                 assert report["installation"]["entries"] == {document: digest}

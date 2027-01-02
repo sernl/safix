@@ -194,23 +194,29 @@ struct Report {
     summary: Summary,
 }
 
-fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
-    let ok = machines
-        .iter()
-        .all(|machine| machine.status == deploy::State::Current);
-    if json::requested() {
-        #[derive(Serialize)]
-        struct Fleet {
-            #[serde(flatten)]
-            envelope: json::Envelope,
-            machines: Vec<deploy::Comparison>,
-        }
-        json::emit(&Fleet {
+#[derive(Serialize)]
+struct Fleet {
+    #[serde(flatten)]
+    envelope: json::Envelope,
+    machines: Vec<deploy::Comparison>,
+}
+
+impl Fleet {
+    fn new(machines: Vec<deploy::Comparison>) -> Self {
+        let ok = machines.iter().all(|m| m.status == deploy::State::Current);
+        Self {
             envelope: json::Envelope::new("deploy-status/1", ok),
             machines,
-        });
+        }
+    }
+}
+
+fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
+    let report = Fleet::new(machines);
+    if json::requested() {
+        json::emit(&report);
     } else {
-        for machine in machines {
+        for machine in report.machines {
             let status = match machine.status {
                 deploy::State::Current => "current",
                 deploy::State::Behind => "behind",
@@ -222,7 +228,7 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
             output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
         }
     }
-    if ok {
+    if report.envelope.ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -325,14 +331,15 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     })
 }
 
+#[derive(Serialize)]
+struct StatusReport {
+    #[serde(flatten)]
+    envelope: json::Envelope,
+    #[serde(flatten)]
+    state: host::HostStatus,
+}
+
 fn status(args: &Args<'_>, user: bool) -> Outcome {
-    #[derive(Serialize)]
-    struct StatusReport {
-        #[serde(flatten)]
-        envelope: json::Envelope,
-        #[serde(flatten)]
-        state: host::HostStatus,
-    }
     if args.words != ["status"] {
         return Err(args.usage());
     }
@@ -444,4 +451,30 @@ pub(super) fn host(input: &[String]) -> Outcome {
         }
     })?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_or_missing_installations_are_not_successful_comparisons() {
+        let status = StatusReport {
+            envelope: json::Envelope::new("host-status/1", true),
+            state: host::HostStatus::default(),
+        };
+        json::corpus(status.envelope.schema, "unconfigured", &status);
+        let report = Fleet::new(vec![
+            deploy::Comparison {
+                name: "web".into(),
+                status: deploy::State::Current,
+            },
+            deploy::Comparison {
+                name: "db".into(),
+                status: deploy::State::Unknown,
+            },
+        ]);
+        json::corpus(report.envelope.schema, "incomplete", &report);
+        assert!(!report.envelope.ok);
+    }
 }

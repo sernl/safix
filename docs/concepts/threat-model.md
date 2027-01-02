@@ -107,6 +107,12 @@ Afterwards an old bundle cannot be sent as an update, even if the administrator 
 Rollback can deliberately restore the retained, previously accepted generation, including the values of a since-retired signer.
 It does not undo disclosure or lower the newest versions the machine remembers.
 
+For scheduled updates, the HTTPS server sees the requested machine, bearer credential, request times and published encrypted files.
+Without per-machine authorization, anyone who can reach the server can read the names and ciphertext.
+The network sees endpoints, times and transfer sizes, but TLS protects the requests and responses in transit.
+The server or network can withhold an update.
+The server can replay the current release indefinitely, so check `safix deploy --status --all` against a trusted checkout even if every timer reports success.
+
 Protect the host state directory and the boot image independently of the repository.
 Someone able to replace both a local record and the files it authenticates, or to restore a whole machine snapshot, can replace its history.
 A checksum detects damage, not a privileged local attacker.

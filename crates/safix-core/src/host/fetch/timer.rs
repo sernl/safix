@@ -41,8 +41,7 @@ command_args='host fetch --due'
 respawn_delay=30
 respawn_max=0
 depend() {{
-    need safix
-    after net
+    after safix net
 }}
 "
                     ),

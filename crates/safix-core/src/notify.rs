@@ -96,7 +96,7 @@ fn write_report(
         }
         match pipe.write(bytes) {
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
-            Ok(n) => bytes = &bytes[n..],
+            Ok(n) => bytes = bytes.get(n..).ok_or(ErrorKind::InvalidData)?,
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -114,11 +114,14 @@ mod tests {
         let argv = ["/bin/sh".into(), "-c".into(), "sleep 10 & wait".into()];
         let start = Instant::now();
         for size in [1, 2_000_000] {
-            assert!(!bounded(&argv, &"x".repeat(size), Duration::from_millis(100)));
+            assert!(!bounded(
+                &argv,
+                &"x".repeat(size),
+                Duration::from_millis(100)
+            ));
         }
         assert!(start.elapsed() < Duration::from_secs(5));
     }
-
 
     #[test]
     fn sends_json_and_preserves_argument_boundaries() {

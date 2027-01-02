@@ -24,6 +24,7 @@ EOF
     qemu-img resize "${image:?}" "${disk_size:-8G}"
     cloud-localds seed.img user-data
     qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 3072 -display none -serial file:serial.log \
+        -qmp unix:monitor.sock,server=on,wait=off \
         -drive "file=$image,format=qcow2,if=virtio" -drive file=seed.img,format=raw,if=virtio \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 &
     pid=$!

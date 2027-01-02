@@ -36,10 +36,7 @@ struct Index {
 impl Index {
     fn encode(&mut self) -> Result<Vec<u8>> {
         self.checksum = None;
-        if self.trust.is_some()
-            || self.accepted.is_some()
-            || self.retained.is_some()
-        {
+        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() {
             self.checksum = Some(sha256_hex(&json(self)?));
         }
         json(self)
@@ -442,7 +439,10 @@ impl Host<'_> {
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
         let mut index = self.index()?;
-        let live = index.current.map(|slot| Bundle::open(&self.slot(slot))).transpose()?;
+        let live = index
+            .current
+            .map(|slot| Bundle::open(&self.slot(slot)))
+            .transpose()?;
         if let Some(bundle) = &live {
             config.check_target(bundle, self.user)?;
             index.selected(bundle, false)?;
@@ -451,7 +451,9 @@ impl Host<'_> {
             return self.show_status(config, &index);
         }
         self.recover(config, &index, live.as_ref())?;
-        if !matches!(action, Action::Boot) && let Some(record) = &mut index.installation {
+        if !matches!(action, Action::Boot)
+            && let Some(record) = &mut index.installation
+        {
             record.confirm_starts(self.user);
         }
         let protected = matches!(action, Action::ReceiveProtected);
@@ -462,7 +464,8 @@ impl Host<'_> {
         }
         let incoming = match action {
             Action::Fetch { scheduled } => {
-                let Some(incoming) = self.candidate(config, &index, live.as_ref(), scheduled)? else {
+                let Some(incoming) = self.candidate(config, &index, live.as_ref(), scheduled)?
+                else {
                     return Ok(());
                 };
                 incoming
@@ -471,7 +474,8 @@ impl Host<'_> {
                 runtime::prepare(self, config)?;
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
-                    let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+                    let mut record =
+                        super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
                     record.mark_published();
                     self.save_receipt(&record)?;
                 }
@@ -525,18 +529,35 @@ impl Host<'_> {
         result
     }
 
-    fn candidate(&self, config: &Config, index: &Index, live: Option<&Bundle>, scheduled: bool) -> Result<Option<Bundle>> {
-        let trust = index.trust.as_ref().ok_or_else(|| refuse("establish trust before fetching"))?;
-        let fetch = config.fetch.as_ref().ok_or_else(|| fail("no fetch source"))?;
+    fn candidate(
+        &self,
+        config: &Config,
+        index: &Index,
+        live: Option<&Bundle>,
+        scheduled: bool,
+    ) -> Result<Option<Bundle>> {
+        let trust = index
+            .trust
+            .as_ref()
+            .ok_or_else(|| refuse("establish trust before fetching"))?;
+        let fetch = config
+            .fetch
+            .as_ref()
+            .ok_or_else(|| fail("no fetch source"))?;
         let incoming = fetch.download(config.machine())?;
         config.check_target(&incoming, self.user)?;
         let fingerprint = incoming.fingerprint()?;
         if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
-            return Err(super::fetch::refused("this bundle failed a protected deployment; publish a newer bundle or run host fetch to retry"));
+            return Err(super::fetch::refused(
+                "this bundle failed a protected deployment; publish a newer bundle or run host fetch to retry",
+            ));
         }
         if let Some(current) = live
             && current.fingerprint()? == fingerprint
-            && index.installation.as_ref().is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded"))
+            && index
+                .installation
+                .as_ref()
+                .is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded"))
         {
             trust.advance(&incoming)?;
             return Ok(None);
@@ -607,11 +628,11 @@ impl Host<'_> {
                 Ok(())
             });
         if let Err(error) = install {
-                self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
+            self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
                     "{error}; restoring the previous deployment also failed: {recovery}; run safix host boot after repair"
                 )))?;
-                unlink(&next)?;
-                return Err(error);
+            unlink(&next)?;
+            return Err(error);
         }
         sync(&self.root)?;
         self.save_receipt(&record)?;
@@ -626,7 +647,11 @@ impl Host<'_> {
         if record.actions.iter().all(|a| a.result == "succeeded") {
             return Ok(());
         }
-        for action in record.actions.iter_mut().filter(|a| a.result != "succeeded") {
+        for action in record
+            .actions
+            .iter_mut()
+            .filter(|a| a.result != "succeeded")
+        {
             if config.manager.perform(action, self.user).is_ok() {
                 action.result = "succeeded".into();
             } else {

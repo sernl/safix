@@ -2,7 +2,7 @@
 use super::retirement::{Stamp, check_directory, directory};
 use super::{Manifest, Result, layout_error, unwritable};
 use crate::digest::sha256_hex;
-use crate::host::Installation;
+use crate::host::{Attempt, Installation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -35,7 +35,7 @@ fn path(manifest: &Manifest) -> Result<PathBuf> {
         .with_extension("status"))
 }
 
-fn save(path: &Path, evidence: &Evidence) -> Result<()> {
+fn save(path: &Path, evidence: &impl Serialize) -> Result<()> {
     let bytes = crate::host::json(evidence)?;
     let tmp = path.with_extension("pending");
     let mut file = fs::OpenOptions::new()
@@ -54,11 +54,8 @@ fn save(path: &Path, evidence: &Evidence) -> Result<()> {
         .map_err(|e| unwritable(path, e))
 }
 
-pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
-    let Some(target) = &manifest.report else {
-        return Ok(None);
-    };
-    let root = directory(manifest.user_mode)?;
+pub(super) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()> {
+    let root = directory(user)?;
     if !root.try_exists().map_err(|e| unwritable(&root, e))? {
         fs::DirBuilder::new()
             .mode(0o700)
@@ -66,15 +63,59 @@ pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
             .map_err(|e| unwritable(&root, e))?;
     }
     check_directory(&root)?;
+    let path = root.join("latest.attempt");
+    save(&path, &Attempt::new("pending")?)?;
+    let result = run();
+    save(
+        &path,
+        &Attempt::new(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?,
+    )?;
+    result
+}
+
+pub(crate) fn managed_attempt(user: bool) -> Result<Option<Attempt>> {
+    let root = directory(user)?;
+    if !root.try_exists().map_err(|e| unwritable(&root, e))? {
+        return Ok(None);
+    }
+    check_directory(&root)?;
+    let path = root.join("latest.attempt");
+    match fs::read(&path) {
+        Ok(bytes) => Attempt::decode(&bytes).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unwritable(&path, error)),
+    }
+}
+
+pub(super) fn prepare(
+    manifest: &Manifest,
+    options: &super::Options,
+) -> Result<Option<Installation>> {
+    if options.check_mode != super::CheckMode::Off || options.dry_run {
+        return Ok(None);
+    }
+    let Some(target) = &manifest.report else {
+        return Ok(None);
+    };
     let mut entries = BTreeMap::new();
     let stored = |i: usize| {
-        let file = &manifest.secrets.get(i).ok_or_else(|| layout_error("missing secret"))?.sops_file;
+        let file = &manifest
+            .secrets
+            .get(i)
+            .ok_or_else(|| layout_error("missing secret"))?
+            .sops_file;
         let stored = target
             .root
             .as_ref()
             .and_then(|root| file.strip_prefix(root).ok())
             .unwrap_or(file);
-        stored.to_str().ok_or_else(|| layout_error("invalid stored path"))
+        stored
+            .to_str()
+            .ok_or_else(|| layout_error("invalid stored path"))
     };
     for (i, entry) in manifest.secrets.iter().enumerate() {
         let name = stored(i)?;
@@ -85,7 +126,9 @@ pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
         }
     }
     let mut installation = Installation::new(entries, None)?;
-    let mut previous = load(&path(manifest)?).ok().filter(|old| old.machine == target.machine);
+    let mut previous = load(&path(manifest)?)
+        .ok()
+        .filter(|old| old.machine == target.machine);
     if let Some(old) = &mut previous {
         old.installation.confirm_starts(manifest.user_mode);
     }

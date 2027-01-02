@@ -88,10 +88,30 @@ impl Installation {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
     version: u32,
     at: u64,
     result: String,
+}
+
+impl Attempt {
+    pub(crate) fn new(result: &str) -> Result<Self> {
+        Ok(Self {
+            version: 1,
+            at: now()?,
+            result: result.into(),
+        })
+    }
+
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice::<Self>(bytes)
+            .ok()
+            .filter(|attempt| {
+                attempt.version == 1
+                    && matches!(attempt.result.as_str(), "pending" | "succeeded" | "failed")
+            })
+            .ok_or_else(|| fail("unrecognized update attempt; check the safix version"))
+    }
 }
 
 // Replacing the index invalidates this receipt even if an older release
@@ -116,23 +136,34 @@ impl Host<'_> {
     pub(super) fn receipt(&self, index: &[u8]) -> Option<Installation> {
         let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
         let receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
-        (receipt.version == 1 && receipt.stamp.matches(&self.root.join("index.json"))
-            && receipt.index == crate::digest::sha256_hex(index) && receipt.installation.complete())
-            .then_some(receipt.installation)
+        (receipt.version == 1
+            && receipt.stamp.matches(&self.root.join("index.json"))
+            && receipt.index == crate::digest::sha256_hex(index)
+            && receipt.installation.complete())
+        .then_some(receipt.installation)
     }
 
     pub(super) fn save_receipt(&self, installation: &Installation) -> Result<()> {
         let path = self.root.join("index.json");
-        self.save_report("installation.json", &Receipt {
-            version: 1,
-            stamp: crate::install::Stamp::of(&path)?,
-            index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
-            installation,
-        })
+        self.save_report(
+            "installation.json",
+            &Receipt {
+                version: 1,
+                stamp: crate::install::Stamp::of(&path)?,
+                index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
+                installation,
+            },
+        )
     }
 
     pub(super) fn reject(&self, fingerprint: &str) -> Result<()> {
-        self.save_report("rejected.json", &Rejection {version: 1, fingerprint: fingerprint.into()})
+        self.save_report(
+            "rejected.json",
+            &Rejection {
+                version: 1,
+                fingerprint: fingerprint.into(),
+            },
+        )
     }
 
     pub(super) fn rejected(&self) -> Result<Option<String>> {
@@ -141,24 +172,26 @@ impl Host<'_> {
             return Ok(None);
         }
         serde_json::from_slice::<Rejection>(&super::bundle::read_file(&path)?)
-            .ok().filter(|r| r.version == 1 && digest(&r.fingerprint))
-            .map(|r| Some(r.fingerprint)).ok_or_else(|| fail("invalid rejected deployment record"))
+            .ok()
+            .filter(|r| r.version == 1 && digest(&r.fingerprint))
+            .map(|r| Some(r.fingerprint))
+            .ok_or_else(|| fail("invalid rejected deployment record"))
     }
 
     pub(super) fn clear_reports(&self) -> Result<()> {
-        for name in ["installation.json", "rejected.json", "attempt.json", "attempt.tmp"] {
+        for name in [
+            "installation.json",
+            "rejected.json",
+            "attempt.json",
+            "attempt.tmp",
+        ] {
             unlink(&self.root.join(name))?;
         }
         Ok(())
     }
 
     pub(super) fn attempt(&self, result: &str) -> Result<()> {
-        let attempt = Attempt {
-            version: 1,
-            at: now()?,
-            result: result.into(),
-        };
-        self.save_report("attempt.json", &attempt)
+        self.save_report("attempt.json", &Attempt::new(result)?)
     }
 
     fn save_report(&self, name: &str, report: &impl Serialize) -> Result<()> {
@@ -172,11 +205,7 @@ impl Host<'_> {
     pub(super) fn last_attempt(&self) -> Result<Option<Attempt>> {
         let path = self.root.join("attempt.json");
         match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Attempt>(&bytes)
-                .ok()
-                .filter(|attempt| attempt.version == 1)
-                .map(Some)
-                .ok_or_else(|| fail("unrecognized update attempt; check the safix version")),
+            Ok(bytes) => Attempt::decode(&bytes).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io(&path)(error)),
         }
@@ -207,16 +236,20 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
-        if let Some((machine, installation)) = crate::install::managed_status(user)? {
-            return Ok(HostStatus {
-                machine,
-                user,
-                installation: Some(installation),
-                ..HostStatus::default()
-            });
-        }
+        let last_attempt = crate::install::managed_attempt(user)?;
+        let interrupted = last_attempt.as_ref().is_some_and(|a| a.result == "pending");
+        let (machine, installation) = if interrupted {
+            (None, None)
+        } else {
+            crate::install::managed_status(user)?
+                .map_or((None, None), |(machine, record)| (machine, Some(record)))
+        };
         return Ok(HostStatus {
+            machine,
             user,
+            interrupted,
+            installation,
+            last_attempt,
             ..HostStatus::default()
         });
     }
