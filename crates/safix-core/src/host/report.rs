@@ -178,10 +178,15 @@ impl Host<'_> {
         let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
         let mut receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
         let current_boot = receipt.boot == boot_session().ok()?;
+        let path = self.root.join("index.json");
         if receipt.version != 2
             || !(booting || current_boot)
             || (current_boot && !crate::install::live(self.user, &receipt.installation.generation))
-            || !receipt.stamp.matches(&self.root.join("index.json"))
+            || !(if current_boot {
+                receipt.stamp.matches(&path)
+            } else {
+                receipt.stamp.matches_after_boot(&path)
+            })
             || receipt.index != crate::digest::sha256_hex(index)
             || !receipt.installation.complete()
         {
