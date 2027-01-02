@@ -470,12 +470,10 @@ impl Rotation<'_> {
             );
         }
         files.insert(entry.file.clone(), Some(bytes));
-        let updated = crate::exposure::updated(self.ws, entry, stamps::now())?;
-        let created = stamps::read(self.ws, entry)?.map_or(updated, |s| s.created);
-        files.insert(
-            entry.stamp_record.clone(),
-            Some(stamps::line(stamps::Stamps { created, updated }).into_bytes()),
-        );
+        let exposures = crate::exposure::Record::load(self.ws)?;
+        let replacement = exposures.replacement(self.ws, entry, new, self.progress)?;
+        let stamp = stamps::updated(self.ws, entry, stamps::now(), replacement)?;
+        files.insert(entry.stamp_record.clone(), Some(stamp.into_bytes()));
         files.insert(
             entry.definition_record.clone(),
             Some(definition::line(entry.generator.as_ref().ok_or_else(invalid)?).into_bytes()),

@@ -90,7 +90,8 @@ fn unchanged_values_do_not_close_exposure() -> std::io::Result<()> {
     f.run(&["removeuser", "bob", "--yes"])
         .expect_success("remove");
     f.run_with(&["set", "alice", "raw"], "before")
-        .expect_success("unchanged");
+        .expect_success("unchanged")
+        .says("exposure remains open");
     f.run(&["rotate", "--exposed"]).says("set alice raw");
     f.run_with(&["set", "alice", "raw"], "after")
         .expect_success("replace");
@@ -107,6 +108,10 @@ fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
     assert!(!output.status.success());
     let path = ".safix/exposures.json";
     assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
+    if !f.git(&["ls-files", "-u", "--", "safix.toml"]).is_empty() {
+        f.git(&["checkout", "--ours", "--", "safix.toml"]);
+        f.git(&["add", "safix.toml"]);
+    }
     f.run(&["check"])
         .expect_refusal("unresolved exposures")
         .says("exposure");

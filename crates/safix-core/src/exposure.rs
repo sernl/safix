@@ -14,7 +14,7 @@ pub(crate) const PATH: &str = ".safix/exposures.json";
 #[serde(deny_unknown_fields)]
 struct Exposure {
     removed: u64,
-    updated: Option<u64>,
+    id: String,
     accepted: Option<String>,
 }
 
@@ -39,8 +39,28 @@ impl Record {
     /// # Errors
     /// Refuses unreadable and unsupported records.
     pub fn load(ws: &Workspace) -> Result<Self> {
+        let repository = crate::merge::Repo {
+            git: ws.git(),
+            root: ws.root(),
+        };
         match ws.read_relative(PATH)? {
-            Some(text) => serde_json::from_str(&text).map_err(|_| unsupported()),
+            Some(text) => {
+                if !repository.run(&["ls-files", "-u", "--", PATH])?.is_empty() {
+                    return Err(crate::removeuser::refuse(
+                        "Resolve the conflict in .safix/exposures.json, keeping every open exposure.",
+                    ));
+                }
+                serde_json::from_str(&text).map_err(|_| unsupported())
+            }
+            None if ws.signed.is_some()
+                && !repository
+                    .run(&["log", "-1", "--format=%H", "--", PATH])?
+                    .is_empty() =>
+            {
+                Err(crate::removeuser::refuse(
+                    "Restore the missing .safix/exposures.json from Git history.",
+                ))
+            }
             None => Ok(Self {
                 version: Version::V1,
                 entries: BTreeMap::new(),
@@ -57,18 +77,18 @@ impl Record {
         if item.accepted.is_some() {
             return Ok(false);
         }
-        Ok(
-            stamps::read(ws, entry)?.is_none_or(|s| Some(s.updated) <= item.updated)
-                || service_rotation::phase(ws, entry)?.is_some(),
-        )
+        Ok(stamps::replacement(ws, entry)?.as_ref() != Some(&item.id)
+            || service_rotation::phase(ws, entry)?.is_some())
     }
 
-    pub(crate) fn mark(&mut self, ws: &Workspace, entry: &Placement) -> Result<()> {
+    pub(crate) fn mark(&mut self, entry: &Placement) -> Result<()> {
+        let mut bytes = [0; 16];
+        crate::random::fill(&mut bytes)?;
         self.entries.insert(
             entry.stamp_record.clone(),
             Exposure {
                 removed: stamps::now(),
-                updated: stamps::read(ws, entry)?.map(|s| s.updated),
+                id: format!("{:032x}", u128::from_be_bytes(bytes)),
                 accepted: None,
             },
         );
@@ -83,7 +103,8 @@ impl Record {
             cause,
         };
         std::fs::create_dir_all(ws.absolute(".safix")?).map_err(fail)?;
-        let encoded = serde_json::to_vec_pretty(self).map_err(|_| unsupported())?;
+        // One line forces Git to surface concurrent changes, including acceptance vs. reopening.
+        let encoded = serde_json::to_vec(self).map_err(|_| unsupported())?;
         let mut file = std::fs::File::create_new(&tmp).map_err(fail)?;
         let result = file
             .write_all(&encoded)
@@ -97,16 +118,33 @@ impl Record {
     }
 }
 
-// A rewrite within the same wall-clock second must still be distinguishable.
-pub(crate) fn updated(ws: &Workspace, entry: &Placement, now: u64) -> Result<u64> {
-    if let Some(item) = Record::load(ws)?.entries.get(&entry.stamp_record)
-        && item.accepted.is_none()
-        && let Some(previous) = item.updated
-        && previous >= now
-    {
-        return previous.checked_add(1).ok_or_else(unsupported);
+impl Record {
+    pub(crate) fn replacement<'a>(
+        &'a self,
+        ws: &Workspace,
+        entry: &Placement,
+        value: &crate::secret::Secret,
+        progress: &dyn Progress,
+    ) -> Result<Option<&'a str>> {
+        let Some(item) = self.entries.get(&entry.stamp_record) else {
+            return Ok(None);
+        };
+        if !self.open(ws, entry)? {
+            return Ok(None);
+        }
+        let path = ws.document_root().join(&entry.file);
+        match ws.stored_value(entry, &path) {
+            Ok(previous) if previous.status == 0 => {
+                if !previous.value.equals(value) {
+                    return Ok(Some(&item.id));
+                }
+                progress.write("The value is unchanged. Its exposure remains open.\n");
+            }
+            _ => progress
+                .write("Cannot compare with the previous value. Its exposure remains open.\n"),
+        }
+        Ok(None)
     }
-    Ok(now)
 }
 
 pub(crate) fn remedy(ws: &Workspace, user: &str, name: &str, entry: &Placement) -> Result<String> {
@@ -138,7 +176,11 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
                     .iter()
                     .any(|key| !after.recipients.contains(key))
             })
-        } else if after.format == crate::ciphertext::Format::Age || file.ends_with(".age") {
+        } else if after.format == crate::ciphertext::Format::Age
+            || std::path::Path::new(file)
+                .extension()
+                .is_some_and(|ext| ext == "age")
+        {
             let Some(path) = age_audience::record_for(ws.placements()?, file) else {
                 continue;
             };
@@ -163,9 +205,8 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
         if entry.public.is_none()
             && affected.contains(&entry.file)
             && documents.has_value(ws, &entry.file, &entry.key)?
-            && !record.open(ws, entry)?
         {
-            record.mark(ws, entry)?;
+            record.mark(entry)?;
             changed = true;
         }
     }

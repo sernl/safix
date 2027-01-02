@@ -1615,6 +1615,13 @@ fn write(
 
     let staged_records = stage_records(workspace, records)?;
 
+    let exposures = crate::exposure::Record::load(workspace)?;
+    let replacements = records
+        .stamps
+        .iter()
+        .zip(values)
+        .map(|(entry, value)| exposures.replacement(workspace, entry, value, progress))
+        .collect::<Result<Vec<_>>>()?;
     for (candidate, relative) in candidates
         .iter()
         .zip(distinct.iter())
@@ -1635,8 +1642,8 @@ fn write(
     // nothing or for a `--regenerate` that rotated it — so every stamp moves,
     // and each rides the commit its value rides.
     let minted = stamps::now();
-    for stamp in &records.stamps {
-        stamps::touch(workspace, stamp, minted)?;
+    for (stamp, replacement) in records.stamps.iter().zip(replacements) {
+        stamps::record(workspace, stamp, minted, replacement)?;
         committed.push(stamp.stamp_record.clone());
     }
 

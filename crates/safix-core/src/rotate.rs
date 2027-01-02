@@ -341,7 +341,7 @@ pub fn exposed(
             if !seen.insert(&entry.stamp_record) || !record.open(ws, entry)? {
                 continue;
             }
-            let owner = placements.minted_by(user, name).unwrap_or(user);
+            let owner = placements.minted_by(user, name).unwrap_or(&entry.owner);
             if crate::service_rotation::phase(ws, entry)?.is_some()
                 || crate::service_rotation::needs_operator(ws, entry)?
                 || placements.producer_of(owner, name).is_none()
