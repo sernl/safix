@@ -79,6 +79,7 @@ my %reviewed = (
     # statement paths. Scripts use the project root to resolve Nix tools.
     'service_rotation/journal.rs:finish' => 3, 'service_rotation/journal.rs:publish' => 2,
     'service_rotation/mod.rs:rotate' => 1,
+    'service_rotation/credential.rs:current' => 1,
     # Probe only the companion's existence, even after a declaration was removed.
     'service_rotation/mod.rs:refuse_replacement' => 1,
     'service_rotation/scripts.rs:command' => 1, 'service_rotation/scripts.rs:new' => 1,

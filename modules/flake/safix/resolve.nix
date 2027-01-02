@@ -1542,15 +1542,20 @@ let
                       "base64"
                       "uuid"
                       "command"
+                      "mnemonic"
+                      "ssh_private_key"
+                      "wireguard_private_key"
+                      "rsa_private_key"
+                      "age_identity"
+                      "x509_identity"
                     ])
-                    || g.files != { }
                     || g.prompts != { }
                     || g.dependencies != [ ]
                     || (g.network && s.retire == null)
                     || (!g.network && s.change == null)
                   )
                 )
-                "${at n} needs one password, passphrase, hex, base64, uuid or command output, verify and change; a network command needs retire and may omit change"
+                "${at n} needs a random value, command or key pair, verify and change; a network command needs retire and may omit change"
             ) gens;
             fileRecord = n: f: p.${n}.generator.files.${f};
 

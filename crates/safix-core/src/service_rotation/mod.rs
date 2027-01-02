@@ -1,4 +1,5 @@
 //! Rotate a credential against its service without losing either possible value.
+mod credential;
 mod journal;
 mod scripts;
 
@@ -47,6 +48,11 @@ pub(crate) fn path(entry: &Placement) -> String {
 
 pub(crate) fn refuse_replacement(ws: &Workspace, entry: &Placement) -> Result<()> {
     if declared(entry)
+        || services(ws)?.any(|(user, _, primary)| {
+            primary.generator.iter().flat_map(|g| g.files.keys()).any(|name| {
+                ws.resolve(user, name).is_ok_and(|part| part.definition_record == entry.definition_record)
+            })
+        })
         || ws
             .vault_root()
             .join(path(entry))
@@ -204,11 +210,13 @@ fn candidate(dir: &Directory, entry: &Placement) -> Result<std::path::PathBuf> {
         .join(Path::new(&entry.file).file_name().ok_or_else(invalid)?))
 }
 
-fn encrypt(ws: &Workspace, entry: &Placement, value: &Secret, preserve: bool) -> Result<Vec<u8>> {
+fn encrypt(ws: &Workspace, entry: &Placement, value: &Secret, preserve: bool, previous: Option<&[u8]>) -> Result<Vec<u8>> {
     let dir = Directory::new()?;
     let file = candidate(&dir, entry)?;
-    if preserve && !entry.key.is_empty() {
-        fs::copy(ws.vault_absolute(&entry.file)?, &file).map_err(|_| storage())?;
+    if let Some(bytes) = previous {
+        fs::write(&file, bytes).map_err(|_| storage())?;
+    } else if preserve && !entry.key.is_empty() && let Some(source) = ws.stored_at(entry)? {
+        fs::copy(source, &file).map_err(|_| storage())?;
     }
     set::write_candidate(
         ws,
@@ -229,10 +237,18 @@ pub(crate) fn check_record(ws: &Workspace, entry: &Placement, bytes: &[u8]) -> R
 }
 
 impl Record {
+    fn prepare(ws: &Workspace, user: &str, entry: &Placement, values: &[Secret], phase: Phase) -> Result<Self> {
+        if let [value] = values {
+            Self::seal(ws, entry, value, phase)
+        } else {
+            Self::seal(ws, entry, &credential::pack(ws, user, entry, values)?, phase)
+        }
+    }
+
     fn seal(ws: &Workspace, entry: &Placement, value: &Secret, phase: Phase) -> Result<Self> {
-        let bytes = encrypt(ws, entry, value, false)?;
+        let bytes = encrypt(ws, entry, value, false, None)?;
         Ok(Self {
-            version: 1,
+            version: credential::version(entry),
             phase,
             binding: binding(entry),
             audience: audience(ws, entry)?,
@@ -261,20 +277,20 @@ impl Record {
         Ok(record)
     }
     fn bound(entry: &Placement, text: &[u8]) -> Result<Self> {
-        if crate::records::version(text).is_some_and(|version| version != 1) {
+        if crate::records::version(text).is_some_and(|version| !matches!(version, 1 | 2)) {
             return Err(Error::RecordUnsupported {
                 kind: "service rotation",
             });
         }
         let record: Self = serde_json::from_slice(text).map_err(|_| invalid())?;
-        if record.version != 1 || record.binding != binding(entry) {
+        if record.version != credential::version(entry) || record.binding != binding(entry) {
             return Err(invalid());
         }
         Ok(record)
     }
 
-    fn decrypt(&self, ws: &Workspace, entry: &Placement) -> Result<Secret> {
-        self.open(entry, Some(ws))
+    fn decrypt(&self, ws: &Workspace, user: &str, entry: &Placement) -> Result<Vec<Secret>> {
+        credential::unpack(ws, user, entry, self.open(entry, Some(ws))?)
     }
 
     fn open(&self, entry: &Placement, check_readers: Option<&Workspace>) -> Result<Secret> {
@@ -395,15 +411,15 @@ pub(crate) fn retiring(ws: &Workspace, entry: &Placement) -> Result<bool> {
 /// # Errors
 /// Refuses missing phases, changed readers and unreadable ciphertext.
 pub fn read(ws: &Workspace, user: &str, name: &str, which: Read) -> Result<Secret> {
-    let entry = ws.resolve(user, name)?;
-    if !declared(entry) {
-        return Err(removed(user, name));
-    }
+    let (primary, generator) = ws.placements()?.producer_of(user, name)
+        .filter(|(_, g)| g.service.is_some()).ok_or_else(|| removed(user, name))?;
+    let entry = ws.resolve(user, primary)?;
+    let index = credential::names(primary, generator).position(|n| n == name).ok_or_else(invalid)?;
     let record = Record::load(ws, entry)?.ok_or_else(|| fail(format!("{user} {name}: no saved rotation. Use safix get {user} {name} for the current credential.")))?;
     if matches!(which, Read::Pending) != (record.phase == Phase::Pending) {
         return Err(fail(record.phase.notice(user, name)));
     }
-    record.decrypt(ws, entry)
+    record.decrypt(ws, user, entry)?.into_iter().nth(index).ok_or_else(invalid)
 }
 
 struct Rotation<'a> {
@@ -426,40 +442,28 @@ impl Rotation<'_> {
                 .publish(self.ws, self.progress, changes, done.then_some(key))
         };
         if let Some(session) = &self.ws.signed {
-            session.rotate(self.ws, &self.entry.file, &mut files, publish)
+            let generator = self.entry.generator.as_ref().ok_or_else(invalid)?;
+            let mut documents = credential::names(self.name, generator)
+                .map(|n| self.ws.resolve(self.user, n).map(|p| p.file.clone()))
+                .collect::<Result<Vec<_>>>()?;
+            documents.sort_unstable();
+            documents.dedup();
+            session.rotate(self.ws, &documents, &mut files, publish)
         } else {
             publish(&files)
         }
     }
 
-    fn promote(&self, old: &Secret, new: &Secret) -> Result<()> {
+    fn promote(&self, old: &[Secret], new: &[Secret]) -> Result<()> {
         let entry = self.entry;
         let previous = self
             .service
             .retire
             .as_ref()
-            .map(|_| Record::seal(self.ws, entry, old, Phase::Previous))
+            .map(|_| Record::prepare(self.ws, self.user, entry, old, Phase::Previous))
             .transpose()?;
-        let mut files = Files::new();
-        let bytes = encrypt(self.ws, entry, new, true)?;
-        if entry.format == Format::Age {
-            let record = entry.audience_record.as_ref().ok_or_else(invalid)?;
-            files.insert(
-                record.clone(),
-                Some(age_audience::line(&audience(self.ws, entry)?, &bytes).into_bytes()),
-            );
-        }
-        files.insert(entry.file.clone(), Some(bytes));
-        let updated = stamps::now();
-        let created = stamps::read(self.ws, entry)?.map_or(updated, |s| s.created);
-        files.insert(
-            entry.stamp_record.clone(),
-            Some(stamps::line(stamps::Stamps { created, updated }).into_bytes()),
-        );
-        files.insert(
-            entry.definition_record.clone(),
-            Some(definition::line(entry.generator.as_ref().ok_or_else(invalid)?).into_bytes()),
-        );
+        let generator = entry.generator.as_ref().ok_or_else(invalid)?;
+        let files = credential::promote(self.ws, self.user, self.name, generator, new)?;
         self.publish(files, previous.as_ref(), true)?;
         if previous.is_some() {
             note(self.progress, &Phase::Previous.notice(self.user, self.name));
@@ -467,7 +471,7 @@ impl Rotation<'_> {
         Ok(())
     }
 
-    fn resume(&self, current: &Secret, decision: Option<Decision>) -> Result<bool> {
+    fn resume(&self, current: &[Secret], decision: Option<Decision>) -> Result<bool> {
         let mut record = match Record::load(self.ws, self.entry)? {
             None if decision.is_some() => {
                 return Err(fail(format!(
@@ -477,7 +481,7 @@ impl Rotation<'_> {
             }
             None => {
                 let value = self.scripts.mint(current)?;
-                let pending = Record::seal(self.ws, self.entry, &value, Phase::Pending)?;
+                let pending = Record::prepare(self.ws, self.user, self.entry, &value, Phase::Pending)?;
                 self.publish(Files::new(), Some(&pending), false)?;
                 Record::load(self.ws, self.entry)?.ok_or_else(invalid)?
             }
@@ -490,8 +494,10 @@ impl Rotation<'_> {
         if decision == Some(Decision::Abandon) && record.phase != Phase::Pending {
             return Err(fail(record.phase.notice(self.user, self.name)));
         }
-        let other = record.decrypt(self.ws, self.entry)?;
-        if current.equals(&other) || other.is_empty() || other.contains_nul() {
+        let other = record.decrypt(self.ws, self.user, self.entry)?;
+        if other.iter().any(|v| v.is_empty() || v.contains_nul())
+            || current.first().zip(other.first()).is_some_and(|(a, b)| a.equals(b))
+        {
             return Err(invalid());
         }
         if record.phase == Phase::Pending {
@@ -583,40 +589,11 @@ pub(crate) fn rotate(
     if guard.finished.as_ref() == Some(&companion) {
         return Ok(false);
     }
-    let file = ws.stored_at(entry)?.ok_or_else(|| {
-        fail("Seed the current service credential before adding service scripts.")
-    })?;
-    for member in [
-        &entry.file,
-        &companion,
-        &entry.stamp_record,
-        &entry.definition_record,
-    ]
-    .into_iter()
-    .chain(&entry.audience_record)
-    {
-        set::refuse_bad_repository_state(ws, &[(ws.vault_root(), member)])?;
-        journal::require_committed(ws, member)?;
-    }
-    if entry.format == Format::Age {
-        let record = ws
-            .read_vault_relative(entry.audience_record.as_ref().ok_or_else(invalid)?)?
-            .ok_or_else(|| fail("Run safix fix --yes to record the raw age recipients before the first rotation."))?;
-        if record
-            != age_audience::line(
-                &audience(ws, entry)?,
-                &fs::read(&file).map_err(|_| storage())?,
-            )
-        {
-            return Err(invalid());
-        }
-    } else {
-        set::refuse_recipient_drift(ws, &entry.file, &file)?;
-    }
-    let current = ws.stored_value(entry, &file)?;
-    if current.status != 0 || current.value.is_empty() || current.value.contains_nul() {
-        return Err(invalid());
-    }
+    set::refuse_bad_repository_state(ws, &[(ws.vault_root(), &companion)])?;
+    journal::require_committed(ws, &companion)?;
+    let current = credential::names(name, generator)
+        .map(|output| credential::current(ws, ws.resolve(user, output)?))
+        .collect::<Result<Vec<_>>>()?;
     let scripts = Scripts::new(ws, name, generator, service)?;
     Rotation {
         ws,
@@ -628,7 +605,7 @@ pub(crate) fn rotate(
         scripts,
         service,
     }
-    .resume(&current.value, decision)
+    .resume(&current, decision)
     .map_err(|error| {
         let Error::ServiceRotation { reason } = error else {
             return error;

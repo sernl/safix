@@ -766,10 +766,15 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
                     | TypedKind::Hex
                     | TypedKind::Base64
                     | TypedKind::Uuid
+                    | TypedKind::Mnemonic
+                    | TypedKind::SshPrivateKey
+                    | TypedKind::WireguardPrivateKey
+                    | TypedKind::RsaPrivateKey
+                    | TypedKind::AgeIdentity
+                    | TypedKind::X509Identity
             )
         );
         if (!local && generator.kind != Some(TypedKind::Command))
-            || !generator.files.is_empty()
             || !generator.prompts.is_empty()
             || !generator.dependencies.is_empty()
             || (generator.network && service.retire.is_none())
@@ -779,7 +784,7 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
             || service.retire.as_ref().is_some_and(String::is_empty)
             || service.runtime_inputs.iter().any(String::is_empty)
         {
-            return Err(refuse.at(&at, "service rotation needs one password, passphrase, hex, base64, uuid or command output, nonempty scripts and tool names, verify and change; a network command needs retire and may omit change"));
+            return Err(refuse.at(&at, "service rotation needs a random value, command or key pair, nonempty scripts and tool names, verify and change; a network command needs retire and may omit change"));
         }
     }
     let Some(typed) = generator.kind else {

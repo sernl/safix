@@ -129,8 +129,8 @@ impl Redactor {
 
     // Service diagnostics may include short passwords: masking too much here
     // is preferable to disclosing even a short credential to the terminal.
-    pub(crate) fn credentials(old: &Secret, new: &Secret) -> Result<Self> {
-        Self::compile([("old", old), ("new", new)], 1)
+    pub(crate) fn credentials<'a>(values: impl IntoIterator<Item = &'a Secret>) -> Result<Self> {
+        Self::compile(values.into_iter().map(|v| ("credential", v)), 1)
     }
 
     fn compile<'a>(

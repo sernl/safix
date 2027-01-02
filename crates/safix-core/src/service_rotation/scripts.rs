@@ -7,17 +7,26 @@ use crate::{Error, Result, Secret, Workspace, typed};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-// Nix and the sandbox launcher both close extra descriptors. Split the two
-// NUL-terminated text values inside bash. No value crosses exec in argv or env.
-const INPUTS: &str = r#"set +a
-unset _safix_old _safix_new
-IFS= read -r -d '' _safix_old
-IFS= read -r -d '' _safix_new
-exec 3< <(builtin printf %s "$_safix_old")
-exec 4< <(builtin printf %s "$_safix_new")
-unset _safix_old _safix_new
-export old=/dev/fd/3 new=/dev/fd/4
-"#;
+// Bash reads NUL-framed input before executing any project code. Only paths
+// cross exec; the values themselves travel through anonymous pipes.
+fn inputs(names: impl Iterator<Item = String>, script: &str) -> Result<String> {
+    use std::fmt::Write as _;
+    let mut body = String::from("set +a\nunset _safix_part\n");
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, name) in names.enumerate() {
+        let name = name.replace('-', "_");
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || !seen.insert(name.clone()) {
+            return Err(fail("Choose distinct service input names made of letters, digits and underscores."));
+        }
+        let fd = i.saturating_add(3);
+        writeln!(body, r#"IFS= read -r -d '' _safix_part
+exec {fd}< <(builtin printf %s "$_safix_part")
+unset _safix_part
+export {name}=/dev/fd/{fd}"#).map_err(|_| refused())?;
+    }
+    body.push_str(script);
+    Ok(body)
+}
 
 pub(super) struct Scripts<'a> {
     ws: &'a Workspace,
@@ -72,12 +81,12 @@ impl<'a> Scripts<'a> {
         })
     }
 
-    fn command(&self, script: &str, generating: bool) -> Result<Command> {
+    fn command(&self, script: &str, generating: bool, stage: Option<&std::path::Path>) -> Result<Command> {
         match &self.runner {
             Runner::Native(native) => {
                 if generating {
                     Ok(NativeShell::probe(self.name, self.record, None)?
-                        .command(None, None, script))
+                        .command(stage, None, script))
                 } else {
                     Ok(native.command(None, None, script))
                 }
@@ -92,55 +101,78 @@ impl<'a> Scripts<'a> {
                     self.ws.root(),
                     tools,
                     script,
-                    &envelope.service(network),
+                    &stage.map_or_else(|| envelope.service(network), |dir| envelope.confine(Some(dir), network)),
                 ))
             }
         }
     }
 
-    pub(super) fn mint(&self, old: &Secret) -> Result<Secret> {
+    fn call(&self, script: &str, old: &[Secret], new: &[Secret], generating: bool) -> Result<(bool, Secret)> {
+        let vars = |prefix: &'static str, count| {
+            std::iter::once(prefix.to_owned())
+                .chain(self.record.files.keys().map(move |key| format!("{prefix}_{key}")))
+                .take(count)
+        };
+        let names = vars("old", old.len()).chain(vars("new", new.len()));
+        let command = self.command(&inputs(names, script)?, generating, None)?;
+        run(command, old, new, None)
+    }
+
+    fn identity(&self, outputs: &[String]) -> Result<Vec<Secret>> {
+        let fragment = typed::fragment(TypedKind::X509Identity, self.record)?;
+        let stage = crate::staging::Staging::establish(false)?;
+        let out = stage.directory(std::path::Path::new("out"))?;
+        let mut command = self.command(&fragment.script, true, Some(stage.root()))?;
+        let status = command.envs(fragment.environment.iter().map(|(k, v)| (*k, v)))
+            .env("out", &out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .status().map_err(|_| refused())?;
+        if !status.success() {
+            return Err(refused());
+        }
+        typed::collect_fragment(&fragment, &out, self.record, self.name, outputs)
+    }
+
+    pub(super) fn mint(&self, old: &[Secret]) -> Result<Vec<Secret>> {
+        let outputs = super::credential::names(self.name, self.record).map(str::to_owned).collect::<Vec<_>>();
         let kind = self.record.kind.ok_or_else(refused)?;
-        let value = if kind == TypedKind::Command {
+        let values = if kind == TypedKind::Command {
             let typed::options::Spec::Command { command } = typed::spec_of(kind, self.record)?
             else {
                 return Err(refused());
             };
-            let (ok, value) = run(
-                self.command(&format!("{INPUTS}{command}"), true)?,
-                old,
-                None,
-                false,
-            )?;
+            let (ok, value) = self.call(&command, old, &[], true)?;
             if !ok {
                 return Err(refused());
             }
-            value
+            vec![value]
+        } else if kind == TypedKind::X509Identity {
+            self.identity(&outputs)?
         } else {
-            typed::mint(kind, self.record, self.name, &[self.name.to_owned()], false)?
-                .pop()
-                .ok_or_else(refused)?
+            typed::mint(kind, self.record, self.name, &outputs, false)?
         };
-        if value.is_empty() || value.contains_nul() || value.equals(old) {
+        if values.len() != outputs.len() || values.iter().any(|v| v.is_empty() || v.contains_nul())
+            || values.first().zip(old.first()).is_some_and(|(a, b)| a.equals(b)) {
             return Err(fail(
                 "The candidate must be nonempty, different and contain no NUL. Fix the generator and retry.",
             ));
         }
         if let Some(validation) = self.record.validation.as_deref().filter(|s| !s.is_empty()) {
-            let mut cmd = self.command(validation, true)?;
-            cmd.env("out_name", self.name);
-            if !run(cmd, old, Some(&value), true)?.0 {
-                return Err(Error::ValidationRejected {
-                    generator: self.name.to_owned(),
-                    output: self.name.to_owned(),
-                });
+            for (name, value) in outputs.iter().zip(&values) {
+                let mut cmd = self.command(validation, true, None)?;
+                cmd.env("out_name", name);
+                if !run(cmd, old, &values, Some(value))?.0 {
+                    return Err(Error::ValidationRejected {
+                        generator: self.name.to_owned(),
+                        output: name.clone(),
+                    });
+                }
             }
         }
-        Ok(value)
+        Ok(values)
     }
 
-    pub(super) fn verify(&self, old: &Secret, new: &Secret) -> Result<Accepted> {
-        let cmd = self.command(&format!("{INPUTS}{}", self.service.verify), false)?;
-        let (ok, word) = run(cmd, old, Some(new), false)?;
+    pub(super) fn verify(&self, old: &[Secret], new: &[Secret]) -> Result<Accepted> {
+        let (ok, word) = self.call(&self.service.verify, old, new, false)?;
         let answer = word.expose();
         match (ok, answer.strip_suffix(b"\n").unwrap_or(answer)) {
             (true, b"old") => Ok(Accepted::Old),
@@ -152,19 +184,18 @@ impl<'a> Scripts<'a> {
         }
     }
 
-    pub(super) fn mutate(&self, script: &str, old: &Secret, new: &Secret) -> Result<Accepted> {
-        let cmd = self.command(&format!("{INPUTS}{script}"), false)?;
+    pub(super) fn mutate(&self, script: &str, old: &[Secret], new: &[Secret]) -> Result<Accepted> {
         // Even a nonzero exit may mean the server committed and the reply was lost.
-        let _ = run(cmd, old, Some(new), false)?;
+        let _ = self.call(script, old, new, false)?;
         self.verify(old, new)
     }
 }
 
 fn run(
     mut command: Command,
-    old: &Secret,
-    new: Option<&Secret>,
-    validation: bool,
+    old: &[Secret],
+    new: &[Secret],
+    validation: Option<&Secret>,
 ) -> Result<(bool, Secret)> {
     let mut child = command
         .stdin(Stdio::piped())
@@ -177,15 +208,14 @@ fn run(
     let mut err = child.stderr.take().ok_or_else(refused)?;
     let (sent, output, errors) = std::thread::scope(|s| {
         let sender = s.spawn(move || {
-            if let Some(value) = new.filter(|_| validation) {
+            if let Some(value) = validation {
                 return value.write_to(&mut input);
             }
-            old.write_to(&mut input)?;
-            input.write_all(&[0])?;
-            if let Some(value) = new {
+            for value in old.iter().chain(new) {
                 value.write_to(&mut input)?;
+                input.write_all(&[0])?;
             }
-            input.write_all(&[0])
+            Ok::<_, std::io::Error>(())
         });
         let errors = s.spawn(move || Secret::read_from(&mut err));
         let output = Secret::read_from(&mut out);
@@ -195,14 +225,14 @@ fn run(
     let output = output?;
     let errors = errors.map_err(|_| refused())??;
     if !errors.is_empty() {
-        let mask = Redactor::credentials(old, new.unwrap_or(&output))?;
+        let mask = Redactor::credentials(old.iter().chain(new).chain(new.is_empty().then_some(&output)))?;
         let mut stream = mask.stream();
         let mut message = Vec::new();
         stream.push(errors.expose(), &mut message);
         stream.finish(&mut message);
         say!("{}", String::from_utf8_lossy(&message));
     }
-    if !validation && !matches!(sent, Ok(Ok(()))) {
+    if validation.is_none() && !matches!(sent, Ok(Ok(()))) {
         return Err(refused());
     }
     Ok((status.success(), output))
