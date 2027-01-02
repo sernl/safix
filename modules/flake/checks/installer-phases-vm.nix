@@ -176,6 +176,10 @@ in
                   '';
 
               specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
+              system.build.withoutTPM =
+                (extendModules {
+                  modules = [ { virtualisation.tpm.enable = lib.mkForce false; } ];
+                }).config.system.build.vm;
               system.build.encryptedRoots =
                 let
                   encrypted =
@@ -205,6 +209,27 @@ in
                                 acceptUnencryptedIdentity = true;
                               };
                           boot.initrd.systemd.storePaths = [ initrdProbe ];
+                          boot.initrd.systemd.paths.recovery-probe = {
+                            wantedBy = [ "sysinit.target" ];
+                            unitConfig.DefaultDependencies = false;
+                            pathConfig.PathExistsGlob = "/run/systemd/ask-password/ask.*";
+                          };
+                          boot.initrd.systemd.services.recovery-probe = {
+                            unitConfig.DefaultDependencies = false;
+                            serviceConfig = {
+                              Type = "oneshot";
+                              RemainAfterExit = true;
+                              ExecStart = pkgs.writeShellScript "safix-recovery-probe" ''
+                                for file in /run/systemd/ask-password/ask.*; do
+                                  while read -r line; do
+                                    case "$line" in
+                                      Id=cryptsetup:*) echo 'safix: disk passphrase requested' >/dev/console ;;
+                                    esac
+                                  done <"$file"
+                                done
+                              '';
+                            };
+                          };
                           boot.initrd.systemd.services.safix-initrd-probe = {
                             wantedBy = [ "sysinit.target" ];
                             after = [ "safix-install-initrd-secrets.service" ];
@@ -236,6 +261,10 @@ in
               roots = lib.mapAttrs (_: toString) nodes.machine.system.build.encryptedRoots;
             in
             ''
+              import os
+              from datetime import timedelta
+              from test_driver.machine import QemuStartCommand
+
               # One machine at a time, so a loaded build host boots each
               # within the driver's bound on the guest shell.
               fresh.start()
@@ -405,6 +434,35 @@ in
                           " for file in /boot/EFI/nixos/*initrd*; do zstd -dcqf $file >/mnt/unpacked;"
                           " rc=0; LC_ALL=C grep -aFf /mnt/values /mnt/unpacked >/dev/null || rc=$?; test $rc = 1; done"
                       )
+
+                  def recovery_boot():
+                      machine.start()
+                      machine.wait_for_console_text("safix: cannot open the TPM boot identity", timeout=timedelta(seconds=60))
+                      machine.wait_for_console_text("safix: disk passphrase requested", timeout=timedelta(seconds=60))
+                      machine.crash()
+
+                  with subtest("a disk copy requests the recovery passphrase without the enrolled TPM"):
+                      machine.crash()
+                      normal = machine.start_command
+                      os.environ["QEMU_OPTS"] = "-snapshot"
+                      machine.start_command = QemuStartCommand("${lib.getExe nodes.machine.system.build.withoutTPM}")
+                      recovery_boot()
+                      machine.start_command = normal
+                      os.environ["NIX_SWTPM_DIR"] = "cleared-tpm"
+                      recovery_boot()
+                      del os.environ["NIX_SWTPM_DIR"], os.environ["QEMU_OPTS"]
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+                  with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
+                      machine.succeed(
+                          "set -eu; cd /run; mkdir -p etc/safix-initrd;"
+                          " systemd-creds encrypt --with-key=null --name=safix-initrd ${fixture.earlyKey} etc/safix-initrd/identity.cred;"
+                          " echo etc/safix-initrd/identity.cred | ${pkgs.cpio}/bin/cpio -o -H newc >/boot/override.cpio;"
+                          " for file in /boot/loader/entries/*.conf; do echo 'initrd /override.cpio' >>$file; done; sync"
+                      )
+                      machine.crash()
+                      recovery_boot()
             '';
         };
     in
