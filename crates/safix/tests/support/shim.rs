@@ -298,7 +298,8 @@ fn store(arguments: &[String]) -> ! {
                 if !command.status().is_ok_and(|s| s.success()) {
                     refuse("client refused before silent reply");
                 }
-                let _ = Command::new("sleep").arg("60").status();
+                // The interactive KeePassXC client has a two-minute limit.
+                let _ = Command::new("sleep").arg("150").status();
                 refuse("reply was not bounded");
             }
             "after" => {

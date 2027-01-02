@@ -85,9 +85,7 @@ impl Cases<'_> {
         } else {
             &[verb, self.target]
         };
-        let run = if self.target == "keepassxc" && fault == "silent" {
-            self.fixture.run_redirected(args, self.feed, &env)
-        } else if self.target == "keepassxc" {
+        let run = if self.target == "keepassxc" {
             self.fixture.run_sync(args, self.feed, &env)
         } else if self.target == "secret-service" {
             self.fixture.run_env(args, None, &env)
@@ -315,7 +313,8 @@ impl Cases<'_> {
             } else {
                 "may have been written"
             });
-        assert!(start.elapsed().as_secs() < 45, "unbounded client wait");
+        let bound = if self.target == "keepassxc" { 145 } else { 45 };
+        assert!(start.elapsed().as_secs() < bound, "unbounded client wait");
         if staged {
             self.run("audit", "").expect_refusal("not published");
             self.run("sync", "").expect_success("retry");
