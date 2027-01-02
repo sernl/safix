@@ -256,6 +256,8 @@ pub struct Setup {
     pub initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
+    /// Absolute notification executable and its literal arguments.
+    pub notify: Option<Vec<String>>,
     /// Permit a scheduled generator to stage plaintext on disk.
     pub allow_disk_staging: bool,
     /// Explicitly choose a disk-backed user store on macOS.
@@ -321,6 +323,8 @@ struct Config {
     programs: tools::Programs,
     files: BTreeMap<PathBuf, String>,
     rotation: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notify: Option<Vec<String>>,
     #[serde(default)]
     allow_disk_staging: bool,
     initrd: Option<boot::Image>,
@@ -622,6 +626,9 @@ impl Host<'_> {
         if options.allow_disk_staging && options.rotation.is_none() {
             return Err(fail("--allow-disk-staging requires --rotate DIR"));
         }
+        if let Some(argv) = &options.notify {
+            crate::notify::validate(argv)?;
+        }
         if Path::new("/sys/fs/selinux/enforce").exists() {
             require("restorecon")?;
         }
@@ -676,6 +683,7 @@ impl Host<'_> {
             manager,
             programs,
             rotation,
+            notify: options.notify,
             allow_disk_staging: options.allow_disk_staging,
             initrd,
             generated: options.generate_key,

@@ -898,6 +898,7 @@ const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
+const HOST_NOTIFY: Flag = Flag::valued("--notify", Kind::Free);
 const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
@@ -936,7 +937,7 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--notify JSON] [--allow-disk-store] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
@@ -956,6 +957,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
+                HOST_NOTIFY,
                 ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
