@@ -1453,13 +1453,15 @@ fn levels() -> Vec<Level> {
             properties: "/$defs/generate/properties/service/properties",
             read: [
                 ("verify", ""),
+                ("uses", ", uses = ['ADMIN']"),
+                ("create", ", create = 'true'"),
                 ("change", ", change = 'true'"),
                 ("retire", ", retire = 'true'"),
                 ("unattended", ", unattended = true"),
                 ("network", ", network = true"),
                 ("runtime_inputs", ", runtime_inputs = ['curl']"),
             ]
-            .map(|(name, extra)| {
+            .into_iter().map(|(name, extra)| {
                 (
                     name,
                     declaring(&format!(
@@ -1467,9 +1469,25 @@ fn levels() -> Vec<Level> {
                     )),
                 )
             })
-            .into(),
+            .chain(["type", "database"].map(|name|(name,declaring("generate = { service = { type = 'postgresql', database = { host = '127.0.0.1', port = 5432, logins = ['blue'] } } }"))))
+            .collect(),
             refused: Vec::new(),
             unknown: declaring("generate = { service = { verify = 'echo old', typo = true } }"),
+        },
+        Level {
+            name: "service-database",
+            properties: "/$defs/generate/properties/service/properties/database/properties",
+            read: ["host","port","logins","name","administrator","account"].map(|field| {
+                let (client, extra)=match field {
+                    "name" => ("postgresql",", name = 'postgres'"),
+                    "account" => ("mariadb",", account = '127.0.%'"),
+                    "administrator" => ("postgresql",", administrator = 'carol'"),
+                    _ => ("postgresql",""),
+                };
+                (field,declaring(&format!("generate = {{ service = {{ type = '{client}', database = {{ host = '127.0.0.1', port = 5432, logins = ['blue']{extra} }} }} }}")))
+            }).into(),
+            refused: Vec::new(),
+            unknown: declaring("generate = { service = { type = 'postgresql', database = { host = '127.0.0.1', port = 5432, logins = ['blue'], typo = true } } }"),
         },
         Level {
             name: "generate-file",

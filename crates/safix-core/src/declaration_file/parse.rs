@@ -1123,7 +1123,11 @@ impl Reader<'_> {
             return Err(self.invalid(at, "use generate.service.runtime_inputs"));
         }
         let mut service: crate::model::Service = self.decode(item, at, "generate.service")?;
-        if service.client.is_none() == service.verify.is_none()
+        if service.client.is_none() && service.verify.is_none() {
+            return Err(self.invalid(at, "generate.service.verify is required for scripts"));
+        }
+        if service.client.is_some() != service.database.is_some()
+            || (service.client.is_some() && service.verify.is_some())
             || (service.client.is_some()
                 && (service.create.is_some()
                     || service.change.is_some()

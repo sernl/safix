@@ -164,68 +164,7 @@ fn canonical(record: &Generator) -> String {
     // in common with them and not with a list of tool names.
     field(&mut out, "network", if record.network { "1" } else { "0" });
     if let Some(service) = &record.service {
-        if let Some(verify) = &service.verify {
-            field(&mut out, "service.verify", verify);
-        }
-        if let Some(client) = service.client {
-            field(&mut out, "service.type", client.name());
-        }
-        if let Some(db) = &service.database {
-            field(&mut out, "service.host", &db.host);
-            field(&mut out, "service.port", &db.port.to_string());
-            field(
-                &mut out,
-                "service.name",
-                db.name.as_deref().unwrap_or_default(),
-            );
-            field(
-                &mut out,
-                "service.account",
-                db.account.as_deref().unwrap_or_default(),
-            );
-            field(
-                &mut out,
-                "service.administrator",
-                db.administrator.as_deref().unwrap_or_default(),
-            );
-            for login in &db.logins {
-                field(&mut out, "service.login", login);
-            }
-        }
-        field(
-            &mut out,
-            "service.change",
-            service.change.as_deref().unwrap_or_default(),
-        );
-        field(
-            &mut out,
-            "service.retire",
-            service.retire.as_deref().unwrap_or_default(),
-        );
-        field(
-            &mut out,
-            "service.unattended",
-            if service.unattended { "1" } else { "0" },
-        );
-        field(
-            &mut out,
-            "service.network",
-            if service.network { "1" } else { "0" },
-        );
-        count(
-            &mut out,
-            "service.runtimeInputs",
-            service.runtime_inputs.len(),
-        );
-        for input in &service.runtime_inputs {
-            field(&mut out, "service.runtimeInput", input);
-        }
-        for authority in &service.uses {
-            field(&mut out, "service.uses", authority);
-        }
-        if let Some(create) = &service.create {
-            field(&mut out, "service.create", create);
-        }
+        service_fields(&mut out, service);
     }
 
     count(&mut out, "runtimeInputs", record.runtime_inputs.len());
@@ -294,6 +233,63 @@ fn canonical(record: &Generator) -> String {
     }
 
     out
+}
+
+fn service_fields(out: &mut String, service: &crate::model::Service) {
+    if let Some(verify) = &service.verify {
+        field(out, "service.verify", verify);
+    }
+    if let Some(client) = service.client {
+        field(out, "service.type", client.name());
+    }
+    if let Some(db) = &service.database {
+        field(out, "service.host", &db.host);
+        field(out, "service.port", &db.port.to_string());
+        field(out, "service.name", db.name.as_deref().unwrap_or_default());
+        field(
+            out,
+            "service.account",
+            db.account.as_deref().unwrap_or_default(),
+        );
+        field(
+            out,
+            "service.administrator",
+            db.administrator.as_deref().unwrap_or_default(),
+        );
+        for login in &db.logins {
+            field(out, "service.login", login);
+        }
+    }
+    field(
+        out,
+        "service.change",
+        service.change.as_deref().unwrap_or_default(),
+    );
+    field(
+        out,
+        "service.retire",
+        service.retire.as_deref().unwrap_or_default(),
+    );
+    field(
+        out,
+        "service.unattended",
+        if service.unattended { "1" } else { "0" },
+    );
+    field(
+        out,
+        "service.network",
+        if service.network { "1" } else { "0" },
+    );
+    count(out, "service.runtimeInputs", service.runtime_inputs.len());
+    for input in &service.runtime_inputs {
+        field(out, "service.runtimeInput", input);
+    }
+    for authority in &service.uses {
+        field(out, "service.uses", authority);
+    }
+    if let Some(create) = &service.create {
+        field(out, "service.create", create);
+    }
 }
 
 /// One named string, length-prefixed.

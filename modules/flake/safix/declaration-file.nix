@@ -1029,6 +1029,7 @@ let
             !(
               builtins.isAttrs s
               && (s ? verify || s ? type)
+              && (s ? type) == (s ? database)
               && (
                 !(s ? type)
                 || lib.all (k: !(builtins.hasAttr k s)) [
@@ -1057,8 +1058,7 @@ let
               ) (builtins.attrNames s)
             )
           then
-            invalid file at
-              "generate.service expects verify and optional change, retire, unattended, network and runtime_inputs"
+            invalid file at "choose generate.service.type with database or generate.service.verify with scripts"
           else
             {
               verify = optional s "verify" (string file at "generate.service.verify");
