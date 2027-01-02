@@ -369,6 +369,22 @@ impl Database {
         self.write_knowing(entry, value, fields, existing)
     }
 
+    fn check_password(&self, entry: &str, value: &Secret) -> Result<()> {
+        if !value.is_utf8() || value.contains_nul() || value.is_empty() {
+            return Err(Error::DocumentOperation {
+                operation: "write KeePassXC value",
+                path: entry.to_owned(),
+                cause: "destination requires non-empty UTF-8 text without NUL".into(),
+            });
+        }
+        if !self.capabilities().multiline && value.spans_lines() {
+            return Err(Error::ValueSpansLines {
+                entry: entry.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     /// The one write path, told whether the entry is there rather than asking.
     ///
     /// [`Database::write`] answers that from the listing it holds;
@@ -382,18 +398,7 @@ impl Database {
         fields: &ResolvedFields,
         existing: bool,
     ) -> Result<()> {
-        if !value.is_utf8() || value.contains_nul() || value.is_empty() {
-            return Err(Error::DocumentOperation {
-                operation: "write KeePassXC value",
-                path: entry.to_owned(),
-                cause: "destination requires non-empty UTF-8 text without NUL".into(),
-            });
-        }
-        if !self.capabilities().multiline && value.spans_lines() {
-            return Err(Error::ValueSpansLines {
-                entry: entry.to_owned(),
-            });
-        }
+        self.check_password(entry, value)?;
         self.vouch(entry, existing)?;
         if !existing {
             self.create_groups(entry)?;
@@ -574,6 +579,7 @@ impl Endpoint for Database {
     /// it issued before fields existed. An entry that is not there carries no
     /// field, so the second is never asked about one.
     fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
+        self.vouch(id, self.holds(id))?;
         let Some(value) = Database::read(self, id)? else {
             return Ok(None);
         };
@@ -585,6 +591,11 @@ impl Endpoint for Database {
             },
             memory: None,
         }))
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.check_password(address, value)
     }
 
     /// `keepassxc-cli show` answers with the first of several entries sharing

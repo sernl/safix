@@ -72,11 +72,15 @@ impl Cases<'_> {
             ("SAFIX_SHIM_STARTED", mark.to_str().unwrap()),
             ("SAFIX_SHIM_FAULT", fault),
         ]);
-        let args = [verb, self.target];
-        let run = if self.target == "keepassxc" {
-            self.fixture.run_sync(&args, self.feed, &env)
+        let args: &[&str] = if verb == "preview" {
+            &["sync", self.target, "--dry-run", "--json"]
         } else {
-            let out = self.fixture.command(&args).envs(env).output().unwrap();
+            &[verb, self.target]
+        };
+        let run = if self.target == "keepassxc" {
+            self.fixture.run_sync(args, self.feed, &env)
+        } else {
+            let out = self.fixture.command(args).envs(env).output().unwrap();
             Run {
                 code: out.status.code(),
                 stdout: out.stdout,
@@ -126,6 +130,12 @@ impl Cases<'_> {
         });
         ok &= self.check(&format!("{mode}/create"), || {
             if pull { (self.other)(FIRST); } else { self.set(FIRST); }
+            let head = self.fixture.head();
+            let plan = self.run("preview", "").expect_success("preview");
+            let doc: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+            assert!(doc["dry_run"] == true);
+            assert!(self.fixture.head() == head);
+            assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
             self.sync(if pull { "pulled" } else { "updated" });
             assert!(self.fixture.exact_value(ALICE_FILE, "token") == FIRST);
             self.run("audit", "").expect_success("agreed bytes");
@@ -152,6 +162,7 @@ impl Cases<'_> {
                 self.sync(if pull { "pulled" } else { "updated" });
                 self.run("audit", "").expect_success("authoritative side won");
             } else {
+                self.run("preview", "").expect_refusal("diverged plan").says("conflict");
                 self.run("sync", "").expect_refusal("diverged").says("conflict");
                 assert!(self.fixture.exact_value(ALICE_FILE, "token") == LAST);
             }

@@ -94,6 +94,11 @@ fn a_clan_to_safix_mapping_moves_a_clan_value_into_the_declared_entry_and_commit
     let fixture = with_mapping("clan-to-safix");
     fixture.clan_seed(MACHINE, VAR, "CANARY-from-clan");
     let before = fixture.head();
+    bridge(&fixture, &["sync", "clan", "--dry-run"], &[])
+        .expect_success("plan an import")
+        .says("Dry run");
+    assert_eq!(fixture.head(), before);
+    assert_eq!(fixture.clan_writes(), 0);
 
     let run =
         bridge(&fixture, &["sync", "clan"], &[]).expect_success("converging a declared mapping");

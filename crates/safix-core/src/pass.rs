@@ -661,6 +661,10 @@ impl Endpoint for Store {
         Store::capabilities(self)
     }
 
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        checked_body(self.target(), address, record).map(drop)
+    }
+
     /// The whole record at this address, or nothing where the store holds no
     /// entry there.
     ///

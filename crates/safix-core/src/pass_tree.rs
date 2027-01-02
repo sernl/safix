@@ -303,8 +303,7 @@ impl PassTree {
         record_from(body).map(Some)
     }
 
-    /// Write one entry and read it back.
-    fn put(&mut self, path: &str, record: &Record) -> Result<()> {
+    fn body(&self, path: &str, record: &Record) -> Result<Zeroizing<Vec<u8>>> {
         let mut body = checked_body(self.word(), path, record)?;
         if self.tool == Tool::Gopass {
             if body.contains(&b'\r') || body.starts_with(GOPASS_ATTACHMENT) {
@@ -317,11 +316,13 @@ impl PassTree {
                     remedy: String::from("Store an encoding of it, such as base64, as the entry."),
                 });
             }
-            let mut closed = Zeroizing::new(Vec::with_capacity(body.len().saturating_add(1)));
-            closed.extend_from_slice(&body);
-            closed.push(b'\n');
-            body = closed;
+            body.push(b'\n');
         }
+        Ok(body)
+    }
+
+    fn put(&mut self, path: &str, record: &Record) -> Result<()> {
+        let body = self.body(path, record)?;
         let arguments = self.tool.insert(path);
         let finished = self.run(&arguments, Some(&body))?;
         if !finished.status.success() {
@@ -353,6 +354,10 @@ impl Endpoint for PassTree {
             tags: Channel::Stdin,
             multiline: true,
         }
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        self.body(address, record).map(drop)
     }
 
     fn read(&self, address: &str, _declared: &ResolvedFields) -> Result<Option<Reading>> {

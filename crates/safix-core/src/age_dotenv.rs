@@ -318,6 +318,27 @@ impl AgeDotenv {
         Ok(first)
     }
 
+    fn encode(address: &str, value: &Secret) -> Result<Zeroizing<Vec<u8>>> {
+        if value.is_empty() {
+            return Err(Error::StoreWriteRefused {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("an empty assignment would read back as absent"),
+                remedy: String::from("Use a non-empty value or a different store."),
+            });
+        }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
+        value
+            .write_to(&mut *bytes)
+            .map_err(|cause| Error::SecretRead { cause })?;
+        dotenv::encode(&bytes).map_err(|reason| Error::StoreWriteRefused {
+            target: TARGET,
+            address: address.to_owned(),
+            reason: reason.to_owned(),
+            remedy: String::from("Store an encoding of it, such as base64, as the entry."),
+        })
+    }
+
     /// `text` with `value` assigned to `key`.
     fn assigned(
         address: &str,
@@ -325,16 +346,7 @@ impl AgeDotenv {
         value: &Secret,
         text: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
-        value
-            .write_to(&mut *bytes)
-            .map_err(|cause| Error::SecretRead { cause })?;
-        let encoded = dotenv::encode(&bytes).map_err(|reason| Error::StoreWriteRefused {
-            target: TARGET,
-            address: address.to_owned(),
-            reason: reason.to_owned(),
-            remedy: String::from("Store an encoding of it, such as base64, as the entry."),
-        })?;
+        let encoded = Self::encode(address, value)?;
         Ok(match Self::find(address, key, text)? {
             Some(held) => dotenv::replace_value(text, &held.value_span, &encoded),
             None => dotenv::append(text, key, &encoded),
@@ -427,6 +439,11 @@ impl Endpoint for AgeDotenv {
         .ok()?
     }
 
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        Self::encode(address, value).map(drop)
+    }
+
     fn write(
         &mut self,
         address: &str,
@@ -437,14 +454,6 @@ impl Endpoint for AgeDotenv {
         let Some(value) = &record.value else {
             return Err(Error::NoValueRead);
         };
-        if value.is_empty() {
-            return Err(Error::StoreWriteRefused {
-                target: TARGET,
-                address: address.to_owned(),
-                reason: String::from("an empty assignment would read back as absent"),
-                remedy: String::from("Use a non-empty value or a different store."),
-            });
-        }
         let key = self.declared(address)?.0.key.clone();
         self.rewrite(address, |text| {
             let assigned = Self::assigned(address, &key, value, text)?;

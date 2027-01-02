@@ -1546,6 +1546,7 @@ struct Dispatch {
     names: Vec<String>,
     /// `--direction`'s value, when given.
     direction: Option<Direction>,
+    dry_run: bool,
 }
 
 /// Parse `sync`'s and `audit`'s shared dispatch grammar:
@@ -1580,6 +1581,7 @@ fn parse_dispatch(
 
     let mut names = Vec::new();
     let mut direction = None;
+    let mut dry_run = false;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DIRECTION.spelling => {
@@ -1595,6 +1597,10 @@ fn parse_dispatch(
                     _ => return Err(Refusal::Usage { form }),
                 });
                 rest = after;
+            }
+            word if verb == "sync" && word == grammar::DRY_RUN.spelling => {
+                dry_run = true;
+                rest = tail;
             }
             option if option.starts_with('-') => {
                 return Err(Refusal::UnknownOption {
@@ -1641,6 +1647,7 @@ fn parse_dispatch(
         target,
         names,
         direction,
+        dry_run,
     })
 }
 
@@ -1702,11 +1709,17 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &Terminal
     };
     let mut out = String::new();
-    let mut document = json::sync::Document::default();
+    let mut document = json::sync::Document {
+        dry_run: dispatch.dry_run.then_some(true),
+        ..Default::default()
+    };
+    if dispatch.dry_run {
+        out.push_str("Dry run: proposed changes only; nothing written.\n");
+    }
     let mut refused = false;
 
     if matches!(dispatch.target, None | Some(bridge::Target::Clan)) {
-        let run = bridge::sync(&workspace, progress, dispatch.direction, &dispatch.names)?;
+        let run = bridge::sync(&workspace, progress, dispatch.direction, &dispatch.names, dispatch.dry_run)?;
         refused |= run.refused();
         out.push_str(&render::transfer(&run));
 
@@ -1715,6 +1728,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             progress,
             dispatch.direction,
             &dispatch.names,
+            dispatch.dry_run,
         )?;
         refused |= !converged.is_clean();
         out.push_str(&render::bridge_sync(&converged));
@@ -1727,6 +1741,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             &mut prompt::Prompted,
             dispatch.target,
             &dispatch.names,
+            dispatch.dry_run,
         )?;
         refused |= !runs.is_clean();
         if let Some(report) = &runs.keepassxc {

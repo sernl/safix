@@ -199,6 +199,20 @@ fn take_back(
     }
 }
 
+fn preview(endpoint: &dyn Endpoint, link: &Link<'_>, leg: Leg) -> Outcome {
+    match leg.decision {
+        Decision::Settled(outcome) => outcome,
+        Decision::Push { value, drifted, .. } => {
+            let record = Record {
+                value: Some(value),
+                fields: leg.resolved.unwrap_or_default(),
+            };
+            pushed(endpoint.check_write(&link.address, &record), drifted)
+        }
+        Decision::Pull { .. } | Decision::Recorded => Outcome::Pulled,
+    }
+}
+
 fn decisions(
     workspace: &Workspace,
     endpoints: &[&mut dyn Endpoint],
@@ -278,8 +292,17 @@ pub fn converge(
     progress: &dyn Progress,
     endpoints: &mut [&mut dyn Endpoint],
     links: &[Link<'_>],
+    dry_run: bool,
 ) -> Vec<Outcome> {
     let mut legs = decisions(workspace, endpoints, links);
+    if dry_run {
+        return links.iter().zip(legs).map(|(link, leg)| {
+            match endpoints.get(link.endpoint) {
+                Some(endpoint) => preview(&**endpoint, link, leg),
+                None => Outcome::NotJudged(Error::NoValueRead),
+            }
+        }).collect();
+    }
 
     let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
     let mut pull_refused: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -579,6 +602,11 @@ fn read_leg(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) -> 
         memory,
         &drifted,
     );
+    if matches!(decision, Decision::Pull { remember: true })
+        && let Err(reason) = endpoint.check_remember(&link.address)
+    {
+        return Leg::settled(Outcome::Refused(reason));
+    }
     Leg {
         resolved: Some(resolved),
         existing,

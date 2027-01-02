@@ -827,6 +827,7 @@ pub fn run(
     password: &mut dyn DatabasePassword,
     target: Option<Target>,
     only: &[String],
+    dry_run: bool,
 ) -> Result<Runs> {
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
@@ -841,7 +842,7 @@ pub fn run(
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);
-        converge::converge(workspace, progress, &mut endpoints, &links)
+        converge::converge(workspace, progress, &mut endpoints, &links, dry_run)
     };
     let runs = reports(&selection, &opened, outcomes);
     opened.close();

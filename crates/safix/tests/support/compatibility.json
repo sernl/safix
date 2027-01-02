@@ -1262,6 +1262,7 @@
       "--direction=clan-to-safix",
       "--direction=safix-to-clan",
       "--direction=two-way",
+      "--dry-run",
       "--json",
       "0:Target",
       "1:Mapping",

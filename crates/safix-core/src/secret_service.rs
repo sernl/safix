@@ -352,6 +352,21 @@ impl SecretService {
         Ok(value)
     }
 
+    fn check_secret(&self, address: &str, value: &Secret) -> Result<()> {
+        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul() {
+            return Err(Error::StoreWriteRefused {
+                target: self.target(),
+                address: address.to_owned(),
+                reason: format!(
+                    "secret-tool needs non-empty UTF-8 without NUL, at most {STORE_LIMIT} bytes; the input is {} bytes",
+                    value.len(),
+                ),
+                remedy: String::from("Use a shorter text value or choose a store that carries these bytes."),
+            });
+        }
+        Ok(())
+    }
+
     /// Store one value under the attributes and read it back, again where the
     /// transfer failed.
     ///
@@ -364,17 +379,7 @@ impl SecretService {
         attributes: &BTreeMap<String, String>,
         value: &Secret,
     ) -> Result<()> {
-        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul() {
-            return Err(Error::StoreWriteRefused {
-                target: self.target(),
-                address: address.to_owned(),
-                reason: format!(
-                    "secret-tool needs non-empty UTF-8 without NUL, at most {STORE_LIMIT} bytes; the input is {} bytes",
-                    value.len(),
-                ),
-                remedy: String::from("Use a shorter text value or choose a store that carries these bytes."),
-            });
-        }
+        self.check_secret(address, value)?;
         for _ in 1..STORES {
             match self.store_once(address, label, attributes, value) {
                 Err(Error::SecretServiceCommandFailed { output, .. })
@@ -574,6 +579,11 @@ impl Endpoint for SecretService {
                 items,
             }),
         }
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.check_secret(address, value)
     }
 
     fn recall(&self, address: &str) -> Option<Secret> {

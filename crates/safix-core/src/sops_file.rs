@@ -388,6 +388,20 @@ impl Endpoint for SopsFile {
         self.select(address, place, &place.companion()).ok()?
     }
 
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+
+        if value.is_empty() || !value.is_utf8() {
+            return Err(Error::StoreWriteRefused {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("a mapped SOPS value must be non-empty UTF-8 text"),
+                remedy: String::from("Store an encoding of it, such as base64, as the entry."),
+            });
+        }
+        Ok(())
+    }
+
     fn write(
         &mut self,
         address: &str,
@@ -398,14 +412,7 @@ impl Endpoint for SopsFile {
         let Some(value) = &record.value else {
             return Err(Error::NoValueRead);
         };
-        if value.is_empty() || !value.is_utf8() {
-            return Err(Error::StoreWriteRefused {
-                target: TARGET,
-                address: address.to_owned(),
-                reason: String::from("a mapped SOPS value must be non-empty UTF-8 text"),
-                remedy: String::from("Store an encoding of it, such as base64, as the entry."),
-            });
-        }
+        self.check_write(address, record)?;
         let place = self.place(address)?;
         let mut sets = vec![(place.key.clone(), value)];
         if let Some(memory) = memory {
