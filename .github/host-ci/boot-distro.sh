@@ -114,10 +114,11 @@ if [[ $1 == debian || $1 == fedora || $1 == alpine ]]; then
     fetch_test "$1"
 fi
 if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
-    scp "${options[@]}" -P 2222 guest.sh luks.sh tester@127.0.0.1:
+    systemd-creds encrypt --with-key=null --name=safix-initrd - null.cred </dev/null
+    scp "${options[@]}" -P 2222 guest.sh luks.sh null.cred tester@127.0.0.1:
     remote install safix sops /usr/local/bin/
     source ./recover.sh
-    encrypted_root
+    encrypted_root "${2:-false}"
     exit 0
 fi
 step prepare

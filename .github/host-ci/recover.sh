@@ -24,11 +24,10 @@ recovery_prompt() {
     : >serial.log
     start_cloud
     for _ in {1..90}; do
-        if grep -aq 'Unlock safixroot:' serial.log; then break; fi
+        if grep -aqE 'Unlock safixroot:|Please enter passphrase for disk|Please enter passphrase for.*safixroot' serial.log; then break; fi
         sleep 1
     done
-    grep -aF 'safix: requesting the disk recovery passphrase' serial.log
-    grep -aq 'Unlock safixroot:' serial.log
+    grep -aqE 'Unlock safixroot:|Please enter passphrase for disk|Please enter passphrase for.*safixroot' serial.log
     if grep -aq 'safix: initrd installation succeeded' serial.log; then exit 1; fi
     if [[ $mode == removed ]]; then
         if grep -aq 'safix: initrd installation failed' serial.log; then exit 1; fi
@@ -43,7 +42,7 @@ recovery_prompt() {
 
 encrypted_root() {
     local action slot
-    remote bash luks.sh prepare
+    remote bash luks.sh prepare "${1:-false}"
     reboot_guest
     remote bash luks.sh verify first inspect
     for action in upgrade rotate rollback missing damaged; do

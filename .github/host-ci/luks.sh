@@ -8,6 +8,44 @@ export SAFIX_AGE_KEY_FILE=/root/operator.txt
 
 unlock() (cd /root/repo && safix get alice unlock)
 
+list_image() {
+    if command -v update-initramfs >/dev/null; then
+        lsinitramfs "$1"
+    else
+        lsinitrd "$1"
+    fi
+}
+
+dracut_root() {
+    apt-get install -y --no-install-recommends dracut
+    if command -v update-initramfs; then exit 1; fi
+    local uuid
+    uuid=$(cryptsetup luksUUID /dev/vdc)
+    echo "safixroot UUID=$uuid /run/safix-for-initrd/unlock luks,x-initrd.attach" >/etc/crypttab
+    echo "rd.luks.name=$uuid=safixroot" >/root/luks-args
+    cat >/etc/dracut.conf.d/10-encrypted-root.conf <<'CONF'
+add_dracutmodules+=" crypt systemd unlockprobe "
+install_items+=" /etc/crypttab "
+add_drivers+=" virtio_blk virtio_pci ext4 "
+CONF
+    local module=/usr/lib/dracut/modules.d/98unlockprobe
+    mkdir "$module"
+    cat >"$module/module-setup.sh" <<'SH'
+#!/bin/bash
+install() {
+    inst_multiple sha256sum
+    inst_hook pre-udev 02 "$moddir/probe.sh"
+}
+SH
+    cat >"$module/probe.sh" <<'SH'
+#!/bin/sh
+if [ -s /run/safix-for-initrd/unlock ]; then
+    sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
+fi
+SH
+    chmod 755 "$module"/*.sh
+}
+
 select_kernel() {
     local version=$1 prefix
     prefix=$(</root/boot-prefix)
@@ -19,7 +57,7 @@ terminal_output serial
 set timeout=0
 menuentry 'Encrypted root' {
     echo 'safix: loading encrypted root kernel'
-    linux $prefix/vmlinuz-$version root=/dev/mapper/safixroot ro console=ttyS0
+    linux $prefix/vmlinuz-$version root=/dev/mapper/safixroot ro console=ttyS0 $(cat /root/luks-args)
     initrd $prefix/initrd.img-$version
     echo 'safix: starting encrypted root kernel'
 }
@@ -45,7 +83,10 @@ prepare() {
     swapoff -a
     mount -t ramfs -o mode=0700 ramfs /root
     touch /root/safix-ci-guest
-    plaintext=${1:-false} bash guest.sh prepare
+    if [[ ${1:-false} == true ]]; then plaintext=true; else plaintext=false; fi
+    export plaintext
+    bash guest.sh prepare
+    printf 'MODULES=dep\nCOMPRESS=gzip\n' >/etc/initramfs-tools/conf.d/safix-test
     apt-get install -y --no-install-recommends cryptsetup-initramfs libtss2-tcti-device0t64 \
         libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
     unlock | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdc
@@ -67,6 +108,12 @@ exec /lib/cryptsetup/askpass 'Unlock safixroot: ' 2>/dev/console
 SH
     chmod 755 /lib/cryptsetup/scripts/safix-test
     echo 'safixroot /dev/vdc none luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix-test' >/etc/crypttab
+    : >/root/luks-args
+    local builder=initramfs-tools
+    if [[ ${1:-false} == dracut ]]; then
+        builder=dracut
+        dracut_root
+    fi
     if [[ ${1:-false} == true ]]; then
         safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
     else
@@ -83,14 +130,15 @@ SH
         rm /etc/safix/unrelated.cred
         rm /root/early.txt
         safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes 2>&1 | tee /run/preview
-        grep -F 'Boot builder: initramfs-tools. TPM 2.0: usable.' /run/preview
+        grep -F "Boot builder: $builder. TPM 2.0: usable." /run/preview
     fi
     safix host update --from /root/bundle
     if [[ ${1:-false} != true ]]; then
         image=/boot/initrd.img-$(uname -r)
         [[ $(stat -c %a "$image") == 600 ]]
-        lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.cred'
-        if lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.txt'; then exit 1; fi
+        list_image "$image" >/run/contents
+        grep -F 'etc/safix-initrd/identity.cred' /run/contents
+        if grep -F 'etc/safix-initrd/identity.txt' /run/contents; then exit 1; fi
         check_status current
         ln -s "vmlinuz-$(uname -r)" /boot/vmlinuz-ci-old
         check_status ci-old
@@ -154,7 +202,11 @@ failed_update() {
     before=$(sha256sum "$image")
     mv "$cred" "$cred.saved"
     if [[ $1 == damaged ]]; then head -c 32 "$cred.saved" >"$cred"; fi
-    if update-initramfs -u -k "$(uname -r)"; then exit 1; fi
+    if command -v update-initramfs >/dev/null; then
+        if update-initramfs -u -k "$(uname -r)"; then exit 1; fi
+    elif dracut --force "$image" "$(uname -r)"; then
+        exit 1
+    fi
     mv "$cred.saved" "$cred"
     [[ $(sha256sum "$image") == "$before" ]]
     select_kernel "$(uname -r)"
@@ -195,7 +247,7 @@ remove)
     test ! -e /boot/.safix-previous
     test ! -e /var/lib/safix/setup.json
     for image in /boot/initrd.img-*; do
-        lsinitramfs "$image" >/run/contents
+        list_image "$image" >/run/contents
         if grep -F 'etc/safix-initrd/' /run/contents; then exit 1; fi
     done
     select_kernel "$(uname -r)"

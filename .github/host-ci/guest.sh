@@ -51,7 +51,7 @@ PY
     fi
     image=/boot/initrd.img-$(uname -r)
     stat -c 'Boot image mode: %a, owner: %u, group: %g' "$image"
-    if command -v unmkinitramfs; then
+    if command -v update-initramfs >/dev/null; then
         TMPDIR=/run/inspection unmkinitramfs "$image" /run/inspection/files
     else
         mkdir /run/inspection/files
@@ -64,6 +64,19 @@ PY
       [[ $rc == 1 ]]
     ' _ {} +
     echo 'No installed values in regular files or unpacked image.'
+    if [[ -f /etc/safix/early.cred ]]; then
+        unshare --mount --propagation private bash -eu <<'SH'
+root=/run/inspection/files
+if [[ -d $root/main ]]; then root=$root/main; fi
+test -f "$root/etc/safix-initrd/identity.cred"
+mkdir -p "$root"/{proc,sys,dev,run}
+for tree in proc sys dev; do mount --bind "/$tree" "$root/$tree"; done
+mount -t ramfs -o mode=0700 ramfs "$root/run"
+cp /home/tester/null.cred "$root/etc/safix-initrd/identity.cred"
+if chroot "$root" /usr/bin/safix host early tpm2 >/run/inspection/refusal 2>&1; then exit 1; fi
+grep -F 'Expected a TPM-only systemd credential' /run/inspection/refusal
+SH
+    fi
 )
 case $1 in
 prepare)
