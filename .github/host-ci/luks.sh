@@ -17,7 +17,7 @@ list_image() {
 }
 
 dracut_root() {
-    apt-get install -y --no-install-recommends dracut
+    apt-get install -y --no-install-recommends dracut systemd-cryptsetup
     if command -v update-initramfs; then exit 1; fi
     local uuid
     uuid=$(cryptsetup luksUUID /dev/vdc)
