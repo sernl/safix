@@ -21,10 +21,11 @@ The operator SHALL be able to list current, behind, ahead, unhealthy, unreachabl
 
 ### Requirement: A timer installs authenticated updates
 
-A machine with established trust SHALL fetch only its published bundle over HTTPS, with bounded resources and no installation authority in the fetch account.
-It SHALL verify the roster, plan, ciphertext and ancestry before publication, retry with backoff and jitter, report failures and the age of its last success, and mark the installation stale past a configured age.
-Failed attempts SHALL fail the unit, and checks between attempts SHALL succeed without sending duplicate notifications.
-The machine SHALL support a credential read from a root-only file without exposing it in arguments, URLs or diagnostics.
+A trusted machine SHALL fetch only its own bundle over HTTPS with bounded resources and an unprivileged downloader.
+It SHALL verify the roster, plan, ciphertext and ancestry before publication.
+It SHALL retry with backoff and jitter and report age and staleness.
+Failure SHALL fail the unit without repeat alerts between retries.
+The machine SHALL read credentials only from a root-only file and keep them out of arguments, URLs and diagnostics.
 
 #### Scenario: Publication in CI
 
@@ -61,3 +62,15 @@ It SHALL preserve durable trust per document, plan and roster across system swit
 - **WHEN** a document forks, lacks authority under the recorded roster or cannot satisfy the closure's selector
 - **THEN** the machine withholds that entry and dependent templates, installs the others and fails with names
 - **AND** a document with early uses cannot confirm retirement and its changed early uses await a rebuild
+
+#### Scenario: Returning to a configuration that uses a rotated document
+
+- **WHEN** a machine receives a newer value, runs an older system that omits its entry and returns offline
+- **THEN** the newest accepted value is available again, including when another document changed in between
+- **AND** the older system never reports the omitted entry as installed
+
+#### Scenario: Persistent state cannot be written
+
+- **WHEN** a machine boots with a complete recorded selection and its state directory is full or read-only
+- **THEN** it installs that selection without requiring a new persistent record
+- **AND** missing bookkeeping cannot make an old receipt count as a current installation

@@ -897,25 +897,36 @@ fn retire(old: &Bundle, new: &Bundle, runtime: &str) -> Result<()> {
 
 impl Host<'_> {
     pub(super) fn startup(&self) -> Result<()> {
-        // Keep continuity only in memory. A failed or interrupted startup must
-        // leave neither its predecessor's proof nor a new one on disk.
+        // A receipt can bridge boots but never proves installation without
+        // a matching live marker. Persistent bookkeeping may be read-only.
         let config = self.checked_config(true);
         let index = self.read_index(config.as_ref().is_ok_and(|c| c.manager.starting(self.user)));
-        unlink(&self.root.join("installation.json"))?;
-        sync(&self.root)?;
-        self.attempt("pending")?;
-        let result = config.and_then(|c| self.boot(&c, &index?));
-        let record = match result {
-            Ok(record) => record,
-            Err(error) => {
-                self.attempt("failed")?;
-                return Err(error);
-            }
+        let begin = || {
+            crate::install::invalidate_live(self.user)?;
+            unlink(&self.root.join("installation.json"))?;
+            sync(&self.root)?;
+            self.attempt("pending")
         };
-        self.attempt("succeeded")?;
-        if let Some(record) = record {
-            self.save_receipt(&record)?;
+        let tracking = begin();
+        let result = config.and_then(|c| self.boot(&c, &index?));
+        let finish = || {
+            self.attempt(if result.is_ok() {
+                "succeeded"
+            } else {
+                "failed"
+            })?;
+            if let Ok(Some(record)) = &result {
+                self.save_receipt(record)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = tracking.and_then(|()| finish()) {
+            log(
+                self.progress,
+                &format!("safix: cannot record boot evidence: {error}; check state storage"),
+            );
         }
+        result?;
         Ok(())
     }
 

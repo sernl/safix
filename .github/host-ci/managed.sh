@@ -59,12 +59,13 @@ safix bundle web --output ../old
 if [[ ${SAFIX_VM:-} == yes ]]; then
     export SAFIX_PREVIOUS=$SAFIX_REVIEW SAFIX_REVIEW=$work/stale
     export SAFIX_CI_KEY=$work/web.txt SAFIX_DELIVERY=$work/rotated
+    export SAFIX_ORIGINAL=$work/old
     cp -R . ../rotation
     (cd ../rotation && mint token && safix bundle web --output "$SAFIX_DELIVERY")
     printf '\n[profiles.default.LATER]\nheld_by = "alice"\nshared_with = ["web"]\nformat = "age"\n' >>safix.toml
     git commit -qam 'add a document for the newer system'
     safix fix --yes
-    mint later
+    openssl rand -hex 32 | tr -d '\n' | safix --accept-recipients set alice later
     printf '\n[machines.web.templates.env]\ncontent = "TOKEN=<safix:token>"\n' >>safix.toml
     git commit -qam 'change the approved plan independently of the rotation'
     approve sign --machine web

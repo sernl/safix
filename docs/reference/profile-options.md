@@ -652,6 +652,8 @@ Use a separate document for a value that must rotate independently.
 
 On activation and boot, the installer uses the running system's policy and the newest verified version of each compatible document on its signed line.
 An older configuration can grant different access to a newer value; inspect `olderConfiguration` and `changedAccess` before relying on a rollback.
+If an older configuration omits an entry, safix keeps its latest accepted ciphertext and proof until an approved successor plan drops it.
+Switching back restores that version even without network access.
 `staleConfiguration` means the configuration was built without the latest values: pull and rebuild.
 A fork or a missing successor withholds that entry and its templates, removes their previous outputs, and fails the installer after installing the rest.
 Check `refusedEntries`, resolve the signed history and rebuild.
@@ -659,6 +661,8 @@ Make readers wait for the required files, especially on launchd where jobs can s
 
 Persist all of `/var/lib/safix` on Linux or `/var/db/safix` on macOS and mount it before installation.
 A memory-backed directory is refused.
+Boot can reinstall the recorded selection from read-only or full state storage.
+Accepting a change requires writable storage; a failed write leaves the previous selection in force.
 If the private selection or its index is damaged, restore the complete directory from a current trusted backup and reactivate the system.
 If no backup exists, stop updates and consumers, move the damaged directory aside, verify the latest project and approvals independently and rebuild from that trusted revision.
 Starting with empty state loses replay protection against versions accepted before the reset.

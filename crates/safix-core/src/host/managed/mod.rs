@@ -107,6 +107,7 @@ impl State {
         {
             return Err(damaged());
         }
+        state.checksum = Some(pin);
         Ok(state)
     }
 
@@ -135,18 +136,24 @@ impl State {
         self.notice.show(host.progress);
         let target = local.report.as_mut().ok_or_else(invalid)?;
         target.synchronous = synchronous;
-        let pending = host.root.join(NEXT);
-        unlink(&pending)?;
-        self.checksum = None;
+        let previous = self.checksum.take();
         self.checksum = Some(crate::digest::sha256_hex(&json(self)?));
-        write_new(&pending, &json(self)?, 0o600)?;
-        sync(&host.root)?;
+        let changed = previous != self.checksum;
+        target.commit_selection = changed;
+        if changed {
+            let pending = host.root.join(NEXT);
+            unlink(&pending)?;
+            write_new(&pending, &json(self)?, 0o600)?;
+            sync(&host.root)?;
+        }
         let options = Options {
             managed: self.managed,
             ..Options::default()
         };
         let result = install::install(local, options, host.progress, None, install::propagate);
-        sync(&host.root)?;
+        if changed {
+            sync(&host.root)?;
+        }
         result?;
         if !self.notice.refused_entries.is_empty() {
             return Err(fail(format!(
@@ -223,11 +230,18 @@ pub(crate) fn activate(
         {
             return Err(invalid());
         }
+        let held = state
+            .checksum
+            .is_some()
+            .then(|| state.selected(&host))
+            .transpose()?;
+        let mut selected = match held {
+            Some(selection) if state.manifest == path => selection,
+            previous => state.merge(&base, previous)?,
+        };
         state.manifest = path.into();
         state.managed = options.managed;
         state.fetch = fetch;
-        let held = enabled(&host)?.then(|| state.selected(&host)).transpose()?;
-        let mut selected = state.merge(&base, held)?;
         state.publish(&host, local, &base, &mut selected, false)
     })
 }

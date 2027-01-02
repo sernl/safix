@@ -13,6 +13,7 @@ if [[ $1 == alpine ]]; then
     cp .github/host-ci/{openrc-rotation,rotation-pair}.sh "$work/"
 fi
 if [[ $1 != alpine && ${2:-} != rotation ]]; then
+    if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
     cp .github/host-ci/package-guest.sh "$work/"
@@ -115,8 +116,11 @@ alpine)
     ;;
 fedora) remote dnf -y install age openssh-clients ;;
 debian)
-    remote apt-get install -y curl ca-certificates
+    remote apt-get install -y curl ca-certificates jq
     remote install safix /usr/local/bin/
+    scp "${options[@]}" -P 2222 released tester@127.0.0.1:
+    remote install -D -m 755 released /opt/released/safix
+    remote /opt/released/safix --version | grep -Fx 'safix 0.10.1'
     ;;
 esac
 fetch_test "$1"

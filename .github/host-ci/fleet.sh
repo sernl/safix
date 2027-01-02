@@ -331,12 +331,8 @@ EOF
     if [[ $project == flake ]]; then jq -e '.summary.skipped == 3' "$work/preview"; fi
     [[ ! -s $work/calls ]]
     if [[ $(uname) == Linux && $project == toml ]]; then
-        stem=safix-0.10.1-x86_64-unknown-linux-musl
-        curl -fsSL --proto '=https' -o "$work/release.tar.gz" \
-            "https://github.com/sernl/safix/releases/download/v0.10.1/$stem.tar.gz"
-        printf '503079b1ff868ada836f9da2886911f5235e8121b009733f39c2955b56ed1e58  %s\n' "$work/release.tar.gz" | sha256sum -c -
-        tar -xzf "$work/release.tar.gz" -C "$work" "$stem/safix"
-        target web sh -eu -c 'cat >/usr/bin/safix; chmod 755 /usr/bin/safix' <"$work/$stem/safix"
+        bash "$source_tree/.github/host-ci/released.sh" "$work"
+        target web sh -eu -c 'cat >/usr/bin/safix; chmod 755 /usr/bin/safix' <"$work/released"
         target web /usr/bin/safix --version | grep -Fx 'safix 0.10.1'
         target web safix host remove --yes
         target web /usr/bin/safix host setup web --generate-key --yes

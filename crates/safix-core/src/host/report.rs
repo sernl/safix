@@ -180,6 +180,7 @@ impl Host<'_> {
         let current_boot = receipt.boot == boot_session().ok()?;
         if receipt.version != 2
             || !(booting || current_boot)
+            || (current_boot && !crate::install::live(self.user, &receipt.installation.generation))
             || !receipt.stamp.matches(&self.root.join("index.json"))
             || receipt.index != crate::digest::sha256_hex(index)
             || !receipt.installation.complete()
@@ -204,7 +205,8 @@ impl Host<'_> {
                 openrc: installation.openrc_markers(self.user),
                 installation,
             },
-        )
+        )?;
+        crate::install::mark_live(self.user, &installation.generation)
     }
 
     pub(super) fn reject(&self, fingerprint: &str) -> Result<()> {

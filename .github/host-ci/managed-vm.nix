@@ -8,6 +8,7 @@ let
   pkgs = source.inputs.nixpkgs.legacyPackages.${system};
   inherit (pkgs) lib;
   rotated = /. + builtins.getEnv "SAFIX_DELIVERY";
+  original = /. + builtins.getEnv "SAFIX_ORIGINAL";
   later = /. + builtins.getEnv "SAFIX_LATER";
   meanwhile = /. + builtins.getEnv "SAFIX_MEANWHILE";
 in
@@ -23,10 +24,14 @@ pkgs.testers.runNixOSTest {
     environment.systemPackages = [
       pkgs.age
       pkgs.jq
+      pkgs.e2fsprogs
       settings.safix.installer.package
     ];
     safix.updates.url = lib.mkForce null;
     safix.installer.useSystemdActivation = true;
+    specialisation.offline.configuration = {
+      safix.updates.enable = lib.mkForce false;
+    };
     specialisation.earlier.configuration = {
       safix.lib = lib.mkForce (reviewed "SAFIX_PREVIOUS");
     };
@@ -35,6 +40,7 @@ pkgs.testers.runNixOSTest {
     };
   };
   testScript = ''
+    from datetime import timedelta
     import os
 
     def verify(name, bundle):
@@ -46,6 +52,30 @@ pkgs.testers.runNixOSTest {
             verify(name, "${rotated}")
         machine.succeed("test -s /run/safix/env", timeout=10)
 
+    def boot_without_writes(channel):
+        for mode in ("readonly", "full"):
+            machine.succeed(f"""unshare --mount sh -eu <<'EOF'
+    state=/var/lib/safix
+    if test {mode} = readonly; then
+        mount --bind $state $state
+        mount -o remount,bind,ro $state
+    else
+        truncate -s 32M /tmp/state.img
+        mkfs.ext4 -qF -d $state /tmp/state.img
+        mount -o loop /tmp/state.img $state
+        chmod 700 $state
+        dd if=/dev/zero of=$state/fill bs=4096 count=8192 status=none || :
+    fi
+    if echo x >$state/probe; then exit 1; fi
+    unlink /run/safix
+    /etc/safix-test-install
+    test -s /run/safix/token
+    EOF""", timeout=45)
+            if channel:
+                installed()
+            else:
+                verify("token", "${original}")
+
     machine.start()
     machine.wait_for_unit("multi-user.target", timeout=120)
     machine.fail("test -e /run/safix/token", timeout=10)
@@ -56,10 +86,11 @@ pkgs.testers.runNixOSTest {
     machine.succeed("/run/booted-system/bin/switch-to-configuration test >&2", timeout=90)
     installed()
     machine.execute("poweroff", check_return=False, check_output=False, timeout=20)
-    machine.wait_for_shutdown(timeout=60)
+    machine.wait_for_shutdown(timeout=timedelta(seconds=60))
     machine.start()
     machine.wait_for_unit("safix-install-secrets.service", timeout=120)
     installed()
+    boot_without_writes(True)
     machine.succeed("safix host update --from ${later}", timeout=45)
     verify("later", "${later}")
     machine.succeed("/run/booted-system/specialisation/back/bin/switch-to-configuration test >&2", timeout=90)
@@ -74,5 +105,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("printf x >> /var/lib/safix/managed.json", timeout=10)
     machine.fail("systemctl restart safix-install-secrets.service", timeout=45)
     machine.succeed("journalctl -b -u safix-install-secrets | grep -F 'damaged managed state'", timeout=10)
+    machine.succeed("/run/booted-system/specialisation/offline/bin/switch-to-configuration test >&2", timeout=90)
+    boot_without_writes(False)
   '';
 }

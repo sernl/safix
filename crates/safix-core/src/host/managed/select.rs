@@ -89,7 +89,8 @@ fn bind(
     let Some(source) = selected.sources.get(key) else {
         return false;
     };
-    if !source.uses.iter().any(|e| compatible(local, e))
+    if !selected.lineage.tip.statements.contains_key(key)
+        || !source.uses.iter().any(|e| compatible(local, e))
         || !selected.documents.contains_key(&source.digest)
     {
         return false;
@@ -110,7 +111,7 @@ fn bind(
 pub(super) fn project(
     local: &mut Manifest,
     base: &Bundle,
-    selected: &mut Selection,
+    selected: &Selection,
     state: &State,
 ) -> Result<Notice> {
     let target = local.report.as_mut().ok_or_else(invalid)?;
@@ -131,7 +132,6 @@ pub(super) fn project(
     };
     notice.early(base, selected)?;
     let mut withheld = BTreeSet::new();
-    let mut installed = BTreeSet::new();
     for entry in &mut local.secrets {
         let key = entry
             .sops_file
@@ -141,13 +141,11 @@ pub(super) fn project(
             .ok_or_else(invalid)?
             .to_owned();
         if bind(entry, &key, selected, state, &mut notice) {
-            installed.insert(entry.sops_file.to_str().ok_or_else(invalid)?.to_owned());
             target.bindings.insert(entry.name.clone(), key);
         } else {
             withheld.insert(entry.name.clone());
         }
     }
-    selected.retain_installed(installed);
     if !withheld.is_empty() {
         local
             .secrets

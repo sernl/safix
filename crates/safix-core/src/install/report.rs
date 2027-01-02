@@ -22,6 +22,8 @@ pub struct Target {
     pub(crate) bindings: BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) synchronous: bool,
+    #[serde(skip)]
+    pub(crate) commit_selection: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,7 +62,41 @@ fn save(path: &Path, evidence: &impl Serialize) -> Result<()> {
         .map_err(|e| unwritable(path, e))
 }
 
-pub(crate) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()> {
+fn live_path(user: bool) -> Result<PathBuf> {
+    Ok(directory(user)?.join("standalone.live"))
+}
+
+pub(crate) fn invalidate_live(user: bool) -> Result<()> {
+    let root = directory(user)?;
+    if root.try_exists().map_err(|e| unwritable(&root, e))? {
+        check_directory(&root)?;
+        let path = live_path(user)?;
+        match fs::remove_file(&path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(unwritable(&path, e)),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn mark_live(user: bool, generation: &str) -> Result<()> {
+    ensure_directory(user)?;
+    save(&live_path(user)?, &(1, generation))
+}
+
+pub(crate) fn live(user: bool, generation: &str) -> bool {
+    let Ok(root) = directory(user) else {
+        return false;
+    };
+    check_directory(&root).is_ok()
+        && fs::read(root.join("standalone.live"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<(u32, String)>(&bytes).ok())
+            .is_some_and(|(version, id)| version == 1 && id == generation)
+}
+
+fn ensure_directory(user: bool) -> Result<PathBuf> {
     let root = directory(user)?;
     if !root.try_exists().map_err(|e| unwritable(&root, e))? {
         fs::DirBuilder::new()
@@ -69,6 +105,11 @@ pub(crate) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()
             .map_err(|e| unwritable(&root, e))?;
     }
     check_directory(&root)?;
+    Ok(root)
+}
+
+pub(crate) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()> {
+    let root = ensure_directory(user)?;
     let path = root.join("latest.attempt");
     save(&path, &Attempt::new("pending")?)?;
     let result = run();
@@ -168,7 +209,7 @@ pub(super) fn record(
             installation,
         },
     )?;
-    if target.updates.is_some() {
+    if target.commit_selection {
         crate::host::managed::commit()?;
     }
     Ok(())
