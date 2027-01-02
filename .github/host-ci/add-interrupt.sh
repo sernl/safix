@@ -251,7 +251,6 @@ held_by = "alice"
 held_by = "alice"
 EOF
     git commit -qam 'Declare service credential'
-    timeout 60 python3 "$work/review" safix sign --declarations
     head -c 24 /dev/urandom | base64 | tr -d '\n' | safix set alice token
     cat >> safix.toml <<'EOF'
 type = "hex"
