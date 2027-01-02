@@ -61,14 +61,15 @@ impl Client {
             .as_array()
             .unwrap()
             .iter()
-            .any(|i| i["title"] == self.title);
-        let (mut writer, mut item) = if found {
+            .find(|i| i["title"] == self.title);
+        let (mut writer, mut item) = if let Some(row) = found {
+            let id = row["id"].as_str().unwrap();
             (
-                self.command(&["item", "edit", &self.title, "--vault", &self.vault]),
+                self.command(&["item", "edit", id, "--vault", &self.vault]),
                 self.get(&[
                     "item",
                     "get",
-                    &self.title,
+                    id,
                     "--vault",
                     &self.vault,
                     "--format",
@@ -267,6 +268,7 @@ pub fn matrix(target: &'static str, live: bool) {
             let calls = fixture.onepassword_recorded("argv");
             for verb in [
                 "whoami",
+                "item get item-id-",
                 "vault list",
                 "item list",
                 "item get",
@@ -274,6 +276,13 @@ pub fn matrix(target: &'static str, live: bool) {
                 "item edit",
             ] {
                 let count = calls.iter().filter(|call| call.starts_with(verb)).count();
+                if verb == "item get" {
+                    let by_id = calls
+                        .iter()
+                        .filter(|call| call.starts_with("item get item-id-"))
+                        .count();
+                    println!("OP_CALLS item get by title: {}", count - by_id);
+                }
                 println!("OP_CALLS {verb}: {count}");
             }
         }

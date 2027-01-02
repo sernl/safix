@@ -473,12 +473,13 @@ fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
     let mut login = item("pushed", "old");
     login["version"] = json!(1);
     fixture.onepassword_seed_item(VAULT, "pushed", &login);
-    for (fault, reason) in [
-        ("limit", "reported reset"),
-        ("change", "changed after it was read"),
+    for (variable, fault, reason) in [
+        ("SAFIX_OP_STUB_READ", "limit", "reported reset"),
+        ("SAFIX_OP_STUB_UNKNOWN_ITEM", "yes", "no longer available"),
+        ("SAFIX_OP_STUB_READ", "change", "changed after it was read"),
     ] {
         let mut extra = fixture.onepassword_env();
-        extra.push(("SAFIX_OP_STUB_READ".into(), fault.into()));
+        extra.push((variable.into(), fault.into()));
         let run = fixture
             .run_env(&["sync", "1password", "push"], None, &borrowed(&extra))
             .expect_refusal(reason);
@@ -1027,12 +1028,12 @@ fn an_item_no_mapping_declares_is_reported_and_never_removed() {
     run.silent_about("other-vault/pushed is in a declared vault");
     run.silent_about("fixture-vault/pushed is in a declared vault");
 
-    // The read is scoped to the mapped item rather than to the vault: every
-    // `item get` names the ID of the mapped item.
+    // Neither vault held the mapped title when listed. Absence and read-back
+    // after creation must both resolve only this title in the intended vault.
     let argv = fixture.onepassword_recorded("argv");
     for line in argv.iter().filter(|line| line.contains("item get")) {
         assert!(
-            line.contains("item get item-id-pushed"),
+            line.contains("item get pushed --vault "),
             "a read asked for something other than the mapped item: {line}"
         );
     }

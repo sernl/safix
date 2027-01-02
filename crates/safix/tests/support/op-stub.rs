@@ -35,7 +35,7 @@
 //!   [{ id, type, purpose, label, value }] }`, with `--reveal` turning a
 //!   concealed field's placeholder into its value.
 //! - `op item create --vault <v> --category login --title <t> -` and
-//!   `op item edit <t> --vault <v> -` take the whole item as one JSON object on
+//!   `op item edit <id> --vault <v>` take the whole item as one JSON object on
 //!   standard input.
 //! - `op item list --vault <vault> --format json` prints one object per item.
 //! - `--account <shorthand>` selects the account and precedes the verb.
