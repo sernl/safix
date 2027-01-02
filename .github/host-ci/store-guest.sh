@@ -24,13 +24,16 @@ esac
 safix --version
 sops --version --disable-version-check
 age --version
-bash "$root/store-mapping.sh" toml
+deadline=timeout
+if [[ $1 == macos ]]; then deadline=gtimeout; fi
+"$deadline" -k 5 120 bash "$root/store-mapping.sh" toml
 failed=0
 rows=$(mktemp)
 trap 'rm -f "$rows"' EXIT
 probe() {
     local suite=$1 test=${2:-supported_store_contract}
-    if ! "$root/$suite" "$test" --exact --nocapture --test-threads=1 | grep '^STORE' >> "$rows"; then
+    echo "checking $suite $test on $platform"
+    if ! "$deadline" -k 5 120 "$root/$suite" "$test" --exact --nocapture --test-threads=1 | grep '^STORE' >> "$rows"; then
         echo "failed $1 $test on $platform"
         failed=1
     fi

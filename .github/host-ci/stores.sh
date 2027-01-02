@@ -26,7 +26,7 @@ cargo test --locked --no-run -p safix "${args[@]}" --message-format=json |
     done
 if [[ $(uname) == Darwin ]]; then
     export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOMEBREW_NO_AUTO_UPDATE=1
-    brew install age pass gopass sops openbao jq
+    brew install age pass gopass sops openbao jq coreutils
     brew install --cask keepassxc
     export PATH="/Applications/KeePassXC.app/Contents/MacOS:$PATH"
     export SAFIX_TEST_DISK_STAGING=1
