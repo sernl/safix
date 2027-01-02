@@ -31,6 +31,31 @@ The managed Linux and Mac runs both checked that the working generator committed
 
 At `3694720a`, run 53276078983 passed clippy, treefmt, compatibility, both consumption checks, declaration file agreement, Secret Service CLI and integration tests.
 The Secret Service test blocked publication, then checked that retrying published to a real keyring without rotating again.
+## Before 1.0: reboot a disposable Mac
+
+Run both trials below on standalone macOS and again on nix-darwin, never on a production machine.
+Use a separate controller, one SSH target `web` and a test service that accepts both logins, counts retirement requests and checks each login without printing it.
+Disable scheduled rotations for the trial.
+Use a due `alice/token` with automatic retirement and a wait long enough to reboot.
+Start each trial with a fresh rotation: `safix rotate --due --yes --deploy --json`.
+Rebuild nix-darwin if requested and repeat until safix reports a retirement deadline.
+Check both logins and note the deadline, request count, `sysctl -n kern.bootsessionuuid` and the target entry's digest and `evidence` in `sudo safix host status --json` on the Mac.
+
+1. **Clean boot.** Restart the Mac without switching configurations or deploying.
+   Require a different boot UUID, a fresh `installation.generation`, the same ciphertext digest, successful service actions and a working client.
+   Standalone must keep the entry's `since` and the deadline.
+   On nix-darwin `since` must change, the first retry must refuse and the next must set a fresh deadline.
+   Run the same command after the applicable deadline and require one retirement request, only the new login working and no open rotation.
+2. **Installer absent.** Before reboot, run `sudo launchctl disable system/org.safix.install` on standalone or `sudo launchctl disable system/org.nixos.safix-install-secrets` on nix-darwin.
+   After the boot UUID changes, require `installation: null` and `lastAttempt: null`.
+   After the original deadline, retry on the controller: require refusal naming `web`, no retirement request and both logins working.
+   Restore the job with `sudo launchctl enable` and the same service target, then reboot and check the client.
+   Require fresh evidence and a new full wait before retiring as in the first trial.
+
+Stop at the first mismatch, restore any disabled job and keep both logins available.
+Do not force retirement or edit receipts to continue.
+Record the revision, macOS version, installation mode, boot changes, deadlines, outcomes and retirement counts, never credentials.
+
 
 ## Model
 
