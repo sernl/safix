@@ -42,7 +42,11 @@ impl Backup {
             .find(|p| p.is_dir())
             .ok_or_else(|| invalid("cannot find the parent directory"))?
             .to_owned();
-        Ok(Self { path, bytes, floor })
+        Ok(Self {
+            path,
+            contents,
+            floor,
+        })
     }
 
     fn restore(self) -> Result<()> {

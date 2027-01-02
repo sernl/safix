@@ -187,6 +187,22 @@ impl Target {
         self.project.is_some()
     }
 
+    pub(crate) fn preview(&self, workspace: &Workspace, edited: &str) -> Result<Workspace> {
+        let mut view = fresh(workspace);
+        if let Some(root) = &self.project {
+            let mut files = merge::files(root, workspace.root())?;
+            let file = files
+                .iter_mut()
+                .find(|f| f.file == self.relative)
+                .ok_or_else(|| invalid(&self.relative, "no longer part of this project"))?;
+            *file = crate::declaration_file::parse::parse_named(edited, &self.relative)?;
+            if workspace.resolved_without_nix() {
+                view.use_projection(crate::declaration_file::resolve(&merge::merge(files)?)?);
+            }
+        }
+        Ok(view)
+    }
+
     pub(crate) fn create(
         workspace: &Workspace,
         user: &str,

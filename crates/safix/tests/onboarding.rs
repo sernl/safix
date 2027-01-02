@@ -80,7 +80,13 @@ fn add_preserves_comments_in_inline_and_dotted_profiles() {
         let (header, _) = original.split_once("[profiles.default]").unwrap();
         f.write("safix.toml", &format!("{profile}{header}"));
         f.git(&["commit", "-qam", "use another layout"]);
-        let args = ["add", "new", "--description", "quotes \" and #", "--no-value"];
+        let args = [
+            "add",
+            "new",
+            "--description",
+            "quotes \" and #",
+            "--no-value",
+        ];
         f.run_env(&args, None, &[NO_NIX]).expect_success("declare");
         let after = f.read("safix.toml");
         assert!(after.contains("# keep\r\n"));
@@ -96,19 +102,39 @@ fn add_combines_generation_grants_rotation_and_profile() {
     let text = format!(
         "{}\n[users.bob]\nrecipient = {:?}\n[rotation.weekly]\nevery = '7d'\n\
          [machines.web]\npending = true\n[profiles.production]\n",
-        f.read("safix.toml"), f.bob
+        f.read("safix.toml"),
+        f.bob
     );
     f.write("safix.toml", &text);
     f.git(&["commit", "-qam", "declare readers"]);
     let args = [
-        "add", "alice", "SECRET", "--type", "hex", "--option", "bytes=13",
-        "--share-with", "bob", "--machine", "web", "--rotation", "weekly",
-        "--description", "sample", "--profile", "production",
+        "add",
+        "alice",
+        "SECRET",
+        "--type",
+        "hex",
+        "--option",
+        "bytes=13",
+        "--share-with",
+        "bob",
+        "--machine",
+        "web",
+        "--rotation",
+        "weekly",
+        "--description",
+        "sample",
+        "--profile",
+        "production",
     ];
     f.run_env(&args, None, &[NO_NIX]).expect_success("generate");
     let read = |user| {
-        f.run_env(&["--profile", "production", "get", user, "secret"], None, &[NO_NIX])
-            .expect_success("read the grant").stdout
+        f.run_env(
+            &["--profile", "production", "get", user, "secret"],
+            None,
+            &[NO_NIX],
+        )
+        .expect_success("read the grant")
+        .stdout
     };
     let value = read("alice");
     assert_eq!(value.len(), 26);
@@ -128,7 +154,9 @@ fn add_refuses_invalid_settings_without_accepting_a_value() {
         &["--type", "hex", "--option", "bytes=0"],
         &["--public", "pub"],
         &["--type", "age_identity", "--public", "secret"],
-        &["--type", "hex", "--option", "bytes=1", "--option", "bytes=2"],
+        &[
+            "--type", "hex", "--option", "bytes=1", "--option", "bytes=2",
+        ],
         &["--profile", "unknown"],
         &["extra-argument"],
     ] {
@@ -139,6 +167,68 @@ fn add_refuses_invalid_settings_without_accepting_a_value() {
             .silent_about("extra-argument")
             .silent_about("no value read");
         assert_eq!(f.head(), before);
+        assert!(f.status().is_empty());
+    }
+}
+
+#[test]
+fn add_supports_each_generator_and_its_public_output() {
+    let f = empty_project();
+    for kind in safix_core::model::TypedKind::ALL {
+        let ty = kind.as_str();
+        let name = format!("demo_{ty}");
+        let mut args = vec!["add", "alice", &name, "--type", ty];
+        let public = format!("{name}_pub");
+        match ty {
+            "command" => args.extend([
+                "--option",
+                "command=head -c 24 /dev/urandom | base64",
+                "--no-value",
+            ]),
+            "rsa_private_key" => args.extend(["--option", "bits=2048", "--public", &public]),
+            "openpgp_private_key" => {
+                args.extend(["--option", "user_id=alice", "--public", &public])
+            }
+            "ssh_private_key" | "wireguard_private_key" | "jwk_private_key" | "age_identity" => {
+                args.extend(["--public", &public])
+            }
+            "x509_identity" => args.extend([
+                "--option",
+                "san=dns:web.example.invalid,ip:127.0.0.1",
+                "--public",
+                &public,
+                "--no-value",
+            ]),
+            "pkcs12_keystore" => args.extend([
+                "--option",
+                "key=demo_rsa_private_key",
+                "--option",
+                "certificate=demo_x509_identity_pub",
+                "--option",
+                "empty_password=true",
+                "--no-value",
+            ]),
+            "reencoded_private_key" => args.extend([
+                "--option",
+                "key=demo_rsa_private_key",
+                "--option",
+                "format=pkcs8",
+            ]),
+            _ => {}
+        }
+        f.run_env(&args, None, &[NO_NIX]).expect_success(ty);
+        if !args.contains(&"--no-value") {
+            let value = f.run_env(&["get", "alice", &name], None, &[NO_NIX]);
+            assert!(value.succeeded() && !value.stdout.is_empty(), "{ty}");
+            if args.contains(&"--public") {
+                let companion = f.run_env(&["get", "alice", &public], None, &[NO_NIX]);
+                assert!(
+                    companion.succeeded() && !companion.stdout.is_empty(),
+                    "{ty}"
+                );
+                assert!(value.stdout != companion.stdout);
+            }
+        }
         assert!(f.status().is_empty());
     }
 }

@@ -46,6 +46,25 @@ fn invalid(rule: impl Into<String>) -> Error {
     }
 }
 
+fn proposed(
+    entry: &Entry<'_>,
+    target: &edit::Target,
+    original: &str,
+    profile: &str,
+) -> Result<String> {
+    if target.toml() {
+        return entry.toml(original, profile);
+    }
+    let lines = entry.nix();
+    declaration::add_assignments(original, &lines).ok_or_else(|| {
+        let lines = lines.join("\n  flake.safix.");
+        invalid(format!(
+            "in {}, inside the module's attribute set, add:\n  flake.safix.{lines}",
+            target.relative
+        ))
+    })
+}
+
 /// Declare and store one entry. Validate the result before reading the value.
 ///
 /// # Errors
@@ -78,8 +97,19 @@ pub fn run(
     let mut fresh = target.preview(ws, &edited)?;
     transaction::begin(ws, &paths)?;
     let result = (|| {
-        transaction::changing(|| edit::atomic_write(&ws.absolute(&file)?, &edited))?;
-        let mut fresh = edit::fresh(ws);
+        let install = || {
+            transaction::changing(|| {
+                if ws.read_relative(file)?.as_deref() != Some(&original) {
+                    return Err(invalid(
+                        "the declaration changed while preparing the edit; retry",
+                    ));
+                }
+                edit::atomic_write(&ws.absolute(file)?, &edited)
+            })
+        };
+        if !ws.resolved_without_nix() {
+            install()?;
+        }
         let policy = fresh.policy_text()?;
         let placed = fresh.placement_name(&entry.name)?;
         let placement = fresh.resolve(&request.user, &placed)?;
