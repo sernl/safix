@@ -69,6 +69,7 @@ A file used as another store inside either repository is not covered by these si
 The first signature vouches for what is already there.
 It cannot detect an earlier substitution, a dishonest signer or a change to the code you run, including the Nix configuration.
 The clone compares signed versions by digest and ancestry on each branch, not by serial alone.
+During an interrupted addition or removal, readers still enforce the versions the clone already trusts but do not remember newer ones until recovery, since the interrupted edit may be undone.
 A shallow checkout cannot check versions whose parents it lacks.
 A stateless CI job trusts the roster pinned by `SAFIX_TRUSTED_ROSTER` and its signed successors, including any parallel chain from that pin.
 Advance the protected pin after a removal or key change.

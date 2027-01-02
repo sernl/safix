@@ -414,6 +414,8 @@ impl Session {
                 "Signing is required. Compare fingerprints with safix trust or adopt this repository with safix sign --adopt.",
             ));
         }
+        // A verified but not yet committed version may still be rolled back by recovery.
+        let remember = pins.is_none() && crate::service_rotation::edit_notice(ws)?.is_none();
         let bytes = trust::current(ws)?;
         let mut trust = local.unwrap_or_default();
         let roster = trust.accept(ws, &bytes, pins.as_deref(), options.allow_older)?;
@@ -424,7 +426,7 @@ impl Session {
             )));
         }
         let session = Self::snapshot(ws, options, roster, &mut trust, pins.is_none())?;
-        if pins.is_none() {
+        if remember && crate::service_rotation::edit_notice(ws)?.is_none() {
             trust.save(ws)?;
         }
         Ok(Some(session))
@@ -642,6 +644,7 @@ impl Session {
             return Ok(());
         }
         let _lock = self.persist.then(|| trust::lock(ws)).transpose()?;
+        let remember = self.persist && crate::service_rotation::edit_notice(ws)?.is_none();
         let bytes = trust::current(ws)?;
         let local = Trust::load(ws)?;
         // SAFIX_TRUSTED_ROSTER pins the chain. What this clone has seen
@@ -662,7 +665,7 @@ impl Session {
         }
         self.documents
             .load(ws, ws.vault_root(), self, &mut trust, Some(path))?;
-        if self.persist {
+        if remember && crate::service_rotation::edit_notice(ws)?.is_none() {
             trust.save(ws)?;
         }
         Ok(())

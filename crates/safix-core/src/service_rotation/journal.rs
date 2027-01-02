@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -41,6 +41,7 @@ struct Change {
 #[serde(deny_unknown_fields)]
 struct Publication {
     action: Edit,
+    binding: String,
     vault_head: String,
     version: u8,
     declarations: BTreeMap<String, Change>,
@@ -70,6 +71,63 @@ impl Edit {
     }
 }
 
+fn invalid_journal() -> Error {
+    fail(
+        "The private recovery record is damaged or belongs to another checkout. Restore the original record and repeat the interrupted command there.",
+    )
+}
+
+impl Journal {
+    // The directory identity distinguishes two clones at the same revision.
+    // Include the whole operation so a damaged marker cannot suspend trust updates.
+    fn binding(&self, marker: &Path) -> Result<String> {
+        let git = marker.parent().ok_or_else(invalid_journal)?;
+        let meta = fs::symlink_metadata(git).map_err(|_| invalid_journal())?;
+        if !meta.is_dir()
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o022 != 0
+        {
+            return Err(invalid_journal());
+        }
+        let bytes = serde_json::to_vec(&(
+            meta.ino(),
+            fs::canonicalize(git).map_err(|_| invalid_journal())?,
+            self,
+        ))
+        .map_err(|_| invalid_journal())?;
+        Ok(sha256_hex(&bytes))
+    }
+
+    fn read(marker: &Path) -> Result<Option<Self>> {
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        let file = match File::options()
+            .read(true)
+            .custom_flags(i32::from_ne_bytes(flags.bits().to_ne_bytes()))
+            .open(marker)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(invalid_journal()),
+        };
+        let meta = file.metadata().map_err(|_| invalid_journal())?;
+        if !meta.is_file()
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+        {
+            return Err(invalid_journal());
+        }
+        let mut record: Self =
+            serde_json::from_reader(io::BufReader::new(file)).map_err(|_| invalid_journal())?;
+        if let Some(edit) = &mut record.edit {
+            let binding = std::mem::take(&mut edit.binding);
+            if edit.version != 1 || binding != record.binding(marker)? {
+                return Err(invalid_journal());
+            }
+        }
+        Ok(Some(record))
+    }
+}
+
 pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
     let dir = repo.root.join(".git");
     let git = if dir.is_file() {
@@ -77,10 +135,9 @@ pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
     } else {
         dir
     };
-    let Some(bytes) = optional(&git.join("safix-rotation.json"))? else {
+    let Some(record) = Journal::read(&git.join("safix-rotation.json"))? else {
         return Ok(None);
     };
-    let record: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
     Ok(record.edit.map(|p| match p.action {
         Edit::Add(_) => {
             "Interrupted addition. Repeat safix add with the same arguments to recover."
@@ -103,9 +160,7 @@ pub(crate) fn require_finished_edit(ws: &Workspace) -> Result<()> {
 }
 
 fn disk(_: io::Error) -> Error {
-    fail(
-        "Cannot save or sync files. Check space and permissions, then retry in this checkout.",
-    )
+    fail("Cannot save or sync files. Check space and permissions, then retry in this checkout.")
 }
 fn conflict() -> Error {
     fail(
@@ -217,8 +272,7 @@ pub(crate) fn acquire(ws: &Workspace) -> Result<Guard> {
         recovered: None,
     };
     discard_temp(&guard.marker.with_extension("tmp"))?;
-    if let Some(bytes) = optional(&guard.marker)? {
-        let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
+    if let Some(journal) = Journal::read(&guard.marker)? {
         let landed = guard.finish(ws, &journal, &Silent, true)?;
         guard.recovered = journal.edit.map(|p| (p.action, landed));
         if landed {
@@ -249,9 +303,8 @@ impl Guard {
     ) -> Result<()> {
         let result = self.publish_files(ws, progress, files, None, Some((declarations, action)));
         if result.is_err()
-            && let Some(bytes) = optional(&self.marker)?
+            && let Some(journal) = Journal::read(&self.marker)?
         {
-            let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
             if let Some(edit) = &journal.edit
                 && !edit.declarations.is_empty()
             {
@@ -281,6 +334,7 @@ impl Guard {
             .map(|(files, action)| {
                 Ok::<_, Error>(Publication {
                     action,
+                    binding: String::new(),
                     vault_head: repo.git.head_oid(repo.root)?,
                     version: 1,
                     declarations: self::changes(&outer, files)?,
@@ -292,7 +346,7 @@ impl Guard {
         {
             return Err(conflict());
         }
-        let journal = Journal {
+        let mut journal = Journal {
             outer: ws
                 .portable_vault()
                 .map(|path| repo.git.gitlink(ws.root(), path))
@@ -302,6 +356,12 @@ impl Guard {
             finished,
             edit,
         };
+        if journal.edit.is_some() {
+            let binding = journal.binding(&self.marker)?;
+            if let Some(edit) = &mut journal.edit {
+                edit.binding = binding;
+            }
+        }
         let tmp = self.marker.with_extension("tmp");
         let encoded = serde_json::to_vec(&journal).map_err(|_| conflict())?;
         install(
@@ -376,9 +436,6 @@ impl Guard {
         }
         let mut landed = landed.unwrap_or(!recovering);
         if let Some(edit) = &journal.edit {
-            if edit.version != 1 {
-                return Err(conflict());
-            }
             landed = self.finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
         }
         if let Some(path) = ws.portable_vault() {

@@ -583,7 +583,9 @@ fn a_repair_without_a_group_edit_schedules_generated_replacement() -> std::io::R
         .expect_success("replaced")
         .output();
     if before == after {
-        return Err(std::io::Error::other("the generated value was not replaced"));
+        return Err(std::io::Error::other(
+            "the generated value was not replaced",
+        ));
     }
     f.run(&["check"]).expect_success("resolved");
     Ok(())
