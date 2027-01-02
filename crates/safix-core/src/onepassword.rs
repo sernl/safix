@@ -620,7 +620,10 @@ impl Endpoint for OnePassword<'_> {
         }))
     }
 
-    fn check_write(&self, id: &str, _record: &Record) -> Result<()> {
+    fn check_write(&self, id: &str, record: &Record) -> Result<()> {
+        if record.value.as_ref().is_some_and(Secret::is_empty) {
+            return Err(Error::EmptyValue);
+        }
         self.check_remember(id)
     }
 

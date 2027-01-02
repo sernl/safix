@@ -391,6 +391,9 @@ impl Bitwarden {
         memory: Option<&str>,
         existing: Existing,
     ) -> Result<()> {
+        if value.is_empty() {
+            return Err(Error::EmptyValue);
+        }
         let identifier = self.resolve(address)?;
         let claim = self.claims.get(address);
         let folder = match claim {

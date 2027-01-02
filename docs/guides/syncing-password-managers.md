@@ -392,6 +392,8 @@ A failed pre-read synchronisation, since a stale local copy would be compared as
 An absent item under a mode that needs one.
 
 If another client changed the revision after the read, review `safix audit bitwarden` before retrying.
+Bitwarden and 1Password cannot reliably distinguish an empty password from a missing one.
+safix refuses an empty value before sending a write to either client.
 The last refresh and the edit are separate requests, not a server lock.
 
 ### 1password
