@@ -132,6 +132,8 @@ in
               };
               boot.loader.systemd-boot.enable = true;
               environment.systemPackages = [
+                self'.packages.safix
+                pkgs.age
                 pkgs.cryptsetup
                 pkgs.sops
               ];
@@ -242,6 +244,28 @@ in
                   machine.succeed("${specialisations}/withoutCopy/bin/switch-to-configuration test")
                   machine.fail("test -e /run/keys/copied-token")
                   machine.fail("grep -q /run/keys/copied-token /run/safix.d/copies.json")
+
+              with subtest("only a TPM credential can replace an enrolled identity"):
+                  machine.succeed("install -d -m 0700 /var/lib/safix")
+                  seal = "safix host seal-initrd /var/lib/safix/early.cred"
+                  read = "systemd-creds decrypt --name=safix-initrd /var/lib/safix/early.cred - | age-keygen -y"
+                  generated = machine.succeed(seal + " --generate").strip()
+                  assert generated.startswith("age1") and machine.succeed(read).strip() == generated
+                  machine.fail(seal + " </dev/null")
+                  assert machine.succeed(read).strip() == generated
+                  imported = machine.succeed(seal + " <${fixture}/initrd.txt").strip()
+                  assert imported == machine.succeed("age-keygen -y ${fixture}/initrd.txt").strip()
+                  assert imported != generated and machine.succeed(read).strip() == imported
+                  for kind in ("host", "null"):
+                      machine.succeed(
+                          f"systemd-creds encrypt --with-key={kind} --name=safix-initrd "
+                          "${fixture}/initrd.txt /var/lib/safix/other.cred"
+                      )
+                      machine.fail("safix host verify-initrd /var/lib/safix/other.cred")
+                      machine.succeed("rm /var/lib/safix/other.cred")
+                  machine.succeed("safix host verify-initrd /var/lib/safix/early.cred")
+                  machine.succeed("truncate -s 40 /var/lib/safix/early.cred")
+                  machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
 
               with subtest("the initrd key opens the LUKS root and is retired before switching roots"):
                   machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
