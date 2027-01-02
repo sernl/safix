@@ -367,7 +367,9 @@
             ]
             ++ integration.backends;
             env = integration.suiteEnv // {
-              SAFIX_TEST_ROTATION_GUIDE = "${./checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml}";
+              SAFIX_TEST_ROTATION_GUIDE = "${
+                ./checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml
+              }";
             };
             preCheck = ''
               export HOME="$PWD"

@@ -8,6 +8,16 @@ Typed services SHALL exclude script fields.
 Signed rules and definitions SHALL cover options and authority names, not authority values or shipped code.
 Rotation SHALL refuse an identical candidate or a missing current credential without create.
 
+#### Scenario: Rules change
+
+- **WHEN** only the service network grant changes in a signed project
+- **THEN** rotation refuses before running a script until the changed rules are signed
+
+#### Scenario: Ambiguous credential
+
+- **WHEN** two outputs of a generator with a service claim the same role
+- **THEN** both resolvers refuse the declaration
+
 #### Scenario: A pair awaits verification
 
 - **WHEN** a key pair is prepared
@@ -21,6 +31,11 @@ Scripts SHALL receive old and new credentials, named further parts and declared 
 A first creation SHALL omit the old files.
 An authority SHALL be readable, distinct from the credential and free of unfinished rotation.
 
+#### Scenario: A script prints its input
+
+- **WHEN** a script copies any input to both output streams and exits unsuccessfully
+- **THEN** none of the input values appears on either safix stream
+
 #### Scenario: An administrator changes password
 
 - **WHEN** an authority value changes
@@ -32,6 +47,21 @@ Verification SHALL report old, both or new, or none only for a first credential.
 After committing the candidate, rotation SHALL change only on old or create only on none.
 It SHALL promote on new for first creation or single replacement and on both for overlap.
 Only explicit retirement SHALL authorize revocation, and only verified new SHALL discard the previous credential.
+
+#### Scenario: An uncertain answer
+
+- **WHEN** verification times out after a change
+- **THEN** neither value is removed and the refusal names the retry command
+
+#### Scenario: The workstation timer runs during rollout
+
+- **WHEN** a previous credential is retained and the timer runs after the next deadline
+- **THEN** it reports the outstanding retirement, neither replacing nor revoking either credential
+
+#### Scenario: A retirement was interrupted
+
+- **WHEN** retirement was authorized and the service now accepts only the new credential
+- **THEN** a resumed rotation removes the previous ciphertext from live storage without advancing the stamp or revoking again
 
 #### Scenario: First reply lost
 
