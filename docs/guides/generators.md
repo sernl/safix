@@ -579,7 +579,8 @@ Install the distribution's `bubblewrap` package and check as the user who will r
 ```
 
 If that succeeds, do not add a profile.
-On Ubuntu 24.04 a missing permission can block the first rotation before safix saves a candidate.
+Of the two Ubuntu cloud images tested, only 24.04 (bubblewrap 0.9.0-1ubuntu0.3) needed the step below before the first rotation.
+On 26.04 (bubblewrap 0.11.1-1ubuntu0.3) the packaged tool worked without a local profile.
 Ask the administrator to check the AppArmor denial and any existing profile for `/usr/bin/bwrap` first.
 Where there is no profile, the administrator can grant this executable permission to create a user namespace without disabling the system-wide restriction.
 This affects every user of the packaged bubblewrap, not just safix.

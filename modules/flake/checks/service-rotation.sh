@@ -16,12 +16,13 @@ stop() {
 }
 trap 'stop; rm -rf "$work"' EXIT
 cd "$work"
+maria_dir=${3:-$work}
 age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
 admin() {
     if [[ $client == postgresql ]]; then
         psql -X -q -v ON_ERROR_STOP=1 -h "$work" -p "$port" -U alice -d postgres
     else
-        mariadb --no-defaults --socket="$work/sql.sock" --user="$(id -un)"
+        mariadb --no-defaults --socket="$maria_dir/sql.sock" --user="$(id -un)"
     fi
 }
 start() {
@@ -31,9 +32,9 @@ start() {
         postgres -D db -h 127.0.0.1 -p "$port" -k "$work" &
     else
         port=13306
-        mariadb-install-db --no-defaults --skip-test-db --auth-root-socket-user="$(id -un)" --datadir="$work/maria" >/dev/null
+        mariadb-install-db --no-defaults --skip-test-db --auth-root-socket-user="$(id -un)" --datadir="$maria_dir/maria" >/dev/null
         mariadbd --no-defaults --skip-name-resolve --skip-log-bin --port="$port" --bind-address=127.0.0.1 \
-            --datadir="$work/maria" --socket="$work/sql.sock" --pid-file="$work/sql.pid" &
+            --datadir="$maria_dir/maria" --socket="$maria_dir/sql.sock" --pid-file="$maria_dir/sql.pid" &
     fi
     server=$!
     for _ in {1..100}; do

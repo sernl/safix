@@ -24,15 +24,23 @@ readlink -f "$(command -v psql)"
 readlink -f "$(command -v mariadb)"
 [[ $(head -c4 "$(command -v mariadb)") == $'\177ELF' ]]
 action=normal
+server_dir=
 if grep -q '^ID=ubuntu$' /etc/os-release; then
     test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
     if su - tester -c '/usr/bin/bwrap --unshare-user --ro-bind / / -- /usr/bin/true'; then
+        grep -q '^VERSION_CODENAME=resolute$' /etc/os-release
+        server_dir=/var/lib/mysql/safix
+        apt-get install -y --no-install-recommends acl
+        setfacl -m u:tester:--x /var/lib/mysql
+        mkdir "$server_dir"
+        mount -t tmpfs -o size=512M,mode=0700,uid="$(id -u tester)" tmpfs "$server_dir"
         echo 'Distribution permits user namespaces for bwrap'
     else
+        grep -q '^VERSION_CODENAME=noble$' /etc/os-release
         action=ubuntu
     fi
 fi
-su - tester -c "PATH=$PATH:/usr/sbin bash service-rotation.sh /dev/shm $action"
+su - tester -c "PATH=$PATH:/usr/sbin bash service-rotation.sh /dev/shm $action $server_dir"
 if [[ $action == ubuntu ]]; then
     test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
 fi
