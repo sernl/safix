@@ -1272,10 +1272,27 @@ let
             invalid file at "`expires` needs a calendar date: YYYY-MM-DD";
         automaticRetirement = optional d "automatic_retirement" (
           v:
-          if builtins.isAttrs v && builtins.attrNames v == [ "after" ] && validInterval v.after then
-            v
+          if !builtins.isAttrs v || (v.machine_stores_only or false) != true then
+            invalid file at
+              "machine_stores_only = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+          else if
+            (builtins.removeAttrs v [
+              "after"
+              "machine_stores_only"
+              "readers_reopen_file"
+            ]) != { }
+            || !(v ? after)
+            || !validInterval v.after
+            || !builtins.isBool (v.readers_reopen_file or false)
+          then
+            invalid file at
+              "automatic_retirement takes after (a positive interval such as 24h), machine_stores_only and optionally readers_reopen_file"
           else
-            invalid file at "`automatic_retirement` needs only `after`, a positive interval such as 24h"
+            {
+              inherit (v) after;
+              machineStoresOnly = true;
+              readersReopenFile = v.readers_reopen_file or false;
+            }
         );
         mode = str "mode";
         path = str "path";

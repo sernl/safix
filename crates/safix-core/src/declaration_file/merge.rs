@@ -65,7 +65,7 @@ pub(crate) struct Storing {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) expires: Option<String>,
-    pub(crate) retirement: Option<u64>,
+    pub(crate) retirement: Option<crate::model::AutomaticRetirement>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,

@@ -309,6 +309,18 @@ pub struct Service {
     pub runtime_inputs: Vec<String>,
 }
 
+/// Conditions for retiring a previous credential without operator approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AutomaticRetirement {
+    /// Minimum duration of continuous confirmation.
+    pub after_seconds: u64,
+    /// No personal installation, get or run depends on the credential.
+    pub machine_stores_only: bool,
+    /// Every reader opens the current file on use instead of caching it.
+    pub readers_reopen_file: bool,
+}
+
 /// What mints an entry's value, as data rather than as a derivation.
 ///
 /// The whole generator travels inside the placement map, because the command
@@ -345,8 +357,8 @@ pub struct Generator {
     /// How to rotate an existing credential at its service.
     pub service: Option<Service>,
     /// Required continuous confirmation interval before automatic retirement.
-    #[serde(rename = "automaticRetirementSeconds")]
-    pub automatic_retirement_seconds: Option<u64>,
+    #[serde(rename = "automaticRetirement")]
+    pub automatic_retirement: Option<AutomaticRetirement>,
     /// The shell fragment that produces the value.
     pub script: String,
     /// Whether every entry this generator writes is shared.

@@ -179,7 +179,7 @@ pub(crate) struct Declaration {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) expires: Option<String>,
-    pub(crate) retirement: Option<u64>,
+    pub(crate) retirement: Option<crate::model::AutomaticRetirement>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -990,12 +990,24 @@ impl Reader<'_> {
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
             "automatic_retirement" => {
                 let fields = self.table(item, at)?;
-                let seconds = fields.get("after").and_then(Item::as_str)
-                    .filter(|_| fields.len() == 1)
+                if fields.get("machine_stores_only").and_then(Item::as_bool) != Some(true) {
+                    return Err(self.invalid(at, "machine_stores_only = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."));
+                }
+                let readers_reopen_file = fields
+                    .get("readers_reopen_file")
+                    .map(|v| self.flag(v, at, "readers_reopen_file"))
+                    .transpose()?
+                    .unwrap_or(false);
+                let after_seconds = fields.get("after").and_then(Item::as_str)
+                    .filter(|_| fields.len() == 2 + usize::from(fields.contains_key("readers_reopen_file")))
                     .and_then(super::resolve::interval_seconds)
                     .and_then(|s| u64::try_from(s).ok())
-                    .ok_or_else(|| self.invalid(at, "`automatic_retirement` needs only `after`, a positive interval such as 24h"))?;
-                declaration.retirement = Some(seconds);
+                    .ok_or_else(|| self.invalid(at, "automatic_retirement takes after (a positive interval such as 24h), machine_stores_only and optionally readers_reopen_file"))?;
+                declaration.retirement = Some(crate::model::AutomaticRetirement {
+                    after_seconds,
+                    machine_stores_only: true,
+                    readers_reopen_file,
+                });
             }
             "expires" => {
                 let date = self.string(item, at, key)?;

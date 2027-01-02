@@ -73,7 +73,7 @@ pub(crate) struct Entry {
     pub(crate) path: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) expires: Option<String>,
-    pub(crate) retirement: Option<u64>,
+    pub(crate) retirement: Option<crate::model::AutomaticRetirement>,
     pub(crate) shared: bool,
     pub(crate) recoverable_by: Vec<String>,
     pub(crate) needed_for: String,
@@ -97,6 +97,7 @@ pub(crate) struct Person {
     pub(crate) private: BTreeMap<String, Entry>,
     /// Grantee to the names granted to them.
     pub(crate) shared_with: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) personal_scopes: BTreeMap<String, super::fleet::Scope>,
 }
 
 /// The registry the resolver reads.
@@ -228,6 +229,16 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
                     recovery: user.recovery.clone(),
                     escrowed_to: user.escrowed_to.clone(),
                     managed_by: user.managed_by.clone(),
+                    personal_scopes: user
+                        .per_host
+                        .iter()
+                        .map(|(host, scope)| (format!("per_host.{host}"), scope.clone()))
+                        .chain(
+                            user.per_tag
+                                .iter()
+                                .map(|(tag, scope)| (format!("per_tag.{tag}"), scope.clone())),
+                        )
+                        .collect(),
                     ..Person::default()
                 },
             )

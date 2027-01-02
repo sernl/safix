@@ -265,7 +265,7 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
             headline(
                 out,
                 &format!(
-                    "{user}/{name} expired on {expires} UTC. Replace it with safix set {user} {name} and update expires."
+                    "{user}/{name} expired on {expires} UTC. Replace it with safix set {user} {name} and update expires. Setting the value does not move the expiry date."
                 ),
             );
         }

@@ -1278,7 +1278,11 @@ let
                   entry.generator
               )
               // lib.optionalAttrs ((entry.automaticRetirement or null) != null) {
-                automaticRetirementSeconds = rotationSeconds entry.automaticRetirement.after;
+                automaticRetirement = {
+                  afterSeconds = rotationSeconds entry.automaticRetirement.after;
+                  inherit (entry.automaticRetirement) machineStoresOnly;
+                  readersReopenFile = entry.automaticRetirement.readersReopenFile or false;
+                };
               }
               // {
                 # Derived rather than authored, and true only when every entry
@@ -3094,6 +3098,53 @@ let
       #
       # A carried name the catalogue does not have is no custody violation: looking
       # the entry up is what refuses it, so it is left to that refusal.
+      retirementErrors =
+        owner: name: entry: machinesIn:
+        let
+          policy = entry.automaticRetirement;
+          personal =
+            user:
+            let
+              profile = r.users.${user};
+              hasEntry = owner == user || (inboundFor r user).${name}.owner or null == owner;
+              scopeErrors =
+                axis:
+                lib.concatLists (
+                  lib.mapAttrsToList (
+                    host: scope:
+                    lib.optional
+                      (
+                        (scope.force or { }) ? ${name}
+                        || ((hasEntry || (scope.add or { }) ? ${name}) && !((scope.omit or { }) ? ${name}))
+                      )
+                      "${owner}/${name}: machineStoresOnly conflicts with users.${user}.${axis}.${host}. Use safix rotate --retire instead."
+                  ) (profile.${axis} or { })
+                );
+            in
+            scopeErrors "perHost" ++ scopeErrors "perTag";
+          active = item: (item.restartUnits or [ ]) != [ ] || (item.reloadUnits or [ ]) != [ ];
+          checkMachine =
+            machine:
+            let
+              host = r.machines.${machine};
+              sources = builtins.attrNames (
+                lib.filterAttrs (_: src: src.owner == owner && src.name == name) (inboundFor r machine)
+              );
+              conversions = lib.filterAttrs (_: c: builtins.elem c.from sources) (host.convertedSecrets or { });
+              references =
+                t: lib.any (n: lib.hasInfix "<safix:${n}>" t.content) (sources ++ builtins.attrNames conversions);
+              units =
+                active entry
+                || lib.any active (builtins.attrValues conversions)
+                || lib.any (t: active t && references t) (builtins.attrValues (host.templates or { }));
+            in
+            lib.optional (units == (policy.readersReopenFile or false))
+              "${owner}/${name} on ${machine}: set readersReopenFile = true only where no restart or reload is declared and every reader reopens the file. Otherwise use safix rotate --retire.";
+        in
+        lib.optional ((policy.machineStoresOnly or false) != true)
+          "${owner}/${name}: machineStoresOnly = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+        ++ lib.concatMap personal names
+        ++ lib.concatMap checkMachine machinesIn;
       intermediaryReachesMachine =
         let
           declared = owner: name: r.users.${owner}.private ? ${name} || r.catalogue ? ${name};
@@ -3122,6 +3173,9 @@ let
                   && (machinesIn == [ ] || (entry.generator.service.retire or null) == null)
                 )
                 "${owner}/${name}: automaticRetirement needs generator.service.retire and at least one installing machine"
+            ++ lib.optionals ((entry.automaticRetirement or null) != null) (
+              retirementErrors owner name entry machinesIn
+            )
           ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
         ) names;
       baseErrors =
@@ -3552,7 +3606,9 @@ let
             # audience, so both parties derive the same file.
             owner = sources.${name}.owner or user;
           in
-          if isShared r user name && !(profile.carries ? ${name}) then
+          if (entry.automaticRetirement or null) != null then
+            throw "safix placement: machineStoresOnly excludes the personal installation of ${owner}/${name} for ${user} on ${hostname}. Use safix rotate --retire instead."
+          else if isShared r user name && !(profile.carries ? ${name}) then
             throw "safix placement: flake.safix.users.${user} resolves '${name}' on '${hostname}' through a perHost or perTag selection, but flake.safix.catalogue.${name} is shared and derives its audience from carries; one file serves every host, so a host-scoped selection would leave them reading a file they are not encrypted to. Name it in flake.safix.users.${user}.carries instead, and use perHost/perTag omit where a host should not resolve it"
           else if entry.sopsFile != null then
             throw "safix placement: flake.safix.users.${user} resolves '${name}' with a sopsFile of its own, but safix derives every entry's file from its audience; drop it and widen the audience through flake.safix.users.${owner}.sharedWith instead"

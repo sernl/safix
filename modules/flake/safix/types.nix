@@ -699,6 +699,18 @@ let
         type = lib.types.nullOr (
           lib.types.submodule {
             options.after = lib.mkOption { type = rotationInterval; };
+            options.machineStoresOnly = lib.mkOption {
+              type = lib.types.addCheck lib.types.bool (
+                v:
+                lib.assertMsg v "machineStoresOnly = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+              );
+              description = "Promise that no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire.";
+            };
+            options.readersReopenFile = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Promise that every reader reopens the current file on use. Only for entries without unit actions.";
+            };
           }
         );
         default = null;

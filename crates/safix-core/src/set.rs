@@ -219,6 +219,16 @@ pub fn run_committing(
     if workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
     }
+    if let Some(date) = &placement.expires
+        && stamps::expiration(date).is_some_and(|expiry| expiry <= stamps::now())
+    {
+        note(
+            progress,
+            &format!(
+                "{user}/{name} is still expired until you update expires (currently {date} UTC)."
+            ),
+        );
+    }
     Ok(0)
 }
 

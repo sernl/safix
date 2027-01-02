@@ -1451,7 +1451,8 @@ fn levels() -> Vec<Level> {
                 ("expires", "expires = '2028-02-29'".to_owned()),
                 (
                     "automatic_retirement",
-                    "automatic_retirement = { after = '12h' }".to_owned(),
+                    "automatic_retirement = { after = '12h', machine_stores_only = true }"
+                        .to_owned(),
                 ),
                 ("mode", "mode = \"0400\"".to_owned()),
                 ("owner", "owner = \"root\"".to_owned()),

@@ -111,7 +111,7 @@ impl<'a> Credential<'a> {
         if open.is_none() {
             return Ok(());
         }
-        let Some(after) = generator.automatic_retirement_seconds else {
+        let Some(policy) = generator.automatic_retirement else {
             let next = format!("safix rotate --retire {} {}", self.user, self.name);
             note(
                 self.progress,
@@ -131,7 +131,7 @@ impl<'a> Credential<'a> {
             .as_ref()
             .filter(|old| old.definition == definition && old.machines == receipt)
             .and_then(|old| old.since);
-        let until = since.unwrap_or(now).saturating_add(after);
+        let until = since.unwrap_or(now).saturating_add(policy.after_seconds);
         if since.is_none() {
             self.record(Intent::Confirm(Confirmation {
                 since: Some(now),

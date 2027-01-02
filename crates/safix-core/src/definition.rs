@@ -164,11 +164,21 @@ fn canonical(record: &Generator) -> String {
     // in common with them and not with a list of tool names.
     field(&mut out, "network", if record.network { "1" } else { "0" });
     if let Some(service) = &record.service {
-        if let Some(after) = record.automatic_retirement_seconds {
+        if let Some(policy) = record.automatic_retirement {
             field(
                 &mut out,
                 "service.automaticRetirementSeconds",
-                &after.to_string(),
+                &policy.after_seconds.to_string(),
+            );
+            field(
+                &mut out,
+                "service.machineStoresOnly",
+                if policy.machine_stores_only { "1" } else { "0" },
+            );
+            field(
+                &mut out,
+                "service.readersReopenFile",
+                if policy.readers_reopen_file { "1" } else { "0" },
             );
         }
         field(&mut out, "service.verify", &service.verify);

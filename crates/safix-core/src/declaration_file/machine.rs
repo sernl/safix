@@ -171,6 +171,27 @@ impl Conversion {
     }
 }
 impl Machine {
+    pub(super) fn requires_action(&self, output: &str) -> bool {
+        let active =
+            |restart: &[String], reload: &[String]| !restart.is_empty() || !reload.is_empty();
+        let converted = |name: &str| {
+            self.converted_secrets
+                .get(name)
+                .is_some_and(|c| c.from == output)
+        };
+        self.converted_secrets
+            .values()
+            .any(|c| c.from == output && active(&c.restart_units, &c.reload_units))
+            || self.templates.values().any(|t| {
+                active(&t.restart_units, &t.reload_units)
+                    && t.content
+                        .split("<safix:")
+                        .skip(1)
+                        .filter_map(|part| part.split_once('>'))
+                        .any(|(name, _)| name == output || converted(name))
+            })
+    }
+
     pub(super) fn validate(&self, refuse: &Refuse<'_>, at: &str) -> Result<()> {
         let id = &self.identity;
         if id
@@ -394,6 +415,9 @@ impl Selection<'_> {
                 .own_entry(owner, n)
                 .or_else(|| r.catalogue.get(n))
                 .ok_or_else(|| self.refuse.at(n, "scope names no catalogue entry"))?;
+            if entry.retirement.is_some() {
+                return Err(self.refuse.at(n, format!("machine_stores_only excludes the personal installation of {owner}/{n} for {name} on {machine}. Use safix rotate --retire instead.")));
+            }
             if entry.owner.is_some() || entry.group.is_some() || entry.needed_for != "services" {
                 return Err(self.refuse.at(
                     n,

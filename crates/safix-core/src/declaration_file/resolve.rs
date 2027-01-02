@@ -573,11 +573,53 @@ fn recovery_key_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<(
 }
 
 /// The rules of `violationsIn` about entries and files, in its order.
+fn retirement_consumers(
+    refuse: &Refuse<'_>,
+    registry: &Registry,
+    owner: &str,
+    name: &String,
+    reopen: bool,
+) -> Result<()> {
+    for (user, person) in &registry.users {
+        for (at, scope) in &person.personal_scopes {
+            if scope.force.contains_key(name)
+                || (!scope.omit.contains_key(name)
+                    && (scope.add.contains_key(name)
+                        || registry
+                            .sources(user)
+                            .get(name)
+                            .is_some_and(|(_, o)| o.as_str() == owner)))
+            {
+                return Err(refuse.at(name, format!("machine_stores_only conflicts with users.{user}.{at}. Use safix rotate --retire instead.")));
+            }
+        }
+    }
+    let entry = registry.own_entry(owner, name).expect("owned entry");
+    for (reference, granted) in &registry.users[owner].shared_with {
+        if !granted.contains(name) {
+            continue;
+        }
+        for (leaf, service) in registry.fleet.routes(reference) {
+            let Some(machine) = registry.fleet.machines.get(leaf) else {
+                continue;
+            };
+            let output = service.map_or_else(|| name.clone(), |s| format!("{s}/{name}"));
+            let units = !entry.restart_units.is_empty()
+                || !entry.reload_units.is_empty()
+                || machine.requires_action(&output);
+            if units == reopen {
+                return Err(refuse.at(name, format!("{leaf}: set readers_reopen_file = true only when no restart or reload is declared and every reader reopens the file. Otherwise use safix rotate --retire.")));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     // entryErrors
     for (owner, name) in registry.owned() {
         if let Some(entry) = registry.own_entry(owner, name)
-            && entry.retirement.is_some()
+            && let Some(policy) = entry.retirement
         {
             let installs = registry.users[owner]
                 .shared_with
@@ -601,6 +643,7 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
             {
                 return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
             }
+            retirement_consumers(refuse, registry, owner, name, policy.readers_reopen_file)?;
         }
         if let Some(entry) = registry.own_entry(owner, name)
             && (entry.format == "binary" || entry.format == "age")
@@ -1209,8 +1252,8 @@ impl Resolved<'_> {
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
-        if let Some(after) = entry.retirement {
-            placement["generator"]["automaticRetirementSeconds"] = json!(after);
+        if let Some(policy) = entry.retirement {
+            placement["generator"]["automaticRetirement"] = json!(policy);
         }
         if let Some(fields) = placement.as_object_mut() {
             if let Some(date) = &entry.expires {
