@@ -581,6 +581,28 @@ fn self_named(name: &str) -> Value {
 
 // ── addressing ──────────────────────────────────────────────────────────────
 
+#[test]
+fn a_blank_search_cannot_become_a_vault_listing() {
+    for title in [" ", "\u{feff}\u{301}"] {
+        let mut fixture = Fixture::new();
+        fixture.seed_output("token", ALICE_FILE);
+        fixture.seed_bitwarden_mapping(
+            "blank",
+            "bitwarden-to-safix",
+            ("alice", "token"),
+            None,
+            title,
+            json!({}),
+        );
+        for verb in ["audit", "sync"] {
+            let run = converge(&fixture, &[verb, "bitwarden"], &[])
+                .expect_refusal("a title without a search term");
+            assert_eq!(issued(&fixture, "list"), 0);
+            run.says("blank search");
+        }
+    }
+}
+
 /// An address two items answer to is refused rather than resolved, and nothing
 /// is written for it.
 ///

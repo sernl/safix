@@ -24,6 +24,10 @@ case ${0##*/} in
     fi
     echo 'do-not-log'
     printf '[{"id":"mine","name":"%s-backup","title":"%s-backup","vault":{"id":"vault"}}]' "$SAFIX_TEST_MANAGER_RUN" "$SAFIX_TEST_MANAGER_RUN" > "$HOME/items"
+    if [[ ${WITH_FIELDS:-} == yes ]]; then
+      jq '.[].fields = [{value:"private-detail"}]' "$HOME/items" > "$HOME/changed"
+      mv "$HOME/changed" "$HOME/items"
+    fi
     exit "${TEST_STATUS:-0}" ;;
 esac
 if [[ $1 == --nointeraction ]]; then shift; fi
@@ -102,6 +106,10 @@ for SERVICE in bitwarden 1password; do
 done
 
 SERVICE=1password
+if WITH_FIELDS=yes run > "$root/result" 2>&1; then exit 1; fi
+grep -Fq 'Item list returned fields' "$root/result"
+if grep -Fq 'private-detail' "$root/result"; then exit 1; fi
+grep -Fxq '[]' "$root/items"
 refuse_service() {
   : > "$root/calls"
   if run > "$root/result" 2>&1; then exit 1; fi
