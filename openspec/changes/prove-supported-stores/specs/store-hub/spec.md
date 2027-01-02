@@ -6,6 +6,13 @@ The real-client checks SHALL report the result of each shared case by target and
 An outgoing value SHALL round trip exactly or be refused before a known lossy conversion.
 The target SHALL refuse an ambiguous address and a detected intervening change rather than selecting an item or overwriting the change.
 A versioned server SHALL enforce the version read, including on creation.
+Each client call SHALL be limited to two minutes with a terminal on standard error, or five seconds without one except for KeePassXC, which SHALL have thirty seconds without a terminal.
+A timeout SHALL stop further calls to that store in the run.
+
+#### Scenario: A client stops responding after a direct write
+
+- **WHEN** the client accepts a write but does not exit before the deadline
+- **THEN** safix warns the operator that the write may have succeeded and does not report agreement
 
 #### Scenario: A command loses its reply
 

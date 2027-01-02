@@ -116,10 +116,10 @@ The refusal codes are under [Secret Service](../reference/refusals.md#secret-ser
 
 ## What was observed and what was not
 
-safix's behaviour against `secret-tool` 0.21.7 and GNOME Keyring 50.0 is checked on every build by `checks.safix-secret-service-cli`, which starts its own session bus and keyring.
-KeePassXC's and oo7's Secret Service were not run: that `store` updates their items in place rather than adding one is unobserved, and the refusal of a write over an item carrying more attributes is what keeps a difference there from leaving two items.
-
-On a bus with no Secret Service, the real `secret-tool` was observed reporting it and exiting, and once, in an earlier probe, reporting it and not exiting within 5 seconds; the 10-second bound is driven through the stub only, and that a slow desktop starting its keyring on demand always answers within it is unobserved.
+On Linux, `checks.safix-secret-service-cli` runs the shared store cases against GNOME Keyring and KeePassXC on private session buses.
+The checks cover replacement, duplicate items, a locked collection, a missing service and an unlock after safix stops waiting.
+A deliberately silent client exercises the deadline even when the service normally replies immediately.
+These checks do not cover oo7.
 
 libsecret before 0.21.8, where it is built with GnuTLS as in nixpkgs, now and then derives a session key the keyring does not share; [its release notes](https://gitlab.gnome.org/GNOME/libsecret/-/blob/0.21.8/NEWS) list the correction.
 With `secret-tool` 0.21.7, 9 of 1039 `store` runs were refused with `The secret was transferred or encrypted in an invalid way`, and of as many lookups of an item that exists, 4 exited 1 and printed nothing.

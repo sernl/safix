@@ -299,35 +299,37 @@ impl Cases<'_> {
         }
     }
 
+    fn silent_client(&self) {
+        let next = "matrix-canary-stalled";
+        if self.target == "ejson" {
+            (self.other)(next);
+        } else {
+            self.set(next);
+        }
+        let staged = matches!(self.target, "sops-file" | "age-dotenv" | "ejson");
+        let start = std::time::Instant::now();
+        let run = self.run("sync", "silent");
+        run.expect_refusal("accepted without a reply")
+            .says(if staged {
+                "did not answer within"
+            } else {
+                "may have been written"
+            });
+        assert!(start.elapsed().as_secs() < 45, "unbounded client wait");
+        if staged {
+            self.run("audit", "").expect_refusal("not published");
+            self.run("sync", "").expect_success("retry");
+        }
+        self.sync("unchanged");
+    }
+
     fn probe(&self) -> bool {
         let reading = self.target == "ejson";
         let mut ok = self.check("missing-client", || {
             self.run("sync", "missing").expect_refusal("missing client");
         });
         if !packaged() && !matches!(self.target, "1password" | "bitwarden") {
-            ok &= self.check("client/silent", || {
-                let next = "matrix-canary-stalled";
-                if reading {
-                    (self.other)(next);
-                } else {
-                    self.set(next);
-                }
-                let staged = matches!(self.target, "sops-file" | "age-dotenv" | "ejson");
-                let start = std::time::Instant::now();
-                let run = self.run("sync", "silent");
-                run.expect_refusal("accepted without a reply")
-                    .says(if staged {
-                        "did not answer within"
-                    } else {
-                        "may have been written"
-                    });
-                assert!(start.elapsed().as_secs() < 45, "unbounded client wait");
-                if staged {
-                    self.run("audit", "").expect_refusal("not published");
-                    self.run("sync", "").expect_success("retry");
-                }
-                self.sync("unchanged");
-            });
+            ok &= self.check("client/silent", || self.silent_client());
         }
         for (name, text) in [
             ("non-ascii", "matrix-canary-ā雪"),

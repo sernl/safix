@@ -41,23 +41,10 @@
 //! nothing else, which is what keeps a record safix wrote with no field
 //! indistinguishable from one a person wrote by hand.
 //!
-//! Three properties follow, and they are why this layout rather than another. A
-//! single-line value with no declared field round-trips as exactly its own
-//! bytes. `pass show -c` and browserpass keep working, because the value is
-//! still the first line and the field spellings are the ones they already read.
-//! A multi-line value keeps its own last line, because the blank separator is
-//! what tells the value's end from the field block's start.
-//!
-//! The one ambiguity this leaves is stated rather than engineered away: a
-//! *value* whose own trailing lines all look like `url: …` reads back as
-//! fields. Refusing such a value would be a safix-invented limitation on a
-//! store that carries it fine, and a private framing marker would make the
-//! record unreadable by the tools above — `pass -c` would copy a brace and
-//! browserpass would find no password. The blank separator is what keeps
-//! safix's own writes out of that case: a value is always written newline
-//! terminated and followed by an empty line, so the parse strips exactly what
-//! the write added and the round trip is byte-exact for every value, a trailing
-//! newline included.
+//! `pass show -c` and browserpass expect the password first. When no fields
+//! follow, there is no separator to protect a final `url: …` line from being
+//! parsed as a field. Before writing, check that the reader recovers the exact
+//! value and fields. This preserves the layout of existing entries.
 //!
 //! # What the tool's own behaviour requires, measured rather than assumed
 //!
@@ -1092,10 +1079,7 @@ mod tests {
         );
     }
 
-    /// The layout's one ambiguity, asserted as documented behaviour rather than
-    /// reported as a bug: a *value* whose own trailing lines are spelled like
-    /// fields reads back as fields. safix's own writes never produce it, because
-    /// they emit the blank separator and the value is written above it.
+    /// Existing records keep the historical interpretation of a field suffix.
     #[test]
     fn a_value_whose_trailing_lines_look_like_fields_is_read_as_fields() {
         let read = record_from(b"hunter2\nurl: not-a-field-but-part-of-the-value").unwrap();

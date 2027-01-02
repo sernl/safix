@@ -17,6 +17,7 @@ Operators also need to see the direction of a change before applying it.
 ### Modified capabilities
 
 - `store-hub`: shared real-store contract, preview and publication after rotation.
+- `pass-sync`: refuse a record that would read back with different bytes or fields.
 - `secret-service-sync`: per-call deadlines, refusal of oversized writes, and the distinction between address attributes and database metadata.
 
 ## Impact
