@@ -36,6 +36,10 @@ in
       fixture =
         pkgs.runCommand "safix-phases-fixture"
           {
+            outputs = [
+              "out"
+              "earlyKey"
+            ];
             nativeBuildInputs = [
               pkgs.age
               pkgs.sops
@@ -45,14 +49,20 @@ in
             mkdir -p $out
             export HOME="$TMPDIR"
             age-keygen -pq=false -o $out/identity.txt 2>/dev/null
-            age-keygen -pq=false -o $out/initrd.txt 2>/dev/null
+            age-keygen -pq=false -o "$earlyKey" 2>/dev/null
             host=$(age-keygen -y $out/identity.txt)
-            initrd=$(age-keygen -y $out/initrd.txt)
+            initrd=$(age-keygen -y "$earlyKey")
             printf 'activation-token: activation-value\ncopied-token: copied-value\nuser-password: %s\nservice-token: service-value\n' \
               '$6$safix-vm$VHlET0mnTccqPLIVZZEB4kFdjuWnAqGqoeradXAWoDVEPJikXUJW43ob9lq3F/.yB.DHSn2eyt/dcWSY1Zsep.' > host.yaml
-            printf 'disk-key: initrd-value\n' > initrd.yaml
+            for generation in initrd rotated; do
+              { printf 'disk-key: '; head -c 32 /dev/urandom | base64; } > "$generation.yaml"
+              sops encrypt --age "$initrd" "$generation.yaml" > "$out/$generation.yaml"
+            done
             sops encrypt --age "$host" host.yaml > $out/host.yaml
-            sops encrypt --age "$initrd" initrd.yaml > $out/initrd.yaml
+            export SOPS_AGE_KEY_FILE=$earlyKey
+            for generation in initrd rotated; do
+              sops decrypt --extract '["disk-key"]' "$out/$generation.yaml" | sha256sum | cut -d' ' -f1 > "$out/$generation.digest"
+            done
           '';
       entry = document: key: extra: {
         ${key} = {
@@ -72,12 +82,12 @@ in
         path = "/run/keys/copied-token";
         mode = "0440";
       };
-      diskKey = entry "initrd.yaml" "disk-key" { neededFor = "initrd"; };
+      diskKey = generation: entry "${generation}.yaml" "disk-key" { neededFor = "initrd"; };
 
       initrdProbe = pkgs.writeShellScript "safix-initrd-probe" ''
         export PATH=${pkgs.coreutils}/bin
         {
-          if [ "$(cat /run/safix-for-initrd/disk-key)" = initrd-value ]; then
+          if sha256sum /run/safix-for-initrd/disk-key | cut -d' ' -f1 >/run/disk-key.digest; then
             echo match
           else
             echo mismatch
@@ -86,11 +96,10 @@ in
           stat -L -c %a:%u /run/safix-for-initrd/disk-key
         } > /run/safix-initrd-probe 2>&1
       '';
-    in
-    {
-      checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        safix-installer-phases-vm = pkgs.testers.runNixOSTest {
-          name = "safix-installer-phases-vm";
+      phases =
+        sealed:
+        pkgs.testers.runNixOSTest {
+          name = if sealed then "safix-installer-sealed-vm" else "safix-installer-phases-vm";
           # A host brought up with nothing granted: it mints its identity at
           # its first activation, and a value encrypted to the recipient it
           # published installs once a configuration grants it.
@@ -120,15 +129,25 @@ in
             };
 
           nodes.machine =
-            { lib, ... }:
+            { lib, extendModules, ... }:
             {
               imports = [ flakeConfig.flake.nixosModules.safix ];
               virtualisation = {
                 useBootLoader = true;
                 useEFIBoot = true;
                 mountHostNixStore = true;
+                emptyDiskImages = [ 1024 ];
+                tpm.enable = true;
               };
               boot.loader.systemd-boot.enable = true;
+              boot.initrd.compressor = "zstd";
+              environment.systemPackages = [
+                self'.packages.safix
+                pkgs.zstd
+                pkgs.age
+                pkgs.cryptsetup
+                pkgs.sops
+              ];
               environment.etc."safix-identity.txt" = {
                 source = "${fixture}/identity.txt";
                 mode = "0400";
@@ -157,34 +176,79 @@ in
                   '';
 
               specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
-              specialisation.initrd.configuration = {
-                safix.lib = lib.mkForce (projection (activationToken // diskKey));
-                safix.initrd = {
-                  identity.keyFile = "/etc/safix/initrd-identity";
-                  identity.embedFrom = "/var/lib/safix/initrd-identity";
-                  acceptUnencryptedIdentity = true;
+              system.build.withoutTPM =
+                (extendModules {
+                  modules = [ { virtualisation.tpm.enable = lib.mkForce false; } ];
+                }).config.system.build.vm;
+              system.build.encryptedRoots =
+                let
+                  encrypted =
+                    generation: upgraded:
+                    (extendModules {
+                      modules = [
+                        {
+                          specialisation = lib.mkForce { };
+                          safix.lib = lib.mkForce (
+                            projection (activationToken // lib.optionalAttrs (generation != null) (diskKey generation))
+                          );
+                          boot.kernelPackages = lib.mkIf upgraded (lib.mkForce pkgs.linuxPackages_6_12);
+                          virtualisation.rootDevice = "/dev/mapper/safixroot";
+                          boot.initrd.luks.devices = lib.mkOverride 5 {
+                            safixroot = {
+                              device = "/dev/vdb";
+                              keyFile = lib.mkIf (generation != null) "/run/safix-for-initrd/disk-key";
+                            };
+                          };
+                          safix.initrd =
+                            if generation == null then
+                              { }
+                            else if sealed then
+                              {
+                                identity.sealedFrom = "/var/lib/safix/early.cred";
+                              }
+                            else
+                              {
+                                identity.keyFile = "/etc/safix/initrd-identity";
+                                identity.embedFrom = "/var/lib/safix/initrd-identity";
+                                acceptUnencryptedIdentity = true;
+                              };
+                          boot.initrd.systemd.storePaths = [ initrdProbe ];
+                          boot.initrd.systemd.services.safix-initrd-probe = lib.mkIf (generation != null) {
+                            wantedBy = [ "sysinit.target" ];
+                            after = [ "safix-install-initrd-secrets.service" ];
+                            requires = [ "safix-install-initrd-secrets.service" ];
+                            before = [ "sysinit.target" ];
+                            unitConfig.DefaultDependencies = false;
+                            serviceConfig = {
+                              Type = "oneshot";
+                              ExecStart = "${initrdProbe}";
+                            };
+                          };
+                        }
+                      ];
+                    }).config.system.build.toplevel;
+                in
+                {
+                  initrd = encrypted "initrd" false;
+                }
+                // lib.optionalAttrs sealed {
+                  upgrade = encrypted "initrd" true;
+                  rotated = encrypted "rotated" true;
+                  removed = encrypted null false;
                 };
-                boot.initrd.systemd.storePaths = [ initrdProbe ];
-                boot.initrd.systemd.services.safix-initrd-probe = {
-                  wantedBy = [ "sysinit.target" ];
-                  after = [ "safix-install-initrd-secrets.service" ];
-                  requires = [ "safix-install-initrd-secrets.service" ];
-                  before = [ "sysinit.target" ];
-                  unitConfig.DefaultDependencies = false;
-                  serviceConfig = {
-                    Type = "oneshot";
-                    ExecStart = "${initrdProbe}";
-                  };
-                };
-              };
             };
 
           testScript =
             { nodes, ... }:
             let
               specialisations = "${nodes.machine.system.build.toplevel}/specialisation";
+              roots = lib.mapAttrs (_: toString) nodes.machine.system.build.encryptedRoots;
             in
             ''
+              import os
+              from datetime import timedelta
+              from test_driver.machine import QemuStartCommand
+
               # One machine at a time, so a loaded build host boots each
               # within the driver's bound on the guest shell.
               fresh.start()
@@ -192,6 +256,8 @@ in
 
               with subtest("a host with nothing granted mints its identity and publishes its recipient"):
                   fresh.succeed("test -f /var/lib/safix/identity.txt")
+                  fresh.fail("${self'.packages.safix}/bin/safix host seal-initrd /var/lib/safix/absent.cred --generate")
+                  fresh.fail("test -e /var/lib/safix/absent.cred")
                   assert fresh.succeed("stat -c %a:%u /var/lib/safix/identity.txt").strip() == "600:0"
                   assert fresh.succeed("stat -c %a /var/lib/safix/identity.txt.pub").strip() == "444"
                   recipient = fresh.succeed("cat /var/lib/safix/identity.txt.pub").strip()
@@ -230,20 +296,192 @@ in
                   machine.fail("test -e /run/keys/copied-token")
                   machine.fail("grep -q /run/keys/copied-token /run/safix.d/copies.json")
 
-              with subtest("the initrd phase decrypts in the initrd and leaves nothing behind"):
-                  machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
-                  machine.succeed("${specialisations}/initrd/bin/switch-to-configuration boot")
+              with subtest("only a TPM credential can replace an enrolled identity"):
+                  machine.succeed("install -d -m 0700 /var/lib/safix")
+                  seal = "safix host seal-initrd /var/lib/safix/early.cred"
+                  read = "systemd-creds decrypt --name=safix-initrd /var/lib/safix/early.cred - | age-keygen -y"
+                  generated = machine.succeed(seal + " --generate").strip()
+                  assert generated.startswith("age1") and machine.succeed(read).strip() == generated
+                  machine.fail(seal + " </dev/null")
+                  assert machine.succeed(read).strip() == generated
+                  machine.fail(seal + " --generate")
+                  machine.fail(seal + " <${fixture.earlyKey}")
+                  assert machine.succeed(read).strip() == generated
+                  imported = machine.succeed(seal + " --replace <${fixture.earlyKey}").strip()
+                  assert machine.succeed(read.replace("early.cred", "early.cred.previous")).strip() == generated
+                  machine.fail(seal + " --generate --replace")
+                  machine.succeed(seal + " <${fixture.earlyKey}")
+                  assert imported == machine.succeed("age-keygen -y ${fixture.earlyKey}").strip()
+                  assert imported != generated and machine.succeed(read).strip() == imported
+                  for kind in ("host", "null"):
+                      machine.succeed(
+                          f"systemd-creds encrypt --with-key={kind} --name=safix-initrd "
+                          "${fixture.earlyKey} /var/lib/safix/other.cred"
+                      )
+                      machine.fail("safix host verify-initrd /var/lib/safix/other.cred")
+                      machine.succeed("rm /var/lib/safix/other.cred")
+                  machine.succeed("safix host verify-initrd /var/lib/safix/early.cred")
+                  machine.succeed("cp /var/lib/safix/early.cred /var/lib/safix/damaged.cred && truncate -s 40 /var/lib/safix/damaged.cred")
+                  machine.fail("safix host verify-initrd /var/lib/safix/damaged.cred")
+
+              with subtest("the initrd key opens the LUKS root and is retired before switching roots"):
+                  if not ${if sealed then "True" else "False"}:
+                      machine.succeed("install -D -m 0400 ${fixture.earlyKey} /var/lib/safix/initrd-identity")
+                  machine.succeed(
+                      "set -o pipefail; export SOPS_AGE_KEY_FILE=${fixture.earlyKey};"
+                      " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/initrd.yaml; };"
+                      " key | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdb"
+                      " && key | cryptsetup open --key-file - /dev/vdb safixroot"
+                  )
+                  machine.fail("cryptsetup open --test-passphrase --key-file /dev/urandom --keyfile-size 32 /dev/vdb")
+                  if ${if sealed then "True" else "False"}:
+                      machine.succeed(
+                          "export SOPS_AGE_KEY_FILE=${fixture.earlyKey};"
+                          " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/$1.yaml; };"
+                          " cryptsetup luksAddKey --pbkdf pbkdf2 --iter-time 50 --key-file <(key initrd) /dev/vdb <(key rotated)"
+                      )
+                  systems = ${builtins.toJSON roots}
+
+                  def select_generation(name, generation):
+                      target = systems[name]
+                      link = f"system-{generation}-link"
+                      machine.succeed(
+                          f"cd /nix/var/nix/profiles && ln -sfn {target} {link} && ln -sfn {link} system"
+                      )
+
+                  select_generation("initrd", 2)
+                  machine.succeed(
+                      "mkfs.ext4 -q /dev/mapper/safixroot && mount --mkdir /dev/mapper/safixroot /run/new-root"
+                      " && cp -ax /. /run/new-root && umount /run/new-root && cryptsetup close safixroot"
+                  )
+                  machine.succeed(f"{systems['initrd']}/bin/switch-to-configuration boot")
                   machine.succeed("sync")
                   machine.crash()
                   machine.wait_for_unit("multi-user.target")
+                  machine.succeed("findmnt -n -o SOURCE / | grep -qx /dev/mapper/safixroot")
+                  machine.succeed("cryptsetup status safixroot | grep -F /dev/vdb")
                   probe = machine.succeed("cat /run/safix-initrd-probe").split()
                   assert probe == ["match", "ramfs", "400:0"], probe
                   machine.fail("test -e /run/safix.d-for-initrd")
                   machine.fail("test -e /run/safix-for-initrd")
                   machine.fail("test -e /etc/safix/initrd-identity")
                   machine.fail("findmnt /run/safix.d-for-initrd")
+                  machine.fail("test -e /etc/safix-initrd/identity.cred")
+                  machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+              if ${if sealed then "True" else "False"}:
+                  # The test ESP is 256 MiB. Retain the running and next generations.
+                  machine.succeed("rm -f /nix/var/nix/profiles/system-1-link")
+                  old_kernel = machine.succeed("uname -r")
+
+                  def boot_generation(name, key):
+                      select_generation(name, {"initrd": 2, "upgrade": 3, "rotated": 4}[name])
+                      machine.succeed(f"{systems[name]}/bin/switch-to-configuration boot && sync")
+                      machine.crash()
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("findmnt -n -o SOURCE / | grep -qx /dev/mapper/safixroot")
+                      machine.succeed(f"cmp -s /run/disk-key.digest ${fixture}/{key}.digest")
+                      machine.fail("test -e /run/safix-for-initrd || test -e /run/safix.d-for-initrd")
+
+                  with subtest("a new kernel and a rotated LUKS slot both boot; the previous generation still works"):
+                      boot_generation("upgrade", "initrd")
+                      assert machine.succeed("uname -r") != old_kernel
+                      machine.succeed("rm /nix/var/nix/profiles/system-2-link")
+                      machine.succeed(f"{systems['upgrade']}/bin/switch-to-configuration boot")
+                      boot_generation("rotated", "rotated")
+                      machine.succeed("rm /nix/var/nix/profiles/system-3-link")
+                      machine.succeed(f"{systems['rotated']}/bin/switch-to-configuration boot")
+                      boot_generation("initrd", "initrd")
+                      assert machine.succeed("uname -r") == old_kernel
+
+                  with subtest("a missing or damaged credential leaves a bootable previous image"):
+                      path = "/var/lib/safix/early.cred"
+                      tree = "find /boot -type f -exec sha256sum {} + | sort"
+                      before = machine.succeed(tree)
+                      machine.succeed(f"mv {path} {path}.saved")
+                      select_generation("rotated", 4)
+                      for damage in (False, True):
+                          if damage:
+                              machine.succeed(f"head -c 32 {path}.saved > {path}")
+                          machine.fail(f"{systems['rotated']}/bin/switch-to-configuration boot")
+                          assert machine.succeed(tree) == before
+                      select_generation("initrd", 2)
+                      machine.succeed(f"mv {path}.saved {path} && sync")
+                      machine.crash()
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+                  with subtest("neither the boot volume nor its unpacked images contain an identity or LUKS key"):
+                      machine.succeed(
+                          "set -eu; mount --mkdir -t ramfs -o mode=0700 ramfs /mnt; trap 'umount /mnt' EXIT;"
+                          " export SOPS_AGE_KEY_FILE=${fixture.earlyKey};"
+                          " grep '^AGE-SECRET-KEY-' $SOPS_AGE_KEY_FILE >/mnt/values;"
+                          " for name in initrd rotated; do sops decrypt --extract '[\"disk-key\"]' ${fixture}/$name.yaml >>/mnt/values; echo >>/mnt/values; done;"
+                          " cat /proc/sys/kernel/random/uuid >/boot/inspection-marker; sync /boot/inspection-marker;"
+                          " scan() { LC_ALL=C tr '\\0' '\\n' <$(findmnt -n -o SOURCE /boot) | LC_ALL=C grep -aFf $1 >/dev/null; };"
+                          " set -o pipefail; scan /boot/inspection-marker; rm /boot/inspection-marker;"
+                          " rc=0; scan /mnt/values || rc=$?; test $rc = 1;"
+                          " for file in /boot/EFI/nixos/*initrd*; do zstd -dcqf $file >/mnt/unpacked;"
+                          " rc=0; LC_ALL=C grep -aFf /mnt/values /mnt/unpacked >/dev/null || rc=$?; test $rc = 1; done"
+                      )
+
+                  def recovery_boot():
+                      machine.start()
+                      machine.wait_for_console_text("safix-install-initrd-secrets.*safix::boot_identity", timeout=timedelta(seconds=60))
+                      machine.wait_for_console_text("Please enter passphrase for disk safixroot", timeout=timedelta(seconds=60))
+                      machine.crash()
+
+                  with subtest("a disk copy requests the recovery passphrase without the enrolled TPM"):
+                      machine.crash()
+                      normal = machine.start_command
+                      os.environ["QEMU_OPTS"] = "-snapshot"
+                      machine.start_command = QemuStartCommand("${lib.getExe nodes.machine.system.build.withoutTPM}")
+                      recovery_boot()
+                      machine.start_command = normal
+                      os.environ["NIX_SWTPM_DIR"] = "cleared-tpm"
+                      recovery_boot()
+                      del os.environ["NIX_SWTPM_DIR"], os.environ["QEMU_OPTS"]
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+                  with subtest("a cleared TPM rejects the old credential and boots after explicit re-enrolment"):
+                      machine.succeed("rm /var/lib/safix/early.cred.previous && ${pkgs.tpm2-tools}/bin/tpm2_clear")
+                      machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
+                      assert machine.succeed(seal + " --replace <${fixture.earlyKey}").strip() == imported
+                      boot_generation("initrd", "initrd")
+
+                  with subtest("removing the initrd entry restores normal passphrase recovery"):
+                      machine.crash()
+                      os.environ["QEMU_OPTS"] = "-snapshot"
+                      machine.start(allow_reboot=True)
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("rm /nix/var/nix/profiles/system-4-link")
+                      machine.succeed(f"{systems['initrd']}/bin/switch-to-configuration boot")
+                      select_generation("removed", 5)
+                      machine.succeed(f"{systems['removed']}/bin/switch-to-configuration boot && sync")
+                      machine.reboot()
+                      machine.wait_for_console_text("Please enter passphrase for disk safixroot", timeout=timedelta(seconds=90))
+                      machine.crash()
+                      del os.environ["QEMU_OPTS"]
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+                  with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
+                      machine.succeed(
+                          "set -euo pipefail; cd /run; path=.initrd-secrets/etc/safix-initrd/identity.cred; mkdir -p $(dirname $path);"
+                          " systemd-creds encrypt --with-key=null --name=safix-initrd - $path </dev/null;"
+                          " find .initrd-secrets | ${pkgs.cpio}/bin/cpio -o -H newc | zstd -qc >/run/override.zst;"
+                          " for file in /boot/EFI/nixos/*initrd*; do test -s $file; cat /run/override.zst >>$file; done; sync"
+                      )
+                      machine.crash()
+                      recovery_boot()
             '';
         };
+    in
+    {
+      checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-installer-phases-vm = phases false;
+        safix-installer-sealed-vm = phases true;
 
         safix-finix-vm =
           let

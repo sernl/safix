@@ -667,6 +667,13 @@ pub enum Error {
         cycle: Vec<String>,
     },
 
+    /// The initrd credential cannot safely be sealed or opened.
+    #[error("Boot identity refused. {reason}")]
+    BootIdentity {
+        /// How to restore the requested protection.
+        reason: &'static str,
+    },
+
     /// The service and its committed credentials could not safely advance.
     #[error("Service rotation stopped. {reason}")]
     ServiceRotation {

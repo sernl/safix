@@ -134,6 +134,9 @@ Declare paths, never key material.
 `[machines.<name>.installer]` takes `keep_generations` (one by default, zero keeps all), `use_tmpfs` (default false) and `log` (an array of `key_import` and `secret_changes`, empty by default).
 `accept_unencrypted_identity` and `accept_hibernation` acknowledge exposure of the early boot identity or installed values on this machine alone, and default to false.
 Do not set them on a machine whose installer lacks the corresponding check.
+`initrd_identity` names an existing subject with a separate age recipient dedicated to this machine's early entries.
+The name grants no access: include the subject in each such entry's audience.
+See [early boot](../guides/servers-without-nix.md#early-boot) for enrolment and recovery.
 
 A template's `content` is public text with `<safix:entry>` placeholders for the installer to fill in memory.
 A conversion takes `from`, a resolved entry name, and a conversion `type` and `format` as in [Certificates and keys](#certificates-and-keys).

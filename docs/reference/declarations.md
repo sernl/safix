@@ -962,6 +962,8 @@ Use absolute paths on the target, outside the Nix store, and never include priva
 - `useTmpfs` requests tmpfs with swap disabled instead of ramfs on Linux.
 - `acceptHibernation` acknowledges exposure of installed values on the resume device.
 - `acceptUnencryptedIdentity` acknowledges exposure of the early boot identity in the initrd.
+- `initrdIdentity` names an existing subject with a separate age recipient dedicated to this machine's early entries.
+  It does not grant access; grant the subject each early entry explicitly.
 
 The three switches default to false for bundles.
 Leave unsupported settings unset, including Linux boot settings on macOS.

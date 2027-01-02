@@ -709,7 +709,7 @@ Evaluation refuses a named service defined through `systemd.services` with defau
 *Type:* null, or an absolute path outside the Nix store. *Default:* `null`. **NixOS only.**
 
 The age identity the initrd phase decrypts with, as a path inside the initrd.
-Required when an entry sets `neededFor = "initrd"`.
+Required when an entry sets `neededFor = "initrd"` unless `sealedFrom` supplies a TPM credential.
 Name a path outside `/run`: an initrd's `/run` becomes the booted system's, and evaluation warns where an embedded identity would stay there.
 The initrd installer reads only this identity: the host's other identities are on filesystems the initrd has not mounted.
 
@@ -721,6 +721,18 @@ A path on the running host whose file the boot loader appends to the initrd at `
 The initrd file is written by the boot loader installation, outside the Nix store, and is readable by anyone who can read the boot partition; with an unencrypted boot partition the identity is at rest in plaintext.
 Requires `safix.initrd.acceptUnencryptedIdentity`.
 `keyFile` may also be provided by other means, such as a `boot.initrd.systemd` unit that reads it from a TPM, in which case `embedFrom` stays `null`.
+
+#### `safix.initrd.identity.sealedFrom`
+
+*Type:* null, or an absolute path outside the Nix store. *Default:* `null`. **NixOS only.**
+
+Name the credential created on this machine by [`safix host seal-initrd`](cli/hosts.md#host).
+Leave `keyFile`, `embedFrom` and `acceptUnencryptedIdentity` unset.
+Before writing the boot loader and during activation, safix checks that the TPM opens the credential and the identity can read every early document.
+The systemd initrd installs the entries before `cryptsetup-pre.target`.
+For a LUKS device named `root` and an entry named `unlock`, set `boot.initrd.luks.devices.root.keyFile = "/run/safix-for-initrd/unlock";`.
+Add that value to a LUKS key slot first and keep an independent recovery passphrase.
+The TPM protects a disk copy, not the whole machine; see [the threat model](../concepts/threat-model.md).
 
 #### `safix.initrd.acceptUnencryptedIdentity`
 

@@ -188,7 +188,14 @@ A copy is not inside the store, so a program running as its owner that can write
 A value installed in the activation phase is in its own root-only store, `<mount>-for-activation`, from the activation that installs it until the next reboot.
 
 A value installed in the initrd phase is decrypted inside the initrd, into a ramfs store that is emptied and unmounted before the switch to the root filesystem, so it never reaches the running system.
-The initrd decrypts with its own identity, at `safix.initrd.identity.keyFile`.
+With `safix.initrd.identity.sealedFrom` or `host setup --sealed-initrd-identity`, the boot image holds a TPM-only systemd credential and encrypted documents.
+Copying the disk alone does not give the reader the identity, provided no other key on that disk can decrypt the documents.
+The credential is bound to no platform measurements, so upgrades do not require resealing.
+There is no PIN prompt: a stolen machine can unlock itself, and someone who can boot another system on it can ask its TPM to unseal.
+Secure Boot can restrict which software starts, but does not bind this credential to that software.
+Protect the boot chain separately and keep a recovery passphrase for a missing or cleared TPM.
+
+Without sealing, the initrd reads its identity at `safix.initrd.identity.keyFile`.
 Where that identity is embedded with `safix.initrd.identity.embedFrom`, the boot loader writes it into the initrd image on the boot partition, which on most machines is not encrypted: whoever reads the boot partition, or the disk while the machine is off, has that identity and every value encrypted to it.
 Evaluation refuses an embedded identity unless `safix.initrd.acceptUnencryptedIdentity` is set, and refuses one in the Nix store in every case; granting the initrd identity only the values the initrd needs bounds what it exposes.
 

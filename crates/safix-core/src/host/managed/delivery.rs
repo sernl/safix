@@ -67,6 +67,7 @@ pub(in crate::host) fn status(host: &Host<'_>) -> Result<HostStatus> {
                 .map(|f| host.freshness(f))
                 .transpose()?,
             updates: Some(state.notice),
+            boot: None,
         });
     }
     Ok(HostStatus {

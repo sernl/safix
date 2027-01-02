@@ -148,11 +148,8 @@ fn check_keys(host: &Host<'_>, manifest: &Manifest, bundle: &Bundle) -> Result<(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn warn(host: &Host<'_>, accepted: bool) {
-    let read = |path| fs::read_to_string(path).unwrap_or_default();
-    let swaps = read("/proc/swaps");
-    let unprotected = swaps
+pub(super) fn unprotected_swap(swaps: &str) -> bool {
+    swaps
         .lines()
         .skip(1)
         .filter_map(|line| line.split_whitespace().next())
@@ -168,7 +165,13 @@ fn warn(host: &Host<'_>, accepted: bool) {
             };
             !fs::read_to_string(Path::new("/sys/class/block").join(name).join("dm/uuid"))
                 .is_ok_and(|uuid| uuid.starts_with("CRYPT-"))
-        });
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn warn(host: &Host<'_>, accepted: bool) {
+    let read = |path| fs::read_to_string(path).unwrap_or_default();
+    let unprotected = unprotected_swap(&read("/proc/swaps"));
     if host.user && unprotected {
         log(
             host.progress,
@@ -275,11 +278,6 @@ pub(super) fn check(host: &Host<'_>, bundle: &Bundle) -> Result<()> {
             return Err(fail("bootloader values require accept_unencrypted_boot"));
         }
         require("update-grub")?;
-    }
-    if bundle.has(Phase::Initrd) && !bundle.accepts_identity() {
-        return Err(fail(
-            "initrd values require installer.accept_unencrypted_identity",
-        ));
     }
     if !host.user {
         require("umount")?;

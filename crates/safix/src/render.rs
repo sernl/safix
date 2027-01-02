@@ -285,6 +285,10 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         | Finding::RecoveryKeyPending { .. }
         | Finding::RecoveryAudienceChanged { .. } => push_recovery(out, finding, declared),
         Finding::MachinePending { machine, files } => push_pending(out, machine, files, declared),
+        Finding::InitrdIdentityMissing { machine, name, identity } => {
+            headline(out, &format!("{machine}: the initrd identity {identity} cannot open {name}."));
+            remedy(out, &format!("share {name} with {identity}, then run `safix fix`."));
+        }
         _ => {}
     }
 }

@@ -367,6 +367,7 @@ let
         }
         // lib.optionalAttrs m.pending { inherit (m) pending; }
         // lib.optionalAttrs (m.deployTo != null) { inherit (m) deployTo; }
+        // lib.optionalAttrs (m.installer.initrdIdentity != null) { inherit (m.installer) initrdIdentity; }
       ) cfg.machines;
       services = lib.mapAttrs (_: s: {
         inherit (s)

@@ -42,6 +42,8 @@ pub(crate) struct Policy {
     pub(super) default_ssh: bool,
     pub(super) accept_unencrypted_boot: bool,
     pub(super) accept_unencrypted_identity: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) initrd_recipient: Option<String>,
     pub(super) accept_hibernation: bool,
 }
 
@@ -117,6 +119,9 @@ impl Policy {
             "  Accept unencrypted boot: {}; unencrypted identity: {}; hibernation: {}.",
             self.accept_unencrypted_boot, self.accept_unencrypted_identity, self.accept_hibernation
         );
+        if let Some(key) = &self.initrd_recipient {
+            let _ = writeln!(out, "  Initrd recipient: {key}.");
+        }
         for (file, dir) in &self.directories {
             let _ = writeln!(out, "  Signing directory for {file:?}: {dir:?}.");
         }

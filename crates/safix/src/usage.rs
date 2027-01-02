@@ -2019,11 +2019,13 @@ For signed projects, establish host trust on the receiving machine first.
 pub const HOST: &str = "\
 safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
-                 [--initrd-identity PATH --accept-unencrypted-identity]
+                 [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
                  [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
                   [--credential-file PATH]] [--notify JSON]
 safix host fetch [--due]
+safix host seal-initrd PATH [--generate] [--replace]
+safix host verify-initrd PATH [--from MANIFEST]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
@@ -2048,7 +2050,13 @@ Use --rotate for a daily user rotation from a clone.
 Only --allow-disk-staging permits rotation to stage plaintext on disk.
 On macOS an administrator sets up the user's tmpfs with --user-store NAME.
 On macOS --allow-disk-store explicitly selects disk for a user store.
-An initrd identity is embedded in the boot images, not encrypted.
+Seal a separate age identity from a pipe or generate one on this machine.
+Changing recipients requires --replace and keeps the old credential as PATH.previous.
+Verify opens the TPM credential and optionally checks its initrd documents.
+Both commands print only the public recipient on standard output.
+Sealing protects a disk copy, not the whole machine or a different OS on it.
+--sealed-initrd-identity embeds only the TPM credential. Keep a recovery passphrase.
+--initrd-identity embeds the unencrypted identity in the boot images.
 ";
 
 /// `safix upload -h`.
