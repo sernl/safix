@@ -6,7 +6,7 @@
 
 ## 2. Promote a whole credential
 
-- [ ] 2.1 Model first creation and multi-part promotion in Rotation.tla and check both negative controls.
+- [x] 2.1 Model first creation and multi-part promotion in Rotation.tla and check both negative controls.
 - [ ] 2.2 Accept typed outputs in both declarations and preserve every part across interruption, promotion and retirement.
 - [ ] 2.3 Exercise key pairs and protect every part in transit and diagnostics.
 

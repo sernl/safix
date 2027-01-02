@@ -173,6 +173,13 @@ Reserve a maintenance window or use a service that can keep two credentials vali
 Use one durable checkout as the only writer, including for timers, and a machine that keeps plaintext out of swap.
 The lock coordinates commands in this checkout, not writers in other clones.
 
+Rotate a key pair by declaring the public half as a generator output.
+For example, with a `PEER` output, the service scripts read `"$old_peer"` and `"$new_peer"` alongside `"$old"` and `"$new"`.
+The saved credential encrypts all parts together, including the public key, until verification succeeds.
+Use `safix get --pending alice peer` to inspect that part before promotion and `safix get --previous alice peer` to recover it before retirement.
+A multi-part rotation uses record version 2; use a current safix in every checkout before starting one.
+Single-part rotations keep version 1.
+
 ### PostgreSQL with one login
 
 Start with a [project without Nix](../tutorials/first-secret-without-nix.md), a disposable PostgreSQL server on `127.0.0.1:5432`, and Python 3 with `psycopg2` installed for the system interpreter.

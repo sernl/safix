@@ -11,6 +11,10 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+### Added
+
+- Rotate key pairs as a unit, including the public half, and recover each part with `safix get --pending` or `--previous`.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

@@ -23,7 +23,14 @@ held_by = "alice"
             format!(
                 r#"{base}
 [profiles.default.TOKEN.generate.service]
-verify = '''cat "$old" "$old_peer" "$new" "$new_peer" >&2
+verify = '''for path in "$old" "$old_peer" "$new" "$new_peer"; do
+    value=
+    IFS= read -r -d '' value < "$path" || test -n "$value"
+    for name in $(compgen -e); do [[ "${{!name}}" != *"$value"* ]] || exit 42; done
+    [[ "$BASH_EXECUTION_STRING $*" != *"$value"* ]] || exit 43
+    builtin printf %s "$value" >&2
+done
+echo private-channel >&2
 {answer}'''
 change = "exit 1"
 runtime_inputs = ["coreutils"]
@@ -39,6 +46,7 @@ retire = "exit 1"
     let peer = token(&f, public);
     configure("exit 1");
     let denied = f.run(ROTATE).expect_refusal("unverified");
+    assert!(denied.combined().contains("private-channel"));
     let pending = token(&f, PENDING);
     let next = token(&f, &["get", "--pending", "alice", "peer"]);
     assert!(token(&f, public) == peer && token(&f, GET) == original);

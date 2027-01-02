@@ -401,7 +401,11 @@ See [Generators](../guides/generators.md).
 
 ### Changing a credential at its service
 
-`generate.service` applies to one existing `password`, `passphrase`, `hex`, `base64`, `uuid` or `command` output without prompts, dependencies or extra files.
+`generate.service` applies to a random value, `command`, `ssh_private_key`, `wireguard_private_key`, `rsa_private_key`, `age_identity` or `x509_identity` without prompts or dependencies.
+All private parts need the same readers.
+Additional outputs such as `PEER_KEY` appear as `$old_peer_key` and `$new_peer_key` in service scripts.
+The names are the resolved entry names with hyphens replaced by underscores.
+Use distinct names after this substitution.
 Use `generator.service` in Nix, with `runtimeInputs` instead of `runtime_inputs`.
 `verify` must print `old`, `new` or `both` and exit successfully; `change` installs the candidate, and optional `retire` revokes the previous credential after deployment.
 The scripts receive read-once file paths `$old` and `$new`, their own `runtime_inputs` and a separate `network` grant, off by default.
