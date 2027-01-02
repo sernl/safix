@@ -61,6 +61,11 @@ A single login can inspect itself with `SHOW CREATE USER CURRENT_USER()` and cha
 For a pair inspect the account in `mysql.global_priv` as the separate administrator.
 Server logs can contain a verifier; restrict access even when rotating long random passwords.
 
+Use the same document and unit checks for deployment status and retirement.
+Without a deployment fingerprint this confirms values only, not the machine configuration.
+Retirement requires both the password and the login, even if they are stored in separate documents.
+A named request after a completed rotation starts a new rotation, so direct the operator to deployment status unless retirement is still pending.
+
 For a deploy key, install the new key beside the old one and remove the old one at retirement.
 Compare the key itself, never only its title, and page through the full list.
 Authorize with a GitHub App key, or with a token.

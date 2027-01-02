@@ -122,6 +122,7 @@ both() {
 refuse() {
     if named >"$work/refusal" 2>&1; then exit 1; fi
     grep -q web "$work/refusal"
+    grep -q 'resume retirement with safix rotate --deploy alice token' "$work/refusal"
     both
 }
 confirm() {

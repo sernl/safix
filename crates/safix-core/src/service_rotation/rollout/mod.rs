@@ -308,20 +308,35 @@ pub fn named(
         let status = rotate::one(ws, progress, interaction, user, producer, options)?;
         if status != 0 {
             return Err(fail(
-                "Rotation stopped before delivery. Resolve the generator failure and retry.",
+                "Rotation stopped before delivery. Resolve the generator failure. Check safix list before rotating again; the service may already have changed.",
             ));
         }
         machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
     }
-    let saved = credential.stage(interaction, &machines, &snapshot)?;
-    snapshot.deploy(ws, progress, std::iter::once(&machines))?;
-    credential.finish(
-        interaction,
-        &mut report,
-        &machines,
-        &snapshot,
-        saved.as_ref(),
-    )?;
+    let recovery = |_: &crate::Error| match super::phase(ws, entry) {
+        Ok(Some(Phase::Previous | Phase::Retiring)) => note(
+            progress,
+            &format!(
+                "After correcting the problem, resume retirement with safix rotate --deploy {user} {producer}."
+            ),
+        ),
+        Ok(None) => note(
+            progress,
+            "Do not repeat the named rotation: it can issue another credential. \
+             For a failed store copy, run safix audit, check the direction and use safix sync <target> <mapping>. \
+             Rebuild managed machines or run safix deploy <machine> for standalone machines, then check safix deploy --status <machine>.",
+        ),
+        _ => note(progress, "Check the service rotation state before retrying."),
+    };
+    let saved = credential
+        .stage(interaction, &machines, &snapshot)
+        .inspect_err(recovery)?;
+    snapshot
+        .deploy(ws, progress, std::iter::once(&machines))
+        .inspect_err(recovery)?;
+    credential
+        .finish(interaction, &mut report, &machines, &snapshot, saved.as_ref())
+        .inspect_err(recovery)?;
     if report.action == "deliver"
         && report.waiting_for_rebuild.is_empty()
         && let Some(next) = &report.next

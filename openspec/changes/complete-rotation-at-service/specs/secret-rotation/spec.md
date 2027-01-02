@@ -43,10 +43,11 @@ An authority SHALL be readable, distinct from the credential and free of unfinis
 
 ### Requirement: Verification decides whether to promote or retire
 
-Verification SHALL report old, both or new, or none only for a first credential.
-After committing the candidate, rotation SHALL change only on old or create only on none.
-It SHALL promote on new for first creation or single replacement and on both for overlap.
-Only explicit retirement SHALL authorize revocation, and only verified new SHALL discard the previous credential.
+Verification SHALL succeed with only `old`, `both`, `new` or, for first issuance, `none`.
+After committing, rotation SHALL change only on `old` or create only on `none`.
+It SHALL promote only on `new` for creation or replacement, or `both` for overlap.
+Only `rotate --retire USER NAME` or deployment meeting the automatic retirement policy SHALL authorize retirement.
+Safix SHALL delete a retained credential only on `new` after authorization.
 
 #### Scenario: An uncertain answer
 
@@ -55,7 +56,7 @@ Only explicit retirement SHALL authorize revocation, and only verified new SHALL
 
 #### Scenario: The workstation timer runs during rollout
 
-- **WHEN** a previous credential is retained and the timer runs after the next deadline
+- **WHEN** a previous credential is retained and the timer runs after the next deadline without deployment
 - **THEN** it reports the outstanding retirement, neither replacing nor revoking either credential
 
 #### Scenario: A retirement was interrupted
@@ -90,3 +91,20 @@ Experimental GitHub deploy key rotation SHALL use a token or App, compare the ke
 
 - **WHEN** a rate limit prevents reading the next page
 - **THEN** no key is installed or removed on that evidence
+
+### Requirement: Confirm every credential part without issuing another
+
+A deployment SHALL confirm all installed parts and required consumer actions before automatic retirement.
+For machines without a deployment fingerprint, status SHALL distinguish confirmed values, entries awaiting a rebuild and missing evidence without claiming the system configuration is current.
+Named rotation SHALL NOT advise repeating a completed service change to check delivery.
+
+#### Scenario: The login still comes from an older generation
+
+- **WHEN** a machine has installed the new password and the previous login name
+- **THEN** neither login is retired and the waiting period must start again
+
+#### Scenario: A single password is live before the rebuild
+
+- **WHEN** the database accepts a new password and no retirement is pending
+- **THEN** the named rotation directs the operator to rebuild and check deployment status
+- **AND** checking the installed values does not change the password again

@@ -430,6 +430,9 @@ For a single login or a service without retirement, the new value is already liv
 Run `safix deploy --status web` after rebuilding `web` and look for `values current`.
 The full system comparison stays `unknown` without a bundle fingerprint.
 Do not repeat a named rotation to check delivery: once the machine has the new value, that would change the password again.
+If a standalone installation or a restart failed, correct the problem and run `safix deploy web` and `safix deploy --status web`.
+For a failed store copy, run `safix audit` and check that the mapping sends the new value out of safix.
+Use `safix sync <target> <mapping>` to finish that copy.
 You can repeat `--due --deploy` to finish delivery without rotating again before the deadline.
 This wait is not a failed rotation.
 A rollback after confirmation, a failed restart or an unreachable machine is a failure and prevents retirement.
@@ -447,8 +450,8 @@ A standalone Linux machine keeps its confirmation only if the startup job succes
 Across boots, safix checks the index contents, inode and change time, because a filesystem such as Btrfs can assign a new device number at startup.
 Replacing the index, even with an identical copy, starts a new wait.
 If the job never ran, failed or was interrupted, `host status --json` has no installation to report.
-Run `safix deploy --status` to identify the machine, repair the startup job there and restart the services that read the credential.
-Retry `rotate --deploy` to start a new waiting period.
+Run `safix deploy --status web` for the affected machine, repair the startup job there and restart the services that read the credential.
+If retirement is pending, retry `rotate --deploy` to start a new waiting period.
 Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
 
 Use `safix rotate --deploy alice db_login` for a named rotation.

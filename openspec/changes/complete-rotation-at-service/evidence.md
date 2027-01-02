@@ -51,3 +51,17 @@ They interrupt rotation and retirement after client calls and resume with the sa
   Splitting a promotion violated `Whole` and issuing before committing violated `Recoverable`.
 
 No deploy-key API was contacted or tested.
+
+## Delivery and retirement
+
+Commit `e4ab3384` exercised PostgreSQL and MariaDB against NixOS (53287017561) and Debian (53287016980), and PostgreSQL against standalone macOS (53287017918).
+The receiver ran its own service and reported successful or failed actions over SSH.
+The test killed the operator after the database update, rotated the administrator again before retirement, rolled back the receiver, blocked a restart and installed a generation with only the new password.
+Both logins kept working through those faults.
+After fresh confirmation the test aged only the unsigned fixture receipt and ran `safix rotate --due --deploy --yes`.
+The previous login then failed and the new one still worked.
+
+The NixOS case checked the text and JSON for a named single-login rotation before rebuilding.
+Deployment status named the stale entry, confirmed the values after activation and named a newly declared entry not yet rebuilt.
+The full comparison stayed unknown and returned a nonzero status.
+A due run did not change the commit, and PostgreSQL counted exactly one update of the role.

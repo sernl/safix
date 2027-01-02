@@ -274,7 +274,7 @@ impl<'a> Machines<'a> {
             Ok(all)
         } else {
             Err(fail(format!(
-                "Cannot confirm delivery: {}. Correct the installation. For a pending retirement, retry --deploy. Otherwise rebuild managed machines, use safix deploy for standalone machines and check safix deploy --status. Repeating a named rotation can issue another credential.",
+                "Cannot confirm delivery: {}. Correct the installation.",
                 failures.join("; ")
             )))
         }

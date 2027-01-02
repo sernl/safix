@@ -450,6 +450,15 @@ fn a_scheduled_retry_publishes_without_rotating_again_after_a_timeout() {
         .says("no Secret Service answered within");
     let rotated = fixture.head();
     assert_ne!(before, rotated, "the failed publication undid the rotation");
+    fixture
+        .run_sync(
+            &["rotate", "--deploy", "--yes", "alice", "api-token"],
+            NOTHING_TO_FEED,
+            &borrowed(&fixture.secret_service_env()),
+        )
+        .expect_refusal("named delivery cannot reach the keyring either")
+        .says("safix sync <target> <mapping>");
+    assert_eq!(fixture.head(), rotated, "named retry minted a second value");
     let token = fixture
         .run(&["get", "alice", "api-token"])
         .expect_success("read the rotated token");
