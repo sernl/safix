@@ -313,7 +313,7 @@ struct People {
 impl People {
     fn toml(&self, f: &Fixture) -> String {
         format!(
-            r#"[project]
+            r"[project]
 name='example'
 revision='1.0'
 [signing]
@@ -342,7 +342,7 @@ owner='carol'
 TOKEN={{held_by='carol', shared_with=['alice']}}
 OTHER={{held_by='alice', shared_with=['carol']}}
 BOTH={{carried_by=['alice','carol'], shared=true}}
-"#,
+",
             f.alice,
             self.alice_signs.trim(),
             f.bob,
@@ -402,7 +402,7 @@ fn verify_keys(f: &Fixture, before: bool) -> std::io::Result<()> {
     use std::process::Stdio;
 
     let files = f.git(&["ls-files", "--", "secrets/safix/*.yaml"]);
-    assert!(!files.is_empty());
+    assert_ne!(files, "");
     for file in files.lines() {
         for identity in ["age-key.txt", "departing.age", "paper.age"] {
             let opened = harness::confined(harness::real_sops())
@@ -582,7 +582,9 @@ fn a_repair_without_a_group_edit_schedules_generated_replacement() -> std::io::R
         .run(&["get", "alice", "token"])
         .expect_success("replaced")
         .output();
-    assert!(before != after);
+    if before == after {
+        return Err(std::io::Error::other("the generated value was not replaced"));
+    }
     f.run(&["check"]).expect_success("resolved");
     Ok(())
 }
@@ -604,6 +606,8 @@ fn interrupt(f: &Fixture, checkpoint: usize) -> std::io::Result<()> {
         match server.accept() {
             Ok((mut stream, _)) => {
                 use std::io::Read as _;
+                stream.set_nonblocking(false)?;
+                stream.set_read_timeout(Some(Duration::from_secs(30)))?;
                 let mut request = [0; 128];
                 assert!(stream.read(&mut request)? > 0);
                 count = count.saturating_add(1);
