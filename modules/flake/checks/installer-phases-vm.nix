@@ -127,8 +127,14 @@ in
                 useBootLoader = true;
                 useEFIBoot = true;
                 mountHostNixStore = true;
+                emptyDiskImages = [ 1024 ];
+                tpm.enable = true;
               };
               boot.loader.systemd-boot.enable = true;
+              environment.systemPackages = [
+                pkgs.cryptsetup
+                pkgs.sops
+              ];
               environment.etc."safix-identity.txt" = {
                 source = "${fixture}/identity.txt";
                 mode = "0400";
@@ -159,6 +165,13 @@ in
               specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
               specialisation.initrd.configuration = {
                 safix.lib = lib.mkForce (projection (activationToken // diskKey));
+                virtualisation.rootDevice = "/dev/mapper/safixroot";
+                boot.initrd.luks.devices = lib.mkOverride 5 {
+                  safixroot = {
+                    device = "/dev/vdb";
+                    keyFile = "/run/safix-for-initrd/disk-key";
+                  };
+                };
                 safix.initrd = {
                   identity.keyFile = "/etc/safix/initrd-identity";
                   identity.embedFrom = "/var/lib/safix/initrd-identity";
@@ -230,12 +243,25 @@ in
                   machine.fail("test -e /run/keys/copied-token")
                   machine.fail("grep -q /run/keys/copied-token /run/safix.d/copies.json")
 
-              with subtest("the initrd phase decrypts in the initrd and leaves nothing behind"):
+              with subtest("the initrd key opens the LUKS root and is retired before switching roots"):
                   machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
+                  machine.succeed(
+                      "set -o pipefail; export SOPS_AGE_KEY_FILE=/var/lib/safix/initrd-identity;"
+                      " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/initrd.yaml; };"
+                      " key | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdb"
+                      " && key | cryptsetup open --key-file - /dev/vdb safixroot"
+                  )
+                  machine.fail("cryptsetup open --test-passphrase --key-file /dev/urandom --keyfile-size 32 /dev/vdb")
+                  machine.succeed(
+                      "mkfs.ext4 -q /dev/mapper/safixroot && mount /dev/mapper/safixroot /mnt"
+                      " && cp -ax /. /mnt && umount /mnt && cryptsetup close safixroot"
+                  )
                   machine.succeed("${specialisations}/initrd/bin/switch-to-configuration boot")
                   machine.succeed("sync")
                   machine.crash()
                   machine.wait_for_unit("multi-user.target")
+                  machine.succeed("findmnt -n -o SOURCE / | grep -qx /dev/mapper/safixroot")
+                  machine.succeed("cryptsetup status safixroot | grep -F /dev/vdb")
                   probe = machine.succeed("cat /run/safix-initrd-probe").split()
                   assert probe == ["match", "ramfs", "400:0"], probe
                   machine.fail("test -e /run/safix.d-for-initrd")
