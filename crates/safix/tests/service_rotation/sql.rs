@@ -231,20 +231,20 @@ fn configure_server(root: &Path, pg: bool, port: u16) {
         .spawn()
         .unwrap();
     let sql = if pg {
-        r#"DROP ROLE IF EXISTS blue, green, carol;
+        r"DROP ROLE IF EXISTS blue, green, carol;
 CREATE ROLE carol LOGIN CREATEROLE PASSWORD 'authority';
 CREATE ROLE blue LOGIN PASSWORD 'initial';
 CREATE ROLE green LOGIN PASSWORD 'inactive';
 GRANT blue,green TO carol WITH ADMIN OPTION;
-"#
+"
     } else {
-        r#"DROP USER IF EXISTS 'blue'@'127.0.0.1','green'@'127.0.0.1';
+        r"DROP USER IF EXISTS 'blue'@'127.0.0.1','green'@'127.0.0.1';
 CREATE OR REPLACE USER 'carol'@'127.0.%' IDENTIFIED BY 'authority';
 CREATE OR REPLACE USER 'blue'@'127.0.%' IDENTIFIED BY 'initial';
 CREATE OR REPLACE USER 'green'@'127.0.%' IDENTIFIED BY 'inactive';
 GRANT SELECT ON mysql.global_priv TO 'carol'@'127.0.%';
 GRANT UPDATE ON mysql.* TO 'carol'@'127.0.%';
-"#
+"
     };
     child
         .stdin
@@ -279,9 +279,9 @@ fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
         config.push_str(entries);
         config.push_str("[profiles.default.TOKEN.generate.files.LOGIN]\noutput = \"login\"\n");
     }
-    config.push_str(&format!(
-        "[profiles.default.TOKEN.generate.service]\ntype = \"{client}\"\n"
-    ));
+    config.push_str("[profiles.default.TOKEN.generate.service]\ntype = \"");
+    config.push_str(client);
+    config.push_str("\"\n");
     if pair {
         config.push_str("uses = [\"ADMIN\"]\n");
         database.push_str("administrator = \"carol\"\nlogins = [\"blue\", \"green\"]\n");
@@ -295,10 +295,10 @@ fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
         f.run(ROTATE)
             .expect_success("rotate with the database client");
         let installed = token(&f, GET);
-        assert!(installed != previous);
+        assert!(!installed.eq(&previous));
         if pair {
-            assert!(token(&f, &["get", "alice", "login"]) == next);
-            assert!(token(&f, PREVIOUS) == previous);
+            assert!(token(&f, &["get", "alice", "login"]).eq(next));
+            assert!(token(&f, PREVIOUS).eq(&previous));
             f.run(RETIRE).expect_success("retire the other login");
         }
         f.run(PREVIOUS).expect_refusal("no retained password");
