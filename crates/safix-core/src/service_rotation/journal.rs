@@ -254,12 +254,12 @@ impl Guard {
             )?;
         }
         if !journal.changes.is_empty() {
-            let message = if journal.removal.is_some() {
-                "chore(safix): remove access"
+            let operation = if journal.removal.is_some() {
+                Operation::Removal
             } else {
-                "chore(safix): advance service rotation"
+                Operation::Rotation
             };
-            commit(ws, &repo, &journal.changes, None, message)?;
+            commit(ws, &repo, &journal.changes, None, operation)?;
         }
         self.finish(ws, &journal, progress, false)?;
         Ok(())
@@ -393,7 +393,7 @@ impl Guard {
                 &repo,
                 &edit.declarations,
                 ws.changed_gitlink()?.as_deref(),
-                "chore(safix): remove access",
+                Operation::Removal,
             )?;
         } else {
             let mut reset = vec!["reset", "-q", "HEAD", "--"];
@@ -433,13 +433,22 @@ fn changes(repo: &Repo<'_>, files: &Files) -> Result<BTreeMap<String, Change>> {
     Ok(changes)
 }
 
+enum Operation {
+    Rotation,
+    Removal,
+}
+
 fn commit(
     ws: &Workspace,
     repo: &Repo<'_>,
     changes: &BTreeMap<String, Change>,
     link: Option<&str>,
-    message: &str,
+    operation: Operation,
 ) -> Result<()> {
+    let (message, name_of_change) = match operation {
+        Operation::Removal => ("chore(safix): remove access", "removal"),
+        Operation::Rotation => ("chore(safix): advance service rotation", "rotation"),
+    };
     let identity = repo.git.author_identity(ws.root())?;
     let name = format!("user.name={}", identity.name);
     let email = format!("user.email={}", identity.email);
@@ -468,7 +477,9 @@ fn commit(
     args.extend(changes.keys().map(String::as_str));
     args.extend(link);
     repo.run(&args).map_err(|_| {
-        fail("Git refused the commit. Resolve the refusal and retry in this checkout.")
+        fail(format!(
+            "Git refused the {name_of_change} commit. Resolve the refusal and retry in this checkout."
+        ))
     })?;
     Ok(())
 }
