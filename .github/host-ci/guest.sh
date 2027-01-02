@@ -133,6 +133,7 @@ no-tpm)
     systemd-creds encrypt --name=safix-initrd --with-key=auto-initrd - /root/weak.cred </dev/null
     if safix host setup web --sealed-initrd-identity /root/weak.cred --yes >/run/refusal 2>&1; then exit 1; fi
     grep -F 'safix::boot_identity' /run/refusal
+    grep -F 'Boot builder: initramfs-tools. TPM 2.0: unavailable.' /run/refusal
     test ! -e /var/lib/safix/setup.json
     rm /root/weak.cred
     ;;
