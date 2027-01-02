@@ -1416,10 +1416,14 @@ let
       option = "onepassword";
       side = "onepassword";
       optionSide = "onepassword";
-      address = spelled [
-        "vault"
-        "item"
-      ];
+      address =
+        spelled [
+          "vault"
+          "item"
+        ]
+        // {
+          replaces_passkey = "replacesPasskey";
+        };
       scalars = spelled [ "account" ];
     };
   }

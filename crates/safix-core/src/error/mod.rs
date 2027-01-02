@@ -1700,6 +1700,13 @@ pub enum Error {
         reached: String,
     },
 
+    /// The client's normalised search would return the entire vault.
+    #[error("{}", prose::bitwarden_blank_search(mapping))]
+    BitwardenBlankSearch {
+        /// The mapping with no searchable title.
+        mapping: String,
+    },
+
     /// One declared address matches more than one item, and nothing picks
     /// between them.
     #[error("{}", prose::bitwarden_item_ambiguous(mapping, address, *.matched))]
@@ -1776,6 +1783,17 @@ pub enum Error {
         /// The program's own standard error, verbatim — safix has no better
         /// sentence about somebody else's session than theirs.
         output: String,
+    },
+
+    /// The service has exhausted a request allowance.
+    #[error("{}", prose::ONEPASSWORD_RATE_LIMITED)]
+    OnePasswordRateLimited,
+
+    /// An edit might discard a Login's passkey.
+    #[error("{}", prose::onepassword_passkey_risk(mapping))]
+    OnePasswordPasskeyRisk {
+        /// The declaration that would cause the edit.
+        mapping: String,
     },
 
     /// The program refused over one item.

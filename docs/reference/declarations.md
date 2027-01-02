@@ -1351,6 +1351,13 @@ The vault the mapped item lives in, by name; there is no default, because a serv
 
 The item's title inside that vault.
 
+#### `flake.safix.onepassword.mappings.<name>.onepassword.replacesPasskey`
+
+*Type:* boolean. *Default:* `false`.
+
+Allow a JSON edit of a Login without the `safix-created` marker, even though it may remove a passkey.
+Use a dedicated Login without a passkey instead.
+
 #### `flake.safix.onepassword.mappings.<name>.onepassword.fields`
 
 *Type:* the field submodule. *Default:* `{ }`.

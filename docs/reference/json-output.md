@@ -114,6 +114,11 @@ It does not say the value decrypts, or that anyone could decrypt it; nothing on 
 
 An entry's `strandedIn` lists the files no placement names that hold an earlier value of it, which `check --explain` prints as "an earlier value stranded in".
 
+## What `lingering_checked` means
+
+In `audit/1` and `sync/1`, `targets.bitwarden.lingering_checked: false` means safix did not check for unmapped items.
+The empty `lingering` array is not evidence that none exist.
+
 ## What `staged` means
 
 A mapping of a `sync/1` document carries `staged` where the value was written to a version the store has not deployed, which only the `cloudflare-worker` target does.

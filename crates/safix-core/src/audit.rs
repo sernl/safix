@@ -342,12 +342,7 @@ pub struct BitwardenReport {
     /// One entry per compared mapping, in declaration order, whatever its
     /// outcome.
     pub compared: Vec<BitwardenFinding>,
-    /// Items under a declared folder that no declared mapping accounts for, in
-    /// the same shape [`crate::bitwarden::Report::lingering`] gives it.
-    ///
-    /// Information rather than a finding: excluded from
-    /// [`BitwardenReport::is_clean`] the way every other target's is, so an
-    /// item nobody declared never moves the exit status.
+    /// Always empty: Bitwarden is not checked for unmapped items.
     pub lingering: Vec<String>,
 }
 
@@ -827,8 +822,8 @@ fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compar
                     outcome: found.into(),
                 },
             ),
-            server: survey.bitwarden.0.clone(),
-            lingering: survey.bitwarden.1.clone(),
+            server: survey.bitwarden.clone(),
+            lingering: Vec::new(),
         });
     let registered = store_findings(selection, opened, &survey, &mut next);
     Stores {

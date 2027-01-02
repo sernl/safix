@@ -97,6 +97,9 @@ pub struct Target {
     /// Entries under the target no declared mapping names. Information, and
     /// never a failure.
     pub lingering: Vec<String>,
+    /// False when the client cannot list names without also returning passwords.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lingering_checked: Option<bool>,
 }
 
 /// A whole `audit` report.
@@ -163,7 +166,7 @@ impl Document {
                             )
                         })
                         .collect(),
-                    &target.lingering,
+                    Some(&target.lingering),
                 ),
             );
         }
@@ -185,7 +188,7 @@ impl Document {
                             )
                         })
                         .collect(),
-                    &target.lingering,
+                    Some(&target.lingering),
                 ),
             );
         }
@@ -207,7 +210,7 @@ impl Document {
                             )
                         })
                         .collect(),
-                    &target.lingering,
+                    None,
                 ),
             );
         }
@@ -237,12 +240,17 @@ impl Document {
 }
 
 /// One store target's section.
-fn section(location: Option<String>, mappings: Vec<Mapping>, lingering: &[String]) -> Target {
+fn section(
+    location: Option<String>,
+    mappings: Vec<Mapping>,
+    lingering: Option<&[String]>,
+) -> Target {
     Target {
         location,
         examined: None,
         mappings,
-        lingering: lingering.to_vec(),
+        lingering: lingering.unwrap_or_default().to_vec(),
+        lingering_checked: lingering.is_none().then_some(false),
     }
 }
 
@@ -263,7 +271,7 @@ fn onepassword_target(target: &audit::OnePasswordReport) -> Target {
                 )
             })
             .collect(),
-        &target.lingering,
+        Some(&target.lingering),
     )
 }
 
@@ -272,6 +280,7 @@ fn registered(target: &safix_core::target_report::Audit) -> Target {
     Target {
         location: target.location.clone(),
         examined: None,
+        lingering_checked: None,
         mappings: target
             .compared
             .iter()
@@ -399,6 +408,7 @@ fn clan_target(report: &audit::ClanReport) -> Target {
     Target {
         location: None,
         examined: Some(report.examined),
+        lingering_checked: None,
         mappings: report
             .findings
             .iter()

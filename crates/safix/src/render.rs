@@ -3148,7 +3148,7 @@ pub fn bitwarden(report: &safix_core::bitwarden::Report) -> String {
         push_bitwarden_detail(&mut out, entry);
     }
 
-    push_bitwarden_lingering(&mut out, &report.lingering);
+    detail(&mut out, BITWARDEN_SCOPE);
 
     let tally = report.tally();
     let fields_updated = counted("fields updated", tally.fields_updated);
@@ -3375,7 +3375,7 @@ fn push_bitwarden_audit(out: &mut String, report: &audit::BitwardenReport) {
         }
     }
 
-    push_bitwarden_lingering(out, &report.lingering);
+    detail(out, BITWARDEN_SCOPE);
 
     let counting = |wanted: &str| {
         report
@@ -3432,31 +3432,7 @@ fn bitwarden_remedy(out: &mut String, mode: safix_core::model::BitwardenMode, ma
     }
 }
 
-/// Items under a declared folder that no declared mapping accounts for.
-///
-/// Placed the way [`push_lingering`] is: after the section's own lines and
-/// before its closing line. No companion counterpart to distinguish, because
-/// this target's memory is a hidden field of the mapped item rather than a
-/// second object beside it, so every entry renders the same way.
-fn push_bitwarden_lingering(out: &mut String, entries: &[String]) {
-    for entry in entries {
-        out.push('\n');
-        detail(
-            out,
-            &format!("{entry} is under a declared folder and no mapping declares it."),
-        );
-        detail(
-            out,
-            "A mapping removed after this item was created leaves it looking exactly",
-        );
-        detail(
-            out,
-            "like this, and so does an item a person put in the vault themselves \u{2014} the",
-        );
-        detail(out, "declarations cannot tell the two apart.");
-        detail(out, "Nothing here will remove it; a person does that.");
-    }
-}
+const BITWARDEN_SCOPE: &str = "Bitwarden was not checked for unmapped items.";
 
 /// What a sync run did on one store target added since the first four, one
 /// line per selected mapping.

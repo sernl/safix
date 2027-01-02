@@ -1315,6 +1315,13 @@ pub(super) fn bitwarden_stale(output: &str) -> String {
     )
 }
 
+pub(super) fn bitwarden_blank_search(mapping: &str) -> String {
+    format!(
+        "the mapping '{mapping}' would send a blank search to Bitwarden, returning every item. \
+         Give bitwarden.item a distinct, nonblank title."
+    )
+}
+
 /// One declared address matching more than one item.
 pub(super) fn bitwarden_item_ambiguous(mapping: &str, address: &str, matched: usize) -> String {
     format!(
@@ -1370,10 +1377,7 @@ pub(super) fn onepassword_unavailable(program: &str) -> String {
         \n\
         safix reaches the service only through its own command, under whatever\n\
         session the operator already established; it speaks no 1Password protocol\n\
-        and signs nothing in. No check of this repository runs the real command\n\
-        either — the package is unfree, there is no self-hostable server, and every\n\
-        authentication path needs the network. Install it, or point safix at the one\n\
-        you have:\n\
+        and signs nothing in. Install op, or point safix at the one you have:\n\
         \n\
         \x20   SAFIX_OP=/path/to/op safix sync 1password"
     )
@@ -1401,6 +1405,14 @@ pub(super) fn onepassword_signed_out(account: Option<&str>, output: &str) -> Str
         The command said:\n\
         \n\
         {output}"
+    )
+}
+
+pub(super) const ONEPASSWORD_RATE_LIMITED: &str = "1Password request limit reached. No further requests will be made this run. Check op service-account ratelimit and retry after the reported reset. Run safix audit 1password first if a write was not confirmed.";
+
+pub(super) fn onepassword_passkey_risk(mapping: &str) -> String {
+    format!(
+        "mapping '{mapping}' would edit an existing 1Password Login. A JSON edit can remove its passkey. Use a dedicated item without a passkey, or accept this risk for this mapping only with onepassword.replaces_passkey = true (Nix: onepassword.replacesPasskey = true). Restore a previous item version from 1Password history if needed."
     )
 }
 

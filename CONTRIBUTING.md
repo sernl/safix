@@ -310,6 +310,78 @@ Never run it on your own machine: it replaces a system executable and registers 
 After verifying a published release, append one `release` line beside the existing ones with the version, Linux x86_64 and macOS arm64 archive digests from `SHA256SUMS`, and the commit named by the verified tag.
 Use the first release that can write each format.
 
+## Testing Bitwarden and 1Password before a release
+
+Both targets remain experimental until the relevant service job passes on the exact release commit.
+Record the commit, run, date, client version and request count before changing the label.
+Only the owner enters secrets, directly on GitHub.
+Do not paste them into a command, message, issue, file or build log.
+
+1. Under repository **Settings → Environments**, create or open `password-manager-tests` before entering any secret.
+   GitHub can create an unprotected environment automatically.
+   Under **Required reviewers**, select the owner and leave **Prevent self-review** off for this single-maintainer project.
+   Disable administrator bypass.
+   Under **Deployment branches and tags**, select **Selected branches and tags** and add two **Branch** rules: `main` and `release-*`.
+   Add no tags and no other branches.
+   Restrict who can write those branches and block deletion and force pushes.
+   [GitHub environment protections](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) include reviewers on public repositories on Free; a private repository needs Enterprise for this gate.
+   If the gate is unavailable, do not add credentials.
+2. For Bitwarden, create and verify a new Free personal account at [vault.bitwarden.com](https://vault.bitwarden.com) in the US region with a unique master password used nowhere else.
+   Leave the vault, folders, archive and trash empty and join no organization.
+   In **Settings → Security → Keys → View API key**, confirm your password.
+   Use **Add environment secret** in the protected GitHub environment, not repository secrets.
+   Enter the personal `client_id` beginning with `user.` as `BW_CLIENTID`, the `client_secret` as `BW_CLIENTSECRET` and the test master password as `BW_MASTER_PASSWORD`.
+   [Personal API login](https://bitwarden.com/help/personal-api-key/) is [exempt from new-device email verification](https://bitwarden.com/help/new-device-verification/) but does not unlock the vault.
+3. For 1Password, an existing paid Individual subscription suffices; a new subscription [costs money after the trial](https://1password.com/pricing/).
+   On 1Password.com choose **Home → New Vault**, name it `SafixTest` and choose **Create Vault**.
+   Leave it empty.
+   In **Developer → Directory → Infrastructure Secrets Management → Other → Create a Service Account**, name the [service account](https://developer.1password.com/docs/service-accounts/get-started/) and disable vault creation.
+   Select only `SafixTest` and use the settings icon to grant read and write items, not sharing.
+   Select no Environments and choose **Create Account**.
+   Save the one-time token in a different private vault and enter it as the GitHub environment secret `OP_SERVICE_ACCOUNT_TOKEN`.
+   To change access, replace the service account.
+4. Under **Actions → Password manager tests → Run workflow**, select the reviewed release branch and either service or both.
+   The workflow file must already exist on the default branch.
+   Before approving, compare the build summary's branch, service and full commit with the release under review.
+   Reject any other workflow, trigger or commit.
+   Do not approve a pull request or a temporary build branch.
+5. Check the result for each service and inspect both test vaults for leftovers.
+   Re-run failed jobs within one day or start a new run after the build artifact expires.
+   A retry reports items from an earlier attempt of the same run and cleans only its own unique prefix.
+   For Bitwarden, inspect and remove leftovers by hand before starting another run.
+   For 1Password, use the cleanup procedure below.
+   Revoke the service account and rotate the personal API key when retiring the tests.
+
+Allow one full 1Password run a day on Individual or Families.
+The workflow reserves an estimated 600 requests (570 reads and 30 writes), including checking inventory and removing test items.
+The [service account limits](https://developer.1password.com/docs/service-accounts/rate-limits/) are shared across the account for the day and apply separately to each token for the hour.
+The job checks the three remaining allowances reported by `op service-account ratelimit` and stops if any is short or unreadable.
+To measure actual cost, subtract the daily usage printed before the run from the count afterwards, with no other service accounts active and no reset during the run.
+
+If the run stops partway through, wait for the reported reset and open the same workflow on the reviewed branch.
+Select **1password** and enter the old run's numeric ID from the Actions URL in **cleanup_run_id**.
+Leave that field empty for a normal test.
+If the form does not show it, run `gh workflow run password-managers.yml --ref release-password-managers -f service=1password -f cleanup_run_id=123`, substituting the reviewed branch and the actual ID.
+Check both the commit and the old run ID before approving.
+Cleanup does not build or run safix.
+It checks the vault and all titles and reserves ten reads plus four reads and one write per matching item.
+It deletes only items of that run from `SafixTest` by ID and lists the remaining run IDs.
+Repeat it safely if interrupted.
+Deleted test items can remain in **Recently Deleted**.
+
+The cloud Bitwarden test does not cover organization items or collections.
+Running Bitwarden's [self-hosted distribution](https://bitwarden.com/help/install-on-premise-linux/) would require an owner-issued installation ID and key from [bitwarden.com/host](https://bitwarden.com/host/), plus a disposable server.
+That would exercise deployment and version differences, not the hosted account's login path.
+
+For a manual check, use only disposable accounts and items outside the automated vaults.
+Sign in with Bitwarden two-step login and verify that audit works after the challenge and refuses an expired session without writing.
+In 1Password, approve the desktop prompt and check that audit distinguishes the same title in two vaults.
+Archive a disposable item and check whether the client can still resolve it before attempting sync.
+With Connect, verify that importing works and that a push is refused.
+Add a disposable passkey to an unmarked Login and verify that safix refuses to edit it.
+Without logging any field, inspect whether `op item get --format json` exposes a passkey marker and whether piping the object back through `op item edit` preserves the passkey.
+Check in the app, then restore the previous version from item history.
+
 ## Commits and changes
 
 Commits are atomic and use conventional-commit subjects; the existing log is the reference.

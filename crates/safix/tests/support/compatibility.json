@@ -225,6 +225,8 @@
       "OnePasswordCommandFailed:safix::onepassword_command_failed",
       "OnePasswordItemAbsent:safix::onepassword_item_absent",
       "OnePasswordItemEmpty:safix::onepassword_item_empty",
+      "OnePasswordPasskeyRisk:safix::onepassword_passkey_risk",
+      "OnePasswordRateLimited:safix::onepassword_rate_limited",
       "OnePasswordSignedOut:safix::onepassword_signed_out",
       "OnePasswordUnavailable:safix::onepassword_unavailable",
       "OnePasswordVaultAbsent:safix::onepassword_vault_absent",

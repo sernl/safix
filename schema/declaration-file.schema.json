@@ -1549,6 +1549,9 @@
         "item": {
           "type": "string"
         },
+        "replaces_passkey": {
+          "type": "boolean"
+        },
         "fields": {
           "$ref": "#/$defs/storeFields"
         }

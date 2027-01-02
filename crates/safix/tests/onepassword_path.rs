@@ -1,24 +1,8 @@
 //! `safix sync 1password` and `safix audit 1password`, driven against a
 //! stand-in command and the real everything else.
 //!
-//! sops, age and git are real here as everywhere in this suite; the 1Password
-//! command is the stand-in `tests/support/op-stub.rs` models. Every other stub in
-//! this suite could in principle be replaced by a check that runs the real tool
-//! in a sandbox — `store_cli.rs` is exactly that for `keepassxc-cli`. This one
-//! cannot, permanently: `_1password-cli` at this flake's pin is unfree, so naming
-//! it from a check, a package or a devshell makes evaluation fail for every
-//! consumer who has not allowed unfree packages; there is no self-hostable
-//! 1Password server to point a sandboxed node at; and every authentication path
-//! needs the network, which no `nix build` and no hermetic VM node has. Each
-//! ground alone is sufficient and none of them expires.
-//!
-//! `harness::refuse_a_real_onepassword` is the structural guard, and it is why
-//! every run below goes through [`Fixture::onepassword_env`]: a run whose
-//! override does not name the stand-in, whose service-account token is not the
-//! fixture's own fake, or which names an account through `OP_ACCOUNT`, fails
-//! before a process is spawned. A machine that develops this suite plausibly
-//! holds a real, signed-in `op` and the operator's own vaults, and there is no
-//! undo for a value overwritten there.
+//! Offline cases use the recording client and the harness's fixture guard.
+//! Only the ignored live contract accepts the protected job's client and vault.
 //!
 //! # What each fixture is
 //!
@@ -36,10 +20,25 @@
     clippy::too_many_lines
 )]
 
+#[path = "support/store_cases.rs"]
+mod cases;
 mod harness;
+#[path = "support/password_manager.rs"]
+mod manager;
 
 use harness::{ALICE_FILE, Fixture, real_sops, shim};
 use serde_json::json;
+
+#[test]
+fn supported_store_contract() {
+    manager::matrix("1password", false);
+}
+
+#[test]
+#[ignore = "protected test vault only"]
+fn live_store_contract() {
+    manager::matrix("1password", true);
+}
 
 /// The vault every mapping in this suite names.
 ///
@@ -363,6 +362,170 @@ fn a_multi_line_value_crosses_whole() {
     second.says("0 updated, 0 pulled, 1 unchanged");
 }
 
+#[test]
+fn unmanaged_login_requires_permission_only_for_an_edit() {
+    let fixture = declared();
+    let env = fixture.onepassword_env();
+    let extra = borrowed(&env);
+    fixture.onepassword_seed_item(VAULT, "both", &item("both", "held-by-op"));
+    let before = fixture.head();
+    for verb in ["audit", "sync"] {
+        let run = fixture
+            .run_env(&[verb, "1password", "both"], None, &extra)
+            .expect_refusal("a two-way pull also edits the Login to record agreement");
+        run.says("replaces_passkey");
+        run.says("both");
+        run.silent_about("held-by-op");
+        assert_eq!(before, fixture.head());
+    }
+    fixture
+        .run_with(&["set", "alice", "both-ways"], "held-by-op")
+        .expect_success("match the item");
+    fixture
+        .run_env(&["sync", "1password", "both"], None, &extra)
+        .expect_success("no edit");
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
+}
+
+#[test]
+fn a_two_way_pull_cannot_record_agreement_on_a_newer_revision() {
+    let mut fixture = declared();
+    fixture.accept_passkey_replacement("both");
+    let mut login = item("both", "held-by-op");
+    login["version"] = json!(1);
+    fixture.onepassword_seed_item(VAULT, "both", &login);
+    let mut env = fixture.onepassword_env();
+    env.push(("SAFIX_OP_STUB_READ".into(), "change".into()));
+    let run = fixture
+        .run_env(&["sync", "1password", "both"], None, &borrowed(&env))
+        .expect_refusal("agreement is for the original revision");
+    run.says("changed after it was read");
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
+}
+
+#[test]
+fn one_vault_list_serves_multiple_mappings_and_a_limit_stops_further_writes() {
+    let mut fixture = Fixture::new();
+    for name in ["first", "second"] {
+        fixture.seed_output(name, ALICE_FILE);
+        fixture.seed_onepassword_mapping(
+            name,
+            "safix-to-1password",
+            ("alice", name),
+            VAULT,
+            name,
+            json!({}),
+        );
+        fixture.accept_passkey_replacement(name);
+        fixture
+            .run_with(&["set", "alice", name], "changed")
+            .expect_success("seed");
+        let mut login = item(name, "original");
+        login["version"] = json!(1);
+        fixture.onepassword_seed_item(VAULT, name, &login);
+    }
+    let env = fixture.onepassword_env();
+    let mut limited = borrowed(&env);
+    limited.push(("SAFIX_OP_STUB_WRITE_LIMIT", "yes"));
+    let args = ["sync", "1password"];
+    let result = fixture
+        .run_env(&args, None, &limited)
+        .expect_refusal("quota");
+    result.says("reported reset");
+    result.silent_about("rejected-payload");
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 1);
+    for name in ["first", "second"] {
+        assert_eq!(
+            stored_field(&fixture, VAULT, name, "password").as_deref(),
+            Some("original")
+        );
+    }
+    let before = fixture.onepassword_recorded("argv").len();
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("retry after reset");
+    let edited = fixture.onepassword_recorded("argv");
+    let calls = &edited[before..];
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("item edit item-id-"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("item get item-id-"))
+            .count(),
+        6
+    );
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("agreed")
+        .says("2 unchanged");
+    let all = fixture.onepassword_recorded("argv");
+    let calls = &all[edited.len()..];
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.iter().filter(|c| c.starts_with("whoami")).count(), 1);
+    assert_eq!(
+        calls.iter().filter(|c| c.starts_with("item list")).count(),
+        1
+    );
+    for name in ["first", "second"] {
+        assert!(calls.iter().any(|c| c.starts_with(&format!(
+            "item get item-id-{name} --vault vault-id-{VAULT} "
+        ))));
+    }
+}
+
+#[test]
+fn an_archived_item_is_not_imported_even_when_the_shell_includes_archives() {
+    let fixture = declared();
+    fixture.onepassword_seed_item(VAULT, "pulled", &item("pulled", "retired"));
+    let mut env = fixture.onepassword_env();
+    env.push(("OP_INCLUDE_ARCHIVE".into(), "true".into()));
+    env.push(("SAFIX_OP_STUB_ARCHIVED".into(), "pulled".into()));
+    let before = fixture.head();
+    let args = ["sync", "1password", "pull"];
+    let run = fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_refusal("the only match is archived");
+    run.says("holds no item 'pulled'");
+    run.silent_about("retired");
+    assert_eq!(fixture.head(), before);
+    env.pop();
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("the restored item is visible");
+}
+
+#[test]
+fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
+    let mut fixture = declared();
+    fixture.accept_passkey_replacement("push");
+    fixture
+        .run_with(&["set", "alice", "push-me"], "new")
+        .expect_success("seed value");
+    let mut login = item("pushed", "old");
+    login["version"] = json!(1);
+    fixture.onepassword_seed_item(VAULT, "pushed", &login);
+    for (variable, fault, reason) in [
+        ("SAFIX_OP_STUB_READ", "limit", "reported reset"),
+        ("SAFIX_OP_STUB_UNKNOWN_ITEM", "yes", "no longer available"),
+        ("SAFIX_OP_STUB_READ", "change", "changed after it was read"),
+    ] {
+        let mut extra = fixture.onepassword_env();
+        extra.push((variable.into(), fault.into()));
+        let run = fixture
+            .run_env(&["sync", "1password", "push"], None, &borrowed(&extra))
+            .expect_refusal(reason);
+        run.says(reason);
+        run.silent_about("rejected-payload");
+        assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
+    }
+}
+
 /// An edit preserves what the declaration does not name.
 #[test]
 fn an_edit_preserves_what_the_declaration_does_not_name() {
@@ -379,8 +542,7 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
     let extra = fixture.onepassword_env();
     let extra = borrowed(&extra);
 
-    // Three members no declaration names: a passkey, a one-time-password
-    // field, and a section a person made.
+    // The client exposes an unknown member, a custom section and an OTP.
     fixture.onepassword_seed_item(
         VAULT,
         "rich",
@@ -388,7 +550,7 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
             "id": "rich",
             "title": "rich",
             "category": "LOGIN",
-            "passkey": {"credentialId": "kept-credential", "rpId": "example.invalid"},
+            "unknown": {"kept": true},
             "sections": [{"id": "custom", "label": "notes from a person"}],
             "fields": [
                 {
@@ -420,14 +582,16 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
 
     fixture
         .run_env(&["sync", "1password"], None, &extra)
-        .expect_success("a push onto an item carrying a passkey");
+        .expect_refusal("an unmarked Login without consent")
+        .says("replaces_passkey");
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
+    fixture.accept_passkey_replacement("rotate");
+    fixture
+        .run_env(&["sync", "1password"], None, &extra)
+        .expect_success("an acknowledged edit");
 
     let after = stored_item(&fixture, VAULT, "rich");
-    assert_eq!(
-        after["passkey"],
-        json!({"credentialId": "kept-credential", "rpId": "example.invalid"}),
-        "the passkey did not survive the edit"
-    );
+    assert_eq!(after["unknown"], json!({"kept":true}));
     assert_eq!(
         after["sections"],
         json!([{"id": "custom", "label": "notes from a person"}]),
@@ -458,7 +622,10 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
     // what makes the round trip the mechanism rather than a coincidence of the
     // stand-in's tolerance.
     let argv = fixture.onepassword_recorded("argv").join("\n");
-    assert!(argv.contains("item edit rich"), "the write was not an edit");
+    assert!(
+        argv.contains("item edit item-id-rich"),
+        "the write was not an edit"
+    );
     assert!(
         !argv.contains("item create"),
         "an existing item was created rather than edited:\n{argv}"
@@ -898,12 +1065,12 @@ fn an_item_no_mapping_declares_is_reported_and_never_removed() {
     run.silent_about("other-vault/pushed is in a declared vault");
     run.silent_about("fixture-vault/pushed is in a declared vault");
 
-    // The read is scoped to the mapped item rather than to the vault: every
-    // `item get` names the title the declaration named.
+    // Neither vault held the mapped title when listed. Absence and read-back
+    // after creation must both resolve only this title in the intended vault.
     let argv = fixture.onepassword_recorded("argv");
     for line in argv.iter().filter(|line| line.contains("item get")) {
         assert!(
-            line.contains("item get pushed"),
+            line.contains("item get pushed --vault "),
             "a read asked for something other than the mapped item: {line}"
         );
     }
@@ -945,6 +1112,8 @@ fn audit_compares_without_writing_and_names_a_field_without_printing_it() {
         "value",
         json!({"notes": "ALSO-DECLARED"}),
     );
+    fixture.accept_passkey_replacement("fields");
+    fixture.accept_passkey_replacement("value");
     let extra = fixture.onepassword_env();
     let extra = borrowed(&extra);
 

@@ -169,11 +169,7 @@ pub fn pass_stub() -> &'static str {
     .as_str()
 }
 
-/// The 1Password command the onepassword tests delegate across.
-///
-/// The only `op` this suite will ever have: no check of this repository may run
-/// the real program, permanently, for the three grounds
-/// `tests/support/op-stub.rs`'s header states.
+/// The recording client for offline 1Password tests.
 pub fn op_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_OP_STUB", env!("CARGO_BIN_EXE_safix-op-stub")))
@@ -2559,6 +2555,17 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    pub fn accept_passkey_replacement(&mut self, id: &str) {
+        let mapping = self.onepassword["mappings"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|mapping| mapping["id"] == id)
+            .unwrap();
+        mapping["onepassword"]["replacesPasskey"] = json!(true);
+        self.write_fixtures();
+    }
+
     /// Declare one mapping on a store target added since the first four, in
     /// the uniform shape `modules/flake/safix/default.nix` projects under
     /// `flake.safix.lib.stores.<target>`: `store` is the target's own address
@@ -2642,14 +2649,15 @@ impl Fixture {
     /// so a runtime that reached past the command would find a directory of hex
     /// names holding hex bytes.
     pub fn onepassword_holds(&self, vault: &str, item: &str) -> Option<String> {
-        let held = std::fs::read_to_string(
-            self.onepassword_spool()
-                .join("store")
-                .join(to_hex(vault))
-                .join(format!("{}.item", to_hex(item))),
-        )
-        .ok()?;
+        let held = std::fs::read_to_string(self.onepassword_path(vault, item)).ok()?;
         from_hex(&held)
+    }
+
+    pub fn onepassword_path(&self, vault: &str, item: &str) -> PathBuf {
+        self.onepassword_spool()
+            .join("store")
+            .join(to_hex(vault))
+            .join(format!("{}.item", to_hex(item)))
     }
 
     /// Where the stubbed `lpass` keeps its accounts, its spool and its
@@ -2815,16 +2823,11 @@ impl Fixture {
     ///
     /// The person's own item, which is what every divergence and every
     /// round-trip fixture is: the JSON is stored exactly as given, so a test
-    /// can seed a passkey, a one-time-password field or a section no
-    /// declaration names and assert afterwards that all three survived.
+    /// can seed custom fields and sections independently of the transport.
     pub fn onepassword_seed_item(&self, vault: &str, item: &str, document: &serde_json::Value) {
-        let directory = self.onepassword_spool().join("store").join(to_hex(vault));
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(
-            directory.join(format!("{}.item", to_hex(item))),
-            to_hex(&document.to_string()),
-        )
-        .unwrap();
+        let path = self.onepassword_path(vault, item);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, to_hex(&document.to_string())).unwrap();
     }
 
     /// One of the stubbed `op`'s record files, as lines.
