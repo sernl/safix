@@ -589,6 +589,7 @@ let
     import ./verify.nix {
       inherit lib pkgs;
       registry = cfg.lib;
+      retainRoot = updatesEnabled cfg;
       validator = cfg.installer.validationPackage;
     };
   publicDependency =
