@@ -1,5 +1,5 @@
 //! A selection is not a signed bundle. Each statement authenticates its own path;
-//! the private index pins the exact set published by the installer.
+//! the private index pins accepted documents, including those dormant on rollback.
 use super::{Bundle, Host, Result, State, invalid, io, json, sync, versions, write_new};
 use crate::digest::sha256_hex;
 use crate::host::{
@@ -103,14 +103,19 @@ impl Selection {
             version: 1,
             sources,
             lineage: Lineage::of(bundle)?.ok_or_else(invalid)?,
-            files: BTreeSet::new(),
+            files: bundle.documents.keys().cloned().collect(),
             documents: bundle.documents.clone(),
         })
     }
 
-    pub(super) fn retain_installed(&mut self, installed: BTreeSet<String>) {
-        self.documents.retain(|hash, _| installed.contains(hash));
-        self.files = installed;
+    fn retain_sources(&mut self) {
+        self.files = self
+            .sources
+            .values()
+            .filter(|source| self.documents.contains_key(&source.digest))
+            .map(|source| source.digest.clone())
+            .collect();
+        self.documents.retain(|hash, _| self.files.contains(hash));
     }
 
     pub(super) fn load(directory: &Path, pin: &str) -> Result<Self> {
@@ -175,30 +180,34 @@ impl State {
     pub(super) fn merge(
         &mut self,
         base: &Bundle,
-        mut held: Option<Selection>,
+        held: Option<Selection>,
     ) -> Result<Selection> {
         self.advance_policy(base)?;
         let mut next = Selection::from_bundle(base)?;
-        let mut sources = BTreeMap::new();
+        let mut sources = if let Some(mut previous) = held {
+            previous
+                .sources
+                .retain(|key, _| self.authority.access.contains_key(key));
+            next.documents.append(&mut previous.documents);
+            previous.sources
+        } else {
+            BTreeMap::new()
+        };
         let proof = base.proof().ok_or_else(invalid)?;
         let mut ancestors = self.authority.plan_history.clone();
         ancestors.extend(self.authority.roster_history.iter().cloned());
         let mut statements = BTreeMap::new();
         for (key, candidate) in next.sources {
             let new = sha256_hex(candidate.statement.as_bytes());
-            let old = held.as_mut().and_then(|s| s.sources.remove(&key));
-            let chosen = if let Some(old) = old
+            let chosen = if let Some(old) = sources.get(&key)
                 && !candidate.accepts(&sha256_hex(old.statement.as_bytes()))
             {
                 if !old.accepts(&new) {
                     continue;
                 }
-                if let Some(bytes) = held.as_ref().and_then(|s| s.documents.get(&old.digest)) {
-                    next.documents.insert(old.digest.clone(), bytes.clone());
-                }
                 old
             } else {
-                candidate
+                &candidate
             };
             if self
                 .trust
@@ -236,10 +245,13 @@ impl State {
             self.trust.statements.insert(key.clone(), hash.clone());
             ancestors.extend(chosen.history.keys().cloned());
             ancestors.insert(hash.clone());
-            statements.insert(key.clone(), hash);
-            sources.insert(key, chosen);
+            if hash == new {
+                sources.insert(key.clone(), candidate);
+            }
+            statements.insert(key, hash);
         }
         next.sources = sources;
+        next.retain_sources();
         next.lineage = Lineage {
             tip: Trust {
                 repository: self.trust.repository.clone(),
