@@ -188,17 +188,21 @@ in
                       modules = [
                         {
                           specialisation = lib.mkForce { };
-                          safix.lib = lib.mkForce (projection (activationToken // diskKey generation));
+                          safix.lib = lib.mkForce (
+                            projection (activationToken // lib.optionalAttrs (generation != null) (diskKey generation))
+                          );
                           boot.kernelPackages = lib.mkIf upgraded (lib.mkForce pkgs.linuxPackages_6_12);
                           virtualisation.rootDevice = "/dev/mapper/safixroot";
                           boot.initrd.luks.devices = lib.mkOverride 5 {
                             safixroot = {
                               device = "/dev/vdb";
-                              keyFile = "/run/safix-for-initrd/disk-key";
+                              keyFile = lib.mkIf (generation != null) "/run/safix-for-initrd/disk-key";
                             };
                           };
                           safix.initrd =
-                            if sealed then
+                            if generation == null then
+                              { }
+                            else if sealed then
                               {
                                 identity.sealedFrom = "/var/lib/safix/early.cred";
                               }
@@ -230,7 +234,7 @@ in
                               '';
                             };
                           };
-                          boot.initrd.systemd.services.safix-initrd-probe = {
+                          boot.initrd.systemd.services.safix-initrd-probe = lib.mkIf (generation != null) {
                             wantedBy = [ "sysinit.target" ];
                             after = [ "safix-install-initrd-secrets.service" ];
                             requires = [ "safix-install-initrd-secrets.service" ];
@@ -251,6 +255,7 @@ in
                 // lib.optionalAttrs sealed {
                   upgrade = encrypted "initrd" true;
                   rotated = encrypted "rotated" true;
+                  removed = encrypted null false;
                 };
             };
 
@@ -465,6 +470,22 @@ in
                       machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
                       assert machine.succeed(seal + " --replace <${fixture.earlyKey}").strip() == imported
                       boot_generation("initrd", "initrd")
+
+                  with subtest("removing the initrd entry restores normal passphrase recovery"):
+                      machine.crash()
+                      os.environ["QEMU_OPTS"] = "-snapshot"
+                      machine.start(allow_reboot=True)
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("rm /nix/var/nix/profiles/system-4-link")
+                      machine.succeed(f"{systems['initrd']}/bin/switch-to-configuration boot")
+                      select_generation("removed", 5)
+                      machine.succeed(f"{systems['removed']}/bin/switch-to-configuration boot && sync")
+                      machine.reboot()
+                      machine.wait_for_console_text("safix: disk passphrase requested", timeout=timedelta(seconds=90))
+                      machine.crash()
+                      del os.environ["QEMU_OPTS"]
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
 
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
                       machine.succeed(
