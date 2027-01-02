@@ -1006,8 +1006,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         ),
         form(&[FROM], &[Kind::Words(&["verify-initrd"]), Kind::Path]),
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
-        setup!(USER_SCOPE, MACHINE),
-        setup!(INITRD_KEY, ACCEPT_KEY),
+        setup!(USER_SCOPE, MACHINE, INITRD_KEY, ACCEPT_KEY),
         setup!(SEALED_INITRD_KEY),
         form(
             &[USER_SCOPE, FROM, MACHINE],
