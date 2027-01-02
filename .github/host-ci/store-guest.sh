@@ -40,7 +40,7 @@ probe store_cli a_wrong_password_and_an_absent_entry_are_both_refusals_and_a_new
 if [[ $1 != debian ]]; then
     probe pass_tree_cli gopass_contract
     probe openbao_cli tls::supported_store_contract
-    probe openbao_cli a_sealed_server_is_refused_naming_the_unseal
+    probe openbao_cli tls::sealed_server
 fi
 if [[ $1 == alpine ]]; then probe pass_tree_cli; fi
 if [[ $1 != macos ]]; then

@@ -36,6 +36,7 @@ fi
 curl -fsSL --proto '=https' --tlsv1.2 -o "$assets/sops-release" \
     https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
 echo "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  $assets/sops-release" | sha256sum --check --strict -
+chmod 755 "$assets"
 failed=0
 for image in debian:13 fedora:45 alpine:3.25; do
     echo "::group::$image"
@@ -48,10 +49,13 @@ case $ID in
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git age gnupg jq pass keepassxc libsecret-tools gnome-keyring dbus
         ;;
     fedora)
-        dnf install -y git-core age gnupg2 jq pass gopass keepassxc libsecret gnome-keyring dbus-tools dbus-daemon openbao
+        dnf install -y git-core diffutils age gnupg2 jq pass gopass keepassxc libsecret gnome-keyring dbus-tools dbus-daemon openbao
         ;;
     alpine)
-        apk add --no-cache bash git age gnupg jq pass gopass passage keepassxc libsecret gnome-keyring dbus openbao sops coreutils util-linux
+        apk add --no-cache bash git age gnupg jq pass gopass passage keepassxc libsecret gnome-keyring dbus openbao sops coreutils util-linux su-exec
+        adduser -D alice
+        cd /home/alice
+        exec su-exec alice bash /tests/store-guest.sh "$ID"
         ;;
 esac
 if [ "$ID" != alpine ]; then install -m 755 /tests/sops-release /usr/local/bin/sops; fi

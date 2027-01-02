@@ -1,7 +1,12 @@
 { inputs, self, ... }:
 {
   perSystem =
-    { pkgs, lib, self', ... }:
+    {
+      pkgs,
+      lib,
+      self',
+      ...
+    }:
     let
       darwin = inputs.nix-darwin.lib.darwinSystem {
         modules = [

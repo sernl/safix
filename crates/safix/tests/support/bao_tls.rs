@@ -219,6 +219,24 @@ fn tls_and_permissions() {
 }
 
 #[test]
+fn sealed_server() {
+    if !cases::enabled() {
+        return;
+    }
+    let mut f = harness::Fixture::new();
+    let server = Server::start(&mut f, "openbao-to-safix");
+    server.run(&["operator", "seal"], "");
+    let reply = f
+        .command(&["sync", "openbao"])
+        .envs(harness::borrowed(&server.env))
+        .output()
+        .unwrap();
+    assert!(!reply.status.success());
+    assert!(String::from_utf8_lossy(&reply.stderr).contains("bao operator unseal"));
+    cases::result("openbao", "sealed", "pass");
+}
+
+#[test]
 fn supported_store_contract() {
     if !cases::enabled() {
         return;
