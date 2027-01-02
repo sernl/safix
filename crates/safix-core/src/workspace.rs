@@ -136,9 +136,11 @@ impl Workspace {
         use std::os::unix::fs::MetadataExt;
         let git = Git::from_environment();
         let root = if rustix::process::geteuid().is_root() {
-            let refused = || crate::service_rotation::fail(
-                "Cannot confirm a root-owned checkout; run rotation as the checkout owner, not with sudo.",
-            );
+            let refused = || {
+                crate::service_rotation::fail(
+                    "Cannot confirm a root-owned checkout; run rotation as the checkout owner, not with sudo.",
+                )
+            };
             let root = git.repository_root().map_err(|_| refused())?;
             if std::fs::metadata(&root).map_err(|_| refused())?.uid() != 0 {
                 return Err(refused());

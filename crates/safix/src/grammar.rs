@@ -283,6 +283,8 @@ pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free
 pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
+pub(crate) const ROTATE_DEPLOY: Flag = Flag::switch("--deploy");
+pub(crate) const PUSH: Flag = Flag::switch("--push");
 pub(crate) const RETIRE: Flag = Flag::switch("--retire");
 pub(crate) const PENDING: Flag = Flag::switch("--pending");
 pub(crate) const PREVIOUS: Flag = Flag::switch("--previous");
@@ -848,17 +850,30 @@ pub(crate) const GROUP: Grammar = Grammar {
 /// `safix rotate`.
 pub(crate) const ROTATE: Grammar = Grammar {
     name: "rotate",
-    form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
+    form: "rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name> | \
            rotate --retire [<user>] <name> | \
            rotate --abandon [<user>] <name> | \
-           rotate --due [--yes] [--allow-disk-staging] [--notify JSON] [<user>] | \
+           rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>] | \
            rotate --due --dry-run [--json] [<user>]",
     summary: "mint a new value for an aged one",
     forms: &[
         leading(&[RETIRE], USER_ENTRY),
         leading(&[ABANDON], USER_ENTRY),
-        leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
-        leading(&[DUE, YES, ALLOW_DISK_STAGING, HOST_NOTIFY], &[Kind::User]),
+        leading(
+            &[YES, ALLOW_DISK_STAGING, ROTATE_DEPLOY, PUSH, JSON],
+            USER_ENTRY,
+        ),
+        leading(
+            &[
+                DUE,
+                YES,
+                ALLOW_DISK_STAGING,
+                ROTATE_DEPLOY,
+                PUSH,
+                HOST_NOTIFY,
+            ],
+            &[Kind::User],
+        ),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
     ],
 };
@@ -972,7 +987,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         ),
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
-        form(&[USER_SCOPE], &[Kind::Words(&["rollback"])]),
+        form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
         form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
     ],
 };

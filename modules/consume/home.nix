@@ -30,7 +30,10 @@ let
     "--yes"
   ]
   ++ diskFlag
-  ++ lib.optionals (rotation.notify != [ ]) [ "--notify" (builtins.toJSON rotation.notify) ];
+  ++ lib.optionals (rotation.notify != [ ]) [
+    "--notify"
+    (builtins.toJSON rotation.notify)
+  ];
   calendar = import ./launchd-calendar.nix lib rotation.onCalendar;
   manifest = common.makeManifest {
     inherit cfg pkgs;
@@ -223,7 +226,6 @@ in
             '';
           };
 
-
           environment = lib.mkOption {
             type = lib.types.attrsOf lib.types.str;
             default = { };
@@ -357,7 +359,9 @@ in
           # `--yes` answers the cascade confirmation, which is the one decision
           # a unit answers on the operator's behalf: a rotation that stopped to
           # ask would hang a timer rather than fail it.
-          ExecStart = lib.concatStringsSep " " (map (arg: lib.replaceStrings [ "$" "%" ] [ "$$" "%%" ] (builtins.toJSON arg)) rotate);
+          ExecStart = lib.concatStringsSep " " (
+            map (arg: lib.replaceStrings [ "$" "%" ] [ "$$" "%%" ] (builtins.toJSON arg)) rotate
+          );
         };
       };
 

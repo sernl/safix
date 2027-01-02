@@ -126,18 +126,30 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
             let deadline = Deadline::at(recorded, placement, now);
             if !open && let Some(left) = deadline.warning(placement) {
                 upcoming.push(Upcoming {
-                    user: user.to_owned(), name: name.clone(), remaining_seconds: left, expires: None,
+                    user: user.to_owned(),
+                    name: name.clone(),
+                    remaining_seconds: left,
+                    expires: None,
                 });
             }
-            if let Some(date) = &placement.expires && let Some(at) = stamps::expiration(date) {
+            if let Some(date) = &placement.expires
+                && let Some(at) = stamps::expiration(date)
+            {
                 if at > now {
                     upcoming.push(Upcoming {
-                        user: user.to_owned(), name: name.clone(), remaining_seconds: at - now, expires: Some(date.clone()),
+                        user: user.to_owned(),
+                        name: name.clone(),
+                        remaining_seconds: at - now,
+                        expires: Some(date.clone()),
                     });
                 } else {
                     found.push(Due {
-                        user: user.to_owned(), name: name.clone(), policy: format!("expires {date}"),
-                        overdue_seconds: now - at, minted_by: None, producer: None,
+                        user: user.to_owned(),
+                        name: name.clone(),
+                        policy: format!("expires {date}"),
+                        overdue_seconds: now - at,
+                        minted_by: None,
+                        producer: None,
                     });
                 }
             }
@@ -169,7 +181,11 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
             });
         }
     }
-    Ok(Plan { due: found, upcoming, runs: Vec::new() })
+    Ok(Plan {
+        due: found,
+        upcoming,
+        runs: Vec::new(),
+    })
 }
 
 /// Re-mint one generator-backed entry now, with the cascade its dependents

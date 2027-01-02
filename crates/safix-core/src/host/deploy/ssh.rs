@@ -63,7 +63,12 @@ pub(in crate::host) fn query(
         .spawn()
         .map_err(|_| Unreachable)?;
     let mut bytes = Vec::new();
-    let result = child.stdout.take().ok_or(Unknown)?.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes);
+    let result = child
+        .stdout
+        .take()
+        .ok_or(Unknown)?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes);
     if result.is_err() || bytes.len() > 4 * 1024 * 1024 {
         let _ = child.kill();
         let _ = child.wait();

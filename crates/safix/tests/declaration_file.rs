@@ -1264,7 +1264,10 @@ fn levels() -> Vec<Level> {
         Level {
             name: "rotation",
             properties: "/$defs/rotationPolicy/properties",
-            read: vec![("every", rotation.clone())],
+            read: vec![
+                ("every", rotation.clone()),
+                ("warn", format!("{rotation}warn = \"1d\"\n")),
+            ],
             refused: Vec::new(),
             unknown: format!("{rotation}nonesuch = \"x\"\n"),
         },
@@ -1341,6 +1344,11 @@ fn levels() -> Vec<Level> {
                 ("format", "format = \"json\"".to_owned()),
                 ("sops_key", "sops_key = \"k\"".to_owned()),
                 ("rotation", "rotation = \"weekly\"".to_owned()),
+                ("expires", "expires = '2028-02-29'".to_owned()),
+                (
+                    "automatic_retirement",
+                    "automatic_retirement = { after = '12h' }".to_owned(),
+                ),
                 ("mode", "mode = \"0400\"".to_owned()),
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),

@@ -579,12 +579,25 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
         if let Some(entry) = registry.own_entry(owner, name)
             && entry.retirement.is_some()
         {
-            let installs = registry.users[owner].shared_with.iter().any(|(reference, granted)| {
-                granted.contains(name) && registry.fleet.routes(reference).into_iter()
-                    .any(|(leaf, _)| registry.fleet.machines.contains_key(leaf))
-            });
-            if !installs || entry.intermediary || entry.generator.as_ref()
-                .and_then(|g| g.service.as_ref()).and_then(|s| s.retire.as_ref()).is_none()
+            let installs = registry.users[owner]
+                .shared_with
+                .iter()
+                .any(|(reference, granted)| {
+                    granted.contains(name)
+                        && registry
+                            .fleet
+                            .routes(reference)
+                            .into_iter()
+                            .any(|(leaf, _)| registry.fleet.machines.contains_key(leaf))
+                });
+            if !installs
+                || entry.intermediary
+                || entry
+                    .generator
+                    .as_ref()
+                    .and_then(|g| g.service.as_ref())
+                    .and_then(|s| s.retire.as_ref())
+                    .is_none()
             {
                 return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
             }

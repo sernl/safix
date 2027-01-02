@@ -2020,12 +2020,13 @@ pub const HOST: &str = "\
 safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
-                 [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
+                 [--rotate DIR [--allow-disk-staging]] [--notify JSON] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
-safix host rollback|status [--user]
+safix host rollback [--user]
+safix host status [--user] [--json]
 safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
@@ -2291,10 +2292,10 @@ Global options
 
 /// `safix rotate -h`.
 pub const ROTATE: &str = "\
-safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
+safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
 safix rotate --retire [<user>] <name>
 safix rotate --abandon [<user>] <name>
-safix rotate --due [--yes] [--allow-disk-staging] [--notify JSON] [<user>]
+safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
@@ -2303,7 +2304,12 @@ For a service with one password, clients fail until redeployed. With two
 credentials, deploy and check all consumers before --retire revokes the old
 one. Retry interrupted work in the same checkout. --abandon removes a
 pending candidate only when the service accepts the old credential alone.
---due never authorizes retirement. --due --yes starts a one-password change
+--deploy reconciles stores and machines, and retires only after the declared
+wait and fresh confirmations. An unfinished delivery makes no new value.
+Once all copies agree, repeating named --deploy starts a new change.
+Use --due --deploy for retries in scripts. --push pushes to the upstream
+without force only after successful delivery. Plain --due never authorizes
+retirement. --due --yes starts a one-password change
 only with service.unattended = true; it can always resume pending work.
 --notify takes a JSON argument vector starting with an absolute path. On
 failure or manual work the program reads a public JSON report on stdin.

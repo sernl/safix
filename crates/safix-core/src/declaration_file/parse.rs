@@ -759,10 +759,13 @@ impl Reader<'_> {
                     .and_then(|seconds| u64::try_from(seconds).ok())
                     .ok_or_else(|| self.invalid(&at, format!("`{key}` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w")))
             };
-            rotation.insert(policy.to_owned(), crate::model::Interval {
-                every_seconds: seconds("every", &every)?,
-                warn_seconds: warn.as_deref().map(|s| seconds("warn", s)).transpose()?,
-            });
+            rotation.insert(
+                policy.to_owned(),
+                crate::model::Interval {
+                    every_seconds: seconds("every", &every)?,
+                    warn_seconds: warn.as_deref().map(|s| seconds("warn", s)).transpose()?,
+                },
+            );
         }
         Ok(rotation)
     }

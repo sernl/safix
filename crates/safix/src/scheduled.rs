@@ -13,9 +13,11 @@ pub(super) fn due(
     only: Option<&str>,
     options: generate::Options,
     command: Option<&[String]>,
+    deploy: bool,
+    push: bool,
 ) -> Result<ExitCode, Refusal> {
     let mut entries = Vec::new();
-    let result = run(only, options, command.map(|_| &mut entries));
+    let result = run(only, options, command.map(|_| &mut entries), deploy, push);
     let failed = !matches!(result, Ok(0));
     if let Some(argv) = command
         && (failed || !entries.is_empty())
@@ -24,10 +26,12 @@ pub(super) fn due(
             "version": 1,
             "state": if failed { "failed" } else { "manual" },
             "entries": entries,
-            "next": if failed { "safix rotate --due" } else { "safix list" },
+            "next": if !failed { "safix list" } else if deploy { "safix rotate --due --deploy" } else { "safix rotate --due" },
         });
         if !notify::send(argv, &report) {
-            crate::output::err!("safix: rotation notification failed; check the configured command.\n");
+            crate::output::err!(
+                "safix: rotation notification failed; check the configured command.\n"
+            );
         }
     }
     result.map(abort::exit_code)
@@ -37,6 +41,8 @@ fn run(
     only: Option<&str>,
     options: generate::Options,
     mut entries: Option<&mut Vec<Value>>,
+    deploy: bool,
+    push: bool,
 ) -> Result<i32, Refusal> {
     let workspace = discover(true)?;
     if let Some(out) = entries.as_deref_mut() {
@@ -45,7 +51,16 @@ fn run(
         }
     }
     let status = rotate::all(&workspace, &Terminal, &mut prompt::Prompted, only, options)?;
-    if status == 0 && let Some(out) = entries {
+    if status == 0 && deploy {
+        use safix_core::service_rotation::rollout;
+        rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only)?;
+        if push {
+            rollout::push(&workspace)?;
+        }
+    }
+    if status == 0
+        && let Some(out) = entries
+    {
         out.clear();
         for item in rotate::due(&workspace, only)? {
             let next = if item.producer.is_some() {

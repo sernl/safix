@@ -113,8 +113,12 @@ pub fn expiration(date: &str) -> Option<u64> {
     if parts.next().is_some() {
         return None;
     }
-    if year.len() != 4 || month.len() != 2 || day.len() != 2
-        || ![year, month, day].iter().all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+    if year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || ![year, month, day]
+            .iter()
+            .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
     {
         return None;
     }
@@ -122,13 +126,28 @@ pub fn expiration(date: &str) -> Option<u64> {
     let month = month.parse::<usize>().ok()?.checked_sub(1)?;
     let day = day.parse::<u64>().ok()?.checked_sub(1)?;
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let lengths = [31, 28 + u64::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let lengths = [
+        31,
+        28 + u64::from(leap),
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     if day >= *lengths.get(month)? {
         return None;
     }
     let before = year.checked_sub(1)?;
-    let days = 365 * before + before / 4 - before / 100 + before / 400
-        + lengths[..month].iter().sum::<u64>() + day;
+    let days = 365 * before + before / 4 - before / 100
+        + before / 400
+        + lengths[..month].iter().sum::<u64>()
+        + day;
     Some(days.saturating_sub(719_162) * 86_400)
 }
 
@@ -388,7 +407,13 @@ mod tests {
     fn expiration_is_midnight_utc_on_a_real_calendar_day() {
         assert_eq!(super::expiration("1970-01-02"), Some(86_400));
         assert_eq!(super::expiration("2000-02-29"), Some(951_782_400));
-        for bad in ["1900-02-29", "0000-01-01", "2025-11-31", "2025-2-05", "2025-00-03"] {
+        for bad in [
+            "1900-02-29",
+            "0000-01-01",
+            "2025-11-31",
+            "2025-2-05",
+            "2025-00-03",
+        ] {
             assert_eq!(super::expiration(bad), None, "{bad}");
         }
     }

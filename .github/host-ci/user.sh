@@ -36,8 +36,8 @@ TOKEN = { held_by = "alice", format = "age" }
 EOF
 git add safix.toml
 git commit -qm declare
-if sudo "$(command -v safix)" rotate --due --yes --notify '["/usr/bin/false"]' 2>"$work/root.err"; then exit 1; fi
-grep -F 'run rotation as the checkout owner' "$work/root.err"
+if sudo "$(command -v safix)" rotate --due --yes 2>"$work/root.err"; then exit 1; fi
+grep -F 'as the checkout owner' "$work/root.err" || { cat "$work/root.err" >&2; exit 1; }
 safix fix --yes
 git add -A
 git commit --allow-empty -qm policy

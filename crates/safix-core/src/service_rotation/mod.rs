@@ -1,5 +1,6 @@
 //! Rotate a credential against its service without losing either possible value.
 mod journal;
+pub mod rollout;
 mod scripts;
 
 use crate::ciphertext::{self, Format, Identities, Source};
@@ -185,6 +186,8 @@ struct Record {
     audience: String,
     digest: String,
     ciphertext: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    confirmation: Option<rollout::Confirmation>,
 }
 
 fn audience(ws: &Workspace, entry: &Placement) -> Result<String> {
@@ -238,6 +241,7 @@ impl Record {
             audience: audience(ws, entry)?,
             digest: age_audience::ciphertext_digest(&bytes),
             ciphertext: base64::encode(&bytes),
+            confirmation: None,
         })
     }
     fn encoded(&self) -> Result<Vec<u8>> {
@@ -261,13 +265,16 @@ impl Record {
         Ok(record)
     }
     fn bound(entry: &Placement, text: &[u8]) -> Result<Self> {
-        if crate::records::version(text).is_some_and(|version| version != 1) {
+        if crate::records::version(text).is_some_and(|version| !matches!(version, 1 | 2)) {
             return Err(Error::RecordUnsupported {
                 kind: "service rotation",
             });
         }
         let record: Self = serde_json::from_slice(text).map_err(|_| invalid())?;
-        if record.version != 1 || record.binding != binding(entry) {
+        if record.version != if record.confirmation.is_some() { 2 } else { 1 }
+            || record.binding != binding(entry)
+            || (record.phase == Phase::Pending && record.confirmation.is_some())
+        {
             return Err(invalid());
         }
         Ok(record)
@@ -467,9 +474,14 @@ impl Rotation<'_> {
         Ok(())
     }
 
-    fn resume(&self, current: &Secret, decision: Option<Decision>) -> Result<bool> {
+    fn resume(&self, current: &Secret, intent: Intent) -> Result<bool> {
+        let decision = match &intent {
+            Intent::Manual(decision) => *decision,
+            Intent::Confirm(_) | Intent::Invalidate => None,
+            Intent::Automatic => Some(Decision::Retire),
+        };
         let mut record = match Record::load(self.ws, self.entry)? {
-            None if decision.is_some() => {
+            None if decision.is_some() || !matches!(intent, Intent::Manual(_)) => {
                 return Err(fail(format!(
                     "{} {}: no saved rotation. Run safix list {} to inspect current entries.",
                     self.user, self.name, self.user
@@ -483,6 +495,44 @@ impl Rotation<'_> {
             }
             Some(record) => record,
         };
+        match intent {
+            Intent::Confirm(evidence) => {
+                if record.phase == Phase::Pending {
+                    return Err(invalid());
+                }
+                record.confirmation = Some(evidence);
+                record.version = 2;
+                self.publish(Files::new(), Some(&record), false)?;
+                return Ok(false);
+            }
+            Intent::Invalidate => {
+                if let Some(saved) = &mut record.confirmation {
+                    saved.since = None;
+                    self.publish(Files::new(), Some(&record), false)?;
+                }
+                return Ok(false);
+            }
+            Intent::Automatic if record.confirmation.is_none() => return Err(invalid()),
+            Intent::Manual(None)
+                if record.phase == Phase::Retiring && record.confirmation.is_some() =>
+            {
+                note(
+                    self.progress,
+                    "Recheck delivery with safix rotate --deploy before resuming automatic retirement.",
+                );
+                return Ok(false);
+            }
+            _ => (),
+        }
+        self.advance(current, record, decision)
+    }
+
+    fn advance(
+        &self,
+        current: &Secret,
+        mut record: Record,
+        decision: Option<Decision>,
+    ) -> Result<bool> {
         if record.phase == Phase::Previous && decision.is_none() {
             note(self.progress, &Phase::Previous.notice(self.user, self.name));
             return Ok(false);
@@ -576,11 +626,29 @@ pub(crate) fn rotate(
     entry: &Placement,
     decision: Option<Decision>,
 ) -> Result<bool> {
+    act(ws, progress, user, name, entry, Intent::Manual(decision))
+}
+
+enum Intent {
+    Manual(Option<Decision>),
+    Confirm(rollout::Confirmation),
+    Invalidate,
+    Automatic,
+}
+
+fn act(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    user: &str,
+    name: &str,
+    entry: &Placement,
+    intent: Intent,
+) -> Result<bool> {
     let generator = entry.generator.as_ref().ok_or_else(missing)?;
     let service = generator.service.as_ref().ok_or_else(missing)?;
     let guard = ws.rotation_guard.as_ref().ok_or_else(invalid)?;
     let companion = path(entry);
-    if guard.finished.as_ref() == Some(&companion) {
+    if matches!(intent, Intent::Manual(None)) && guard.finished.as_ref() == Some(&companion) {
         return Ok(false);
     }
     let file = ws.stored_at(entry)?.ok_or_else(|| {
@@ -628,7 +696,7 @@ pub(crate) fn rotate(
         scripts,
         service,
     }
-    .resume(&current.value, decision)
+    .resume(&current.value, intent)
     .map_err(|error| {
         let Error::ServiceRotation { reason } = error else {
             return error;

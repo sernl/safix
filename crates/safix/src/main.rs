@@ -2345,10 +2345,14 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut dry_run = false;
     let mut decision = None;
     let mut notify = None;
+    let mut deploy = false;
+    let mut push = false;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DUE.spelling => bulk = true,
+            word if word == grammar::ROTATE_DEPLOY.spelling => deploy = true,
+            word if word == grammar::PUSH.spelling => push = true,
             word if word == grammar::HOST_NOTIFY.spelling && notify.is_none() => {
                 let Some((json, more)) = tail.split_first() else {
                     return Err(Refusal::Usage { form: FORM });
@@ -2373,7 +2377,10 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         rest = tail;
     }
-    if notify.is_some() && (!bulk || dry_run) {
+    if notify.is_some() && (!bulk || dry_run)
+        || push && !deploy
+        || deploy && (dry_run || decision.is_some())
+    {
         return Err(Refusal::Usage { form: FORM });
     }
 
@@ -2399,7 +2406,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    if json::requested() {
+    if json::requested() && (!deploy || bulk) {
         return Err(Refusal::Usage { form: FORM });
     }
 
@@ -2412,7 +2419,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             [user] => Some(user.as_str()),
             _ => return Err(Refusal::Usage { form: FORM }),
         };
-        return scheduled::due(only, options, notify.as_deref());
+        return scheduled::due(only, options, notify.as_deref(), deploy, push);
     }
     let workspace = discover(true)?;
 
@@ -2421,6 +2428,26 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    if deploy {
+        use safix_core::service_rotation::rollout;
+        let report = rollout::named(
+            &workspace,
+            &Terminal,
+            &mut prompt::Prompted,
+            &user,
+            &name,
+            options,
+        )?;
+        if push {
+            rollout::push(&workspace)?;
+        }
+        if json::requested() {
+            json::emit(
+                &serde_json::json!({"schema":"rotate-deploy/1", "ok":true, "result":report}),
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(action) = decision {
         safix_core::service_rotation::decide(&workspace, &Terminal, &user, &name, action)?;
         return Ok(ExitCode::SUCCESS);

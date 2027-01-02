@@ -29,8 +29,8 @@ impl<'a> Args<'a> {
         let mut words = input.iter().map(String::as_str);
         while let Some(word) = words.next() {
             let value = match word {
-                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate" | "--notify"
-                | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
+                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
+                | "--notify" | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .ok_or_else(|| Refusal::OptionNeedsValue {
@@ -313,7 +313,9 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),
-                notify: args.flags.remove("--notify")
+                notify: args
+                    .flags
+                    .remove("--notify")
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(|_| safix_core::Error::InvalidNotification)?,

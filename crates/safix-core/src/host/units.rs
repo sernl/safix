@@ -159,22 +159,42 @@ impl Manager {
     }
 
     fn notification(self, argv: Option<&[String]>) -> Result<String> {
-        let Some(argv) = argv else { return Ok(String::new()) };
+        let Some(argv) = argv else {
+            return Ok(String::new());
+        };
         let json = serde_json::to_string(argv).map_err(|_| crate::Error::InvalidNotification)?;
         Ok(match self {
-            Self::Systemd => format!(" --notify \"{}\"", json.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$")),
-            Self::Launchd => format!("<string>--notify</string><string>{}</string>", json.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")),
+            Self::Systemd => format!(
+                " --notify \"{}\"",
+                json.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('%', "%%")
+                    .replace('$', "$$")
+            ),
+            Self::Launchd => format!(
+                "<string>--notify</string><string>{}</string>",
+                json.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            ),
             Self::OpenRc => format!(" --notify '{}'", json.replace('\'', "'\\''")),
         })
     }
 
-    pub(super) fn files(self, user: bool, rotation: Option<&Path>, disk: bool, argv: Option<&[String]>) -> Result<Files> {
+    pub(super) fn files(
+        self,
+        user: bool,
+        rotation: Option<&Path>,
+        disk: bool,
+        argv: Option<&[String]>,
+    ) -> Result<Files> {
         let notify = self.notification(argv)?;
         match self {
             Self::Systemd => systemd(user, rotation, disk, &notify),
             Self::Launchd => launchd(user, rotation, disk, &notify),
             Self::OpenRc if user => {
-                let repo = rotation.ok_or_else(|| fail("OpenRC user setup requires --rotate DIR"))?;
+                let repo =
+                    rotation.ok_or_else(|| fail("OpenRC user setup requires --rotate DIR"))?;
                 let flag = if disk { " --allow-disk-staging" } else { "" };
                 super::cron::files(repo, flag, &notify)
             }

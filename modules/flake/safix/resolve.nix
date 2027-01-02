@@ -274,7 +274,14 @@ let
       limit =
         if month == 2 then
           (if leap then 29 else 28)
-        else if builtins.elem month [ 4 6 9 11 ] then
+        else if
+          builtins.elem month [
+            4
+            6
+            9
+            11
+          ]
+        then
           30
         else
           31;
@@ -295,7 +302,9 @@ let
 
   intervalOf =
     declared:
-    { everySeconds = rotationSeconds declared.every; }
+    {
+      everySeconds = rotationSeconds declared.every;
+    }
     // lib.optionalAttrs ((declared.warn or null) != null) {
       warnSeconds = rotationSeconds declared.warn;
     };
@@ -314,10 +323,7 @@ let
       named = entry.rotation or null;
       declared = if named == null then null else policies.${named} or null;
     in
-    if declared == null then
-      null
-    else
-      intervalOf declared // { policy = named; };
+    if declared == null then null else intervalOf declared // { policy = named; };
 
   # Characters that end a YAML comment without ending the line policy.nix
   # marks, or that no YAML document may hold: the reader sops uses breaks a line
@@ -3109,10 +3115,13 @@ let
               + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
               + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
             )
-            ++ lib.optional (
-              (entry.automaticRetirement or null) != null
-              && (machinesIn == [ ] || (entry.generator.service.retire or null) == null)
-            ) "${owner}/${name}: automaticRetirement needs generator.service.retire and at least one installing machine"
+            ++
+              lib.optional
+                (
+                  (entry.automaticRetirement or null) != null
+                  && (machinesIn == [ ] || (entry.generator.service.retire or null) == null)
+                )
+                "${owner}/${name}: automaticRetirement needs generator.service.retire and at least one installing machine"
           ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
         ) names;
       baseErrors =

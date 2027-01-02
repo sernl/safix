@@ -7,8 +7,8 @@ mod cron;
 pub mod deploy;
 mod proof;
 mod report;
-pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 pub(crate) use proof::Policy;
+pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
@@ -669,8 +669,12 @@ impl Host<'_> {
             check_schedule(repo, options.allow_disk_staging)?;
             log(self.progress, rotation_policy(options.allow_disk_staging));
         }
-        let mut files =
-            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging, options.notify.as_deref())?;
+        let mut files = manager.files(
+            self.user,
+            rotation.as_deref(),
+            options.allow_disk_staging,
+            options.notify.as_deref(),
+        )?;
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
@@ -860,10 +864,17 @@ pub fn execute(
     if matches!(action, Action::Forget) {
         return host.forget();
     }
-    if matches!(action, Action::Update { .. } | Action::Receive | Action::Rollback) {
+    if matches!(
+        action,
+        Action::Update { .. } | Action::Receive | Action::Rollback
+    ) {
         host.attempt("pending")?;
         let result = host.apply(&config, action);
-        host.attempt(if result.is_ok() { "succeeded" } else { "failed" })?;
+        host.attempt(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?;
         result
     } else {
         host.apply(&config, action)

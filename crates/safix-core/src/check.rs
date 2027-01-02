@@ -2201,18 +2201,25 @@ fn entry_records(
                 {
                     if now >= at {
                         findings.push(Finding::Expired {
-                            user: holder.to_owned(), name: name.clone(), expires: date.clone(),
+                            user: holder.to_owned(),
+                            name: name.clone(),
+                            expires: date.clone(),
                         });
                     } else {
                         findings.push(Finding::RotationUpcoming {
-                            user: holder.to_owned(), name: name.clone(), remaining_seconds: at - now,
+                            user: holder.to_owned(),
+                            name: name.clone(),
+                            remaining_seconds: at - now,
                             expires: Some(date.clone()),
                         });
                     }
                 }
                 if let Some(left) = deadline.warning(placement) {
                     findings.push(Finding::RotationUpcoming {
-                        user: holder.to_owned(), name: name.clone(), remaining_seconds: left, expires: None,
+                        user: holder.to_owned(),
+                        name: name.clone(),
+                        remaining_seconds: left,
+                        expires: None,
                     });
                 }
                 if let Some(overdue) = deadline.overdue() {

@@ -39,7 +39,11 @@ impl Index {
     fn encode(&mut self) -> Result<Vec<u8>> {
         self.version = self.installation.as_ref().map(|_| 2);
         self.checksum = None;
-        if self.trust.is_some() || self.accepted.is_some() || self.retained.is_some() || self.installation.is_some() {
+        if self.trust.is_some()
+            || self.accepted.is_some()
+            || self.retained.is_some()
+            || self.installation.is_some()
+        {
             self.checksum = Some(sha256_hex(&json(self)?));
         }
         json(self)
@@ -49,7 +53,9 @@ impl Index {
         let mut state: Self = serde_json::from_slice(bytes)
             .map_err(|_| fail("invalid deployment index; if a newer release wrote it, upgrade safix; otherwise restore a trusted copy"))?;
         if state.version != state.installation.as_ref().map(|_| 2) {
-            return Err(fail("unsupported deployment index; check the safix version"));
+            return Err(fail(
+                "unsupported deployment index; check the safix version",
+            ));
         }
         let checksum = state.checksum.take();
         state.encode()?;
@@ -370,7 +376,11 @@ impl Host<'_> {
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,
-            installation: if interrupted { None } else { index.installation },
+            installation: if interrupted {
+                None
+            } else {
+                index.installation
+            },
             last_attempt: self.last_attempt()?,
         })
     }
@@ -549,7 +559,9 @@ impl Host<'_> {
 
     fn finish_hooks(&self, config: &Config, mut proposed: Index, hooks: &Hooks) -> Result<()> {
         let Some(record) = &mut proposed.installation else {
-            return config.manager.hooks(&hooks.restart, &hooks.reload, self.user);
+            return config
+                .manager
+                .hooks(&hooks.restart, &hooks.reload, self.user);
         };
         let mut failed = Vec::new();
         for action in &mut record.actions {
@@ -564,7 +576,10 @@ impl Host<'_> {
         if failed.is_empty() {
             Ok(())
         } else {
-            Err(fail(format!("published but these service actions failed: {}", failed.join(", "))))
+            Err(fail(format!(
+                "published but these service actions failed: {}",
+                failed.join(", ")
+            )))
         }
     }
 
