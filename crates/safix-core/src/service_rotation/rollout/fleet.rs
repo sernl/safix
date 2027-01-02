@@ -51,7 +51,10 @@ impl Snapshot {
 
     pub(super) fn advisory(machines: &Machines<'_>) -> Self {
         let mut snapshot = Self::default();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let now = std::time::Instant::now();
+        let deadline = now
+            .checked_add(std::time::Duration::from_secs(5))
+            .unwrap_or(now);
         snapshot.refresh(machines.addresses().collect(), Some(deadline));
         snapshot
     }

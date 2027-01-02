@@ -375,7 +375,9 @@ pub fn observe(
         machine,
         address,
         user,
-        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(30))
+            .ok_or(ObservationError::Unknown)?,
     )
 }
 

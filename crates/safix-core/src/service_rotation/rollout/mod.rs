@@ -321,24 +321,13 @@ pub fn named(
     Ok(report)
 }
 
-/// Deliver every governed generator, even after promotion reset its stamp.
-///
-/// # Errors
-/// Reports each failed credential after attempting independent deliveries.
-pub fn due(
-    ws: &Workspace,
-    progress: &dyn Progress,
-    password: &mut (impl generate::Interaction + DatabasePassword),
+fn credentials<'a>(
+    ws: &'a Workspace,
+    progress: &'a dyn Progress,
     only: Option<&str>,
-    options: generate::Options,
-) -> Result<BTreeSet<String>> {
-    let started = stamps::now();
-    review(ws)?;
-    let rotate::Batch {
-        mut failures,
-        blocked,
-        ..
-    } = rotate::mint_due(ws, progress, password, only, options)?;
+    blocked: &BTreeSet<String>,
+    started: u64,
+) -> Result<Vec<Credential<'a>>> {
     let placements = ws.placements()?;
     let mut credentials = Vec::new();
     for user in placements.users().filter(|u| only.is_none_or(|v| v == *u)) {
@@ -371,6 +360,28 @@ pub fn due(
             }
         }
     }
+    Ok(credentials)
+}
+
+/// Deliver every governed generator, even after promotion reset its stamp.
+///
+/// # Errors
+/// Reports each failed credential after attempting independent deliveries.
+pub fn due(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    password: &mut (impl generate::Interaction + DatabasePassword),
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<BTreeSet<String>> {
+    let started = stamps::now();
+    review(ws)?;
+    let rotate::Batch {
+        mut failures,
+        blocked,
+        ..
+    } = rotate::mint_due(ws, progress, password, only, options)?;
+    let credentials = credentials(ws, progress, only, &blocked, started)?;
     if credentials.is_empty() && failures.is_empty() {
         return Ok(BTreeSet::new());
     }
