@@ -25,6 +25,7 @@ BEGIN {
         print "secret-service", "all", platform, "not applicable: Linux session service"
     }
     require_cases("keepassxc", "", "wrong-password")
+    if (!distribution) require_cases("pass", "", "uncertain-write")
     if (distribution != "debian") require_cases("openbao", "", "sealed tls/namespace")
     if (!distribution) require_cases("openbao", "", "tls/unknown-ca tls/wrong-name non-renewable denied-read expired-session")
 }

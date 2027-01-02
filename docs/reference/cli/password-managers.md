@@ -104,7 +104,7 @@ A dash means the distribution does not supply that client in the repositories us
 | Target | Debian 13 | Fedora 45 | Alpine 3.25 | Homebrew |
 | --- | --- | --- | --- | --- |
 | `keepassxc` | `keepassxc` | `keepassxc` | `keepassxc` | `keepassxc` cask |
-| `pass` | `pass`, `gnupg` | `pass`, `gnupg2` | `pass`, `gnupg` | `pass`, `gnupg` |
+| `pass` | `pass`, `gnupg` | `pass`, `gnupg2`, `util-linux` | `pass`, `gnupg` | `pass`, `gnupg` |
 | `gopass` | — | `gopass` | `gopass` | `gopass` |
 | `passage` | — | — | `passage` | — |
 | `secret-service` | `libsecret-tools`, `gnome-keyring` | `libsecret`, `gnome-keyring` | `libsecret`, `gnome-keyring` | Linux only |
@@ -114,6 +114,8 @@ A dash means the distribution does not supply that client in the repositories us
 | `ejson` | — | — | — | — |
 
 For an unpackaged client, use its upstream release: [gopass](https://github.com/gopasspw/gopass/releases), [passage](https://github.com/FiloSottile/passage), [OpenBao](https://github.com/openbao/openbao/releases), [SOPS](https://github.com/getsops/sops/releases) or [EJSON](https://github.com/Shopify/ejson/releases).
+On Fedora 45, `pass` 1.7.4 can loop indefinitely when `getopt` is missing.
+Install `util-linux` before running `pass init`.
 Debian's `passage` is a game, not a password manager.
 On macOS put `/Applications/KeePassXC.app/Contents/MacOS` on `PATH` for `keepassxc-cli`.
 On Linux `secret-tool` needs a running session bus and an unlocked provider.

@@ -49,7 +49,8 @@ case $ID in
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git age gnupg jq pass keepassxc libsecret-tools gnome-keyring dbus
         ;;
     fedora)
-        dnf install -y git-core diffutils age gnupg2 jq pass gopass keepassxc libsecret gnome-keyring dbus-tools dbus-daemon openbao
+        dnf install -y git-core diffutils age gnupg2 jq pass gopass keepassxc libsecret gnome-keyring dbus-tools dbus-daemon openbao util-linux shadow-utils
+        useradd -m alice
         ;;
     alpine)
         apk add --no-cache bash git age gnupg jq pass gopass passage keepassxc libsecret gnome-keyring dbus openbao sops coreutils util-linux su-exec
@@ -58,7 +59,11 @@ case $ID in
         exec su-exec alice bash /tests/store-guest.sh "$ID"
         ;;
 esac
-if [ "$ID" != alpine ]; then install -m 755 /tests/sops-release /usr/local/bin/sops; fi
+install -m 755 /tests/sops-release /usr/local/bin/sops
+if [ "$ID" = fedora ]; then
+    cd /home/alice
+    exec runuser -u alice -- bash /tests/store-guest.sh "$ID"
+fi
 exec bash /tests/store-guest.sh "$ID"
 SH
     echo '::endgroup::'

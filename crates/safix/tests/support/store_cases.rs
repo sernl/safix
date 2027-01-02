@@ -303,16 +303,19 @@ impl Cases<'_> {
             self.run("sync", "missing").expect_refusal("missing client");
         });
         if !packaged()
-            && self
-                .env
-                .iter()
-                .any(|(k, v)| k == "SAFIX_TEST_PROVIDER" && v == "gnome")
+            && (self.target == "pass"
+                || self
+                    .env
+                    .iter()
+                    .any(|(k, v)| k == "SAFIX_TEST_PROVIDER" && v == "gnome"))
         {
             ok &= self.check("uncertain-write", || {
                 self.set("matrix-canary-stalled");
+                let start = std::time::Instant::now();
                 self.run("sync", "silent")
                     .expect_refusal("accepted without a reply")
                     .says("may have been written");
+                assert!(start.elapsed().as_secs() < 15, "unbounded client wait");
                 self.sync("unchanged");
             });
         }
