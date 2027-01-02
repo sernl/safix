@@ -1,0 +1,74 @@
+## ADDED Requirements
+
+### Requirement: Report approaching deadlines
+
+Both resolvers SHALL accept a positive `warn` interval on a rotation policy and an `expires` calendar date on an entry.
+`check` and `list` SHALL report approaching deadlines without failing a check merely for a warning.
+The due plan SHALL include upcoming entries in JSON without rotating them early.
+
+#### Scenario: A week remains
+
+- **WHEN** a policy warns seven days before rotation and six days remain
+- **THEN** the entry appears as upcoming and the due run does not change it
+
+#### Scenario: A certificate expires
+
+- **WHEN** an externally issued value reaches its declared date at midnight UTC
+- **THEN** the check reports the expired entry and asks for a replacement
+
+### Requirement: Notify an operator of scheduled work
+
+A scheduled run with `notify` SHALL execute the argument vector without a shell on failure or when manual work remains.
+It SHALL supply one JSON document on standard input with names, states and next commands but no values.
+A failed notification SHALL be reported without changing the original result.
+
+#### Scenario: Notification fails
+
+- **WHEN** the timer finds a due typed entry and the notifier exits unsuccessfully
+- **THEN** the timer reports both events and exits successfully
+
+### Requirement: Finish deployment from current state
+
+`rotate --deploy` and `rotate --due --deploy` SHALL resume a rotation, converge its outgoing copies, deploy to standalone consumers starting with one machine, then confirm each installation.
+Only `--push` SHALL request a non-forced push to the current upstream.
+
+#### Scenario: An interrupted rollout
+
+- **WHEN** the first installation succeeds but the next machine cannot be reached
+- **THEN** safix names the machine and retains the previous credential
+- **AND** repeating the command finishes deployment without replacing the promoted credential again
+
+### Requirement: Retirement depends on fresh evidence
+
+Automatic retirement SHALL require a declared delay, at least one installing machine, every current digest, successful unit actions and agreement of all mapped copies.
+Safix SHALL wait from the last confirmation and commit the machine names and digests with the decision.
+
+#### Scenario: A machine rolls back
+
+- **WHEN** one machine returns to an earlier generation after confirming
+- **THEN** retirement is refused and the machine is named
+
+## MODIFIED Requirements
+
+### Requirement: Verification decides whether to promote or retire
+
+`verify` SHALL report `old`, `both` or `new` on standard output and exit successfully.
+Any other result SHALL refuse advancement.
+Rotation SHALL change only on `old` and promote only on `new` without `retire`, or `both` with `retire`.
+Only `rotate --retire USER NAME` or a deployment meeting the declared automatic retirement conditions SHALL authorize retirement after promotion.
+Safix SHALL delete the retained credential only on `new` after authorization.
+
+#### Scenario: An uncertain answer
+
+- **WHEN** verification times out after a change
+- **THEN** neither value is removed and the refusal names the retry command
+
+#### Scenario: The workstation timer runs during rollout
+
+- **WHEN** a previous credential is retained and the timer runs after the next deadline without deployment
+- **THEN** it reports the outstanding retirement, neither replacing nor revoking either credential
+
+#### Scenario: A retirement was interrupted
+
+- **WHEN** retirement was authorized and the service now accepts only the new credential
+- **THEN** a resumed rotation removes the previous ciphertext from live storage without advancing the stamp or revoking again

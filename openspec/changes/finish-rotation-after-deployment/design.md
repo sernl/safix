@@ -38,6 +38,18 @@ Refuse the declaration for an entry that no machine installs, because no evidenc
 A person who reads the value with `get` or `run` cannot be observed; say so beside the option.
 Commit the confirmation with the retirement decision, by machine name and digest, so that the reason can be reviewed.
 
+The archived rotation model reaches `retained` with two working credentials.
+`Rollout.tla` starts there, with one copy, two machines and one checkout lock.
+Either machine can answer late, remain unreachable or roll back.
+The checkout records a confirmation only after the last required action succeeds.
+A new generation invalidates it, even if it holds the same digest.
+After waiting, read the stores and machines again, including on a retry after committing authorization.
+A crash drops observations but not the confirmation or service state.
+If only the new credential works after authorization, finish the existing transaction instead of revoking again.
+The model checks progress only when failures cease and the operator keeps retrying.
+As with manual retirement, an operator must exclude concurrent rollbacks and store edits from the final observations through revocation.
+There is no distributed lock over the service, SSH machines and external stores.
+
 ### Warn early and report failures
 
 A policy takes `warn`, such as `"7d"`, and an entry takes `expires`, a date, for a value somebody else issued.
