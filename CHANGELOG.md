@@ -22,6 +22,7 @@ It does not cover the Rust API.
   Scheduled runs can notify a local program of failures or manual work.
   On Alpine with OpenRC, `host setup --user --rotate DIR` registers a daily cron job.
 - Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
+  On module-managed machines without a bundle fingerprint, check delivered values separately from the full system configuration.
 - Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
   Inspect installation and update evidence with `safix host status --json`.
 - Enable `safix.updates` on NixOS, System Manager or nix-darwin to receive signed service values over SSH or HTTPS without a rebuild.

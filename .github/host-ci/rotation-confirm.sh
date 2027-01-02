@@ -15,6 +15,7 @@ service() {
 [profiles.default.$name.generate.service]
 type = "$client"
 EOF
+    if [[ $name == SOLO ]]; then echo 'unattended = true'; fi
     if [[ $name == TOKEN ]]; then echo 'uses = ["ADMIN"]'; fi
     cat <<EOF
 [profiles.default.$name.generate.service.database]
@@ -40,6 +41,9 @@ recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [machines.web]
 recipient = "$(cat "$work/web.pub")"
 deploy_to = "web"
+[rotation.daily]
+every = "1d"
+warn = "1h"
 [profiles.default.LOGIN]
 held_by = "alice"
 format = "age"
@@ -54,6 +58,7 @@ format = "age"
 type = "hex"
 EOF
         if [[ $name != ADMIN ]]; then
+            echo 'rotation = "daily"' >>safix.toml
             printf 'shared_with = ["web"]\nrestart_units = ["%s"]\n' "$unit" >>safix.toml
         fi
     done
@@ -135,24 +140,70 @@ age_receipt() {
 redeploy() {
     if $managed; then activate pair; remote systemctl restart client.service; else safix deploy web; fi
 }
-exercise() {
-    echo "$client single login"
-    safix rotate --yes --deploy --json alice solo | jq -e '.result.action == "rotate"'
+due() { safix rotate --yes --due --deploy; }
+status() {
+    local rc=0
+    safix deploy --status web --json >"$work/status" || rc=$?
+    [[ $rc == 1 ]]
+    jq -e '.ok == false and .machines[0].status == "unknown"' "$work/status"
+    jq -e ".machines[0].values | $1" "$work/status"
+    rc=0
+    safix deploy --status web >"$work/state" || rc=$?
+    [[ $rc == 1 ]]
+    grep -Fi "$2" "$work/state"
+}
+updates() {
+    psql -X -w -qAt -U alice -d postgres -p "$port" -h "$data" \
+        -c "SELECT pg_stat_get_tuples_updated('pg_authid'::regclass)"
+}
+single() {
+    local count=0 after
+    if [[ $client == postgresql ]]; then count=$(updates); fi
+    safix rotate --yes --deploy --json alice solo >"$work/single"
+    jq -e '.result.action == "rotate"' "$work/single"
+    after=$(git rev-parse HEAD)
     if $managed; then
+        jq -e '.result.waitingForRebuild == ["web"] and (.result.next | contains("safix deploy --status web") and (contains("repeat") | not))' "$work/single"
+        # A second invocation before the rebuild can only offer delivery.
+        safix rotate --yes --deploy alice solo >"$work/advice" 2>&1
+        grep -F 'safix deploy --status web' "$work/advice"
+        status '.status == "waitingForRebuild" and .entries == ["solo"]' 'waiting for a rebuild: solo'
         build_generation before
         activate before
         remote systemctl is-active client.service
+        status '.status == "current"' 'values current; the system configuration is not compared'
     fi
+    due
+    [[ $(git rev-parse HEAD) == "$after" ]]
+    if [[ $client == postgresql ]]; then [[ $(updates) == "$((count + 1))" ]]; fi
     installed solo
     safix get alice solo | probe solo allow
     printf single | probe solo deny
+    echo "$client single login changed only once"
+}
+configuration() {
+    cat >>safix.toml <<'EOF'
+[profiles.default.EXTRA]
+held_by = "alice"
+shared_with = ["web"]
+format = "age"
+EOF
+    commit_fixture
+    openssl rand -hex 32 | safix set alice extra
+    safix fix --yes
+    commit_fixture
+    status '.status == "waitingForRebuild" and .entries == ["extra"]' 'waiting for a rebuild: extra'
+}
+exercise() {
+    echo "$client single login"
+    single
     safix rotate alice admin
     safix get alice admin | probe carol allow
     printf authority | probe carol deny
     before=$(git rev-parse HEAD)
     interrupted
     if $managed; then
-        named | jq -e '.result.waitingForRebuild == ["web"]'
+        named | jq -e '.result.waitingForRebuild == ["web"] and (.result.next | contains("repeat"))'
         build_generation pair
         activate pair
     fi
@@ -197,13 +248,14 @@ exercise() {
     redeploy
     confirm
     age_receipt
-    named | jq -e '.result.waitingUntil == null'
+    due
     [[ ! -f $record ]]
     installed token
     installed login
     safix get alice token | probe green allow
     printf initial | probe blue deny
     echo "$client automatic retirement OK"
+    if $managed; then configuration; fi
 }
 for client in postgresql mariadb; do
     if [[ $platform == macos && $client == mariadb ]]; then break; fi

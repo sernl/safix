@@ -424,7 +424,13 @@ If a client can keep using the old password after reporting success, check its l
 It commits the machine names, ciphertext digests and evidence of uninterrupted installation with the time of the last confirmation, then reports when to retry.
 Run the same command after that time.
 If a NixOS or nix-darwin machine still has the previous ciphertext, safix names it and reports that it is waiting for a rebuild.
-Rebuild the named machines with your usual tool, including any vault lock update, then repeat the command.
+Rebuild the named machines with your usual tool, including any vault lock update.
+If retirement is pending, repeat the command.
+For a single login or a service without retirement, the new value is already live.
+Run `safix deploy --status web` after rebuilding `web` and look for `values current`.
+The full system comparison stays `unknown` without a bundle fingerprint.
+Do not repeat a named rotation to check delivery: once the machine has the new value, that would change the password again.
+You can repeat `--due --deploy` to finish delivery without rotating again before the deadline.
 This wait is not a failed rotation.
 A rollback after confirmation, a failed restart or an unreachable machine is a failure and prevents retirement.
 Safix checks the machines and copies again before authorizing retirement.

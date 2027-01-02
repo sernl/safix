@@ -1,5 +1,5 @@
 //! Compare only evidence obtained by SSH, not local transfer receipts.
-use super::{Bundle, Deployment, Machine, Result};
+use super::{Bundle, Candidate, Deployment, Machine, Result, Workspace};
 use crate::host::{ObservationError, observe, proof::Lineage};
 use serde::Serialize;
 
@@ -21,6 +21,24 @@ pub enum State {
     Unknown,
 }
 
+/// Ciphertext and service-action evidence, independent of the complete system plan.
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum Values {
+    /// All declared values and their known consumers match.
+    Current,
+    /// The installed generation does not contain these current documents.
+    WaitingForRebuild {
+        /// Declared names, never contents.
+        entries: std::collections::BTreeSet<String>,
+    },
+    /// A missing receipt or consumer action prevents confirmation.
+    Unknown {
+        /// A value-free diagnostic.
+        reason: &'static str,
+    },
+}
+
 /// One machine selected for observation.
 #[derive(Serialize)]
 pub struct Comparison {
@@ -31,6 +49,9 @@ pub struct Comparison {
     /// Why no installation could be reported on this boot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
+    /// Separate evidence when the full deployment cannot be compared.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Values>,
 }
 
 impl Deployment {
@@ -41,17 +62,26 @@ impl Deployment {
             .into_iter()
             .map(|target| Comparison {
                 name: target.report.name,
-                status: target.comparison.map_or(State::Unknown, |v| v.0),
-                reason: target.comparison.and_then(|v| v.1),
+                status: target
+                    .comparison
+                    .as_ref()
+                    .map_or(State::Unknown, |v| v.status),
+                reason: target.comparison.as_ref().and_then(|v| v.reason),
+                values: target.comparison.and_then(|v| v.values),
             })
             .collect()
     }
 }
 
-pub(super) type Outcome = (State, Option<&'static str>);
+pub(super) struct Outcome {
+    pub(super) status: State,
+    reason: Option<&'static str>,
+    values: Option<Values>,
+}
 
 pub(super) fn compare_all(
-    candidates: &[(Machine, Bundle)],
+    ws: &Workspace,
+    candidates: &[Candidate],
     jobs: std::num::NonZeroUsize,
 ) -> Result<Vec<Outcome>> {
     let mut states = Vec::with_capacity(candidates.len());
@@ -59,13 +89,22 @@ pub(super) fn compare_all(
         std::thread::scope(|scope| {
             let queries: Vec<_> = batch
                 .iter()
-                .map(|(report, bundle)| scope.spawn(move || compare(report, bundle)))
+                .map(|candidate| {
+                    scope.spawn(move || {
+                        let report = &candidate.report;
+                        observe(
+                            &report.name,
+                            report.address.as_deref().unwrap_or_default(),
+                            candidate.bundle.manifest.user_mode,
+                        )
+                    })
+                })
                 .collect();
-            for query in queries {
+            for (candidate, query) in batch.iter().zip(queries) {
                 let result = query
                     .join()
                     .map_err(|_| super::fail("status worker stopped"))?;
-                states.push(result?);
+                states.push(compare(ws, candidate, result)?);
             }
             Ok::<_, crate::Error>(())
         })?;
@@ -73,14 +112,55 @@ pub(super) fn compare_all(
     Ok(states)
 }
 
-fn compare(report: &Machine, bundle: &Bundle) -> Result<Outcome> {
-    let address = report.address.as_deref().unwrap_or_default();
-    let installed = match observe(&report.name, address, bundle.manifest.user_mode) {
+fn compare(
+    ws: &Workspace,
+    candidate: &Candidate,
+    observation: std::result::Result<crate::host::Installation, ObservationError>,
+) -> Result<Outcome> {
+    let Candidate {
+        report,
+        bundle,
+        sources,
+    } = candidate;
+    let installed = match observation {
         Ok(record) => record,
-        Err(ObservationError::Unreachable) => return Ok((State::Unreachable, None)),
-        Err(error) => return Ok((State::Unknown, error.reason())),
+        Err(error) => {
+            let unreachable = error == ObservationError::Unreachable;
+            let detail = if unreachable {
+                "SSH connection or authentication failed"
+            } else {
+                "no usable installation report"
+            };
+            return Ok(Outcome {
+                status: if unreachable {
+                    State::Unreachable
+                } else {
+                    State::Unknown
+                },
+                reason: error.reason(),
+                values: sources.as_ref().map(|_| Values::Unknown {
+                    reason: error.reason().unwrap_or(detail),
+                }),
+            });
+        }
     };
-    classify(report, bundle, &installed).map(|state| (state, None))
+    let status = classify(report, bundle, &installed)?;
+    let values = sources
+        .as_ref()
+        .filter(|_| installed.bundle.is_none())
+        .map(|paths| {
+            crate::service_rotation::rollout::compare_values(
+                ws,
+                &bundle.manifest,
+                paths,
+                &installed,
+            )
+        });
+    Ok(Outcome {
+        status,
+        reason: None,
+        values,
+    })
 }
 
 fn classify(

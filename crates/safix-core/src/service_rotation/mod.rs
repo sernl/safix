@@ -616,7 +616,7 @@ impl Rotation<'_> {
     fn advance(
         &self,
         current: &[Secret],
-        mut record: Record,
+        record: Record,
         decision: Option<Decision>,
     ) -> Result<bool> {
         if record.phase == Phase::Previous && decision.is_none() {

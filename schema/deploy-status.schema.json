@@ -18,6 +18,13 @@
         "properties": {
           "name": { "type": "string" },
           "reason": { "enum": ["not installed since startup", "last attempt failed", "last attempt interrupted"] },
+            "values": {
+              "oneOf": [
+                { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "const": "current" } } },
+                { "type": "object", "additionalProperties": false, "required": ["status", "entries"], "properties": { "status": { "const": "waitingForRebuild" }, "entries": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true } } },
+                { "type": "object", "additionalProperties": false, "required": ["status", "reason"], "properties": { "status": { "const": "unknown" }, "reason": { "type": "string", "minLength": 1 } } }
+              ]
+            },
           "status": { "enum": ["current", "behind", "ahead", "unknown", "unhealthy", "unreachable"] }
         }
       }

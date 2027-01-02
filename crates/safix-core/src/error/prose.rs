@@ -1912,7 +1912,8 @@ pub(super) fn sync_preview_depends_on_clan(mapping: &str) -> String {
 pub(super) fn sync_copy_unconfirmed(mapping: &str) -> String {
     format!(
         "the store copy for '{mapping}' is not confirmed. Rotation never pulls from a store. \
-         Run safix audit, resolve the disagreement and retry before retiring the old credential."
+         Run safix audit, resolve the disagreement and use safix sync to finish the copy. \
+         Retry --deploy only for a pending retirement; a named rotation can issue another credential."
     )
 }
 

@@ -2,7 +2,7 @@
 
 pub(super) mod ssh;
 mod status;
-pub use status::{Comparison, State};
+pub use status::{Comparison, State, Values};
 
 use super::{Bundle, Result, Workspace, bundle, fail, proof, require, valid_address};
 use crate::{
@@ -67,6 +67,12 @@ pub struct Machine {
     pub needs_approval: bool,
     /// The review that would be shown before signing.
     pub changes: Option<String>,
+}
+
+struct Candidate {
+    report: Machine,
+    bundle: Bundle,
+    sources: Option<Vec<std::path::PathBuf>>,
 }
 
 struct Transfer {
@@ -245,8 +251,17 @@ pub fn prepare(
         if ws.signed.is_some() {
             plans.push((bundle.target(), proof::project(ws, &bundle)?));
         }
+        // Packing replaces stored paths with digests, but module receipts use paths.
+        let sources = (mode == Mode::Status).then(|| {
+            bundle
+                .manifest
+                .secrets
+                .iter()
+                .map(|entry| entry.sops_file.clone())
+                .collect()
+        });
         let bundle = bundle.pack(None, |name| bundle::read_file(&ws.vault_absolute(name)?))?;
-        bundles.push((target, bundle));
+        bundles.push((target, bundle, sources));
     }
     let mut changes = if ws.signed.is_some() {
         plans::approve_many(
@@ -261,7 +276,7 @@ pub fn prepare(
     };
     let mut candidates = Vec::with_capacity(bundles.len());
     let mut policies = plans.into_iter();
-    for (target, mut bundle) in bundles {
+    for (target, mut bundle, sources) in bundles {
         let review = changes.remove(target.name);
         if let Some(session) = &ws.signed {
             let (subject, policy) = policies
@@ -293,13 +308,18 @@ pub fn prepare(
             needs_approval: review.is_some(),
             changes: review,
         };
-        candidates.push((report, bundle));
+        candidates.push(Candidate {
+            report,
+            bundle,
+            sources,
+        });
     }
-    transfers(candidates, skipped, mode, jobs)
+    transfers(ws, candidates, skipped, mode, jobs)
 }
 
 fn transfers(
-    candidates: Vec<(Machine, Bundle)>,
+    ws: &Workspace,
+    candidates: Vec<Candidate>,
     mut skipped: Vec<Machine>,
     mode: Mode,
     jobs: NonZeroUsize,
@@ -307,13 +327,17 @@ fn transfers(
     let dry_run = matches!(mode, Mode::Status | Mode::Preview);
     let mut ready = Vec::with_capacity(candidates.len());
     let mut comparisons = if matches!(mode, Mode::Status | Mode::Install { changed: true, .. }) {
-        status::compare_all(&candidates, jobs)?.into_iter()
+        status::compare_all(ws, &candidates, jobs)?.into_iter()
     } else {
         Vec::new().into_iter()
     };
-    for (report, bundle) in candidates {
+    for Candidate { report, bundle, .. } in candidates {
         let comparison = comparisons.next();
-        if !dry_run && comparison == Some((State::Current, None)) {
+        if !dry_run
+            && comparison
+                .as_ref()
+                .is_some_and(|c| c.status == State::Current)
+        {
             skipped.push(Machine {
                 status: Status::Skipped,
                 reason: Some("current"),

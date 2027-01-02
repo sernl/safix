@@ -2,8 +2,11 @@ use super::fleet::Snapshot;
 use super::{Result, Workspace, fail};
 use crate::declaration_file::MachineInstall;
 use crate::digest::sha256_hex;
+use crate::host::{Installation, deploy::Values};
+use crate::install::{Manifest, ManifestSecret, ManifestTemplate};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +33,94 @@ impl Document {
         self.reload.extend(reload.iter().cloned());
         self.reload.retain(|unit| !self.restart.contains(unit));
     }
+}
+
+fn documents<'a>(
+    secrets: &[ManifestSecret],
+    templates: &[ManifestTemplate],
+    mut select: impl FnMut(usize, &ManifestSecret) -> Option<&'a str>,
+    mut digest: impl FnMut(&'a str, &ManifestSecret) -> Result<String>,
+) -> Result<BTreeMap<&'a str, Document>> {
+    let mut files = BTreeMap::<_, Document>::new();
+    let mut inputs = BTreeMap::new();
+    for (i, secret) in secrets.iter().enumerate() {
+        let Some(file) = select(i, secret) else {
+            continue;
+        };
+        inputs.insert(secret.name.as_str(), file);
+        let document = files.entry(file).or_default();
+        document.early |= secret.needed_for.root_only();
+        if document.digest.is_empty() {
+            document.digest = digest(file, secret)?;
+        }
+        document.units(&secret.restart_units, &secret.reload_units);
+    }
+    if !files.is_empty() {
+        for template in templates {
+            crate::install::visit_template(&template.content, |reference, input| {
+                if reference
+                    && let Some(path) = inputs.get(input)
+                    && let Some(document) = files.get_mut(path)
+                {
+                    document.units(&template.restart_units, &template.reload_units);
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) fn compare_values(
+    ws: &Workspace,
+    manifest: &Manifest,
+    sources: &[PathBuf],
+    installed: &Installation,
+) -> Values {
+    let Ok(files) = documents(
+        &manifest.secrets,
+        &manifest.templates,
+        |i, _| sources[i].to_str(),
+        |path, secret| {
+            let hash = super::super::journal::committed_digest(ws, path)?
+                .filter(|hash| secret.sops_file.to_str() == Some(hash.as_str()))
+                .ok_or_else(super::invalid)?;
+            Ok(hash)
+        },
+    ) else {
+        return Values::Unknown {
+            reason: "cannot verify committed ciphertext",
+        };
+    };
+    if files.is_empty() {
+        return Values::Unknown {
+            reason: "no declared values",
+        };
+    }
+    let mut stale = BTreeSet::new();
+    for (&path, document) in &files {
+        if document.early || !installed.early_uses(path).is_empty() {
+            return Values::Unknown {
+                reason: "used before updates are available",
+            };
+        }
+        if installed.entries.get(path) != Some(&document.digest) {
+            stale.insert(path);
+        } else if let Err(reason) = document.check(installed, path) {
+            return Values::Unknown { reason };
+        }
+    }
+    if stale.is_empty() {
+        return Values::Current;
+    }
+    let entries = manifest
+        .secrets
+        .iter()
+        .zip(sources)
+        .filter(|(_, path)| path.to_str().is_some_and(|p| stale.contains(p)))
+        .map(|(entry, _)| entry.name.clone())
+        .collect();
+    Values::WaitingForRebuild { entries }
 }
 
 pub(super) struct Inventory<'a> {
@@ -99,51 +190,30 @@ impl<'a> Machines<'a> {
                 .installs
                 .get(name.as_str())
                 .ok_or_else(super::invalid)?;
-            let mut target = Target {
+            let target = Target {
                 address: machine.deploy_to.as_deref(),
                 managed: inventory.managed.contains(name),
                 pending: machine.pending,
-                files: BTreeMap::new(),
-            };
-            let mut inputs = BTreeMap::new();
-            for secret in &install.secrets {
-                let Some((file, keys)) = secret
-                    .sops_file
-                    .to_str()
-                    .and_then(|f| files.get_key_value(f))
-                else {
-                    continue;
-                };
-                if !keys.contains(secret.key.as_str()) {
-                    continue;
-                }
-                inputs.insert(secret.name.as_str(), *file);
-                let document = target.files.entry(*file).or_default();
-                document.early |= secret.needed_for.root_only();
-                if document.digest.is_empty() {
-                    if !hashes.contains_key(file) {
+                files: documents(
+                    &install.secrets,
+                    &install.templates,
+                    |_, secret| {
+                        let (file, keys) = files.get_key_value(secret.sops_file.to_str()?)?;
+                        keys.contains(secret.key.as_str()).then_some(*file)
+                    },
+                    |file, _| {
+                        if let Some(hash) = hashes.get(file) {
+                            return Ok(String::clone(hash));
+                        }
                         let bytes = std::fs::read(ws.vault_absolute(file)?)
                             .map_err(|_| fail(format!("Cannot read the ciphertext for {name}.")))?;
-                        hashes.insert(*file, sha256_hex(&bytes));
-                    }
-                    document
-                        .digest
-                        .clone_from(hashes.get(file).ok_or_else(super::invalid)?);
-                }
-                document.units(&secret.restart_units, &secret.reload_units);
-            }
+                        let hash = sha256_hex(&bytes);
+                        hashes.insert(file, hash.clone());
+                        Ok(hash)
+                    },
+                )?,
+            };
             if !target.files.is_empty() {
-                for template in &install.templates {
-                    crate::install::visit_template(&template.content, |reference, input| {
-                        if reference
-                            && let Some(path) = inputs.get(input)
-                            && let Some(document) = target.files.get_mut(path)
-                        {
-                            document.units(&template.restart_units, &template.reload_units);
-                        }
-                        Ok(())
-                    })?;
-                }
                 targets.insert(name.as_str(), target);
             }
         }
@@ -204,7 +274,7 @@ impl<'a> Machines<'a> {
             Ok(all)
         } else {
             Err(fail(format!(
-                "Cannot confirm delivery: {}. Correct the installation and retry --deploy.",
+                "Cannot confirm delivery: {}. Correct the installation. For a pending retirement, retry --deploy. Otherwise rebuild managed machines, use safix deploy for standalone machines and check safix deploy --status. Repeating a named rotation can issue another credential.",
                 failures.join("; ")
             )))
         }
@@ -283,10 +353,13 @@ impl Target<'_> {
         self.files
             .iter()
             .map(|(&path, document)| {
-                let entry = status
-                    .entry(path, &document.digest)
-                    .ok_or("missing or stale ciphertext")?;
-                let proof = document.confirm(&entry.since, &entry.actions)?;
+                let since = document.check(status, path)?;
+                let proof = Evidence {
+                    since: since.to_owned(),
+                    digest: document.digest.clone(),
+                    restart: document.restart.clone(),
+                    reload: document.reload.clone(),
+                };
                 Ok((path.to_owned(), proof))
             })
             .collect()
@@ -294,11 +367,15 @@ impl Target<'_> {
 }
 
 impl Document {
-    fn confirm(
+    fn check<'a>(
         &self,
-        since: &str,
-        actions: &[crate::host::UnitAction],
-    ) -> std::result::Result<Evidence, &'static str> {
+        status: &'a Installation,
+        path: &str,
+    ) -> std::result::Result<&'a str, &'static str> {
+        let entry = status
+            .entry(path, &self.digest)
+            .ok_or("missing or stale ciphertext")?;
+        let actions = &entry.actions;
         let succeeded = |unit: &str, action: &str| {
             actions.iter().any(|observed| {
                 observed.unit == unit && observed.action == action && observed.result == "succeeded"
@@ -313,12 +390,7 @@ impl Document {
         {
             return Err("missing, failed or pending unit action");
         }
-        Ok(Evidence {
-            since: since.to_owned(),
-            digest: self.digest.clone(),
-            restart: self.restart.clone(),
-            reload: self.reload.clone(),
-        })
+        Ok(&entry.since)
     }
 }
 /// Consumer state just before manual retirement. No group authorizes a change.

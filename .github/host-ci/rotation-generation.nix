@@ -116,6 +116,7 @@ let
         };
         systemd.services.client = lib.mkIf (!initial) {
           wantedBy = [ "multi-user.target" ];
+          unitConfig.StartLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;

@@ -9,6 +9,7 @@ use crate::progress::note;
 use crate::{Progress, Result, Workspace, definition, generate, rotate, stamps, sync};
 use fleet::Snapshot;
 pub use machines::Advisory;
+pub(crate) use machines::compare_values;
 use machines::{Inventory, Machines, Receipt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -157,9 +158,21 @@ impl<'a> Credential<'a> {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", ");
-            let next = format!(
-                "Waiting for a rebuild: {names}. Rebuild with your usual tool, then repeat this command."
-            );
+            let next = if super::phase(self.ws, entry)?.is_some() {
+                format!(
+                    "Waiting for a rebuild: {names}. Rebuild with your usual tool, then repeat this command to continue retirement."
+                )
+            } else {
+                let targets = report
+                    .waiting_for_rebuild
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!(
+                    "The new credential is live at the service. Rebuild {names} with your usual tool, then check safix deploy --status {targets}. Another named rotation can issue a new credential."
+                )
+            };
             note(self.progress, &next);
             report.next = Some(next);
             machines.observe_except(snapshot, &report.waiting_for_rebuild)?;

@@ -751,7 +751,9 @@ fn abandon_only_when_the_service_accepts_the_old_credential_alone() {
             let report: serde_json::Value =
                 serde_json::from_slice(&fs::read(notice).unwrap()).unwrap();
             assert_eq!(
-                report.pointer("/entries/0/next").and_then(serde_json::Value::as_str),
+                report
+                    .pointer("/entries/0/next")
+                    .and_then(serde_json::Value::as_str),
                 Some("safix rotate --retire alice token")
             );
             assert_eq!(api.retirements, 0);

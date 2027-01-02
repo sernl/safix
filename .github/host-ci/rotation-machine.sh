@@ -17,6 +17,7 @@ cat >/etc/systemd/system/client.service <<'UNIT'
 [Unit]
 After=safix.service
 Requires=safix.service
+StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 RemainAfterExit=yes

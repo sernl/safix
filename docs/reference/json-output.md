@@ -135,7 +135,10 @@ In `rotate-deploy/1`, `result.action` says what the command did: `rotate` starte
 `writtenAt` is when the value found at the start was written, or null if there was no timestamp.
 `next` gives a manual command and `waitingUntil` gives the earliest time to check for retirement.
 Each is null when it does not apply.
-If a managed machine needs a rebuild, `waitingForRebuild` lists its name and `next` tells you to rebuild and repeat the command.
+If a managed machine needs a rebuild, `waitingForRebuild` lists its name.
+For a named rotation, `next` tells you to repeat the command after rebuilding only when retirement is pending.
+Otherwise check `safix deploy --status` instead: another named rotation can change the password again.
+A scheduled `--due` run can be repeated to resume delivery without rotating a credential before its deadline.
 
 ## Deployments
 
@@ -153,6 +156,8 @@ A refusal before transfer prints `refusal/1` instead.
 Only an entirely `current` selection sets `ok` to true.
 `behind` and `ahead` indicate the direction of the difference; `unhealthy` means a service action failed or is pending.
 `unreachable` means SSH failed and `unknown` means the report cannot establish a comparison.
+For a machine without a bundle fingerprint, optional `values.status` reports `current`, `waitingForRebuild` with `entries`, or `unknown` with a `reason`.
+This comparison covers committed ciphertext and service actions, not the system configuration, and does not change `ok`.
 
 In `host-status/1`, `ok` means the status could be read, not that the last update succeeded.
 Check `lastAttempt.result`, `interrupted` and `installation` before relying on an installation.

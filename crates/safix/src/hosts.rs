@@ -231,6 +231,22 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
             } else {
                 output::outln!("{name}: {status}");
             }
+            match machine.values {
+                Some(deploy::Values::Current) => output::outln!(
+                    "{name}: values current; the system configuration is not compared"
+                ),
+                Some(deploy::Values::WaitingForRebuild { entries }) => {
+                    let names = entries.into_iter().collect::<Vec<_>>().join(", ");
+                    output::outln!(
+                        "{name}: waiting for a rebuild: {}",
+                        safix_core::terminal::inline(&names)
+                    );
+                }
+                Some(deploy::Values::Unknown { reason }) => {
+                    output::outln!("{name}: values unknown: {reason}")
+                }
+                None => {}
+            }
         }
     }
     if report.envelope.ok {
@@ -474,11 +490,15 @@ mod tests {
                 name: "web".into(),
                 status: deploy::State::Current,
                 reason: None,
+                values: None,
             },
             deploy::Comparison {
                 name: "db".into(),
                 status: deploy::State::Unknown,
                 reason: Some("last attempt failed"),
+                values: Some(deploy::Values::Unknown {
+                    reason: "last attempt failed",
+                }),
             },
         ]);
         json::corpus(report.envelope.schema, "incomplete", &report);

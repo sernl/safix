@@ -636,7 +636,12 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
             let Some(generator) = &entry.generator else {
                 return Err(refuse.at(name, "automatic_retirement needs a service generator"));
             };
-            if entry.intermediary || !generator.service.as_ref().is_some_and(|s| s.overlaps()) {
+            if entry.intermediary
+                || !generator
+                    .service
+                    .as_ref()
+                    .is_some_and(crate::model::Service::overlaps)
+            {
                 return Err(refuse.at(name, "automatic_retirement needs generate.service.retire or two database logins and at least one installing machine"));
             }
             retirement_consumers(

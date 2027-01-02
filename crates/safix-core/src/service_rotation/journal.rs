@@ -105,6 +105,10 @@ fn digest(value: Option<&[u8]>) -> Option<String> {
     value.map(sha256_hex)
 }
 
+pub(super) fn committed_digest(ws: &Workspace, path: &str) -> Result<Option<String>> {
+    Ok(digest(committed(&Repo::vault(ws), path)?.as_deref()))
+}
+
 pub(super) fn require_committed(ws: &Workspace, path: &str) -> Result<()> {
     let repo = Repo::vault(ws);
     let bytes = committed(&repo, path)?;
