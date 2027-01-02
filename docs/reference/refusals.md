@@ -439,6 +439,7 @@ The targets added since the Secret Service share these codes; each message names
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
+| `safix::boot_identity` | The boot credential could not be sealed, verified or opened | Check the TPM, `systemd-creds` and the credential path; after replacing the board, enrol a new boot identity and rewrap the values |
 | `safix::machine_has_no_recipient` | The machine is declared with no recipient, so there is nothing to check supplied identity material against | Declare that machine's recipient, and remove its `pending` where it has one |
 | `safix::upload_needs_identity` | A host identity was to be written and none was supplied | Pass `--identity`; nothing was written |
 | `safix::supplied_identity_mismatch` | The supplied identity derives to something other than the machine's declared recipient | It names both; seeding it would not match what that machine's audience is already wrapped to |

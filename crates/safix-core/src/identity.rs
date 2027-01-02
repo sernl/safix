@@ -394,7 +394,7 @@ const fn age_kind(hybrid: bool) -> &'static str {
 /// Whether this `age-keygen`'s help names `-pq`, which every age from 1.3.0
 /// accepts as `-pq=true` and `-pq=false`; an older one has no such flag and
 /// mints classic X25519 identities alone.
-fn names_kind_flag(program: &Path) -> bool {
+pub(crate) fn names_kind_flag(program: &Path) -> bool {
     Command::new(program)
         .arg("--help")
         .stdin(Stdio::null())

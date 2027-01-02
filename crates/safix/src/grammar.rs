@@ -937,12 +937,18 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           | host seal-initrd PATH [--generate] | host verify-initrd PATH \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
            | host rollback [--user] | host status [--user] [--json] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",
     forms: &[
+        form(
+            &[Flag::switch("--generate")],
+            &[Kind::Words(&["seal-initrd"]), Kind::Path],
+        ),
+        form(&[], &[Kind::Words(&["verify-initrd"]), Kind::Path]),
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
         form(
             &[

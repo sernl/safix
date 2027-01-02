@@ -48,7 +48,7 @@ fn unsafe_path(path: &Path, name: &str) -> super::Error {
 
 // Check each directory before following a link in it. Canonicalization alone loses the
 // replaceable prefix, including intermediate links in a chain of otherwise safe targets.
-fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
+pub(super) fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
     if !path.is_absolute() || depth > 40 {
         return Err(unsafe_path(path, name));
     }
@@ -77,7 +77,7 @@ pub(super) fn trusted(path: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn lookup(name: &str) -> Result<Option<PathBuf>> {
+pub(super) fn lookup(name: &str) -> Result<Option<PathBuf>> {
     let Some(search) = env::var_os("PATH") else {
         return Ok(None);
     };

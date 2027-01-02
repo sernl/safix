@@ -122,6 +122,7 @@ refusal_codes! {
     RewrapUnschedulable => "safix::rewrap_unschedulable",
     SopsCreateFailed => "safix::sops_create_failed",
     GeneratorCycle => "safix::generator_cycle",
+    BootIdentity => "safix::boot_identity",
     ServiceRotation => "safix::service_rotation",
     NoGenerator => "safix::no_generator",
     UnknownTag => "safix::unknown_tag",

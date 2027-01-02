@@ -2021,6 +2021,8 @@ safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
+safix host seal-initrd PATH [--generate]
+safix host verify-initrd PATH
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
@@ -2040,7 +2042,10 @@ Use --rotate for a daily user rotation from a clone.
 Only --allow-disk-staging permits rotation to stage plaintext on disk.
 On macOS an administrator sets up the user's tmpfs with --user-store NAME.
 On macOS --allow-disk-store explicitly selects disk for a user store.
-An initrd identity is embedded in the boot images, not encrypted.
+Seal a separate age identity from a pipe or generate one on this machine.
+Verify opens the TPM credential. Both commands print only its recipient.
+Sealing protects a disk copy, not the whole machine or a different OS on it.
+--initrd-identity embeds the unencrypted identity in the boot images.
 ";
 
 /// `safix upload -h`.

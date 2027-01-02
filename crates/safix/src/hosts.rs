@@ -43,6 +43,7 @@ impl<'a> Args<'a> {
                 | "--forget"
                 | "--yes"
                 | "--generate-key"
+                | "--generate"
                 | "--accept-unencrypted-identity"
                 | "--allow-disk-staging"
                 | "--allow-disk-store" => "",
@@ -283,6 +284,20 @@ pub(super) fn host(input: &[String]) -> Outcome {
     let forget = args.words == ["trust"] && args.flag("--forget");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
     let action = match args.words.as_slice() {
+        ["seal-initrd", path] if !user => {
+            let path = Path::new(*path);
+            let generate = args.flag("--generate");
+            args.finish()?;
+            let recipient = host::seal_initrd(path, generate)?;
+            output::outln!("{recipient}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        ["verify-initrd", path] if !user => {
+            args.finish()?;
+            let recipient = host::verify_initrd(Path::new(path))?;
+            output::outln!("{recipient}");
+            return Ok(ExitCode::SUCCESS);
+        }
         ["check-rotation"] if !user => {
             let disk = args.flag("--allow-disk-staging");
             args.finish()?;

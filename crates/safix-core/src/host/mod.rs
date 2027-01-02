@@ -11,6 +11,8 @@ pub(crate) use proof::Policy;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
+mod sealed;
+pub use sealed::{seal_initrd, verify_initrd};
 mod tools;
 mod transaction;
 mod units;
