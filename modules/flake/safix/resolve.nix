@@ -3182,9 +3182,8 @@ let
       # A carried name the catalogue does not have is no custody violation: looking
       # the entry up is what refuses it, so it is left to that refusal.
       retirementErrors =
-        owner: name: entry: machinesIn:
+        owner: name: entry: machinesIn: policy:
         let
-          policy = entry.automaticRetirement;
           personal =
             user:
             let
@@ -3224,13 +3223,22 @@ let
             lib.optional (units == (policy.readersReopenFile or false))
               "${owner}/${name} on ${machine}: set readersReopenFile = true only where no restart or reload is declared and every reader reopens the file. Otherwise use safix rotate --retire.";
         in
-        lib.optional ((policy.machineStoresOnly or false) != true)
-          "${owner}/${name}: machineStoresOnly = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+        lib.optional (
+          machinesIn == [ ]
+        ) "${owner}/${name}: automaticRetirement needs at least one installing machine per encrypted output"
+        ++
+          lib.optional ((policy.machineStoresOnly or false) != true)
+            "${owner}/${name}: machineStoresOnly = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
         ++ lib.concatMap personal names
         ++ lib.concatMap checkMachine machinesIn;
       intermediaryReachesMachine =
         let
           declared = owner: name: r.users.${owner}.private ? ${name} || r.catalogue ? ${name};
+          installing =
+            owner: name:
+            lib.unique (
+              lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
+            );
         in
         lib.concatMap (
           owner:
@@ -3238,9 +3246,8 @@ let
             name:
             let
               entry = ownEntry r owner name;
-              machinesIn = lib.unique (
-                lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
-              );
+              machinesIn = installing owner name;
+              service = entry.generator.service or null;
             in
             lib.optional ((entry.intermediary or false) && machinesIn != [ ]) (
               "flake.safix.users.${owner}'s '${name}' is intermediary, but its audience reaches the machine${
@@ -3249,15 +3256,19 @@ let
               + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
               + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
             )
-            ++
-              lib.optional
-                (
-                  (entry.automaticRetirement or null) != null
-                  && (machinesIn == [ ] || (entry.generator.service.retire or null) == null)
-                )
-                "${owner}/${name}: automaticRetirement needs generator.service.retire and at least one installing machine"
+            ++ lib.optional (
+              (entry.automaticRetirement or null) != null
+              && (service.retire or null) == null
+              && lib.length (service.database.logins or [ ]) != 2
+            ) "${owner}/${name}: automaticRetirement needs generator.service.retire or two database logins"
             ++ lib.optionals ((entry.automaticRetirement or null) != null) (
-              retirementErrors owner name entry machinesIn
+              retirementErrors owner name entry machinesIn entry.automaticRetirement
+              ++ lib.concatMap (
+                part:
+                retirementErrors owner part (ownEntry r owner
+                  part
+                ) (installing owner part) entry.automaticRetirement
+              ) (builtins.attrNames (lib.filterAttrs (_: f: f.secret) (entry.generator.files or { })))
             )
           ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
         ) names;

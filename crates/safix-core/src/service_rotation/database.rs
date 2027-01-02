@@ -104,7 +104,7 @@ impl Service {
             ),
         }
     }
-    pub(super) fn overlaps(&self) -> bool {
+    pub(crate) fn overlaps(&self) -> bool {
         self.retire.is_some()
             || self
                 .database

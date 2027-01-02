@@ -414,7 +414,10 @@ In Nix, use `automaticRetirement = { after = "24h"; machineStoresOnly = true; };
 If the clients reopen the file instead, include `readers_reopen_file = true` (`readersReopenFile = true;` in Nix).
 This setting is incompatible with a declared restart or reload.
 
-Safix requires a service with a retirement script, at least one installing machine and no known personal installation.
+Safix requires a retirement script or two alternating database logins.
+Every encrypted part needs an installing machine and must have no known personal installation.
+For a login pair, share both the login and the password with the machine and declare the client unit on both entries.
+Safix waits for confirmation of both before retiring the old login.
 It checks units on secrets, conversions and templates.
 A successful restart or reload does not prove that a client dropped its cached password.
 If a client can keep using the old password after reporting success, check its login yourself and retire manually.

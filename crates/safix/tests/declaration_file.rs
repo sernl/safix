@@ -94,6 +94,17 @@ fn automatic_retirement_requires_explicit_consumer_guarantees() {
             format!("{base}\n[users.alice.per_host.web.force.api_token]\n"),
             "alice",
         ),
+        (
+            base.replace(
+                "[profiles.default.LOGIN]",
+                "[profiles.default.LOGIN]\nrestart_units = [\"app.service\"]",
+            ),
+            "readers_reopen_file",
+        ),
+        (
+            format!("{base}\n[users.alice.per_host.web.force.login]\n"),
+            "machine_stores_only",
+        ),
     ] {
         std::fs::write(fixture.repo.join("safix.toml"), declaration).unwrap();
         run(&fixture, &["list", "alice"], None)

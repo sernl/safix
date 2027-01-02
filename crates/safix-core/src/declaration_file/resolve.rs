@@ -633,15 +633,11 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
         if let Some(entry) = registry.own_entry(owner, name)
             && let Some(policy) = entry.retirement
         {
-            if entry.intermediary
-                || entry
-                    .generator
-                    .as_ref()
-                    .and_then(|g| g.service.as_ref())
-                    .and_then(|s| s.retire.as_ref())
-                    .is_none()
-            {
-                return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
+            let Some(generator) = &entry.generator else {
+                return Err(refuse.at(name, "automatic_retirement needs a service generator"));
+            };
+            if entry.intermediary || !generator.service.as_ref().is_some_and(|s| s.overlaps()) {
+                return Err(refuse.at(name, "automatic_retirement needs generate.service.retire or two database logins and at least one installing machine"));
             }
             retirement_consumers(
                 refuse,
@@ -651,6 +647,21 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
                 entry,
                 policy.readers_reopen_file,
             )?;
+            for (part, file) in &generator.files {
+                if file.secret {
+                    let output = registry
+                        .own_entry(owner, part)
+                        .ok_or_else(|| refuse.at(part, "unknown credential output"))?;
+                    retirement_consumers(
+                        refuse,
+                        registry,
+                        owner,
+                        part,
+                        output,
+                        policy.readers_reopen_file,
+                    )?;
+                }
+            }
         }
         if let Some(entry) = registry.own_entry(owner, name)
             && (entry.format == "binary" || entry.format == "age")
