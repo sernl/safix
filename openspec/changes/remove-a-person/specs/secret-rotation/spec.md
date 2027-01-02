@@ -3,7 +3,7 @@
 ### Requirement: Account for exposure independently of rotation deadlines
 
 `removeuser`, `group remove` and `fix` SHALL record lost access to stored values without storing the values or their digests.
-`check` SHALL fail and `list` SHALL mark exposed entries until rewritten, including retirement of a service credential, or explicitly accepted with a committed reason.
+`check` SHALL fail and `list` SHALL mark exposed entries until verifiably changed, including retirement of a service credential, or explicitly accepted with a committed reason.
 
 #### Scenario: A shared document loses a reader
 
@@ -19,3 +19,13 @@
 
 - **WHEN** an operator runs `rotate --accept-exposure alice token --reason TEXT`
 - **THEN** the reason is committed and a later removal opens a new exposure
+
+#### Scenario: Rewriting an unchanged value
+
+- **WHEN** a writer gives safix the same value or safix cannot compare it with the previous one
+- **THEN** the entry remains exposed
+
+#### Scenario: Concurrent replacement and removal
+
+- **WHEN** one branch settles an exposure and another removes a further reader
+- **THEN** the newer exposure remains open or the merge reports a conflict

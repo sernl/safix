@@ -43,15 +43,13 @@ impl Record {
             git: ws.git(),
             root: ws.root(),
         };
+        if !repository.run(&["ls-files", "-u", "--", PATH])?.is_empty() {
+            return Err(crate::removeuser::refuse(
+                "Resolve the conflict in .safix/exposures.json, keeping every open exposure.",
+            ));
+        }
         match ws.read_relative(PATH)? {
-            Some(text) => {
-                if !repository.run(&["ls-files", "-u", "--", PATH])?.is_empty() {
-                    return Err(crate::removeuser::refuse(
-                        "Resolve the conflict in .safix/exposures.json, keeping every open exposure.",
-                    ));
-                }
-                serde_json::from_str(&text).map_err(|_| unsupported())
-            }
+            Some(text) => serde_json::from_str(&text).map_err(|_| unsupported()),
             None if ws.signed.is_some()
                 && !repository
                     .run(&["log", "-1", "--format=%H", "--", PATH])?
