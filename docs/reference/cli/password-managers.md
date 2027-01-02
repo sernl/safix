@@ -237,6 +237,9 @@ Before a background write, safix checks whether the default collection is locked
 A locked default collection does not prevent a read from another collection.
 An unanswered opening search refuses with `safix::secret_service_unreachable`.
 If a write times out, check `safix audit secret-service` before retrying: the keyring might already hold the new value.
+KeePassXC exposes six database fields alongside an item's attributes: `Uuid`, `Path`, `Title`, `UserName`, `URL` and `Notes`.
+Where the item path confirms the entry UUID, safix excludes these generated fields from the extra-attribute check.
+Other undeclared attributes still block a write.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
 Every item written is read back.
 A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a salted hash, never the value.

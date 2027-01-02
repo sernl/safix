@@ -260,6 +260,11 @@ fn store(arguments: &[String]) -> ! {
         if arguments.iter().any(|word| word == operation) {
             let code = command.status().unwrap_or_else(|_| refuse("no client"));
             if code.success() {
+                // A Secret Service read needs two matching lookup replies.
+                if verb == "store" && !mark.with_extension("first").exists() {
+                    write(&mark.with_extension("first"), "read");
+                    std::process::exit(0);
+                }
                 write(&mark.with_extension("read"), "ready");
                 let start = std::time::Instant::now();
                 while !mark.with_extension("continue").exists() {

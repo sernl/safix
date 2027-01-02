@@ -99,8 +99,9 @@ Nothing is ever deleted: `secret-tool clear` is never run, and removing a mappin
 - Attributes that match more than one item.
   The Secret Service matches every item carrying at least the declared attributes, so declare the attribute that tells your item apart.
 - A write over an item that carries more attributes than the mapping declares.
-  `secret-tool store` updates an item only when its attributes equal the given ones; over such an item it would add a second item instead, leaving two items at one address.
+  GNOME Keyring would add a second item instead of replacing the first.
   Declare the item's full attribute set, which `secret-tool search --all <attribute> <value>` lists.
+  With KeePassXC, omit the database fields `Uuid`, `Path`, `Title`, `UserName`, `URL` and `Notes` unless they are part of the address.
 - A pulling mapping whose item is absent or empty.
 - A session with no Secret Service.
   Safix waits up to five seconds per keyring call in the background or two minutes at a terminal.

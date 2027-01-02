@@ -275,6 +275,7 @@ impl SecretService {
                     held.insert(name.to_owned(), value.to_owned());
                 }
             }
+            omit_generated_fields(&listing, attributes, &mut held);
         }
         Ok(Found {
             items,
@@ -506,6 +507,28 @@ fn unlock_command(attributes: &BTreeMap<String, String>) -> String {
 /// The attributes of the companion item remembering one address's agreement.
 fn companion(address: &str) -> BTreeMap<String, String> {
     BTreeMap::from([(String::from(STATE_ATTRIBUTE), address.to_owned())])
+}
+
+// KeePassXC publishes database fields alongside the attributes it matches
+// for replacement. Its item path ends in the read-only entry UUID. GNOME
+// uses numeric paths and requires the full set, even for these names.
+fn omit_generated_fields(
+    listing: &[u8],
+    declared: &BTreeMap<String, String>,
+    held: &mut BTreeMap<String, String>,
+) {
+    let Some(uuid) = held.get("Uuid") else { return };
+    if uuid.len() == 32
+        && uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && held.contains_key("Path")
+        && listing.starts_with(format!("[/{uuid}]\n").as_bytes())
+    {
+        for name in ["Uuid", "Path", "Notes", "Title", "URL", "UserName"] {
+            if !declared.contains_key(name) {
+                held.remove(name);
+            }
+        }
+    }
 }
 
 /// How many item blocks a `search` listing opens.

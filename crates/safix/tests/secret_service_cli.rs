@@ -227,15 +227,16 @@ impl Keyring {
                     "--session",
                     "--print-reply",
                     "--dest=org.freedesktop.secrets",
-                    "/org/freedesktop/secrets",
-                    "org.freedesktop.Secret.Service.ReadAlias",
-                    "string:default",
+                    "/org/freedesktop/secrets/aliases/default",
+                    "org.freedesktop.DBus.Properties.Get",
+                    "string:org.freedesktop.Secret.Collection",
+                    "string:Locked",
                 ])
                 .env("DBUS_SESSION_BUS_ADDRESS", self.address())
                 .output()
                 .unwrap();
             if answer.status.success()
-                && String::from_utf8_lossy(&answer.stdout).contains("/collection/")
+                && String::from_utf8_lossy(&answer.stdout).contains("boolean false")
             {
                 return;
             }
@@ -632,17 +633,8 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
     refuse("keepassxc/silent");
     rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
-    let lock = harness::confined("keepassxc")
-        .env("DBUS_SESSION_BUS_ADDRESS", keyring.address())
-        .env("HOME", &keyring.root)
-        .env("QT_QPA_PLATFORM", "offscreen")
-        .env("XDG_RUNTIME_DIR", keyring.root.join("runtime"))
-        .arg("--lock")
-        .output()
-        .unwrap();
-    assert!(
-        lock.status.success() && String::from_utf8_lossy(&lock.stderr).contains("have been locked")
-    );
+    let lock = keyring.tool(&["lock", "--collection=default"], None);
+    assert!(lock.status.success(), "locking the private database failed");
     refuse("keepassxc/locked");
 }
 
@@ -671,7 +663,7 @@ fn an_oversize_write_preserves_the_previous_item() {
         item == vec![b'x'; 8192]
     );
     reply.expect_refusal("oversize item").says("8192");
-    assert!(item == b"before");
+    assert!(item.as_slice().eq(b"before"));
 }
 
 fn provider_contract(keepassxc: bool) {
