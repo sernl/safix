@@ -194,6 +194,8 @@ pub struct Bitwarden {
     /// Each address's resolution, memoized for the run: the item's identifier,
     /// or none where the vault holds no such item.
     resolved: RefCell<BTreeMap<String, Option<String>>>,
+    /// Server revisions seen by the decision, before another client can edit.
+    revisions: RefCell<BTreeMap<String, String>>,
 }
 
 impl Bitwarden {
@@ -225,6 +227,7 @@ impl Bitwarden {
             declared_folders,
             folders: RefCell::new(None),
             resolved: RefCell::new(BTreeMap::new()),
+            revisions: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -397,7 +400,17 @@ impl Bitwarden {
         let name = claim.map_or(address, |claim| claim.item.as_str());
 
         let base = match (existing, identifier.as_deref()) {
-            (Existing::Present, Some(identifier)) => Some(self.read_item(identifier)?),
+            (Existing::Present, Some(identifier)) => {
+                let expected = self.revisions.borrow_mut().remove(identifier);
+                if expected.is_some() {
+                    self.invoke(&sync_arguments(), None)?;
+                }
+                let current = self.read_item(identifier)?;
+                if expected.is_some() && text_at_value(&current, "revisionDate") != expected {
+                    return Err(self.failed(address, "The item changed after it was read. Run safix audit bitwarden before retrying.".into()));
+                }
+                Some(current)
+            }
             _ => None,
         };
         let payload = payload_of(
@@ -595,6 +608,12 @@ impl Endpoint for Bitwarden {
             return Ok(None);
         };
         let item = self.read_item(&identifier)?;
+        if let Some(revision) = text_at_value(&item, "revisionDate") {
+            self.revisions
+                .borrow_mut()
+                .entry(identifier)
+                .or_insert(revision);
+        }
         let value = match value_of(&item) {
             Some(value) => Some(Secret::read_from(&mut value.as_bytes())?),
             None => None,

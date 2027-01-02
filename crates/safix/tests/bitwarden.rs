@@ -529,7 +529,7 @@ fn a_failed_refresh_refuses_every_mapping() {
 
     run.says("could not refresh its local copy");
     run.says("every bitwarden");
-    run.says("connect ECONNREFUSED 127.0.0.1:8222");
+    run.says("Check bw status");
     assert_eq!(
         subcommands(&fixture),
         vec![String::from("status"), String::from("sync")],
@@ -1253,7 +1253,7 @@ fn audit_refuses_on_a_failed_refresh_exactly_as_sync_does() {
     )
     .expect_refusal("an audit whose refresh failed");
     compared.says("could not refresh its local copy");
-    compared.says("connect ECONNREFUSED 127.0.0.1:8222");
+    compared.says("Check bw status");
 
     let converged = converge(
         &fixture,

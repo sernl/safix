@@ -1321,7 +1321,7 @@ fn write_field<W: io::Write>(sink: &mut W, carried: &Carried<'_>) -> io::Result<
             Some(kind) => members.json("type", kind)?,
             None => members.json("type", carried.shape.kind)?,
         }
-        if let Some(purpose) = base.purpose.as_deref().or(carried.shape.purpose) {
+        if let Some(purpose) = &base.purpose {
             members.json("purpose", purpose)?;
         }
         if let Some(label) = &base.label {
