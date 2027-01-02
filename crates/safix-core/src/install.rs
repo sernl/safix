@@ -52,7 +52,7 @@
 
 mod report;
 pub use report::Target as ReportTarget;
-pub(crate) use report::{attempt, managed_attempt, managed_status};
+pub(crate) use report::{attempt, invalidate_live, live, managed_attempt, managed_status, mark_live};
 mod retirement;
 pub(crate) use retirement::Stamp;
 pub use retirement::retire;
