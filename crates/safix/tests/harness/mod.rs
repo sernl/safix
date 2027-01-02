@@ -797,7 +797,7 @@ impl Fixture {
         // runs a suite with every person holding a hybrid identity.
         let key_file = work.join("age-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&key_file),
+            keygen(kind).arg("-o").arg(&key_file),
             "minting alice's identity",
         );
         let alice = capture(confined("age-keygen").arg("-y").arg(&key_file));
@@ -807,7 +807,7 @@ impl Fixture {
         // claim a file encrypted to the writer alone would fail.
         let bob_key = work.join("bob-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&bob_key),
+            keygen(kind).arg("-o").arg(&bob_key),
             "minting bob's identity",
         );
         let bob = capture(confined("age-keygen").arg("-y").arg(&bob_key));
@@ -4462,7 +4462,7 @@ impl Fixture {
     fn recipient_minted_with(&self, kind: &str) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&path),
+            keygen(kind).arg("-o").arg(&path),
             "minting a stranger's identity",
         );
         let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
@@ -4481,10 +4481,7 @@ impl Fixture {
             .scratch_dir("kept-identities")
             .join(format!("{name}-key.txt"));
         run_to_success(
-            confined("age-keygen")
-                .arg(identity_kind())
-                .arg("-o")
-                .arg(&path),
+            keygen(identity_kind()).arg("-o").arg(&path),
             "minting a kept identity",
         );
         let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
@@ -5431,9 +5428,19 @@ pub fn mint_classic_identity(path: &Path) {
 
 fn mint_identity_of(kind: &str, path: &Path) {
     run_to_success(
-        confined("age-keygen").arg(kind).arg("-o").arg(path),
+        keygen(kind).arg("-o").arg(path),
         "minting a stand-in identity",
     );
+}
+
+fn keygen(kind: &str) -> Command {
+    let mut command = confined("age-keygen");
+    if std::env::var_os("SAFIX_TEST_CLASSIC_ONLY").is_some() {
+        assert_eq!(kind, CLASSIC);
+    } else {
+        command.arg(kind);
+    }
+    command
 }
 
 /// The `age-keygen` flag that mints a classic X25519 identity.

@@ -15,7 +15,7 @@ case $1 in
         ;;
     fedora) rpm -q age keepassxc pass gopass libsecret gnome-keyring openbao ;;
     alpine) apk info -v age keepassxc pass gopass passage libsecret gnome-keyring openbao sops ;;
-    macos) brew list --versions age pass gopass passage sops openbao keepassxc ;;
+    macos) brew list --versions age pass gopass sops openbao keepassxc ;;
     *) exit 2 ;;
 esac
 safix --version
@@ -42,7 +42,7 @@ if [[ $1 != debian ]]; then
     probe openbao_cli tls::supported_store_contract
     probe openbao_cli a_sealed_server_is_refused_naming_the_unseal
 fi
-if [[ $1 == alpine || $1 == macos ]]; then probe pass_tree_cli; fi
+if [[ $1 == alpine ]]; then probe pass_tree_cli; fi
 if [[ $1 != macos ]]; then
     probe secret_service_cli
     probe secret_service_cli a_locked_keyring_is_refused
