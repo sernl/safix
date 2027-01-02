@@ -72,6 +72,7 @@ if [[ ${SAFIX_VM:-} == yes ]]; then
     snapshot
     export SAFIX_LATER=$work/later SAFIX_BACK=$work/back SAFIX_MEANWHILE=$work/meanwhile
     cp -R ../rotation/secrets/. secrets/
+    cp -R ../rotation/state/. state/
     cp -R ../rotation/.safix/statements/. .safix/statements/
     cp -R ../rotation/.safix/ancestors/. .safix/ancestors/
     mint later
