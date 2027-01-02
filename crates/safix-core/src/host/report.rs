@@ -297,7 +297,7 @@ struct Reply {
     interrupted: bool,
     installation: Installation,
     #[serde(default, rename = "olderConfiguration")]
-    older: bool,
+    older: Option<bool>,
     #[serde(default, rename = "refusedEntries")]
     refused: Vec<String>,
 }
@@ -317,7 +317,7 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.machine != machine
         || reply.user != user
         || reply.interrupted
-        || reply.older
+        || reply.older == Some(true)
         || !reply.refused.is_empty()
         || !digest(&installation.generation)
         || installation.installed_at == 0

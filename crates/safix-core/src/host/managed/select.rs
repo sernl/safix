@@ -1,6 +1,5 @@
 //! Only activation may change policy. The closure remains the authority for delivery.
-use super::{Bundle, Result, State, invalid, versions};
-use crate::host::proof::Trust;
+use super::{Bundle, Result, Selection, State, invalid, versions};
 use crate::install::{Manifest, ManifestSecret, Phase, visit_template};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +10,7 @@ use std::path::Path;
 pub(in crate::host) struct Notice {
     pub(in crate::host) pending_rebuild: Vec<String>,
     pub(in crate::host) older_configuration: bool,
+    pub(in crate::host) stale_configuration: bool,
     pub(in crate::host) refused_entries: Vec<String>,
     changed_access: Vec<String>,
     pub(in crate::host) early: BTreeMap<String, Vec<String>>,
@@ -22,6 +22,9 @@ impl Notice {
         if self.older_configuration {
             say("older configuration, newest values; not evidence for retirement");
         }
+        if self.stale_configuration {
+            say("configuration built without the latest values; pull and rebuild");
+        }
         for name in &self.changed_access {
             say(&format!(
                 "{name}: this configuration grants different access"
@@ -32,7 +35,7 @@ impl Notice {
         }
     }
 
-    fn early(&mut self, base: &Bundle, latest: &Bundle) -> Result<()> {
+    fn early(&mut self, base: &Bundle, latest: &Selection) -> Result<()> {
         for (i, entry) in base.manifest.secrets.iter().enumerate() {
             if entry.needed_for == Phase::Services {
                 continue;
@@ -44,12 +47,10 @@ impl Notice {
                 .entry(key.into())
                 .or_default()
                 .push(usage.clone());
-            if !latest
-                .manifest
-                .secrets
-                .iter()
-                .enumerate()
-                .any(|(n, e)| latest.key(n).ok() == Some(key) && e.sops_file == entry.sops_file)
+            if latest
+                .sources
+                .get(key)
+                .is_none_or(|s| Path::new(&s.digest) != entry.sops_file)
             {
                 self.pending_rebuild.push(usage);
             }
@@ -78,79 +79,58 @@ fn different_access(a: &ManifestSecret, b: &ManifestSecret) -> bool {
         || a.name != b.name
 }
 
-struct Sources<'a> {
-    base: &'a Bundle,
-    selected: &'a Bundle,
-    trust: &'a Trust,
-    directory: &'a Path,
-}
-
-impl Sources<'_> {
-    fn bind(&self, local: &mut ManifestSecret, key: &str, notice: &mut Notice) -> Result<bool> {
-        let original = versions(self.base)?
-            .statements
-            .get(key)
-            .ok_or_else(invalid)?;
-        let Some(current) = versions(self.selected)?.statements.get(key) else {
-            notice.changed_access.push(local.name.clone());
-            return Ok(self
-                .trust
-                .statements
-                .get(key)
-                .is_none_or(|last| last == original));
-        };
-        if !self
-            .selected
-            .proof()
-            .ok_or_else(invalid)?
-            .descends(original, current, Some(key))?
-        {
-            return Ok(false);
-        }
-        let mut matches = self
-            .selected
-            .manifest
-            .secrets
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| {
-                (self.selected.key(i).ok() == Some(key) && compatible(local, e)).then_some(e)
-            });
-        let Some(first) = matches.next() else {
-            return Ok(false);
-        };
-        if notice.older_configuration
-            && different_access(local, first)
-            && matches.all(|e| different_access(local, e))
-        {
-            notice.changed_access.push(local.name.clone());
-        }
-        local.sops_file = self.directory.join(&first.sops_file);
-        Ok(true)
+fn bind(
+    local: &mut ManifestSecret,
+    key: &str,
+    selected: &Selection,
+    state: &State,
+    notice: &mut Notice,
+) -> bool {
+    let Some(source) = selected.sources.get(key) else {
+        return false;
+    };
+    if !source.uses.iter().any(|e| compatible(local, e))
+        || !selected.documents.contains_key(&source.digest)
+    {
+        return false;
     }
+    if notice.older_configuration
+        && state
+            .authority
+            .access
+            .get(key)
+            .is_none_or(|entries| entries.iter().all(|e| different_access(local, e)))
+    {
+        notice.changed_access.push(local.name.clone());
+    }
+    local.sops_file = source.digest.clone().into();
+    true
 }
 
 pub(super) fn project(
     local: &mut Manifest,
     base: &Bundle,
-    selected: &Bundle,
+    selected: &mut Selection,
     state: &State,
-    directory: &Path,
 ) -> Result<Notice> {
     let target = local.report.as_mut().ok_or_else(invalid)?;
     let root = target.root.as_ref().ok_or_else(invalid)?;
-    let sources = Sources {
-        base,
-        selected,
-        trust: &state.trust,
-        directory,
-    };
+    let tip = versions(base)?;
+    let older = tip.plan != state.trust.plan || tip.roster != state.trust.roster;
     let mut notice = Notice {
-        older_configuration: policy(base)? != policy(selected)?,
+        older_configuration: older,
+        stale_configuration: !older
+            && selected
+                .lineage
+                .tip
+                .statements
+                .iter()
+                .any(|(k, v)| tip.statements.get(k) != Some(v)),
         ..Notice::default()
     };
     notice.early(base, selected)?;
     let mut withheld = BTreeSet::new();
+    let mut installed = BTreeSet::new();
     for entry in &mut local.secrets {
         let key = entry
             .sops_file
@@ -159,12 +139,14 @@ pub(super) fn project(
             .and_then(Path::to_str)
             .ok_or_else(invalid)?
             .to_owned();
-        if sources.bind(entry, &key, &mut notice)? {
+        if bind(entry, &key, selected, state, &mut notice) {
+            installed.insert(entry.sops_file.to_str().ok_or_else(invalid)?.to_owned());
             target.bindings.insert(entry.name.clone(), key);
         } else {
             withheld.insert(entry.name.clone());
         }
     }
+    selected.retain_installed(installed);
     if !withheld.is_empty() {
         local
             .secrets

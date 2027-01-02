@@ -286,6 +286,37 @@ impl Proof {
         Ok(MachinePlan::parse(self.plan.as_bytes())?.plan)
     }
 
+    pub(super) fn directory(&self, key: &str) -> Result<&str> {
+        self.directories
+            .get(key)
+            .map(String::as_str)
+            .ok_or_else(invalid)
+    }
+
+    pub(super) fn document_history(
+        &self,
+        key: &str,
+        tip: &str,
+    ) -> Result<(String, BTreeMap<String, String>)> {
+        let mut hashes = BTreeSet::new();
+        self.walk(None, tip, Some(key), &mut hashes)?;
+        hashes.remove(tip);
+        let history = hashes
+            .into_iter()
+            .filter_map(|hash| self.ancestors.get(&hash).map(|raw| (hash, raw.clone())))
+            .collect();
+        Ok((
+            self.statements.get(key).ok_or_else(invalid)?.clone(),
+            history,
+        ))
+    }
+
+    pub(super) fn plan_ancestors(&self, tip: &str) -> Result<BTreeSet<String>> {
+        let mut hashes = BTreeSet::new();
+        self.walk(None, tip, None, &mut hashes)?;
+        Ok(hashes)
+    }
+
     pub(super) fn verify(
         &self,
         bundle: &Bundle,
@@ -422,8 +453,8 @@ impl Proof {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Lineage {
-    tip: Trust,
-    ancestors: BTreeSet<String>,
+    pub(super) tip: Trust,
+    pub(super) ancestors: BTreeSet<String>,
 }
 
 impl Lineage {

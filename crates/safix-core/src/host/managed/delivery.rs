@@ -3,7 +3,7 @@ use super::{
     Action, Bundle, Host, HostStatus, Result, State, baseline, fail, install, invalid, log,
     private, select, settings, state_root, unlink,
 };
-use crate::host::proof::Lineage;
+use super::{Authority, Selection, versions};
 use crate::progress::Silent;
 use std::{collections::BTreeMap, fs};
 
@@ -51,7 +51,7 @@ pub(in crate::host) fn status(host: &Host<'_>) -> Result<HostStatus> {
             && state.notice.refused_entries.is_empty()
         {
             record.bundle = Some(state.selected);
-            record.lineage = Lineage::of(&selected)?;
+            record.lineage = Some(selected.lineage);
         }
         return Ok(HostStatus {
             machine,
@@ -77,7 +77,7 @@ pub(in crate::host) fn status(host: &Host<'_>) -> Result<HostStatus> {
     })
 }
 
-pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) -> Result<()> {
+pub(in crate::host) fn execute(host: &Host<'_>, action: &Action, lock: fs::File) -> Result<()> {
     let observation = status(host)?;
     if matches!(action, Action::Status) {
         if let Some(notice) = observation.updates {
@@ -108,7 +108,7 @@ pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) 
     let deliver = || {
         install::attempt(false, || {
             let base = baseline(&local)?;
-            let live = state.selected(host)?;
+            let mut live = state.selected(host)?;
             let candidate = match action {
                 Action::Receive | Action::ReceiveProtected => {
                     Bundle::receive(std::io::stdin().lock())?
@@ -118,14 +118,14 @@ pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) 
                         .fetch
                         .as_ref()
                         .ok_or_else(invalid)?
-                        .download(&state.machine, Some(&live))?;
+                        .download(&state.machine, Some(&live.documents))?;
                     let id = next.fingerprint()?;
-                    if scheduled && observation.rejected.as_ref() == Some(&id) {
+                    if *scheduled && observation.rejected.as_ref() == Some(&id) {
                         return Err(super::super::fetch::refused(
                             "this bundle failed a protected deployment; publish a newer bundle or run host fetch to retry",
                         ));
                     }
-                    if id == state.selected
+                    if versions(&next)? == &live.lineage.tip
                         && !observation.interrupted
                         && state.notice.refused_entries.is_empty()
                         && installation.actions.iter().all(|a| a.result == "succeeded")
@@ -136,9 +136,9 @@ pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) 
                     next
                 }
                 Action::Update {
-                    ref from,
-                    ref subject,
-                    ref machine,
+                    from,
+                    subject,
+                    machine,
                 } if [subject, machine]
                     .iter()
                     .all(|v| v.as_ref().is_none_or(|v| v == &state.machine)) =>
@@ -154,7 +154,7 @@ pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) 
             state.deliver(
                 host,
                 &base,
-                &live,
+                &mut live,
                 &candidate,
                 matches!(action, Action::ReceiveProtected),
             )
@@ -165,7 +165,7 @@ pub(in crate::host) fn execute(host: &Host<'_>, action: Action, lock: fs::File) 
             state.fetch.as_ref().ok_or_else(invalid)?,
             &state.machine,
             config.notify.as_deref(),
-            scheduled,
+            *scheduled,
             lock,
             deliver,
         )
@@ -179,7 +179,7 @@ impl State {
         &self,
         host: &Host<'_>,
         base: &Bundle,
-        live: &Bundle,
+        live: &mut Selection,
         next: &Bundle,
         protected: bool,
     ) -> Result<()> {
@@ -188,16 +188,21 @@ impl State {
         }
         let mut incoming = Self::open(host)?;
         incoming.trust = self.trust.advance(next)?;
-        if next.fingerprint()? != self.selected {
-            incoming.stage(host, next)?;
-        }
-        let result = incoming.publish(host, install::load(&self.manifest)?, base, next, true);
+        incoming.authority = Authority::new(next)?;
+        let mut choice = Selection::from_bundle(next)?;
+        let result = incoming.publish(
+            host,
+            install::load(&self.manifest)?,
+            base,
+            &mut choice,
+            true,
+        );
         if protected
             && let Err(error) = &result
             && incoming.slot != self.slot
             && Self::open(host)?.selected == incoming.selected
         {
-            host.reject(&incoming.selected)?;
+            host.reject(&next.fingerprint()?)?;
             incoming.slot = self.slot;
             incoming.selected.clone_from(&self.selected);
             incoming

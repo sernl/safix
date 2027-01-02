@@ -97,6 +97,13 @@ fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
     }
     Ok(match (installed.lineage, Lineage::of(bundle)?) {
         (None, _) => State::Behind,
+        (Some(remote), Some(local))
+            if installed.channel
+                && remote.tip == local.tip
+                && installed.entries == bundle.entries()? =>
+        {
+            State::Current
+        }
         (Some(remote), Some(local)) if local.succeeds(&remote) => State::Behind,
         (Some(remote), Some(local)) if remote.succeeds(&local) => State::Ahead,
         _ => State::Unknown,

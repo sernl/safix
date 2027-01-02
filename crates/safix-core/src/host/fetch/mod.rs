@@ -104,7 +104,11 @@ impl Fetch {
         https::check(self)
     }
 
-    pub(super) fn download(&self, machine: &str, live: Option<&Bundle>) -> Result<Bundle> {
+    pub(super) fn download(
+        &self,
+        machine: &str,
+        live: Option<&super::bundle::Documents>,
+    ) -> Result<Bundle> {
         if self.version != 1 || !valid(&self.url) || !super::publish::safe_name(machine) {
             return Err(refused("unrecognized fetch configuration"));
         }

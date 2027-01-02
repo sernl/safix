@@ -867,7 +867,7 @@ pub fn execute(
     }
     let lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
     if managed::enabled(&host)? {
-        return managed::execute(&host, action, lock);
+        return managed::execute(&host, &action, lock);
     }
     if let Action::Setup(options) = action {
         return host.setup(options, confirm);

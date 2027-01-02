@@ -3,10 +3,12 @@
 mod baseline;
 mod delivery;
 mod select;
+mod selection;
 pub(crate) use baseline::Settings;
 use baseline::baseline;
 pub(super) use delivery::{environment, execute, status};
 pub(super) use select::Notice;
+use selection::{Authority, Selection};
 
 use super::{
     Action, Bundle, Error, Fetch, Host, HostStatus, LOCK_PATIENCE, Result, fail, io, json, mkdir,
@@ -24,6 +26,29 @@ fn invalid() -> Error {
     super::fetch::refused(
         "the signed machine plan does not match the active module; approve the configuration and rebuild",
     )
+}
+
+fn damaged() -> Error {
+    super::fetch::refused(
+        "damaged managed state: restore the complete safix state directory from a current backup and rebuild; resetting it loses replay protection",
+    )
+}
+
+fn require_persistent(root: &Path) -> Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    let volatile = crate::staging::memory_backed(root) != Some(false);
+    #[cfg(target_os = "macos")]
+    let volatile = rustix::fs::statfs(root)
+        .map_err(|e| io(root)(e.into()))?
+        .f_fstypename
+        .starts_with(&b"tmpfs\0".map(|c| c.cast_signed()));
+    if volatile {
+        return Err(fail(format!(
+            "persist {} on disk before activating safix updates; volatile state loses replay protection",
+            root.display()
+        )));
+    }
+    Ok(())
 }
 
 fn versions(bundle: &Bundle) -> Result<&Trust> {
@@ -60,6 +85,9 @@ struct State {
     slot: u8,
     selected: String,
     trust: Trust,
+    authority: Authority,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checksum: Option<String>,
     notice: Notice,
     fetch: Option<Fetch>,
     managed: bool,
@@ -68,10 +96,16 @@ struct State {
 impl State {
     fn open(host: &Host<'_>) -> Result<Self> {
         let path = host.root.join(INDEX);
-        let state: Self =
-            serde_json::from_slice(&super::bundle::read_file(&path)?).map_err(|_| invalid())?;
-        if state.version != 1 || state.slot > 1 || !state.manifest.starts_with("/nix/store") {
-            return Err(invalid());
+        let mut state: Self =
+            serde_json::from_slice(&super::bundle::read_file(&path).map_err(|_| damaged())?)
+                .map_err(|_| damaged())?;
+        let pin = state.checksum.take().ok_or_else(damaged)?;
+        if state.version != 2
+            || state.slot > 1
+            || !state.manifest.starts_with("/nix/store")
+            || crate::digest::sha256_hex(&json(&state)?) != pin
+        {
+            return Err(damaged());
         }
         Ok(state)
     }
@@ -80,26 +114,8 @@ impl State {
         host.root.join(format!("managed-{}", self.slot))
     }
 
-    fn selected(&self, host: &Host<'_>) -> Result<Bundle> {
-        let bundle = Bundle::open(&self.directory(host))?;
-        if bundle.machine() != self.machine
-            || bundle.fingerprint()? != self.selected
-            || versions(&bundle)?.repository != self.trust.repository
-        {
-            return Err(invalid());
-        }
-        Ok(bundle)
-    }
-
-    fn stage(&mut self, host: &Host<'_>, bundle: &Bundle) -> Result<()> {
-        self.slot ^= 1;
-        self.selected = bundle.fingerprint()?;
-        let directory = self.directory(host);
-        if directory.try_exists().map_err(io(&directory))? {
-            fs::remove_dir_all(&directory).map_err(io(&directory))?;
-        }
-        bundle.save(&directory)?;
-        sync(&host.root)
+    fn selected(&self, host: &Host<'_>) -> Result<Selection> {
+        Selection::load(&self.directory(host), &self.selected).map_err(|_| damaged())
     }
 
     fn publish(
@@ -107,15 +123,22 @@ impl State {
         host: &Host<'_>,
         mut local: Manifest,
         base: &Bundle,
-        selected: &Bundle,
+        selected: &mut Selection,
         synchronous: bool,
     ) -> Result<()> {
-        self.notice = select::project(&mut local, base, selected, self, &self.directory(host))?;
+        self.notice = select::project(&mut local, base, selected, self)?;
+        selected.stage(self, host)?;
+        let directory = self.directory(host);
+        for entry in &mut local.secrets {
+            entry.sops_file = directory.join(&entry.sops_file);
+        }
         self.notice.show(host.progress);
         let target = local.report.as_mut().ok_or_else(invalid)?;
         target.synchronous = synchronous;
         let pending = host.root.join(NEXT);
         unlink(&pending)?;
+        self.checksum = None;
+        self.checksum = Some(crate::digest::sha256_hex(&json(self)?));
         write_new(&pending, &json(self)?, 0o600)?;
         sync(&host.root)?;
         let options = Options {
@@ -168,6 +191,7 @@ pub(crate) fn activate(
     };
     mkdir(&host.root)?;
     let _lock = host.lock(false, LOCK_PATIENCE)?;
+    require_persistent(&host.root)?;
     if host.configured()? {
         return Err(fail(
             "unregister standalone safix before enabling module updates",
@@ -182,7 +206,9 @@ pub(crate) fn activate(
             State::open(&host)?
         } else {
             State {
-                version: 1,
+                version: 2,
+                authority: Authority::new(&base)?,
+                checksum: None,
                 slot: 1,
                 selected: String::new(),
                 machine: base.machine().into(),
@@ -201,33 +227,7 @@ pub(crate) fn activate(
         state.managed = options.managed;
         state.fetch = fetch;
         let held = enabled(&host)?.then(|| state.selected(&host)).transpose()?;
-        let selected = match state.trust.advance(&base) {
-            Ok(trust) => {
-                state.trust = trust;
-                if state.selected != base.fingerprint()? {
-                    state.stage(&host, &base)?;
-                }
-                &base
-            }
-            Err(_) => {
-                let selected = held.as_ref().ok_or_else(invalid)?;
-                if !selected
-                    .verified
-                    .as_ref()
-                    .ok_or_else(invalid)?
-                    .chain
-                    .contains(&versions(&base)?.roster)
-                    || !selected.proof().ok_or_else(invalid)?.descends(
-                        &versions(&base)?.plan,
-                        &versions(selected)?.plan,
-                        None,
-                    )?
-                {
-                    return Err(invalid());
-                }
-                selected
-            }
-        };
-        state.publish(&host, local, &base, selected, false)
+        let mut selected = state.merge(&base, held)?;
+        state.publish(&host, local, &base, &mut selected, false)
     })
 }

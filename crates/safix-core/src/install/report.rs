@@ -226,7 +226,7 @@ pub(super) fn finish(
             }
             // NixOS activation lists and systemctl --no-block only acknowledge a queue.
             Ok(()) if synchronous || cfg!(target_os = "macos") => {
-                action.result = "succeeded".into()
+                action.result = "succeeded".into();
             }
             Ok(()) => {}
         }

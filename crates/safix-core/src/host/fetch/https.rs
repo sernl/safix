@@ -201,7 +201,11 @@ pub(super) fn check(fetch: &Fetch) -> Result<()> {
     Session::open(fetch).map(drop)
 }
 
-pub(super) fn download(fetch: &Fetch, machine: &str, live: Option<&Bundle>) -> Result<Bundle> {
+pub(super) fn download(
+    fetch: &Fetch,
+    machine: &str,
+    live: Option<&bundle::Documents>,
+) -> Result<Bundle> {
     let mut session = Session::open(fetch)?;
     let root = format!("{}/{machine}", fetch.url);
     Bundle::download(live, |name| session.get(&format!("{root}/{name}")))

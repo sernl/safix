@@ -62,11 +62,11 @@ impl Settings {
         let mut expected: BTreeMap<_, _> = reviewed.secrets.iter().map(|e| (&e.name, e)).collect();
         for entry in local.secrets.iter().chain(&self.early) {
             let mut relative = entry.clone();
-            relative.sops_file = entry
+            entry
                 .sops_file
                 .strip_prefix(root)
                 .map_err(|_| invalid())?
-                .to_owned();
+                .clone_into(&mut relative.sops_file);
             if json(&relative)? != json(expected.remove(&entry.name).ok_or_else(invalid)?)? {
                 return Err(crate::host::fail(format!(
                     "{} differs from the signed machine plan; approve this configuration and rebuild",
