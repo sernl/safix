@@ -33,6 +33,11 @@ Outside Connect, a run SHALL check the session once, list each accessible vault 
 It SHALL still check an existing version immediately before an edit and read back a successful write.
 The first request limit SHALL stop further client calls and point to the reset time.
 
+#### Scenario: A listed item disappears
+
+- **WHEN** an item ID was listed but the client no longer finds it
+- **THEN** safix refuses that mapping rather than creating a replacement by title
+
 #### Scenario: An edit reaches the limit
 
 - **WHEN** the service refuses the first edit because the allowance ran out

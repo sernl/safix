@@ -3,8 +3,8 @@
 //! One transport: the service's own command, under whatever session the
 //! operator's own environment already carries. Every value and every declared
 //! field travels standard input as one JSON object; what travels an argument
-//! vector is the vault name, the item title, the account shorthand and `op`'s
-//! own flags. No `field=value` assignment statement is ever spelled — 1Password's
+//! vector is the vault and item identifiers or names, the account shorthand and
+//! `op`'s own flags. No `field=value` assignment statement is ever spelled — 1Password's
 //! own documentation states that such a statement is recorded in shell history
 //! and can be visible to other processes — and no session token is ever placed
 //! in an argument vector, because a process's arguments are readable by every
@@ -23,7 +23,7 @@
 //! - `--reveal` is what makes a concealed field's value appear in that JSON
 //!   instead of a placeholder.
 //! - `--format json` is the machine-readable form of every read.
-//! - `op item create -` and `op item edit TITLE` take the whole item as one JSON
+//! - `op item create -` and `op item edit ID` take the whole item as one JSON
 //!   object on standard input, which is the only write form safix uses.
 //! - the item's `urls[]` entry is the autofill website; the `url` *field type*
 //!   is explicitly not used for autofill, so a declared url goes to `urls[]`
@@ -245,8 +245,8 @@ impl<'a> OnePassword<'a> {
     ///
     /// [`Error::OnePasswordUnavailable`] when the command cannot be run,
     /// [`Error::OnePasswordVaultAbsent`] when the session cannot see the
-    /// declared vault, and [`Error::OnePasswordCommandFailed`] carrying the
-    /// program's own message for anything else.
+    /// declared vault, and [`Error::OnePasswordCommandFailed`] if an item
+    /// disappeared after listing or the client otherwise refused the read.
     pub fn read_address(&self, id: &str) -> Result<Option<Reading>> {
         let (vault, title) = address(id);
         let arguments = self.item_arguments(id, read_arguments)?;
@@ -255,6 +255,13 @@ impl<'a> OnePassword<'a> {
             let complaint = trimmed(&String::from_utf8_lossy(&finished.stderr));
             return match self.classify(id, vault, &arguments, &complaint) {
                 Some(refusal) => Err(refusal),
+                None if !under_connect() && self.index(vault)?.contains_key(title) => {
+                    Err(Error::OnePasswordCommandFailed {
+                        item: id.to_owned(),
+                        arguments: arguments.join(" "),
+                        output: "The listed item is no longer available. Run safix audit 1password before retrying.".into(),
+                    })
+                }
                 None => Ok(None),
             };
         }
@@ -294,8 +301,8 @@ impl<'a> OnePassword<'a> {
     /// [`Error::NoValueRead`] when the record carries no value,
     /// [`Error::OnePasswordUnavailable`] when the command cannot be run,
     /// [`Error::OnePasswordVaultAbsent`] when the session cannot see the vault,
-    /// and [`Error::OnePasswordCommandFailed`] carrying the program's own
-    /// message for anything else.
+    /// and [`Error::OnePasswordCommandFailed`] when a write fails or cannot
+    /// be confirmed.
     pub fn write_address(
         &mut self,
         id: &str,

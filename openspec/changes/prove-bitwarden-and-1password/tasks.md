@@ -5,7 +5,6 @@
 - [x] 1.3 Add per-mapping passkey consent, refusal, both resolvers and the parity fixture.
 - [x] 1.4 Use IDs for listed items, reserve hourly and daily requests and test recovery after a limit.
 
-
 ## 2. Evidence
 
 - [x] 2.1 Use the shared store cases and test missing credentials, foreign items and failure cleanup offline.
