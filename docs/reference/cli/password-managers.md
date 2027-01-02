@@ -123,7 +123,7 @@ Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge
 ## sync
 
 ```text
-safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]
 ```
 
 Converges each selected mapping in its own direction or mode.
@@ -161,8 +161,14 @@ The target-specific behaviour is summarised in `safix sync -h`; the targets with
 ```text
 --direction clan-to-safix|safix-to-clan|two-way
                      narrow the clan target to mappings declared with that direction
+--dry-run            show the proposed changes without writing either side
 --json               print what each mapping did as one sync/1 document
 ```
+
+With `--dry-run`, the reported actions are proposals and JSON adds `"dry_run": true`.
+The command reads the real stores and can ask for access.
+It writes no values, fields or agreement records and makes no commit.
+A preview can report a conflict, but cannot test write permissions, free space or changes made after its reads.
 
 Under `--json` a `conflict` raised across stores carries `contested_with`, the mappings of the entry that moved.
 
@@ -182,6 +188,14 @@ A refused mapping does not stop the others.
 The refusals of `audit` apply, and `safix::source_has_no_value`, `safix::sync_source_empty` and `safix::generator_definition_drifted` refuse a mapping whose safix side holds no value or whose clan generator is outdated; `safix::sync_group_incomplete` and `safix::sync_group_pull_refused` are reported for a mapping another mapping of its entry withheld.
 Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge).
 
+### Concurrent edits
+
+OpenBao checks the version as part of the write.
+For KeePassXC, pass, gopass, passage and Secret Service, safix reads the item again before replacing it.
+For sops-file and age-dotenv it compares the document with the one it read and checks the ciphertext before replacing the file.
+These checks refuse detected changes, but another writer can still win the race after the last check.
+Run `safix audit` after an interruption or a contested write, then reconcile the copies before retrying.
+
 ## The secret-service target
 
 ```text
@@ -191,6 +205,8 @@ safix sync secret-service [<mapping>...] [--json]
 
 Compares or converges `flake.safix.secretService.mappings` with items in the Secret Service on the session bus, through libsecret's `secret-tool`.
 An address is the mapping's attributes, written `name=value`, sorted and space-separated, such as `account=alice service=grafana`.
+Writes require non-empty UTF-8 without NUL and at most 8192 bytes, including any final newline.
+This limit belongs to the input buffer of `secret-tool`, not the keyring or the read path.
 
 The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
@@ -340,6 +356,8 @@ Compares safix's entries with, or pulls them from, single values in EJSON files,
 An address is `<file>#<key>`, with the key path's parts separated by `/`.
 
 `ejson-to-safix` is the only mode: every mode that writes is refused at evaluation, and again before `ejson` runs.
+`ejson encrypt` rewrites a whole file in place without checking which version it replaces.
+Use `sops-file` or `age-dotenv` for a file that safix must update.
 `ejson` decrypts every value of a file to reach one; safix reads the output in memory once per run, keeps the values mappings name and wipes the rest.
 No field is carried.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Reading an EJSON file](../../guides/ejson.md).
