@@ -312,7 +312,43 @@ let
                 default = [ ];
                 description = "Authorities read only by service calls, not by the generator.";
               };
-              verify = lib.mkOption { type = lib.types.nonEmptyStr; };
+              type = lib.mkOption {
+                type = lib.types.nullOr (
+                  lib.types.enum [
+                    "postgresql"
+                    "mariadb"
+                  ]
+                );
+                default = null;
+              };
+              verify = lib.mkOption {
+                type = lib.types.nullOr lib.types.nonEmptyStr;
+                default = null;
+              };
+              database = lib.mkOption {
+                default = null;
+                type = lib.types.nullOr (
+                  lib.types.submodule {
+                    options = {
+                      host = lib.mkOption { type = lib.types.nonEmptyStr; };
+                      port = lib.mkOption { type = lib.types.port; };
+                      logins = lib.mkOption { type = lib.types.listOf lib.types.nonEmptyStr; };
+                      name = lib.mkOption {
+                        type = lib.types.nullOr lib.types.nonEmptyStr;
+                        default = null;
+                      };
+                      account = lib.mkOption {
+                        type = lib.types.nullOr lib.types.nonEmptyStr;
+                        default = null;
+                      };
+                      administrator = lib.mkOption {
+                        type = lib.types.nullOr lib.types.nonEmptyStr;
+                        default = null;
+                      };
+                    };
+                  }
+                );
+              };
               create = lib.mkOption {
                 type = lib.types.nullOr lib.types.nonEmptyStr;
                 default = null;

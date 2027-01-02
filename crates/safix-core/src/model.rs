@@ -288,10 +288,44 @@ pub enum OptionValue {
     List(Vec<String>),
 }
 
+/// Built-in clients permitted by a service declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Client {
+    /// PostgreSQL's psql.
+    Postgresql,
+    /// MariaDB's mariadb.
+    Mariadb,
+}
+
+/// Public connection settings. Passwords travel separately through pipes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    /// TCP server name or address.
+    pub host: String,
+    /// TCP port.
+    pub port: u16,
+    /// PostgreSQL database, default postgres.
+    pub name: Option<String>,
+    /// MariaDB account host pattern, not the server address.
+    pub account: Option<String>,
+    /// One login or an alternating pair.
+    pub logins: Vec<String>,
+    /// Login for the password in uses.
+    pub administrator: Option<String>,
+}
+
 /// Operations on the credential held at a service, separate from minting it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    /// Absent for operator scripts.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub client: Option<Client>,
+    /// Settings specific to database clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<Database>,
     /// Additional credentials for service calls, never generator dependencies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
@@ -301,7 +335,7 @@ pub struct Service {
     /// Install the candidate, absent when the generator issues it.
     pub change: Option<String>,
     /// Observe the service without mutating it.
-    pub verify: String,
+    pub verify: Option<String>,
     /// Revoke the previous credential after consumers have switched.
     pub retire: Option<String>,
     /// Allow a timer to start changing a service's only password.

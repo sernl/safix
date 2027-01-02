@@ -45,7 +45,8 @@ fn start(root: &Path, pg: bool, port: u16) -> Server {
         let mut server = isolated(root, "postgres");
         server
             .args(["-D", "db", "-h", "127.0.0.1", "-p", &port.to_string(), "-k"])
-            .arg(root);
+            .arg(root)
+            .args(["-c", "log_statement=all"]);
         (init, server)
     } else {
         let mut init = isolated(root, "mariadb-install-db");
@@ -58,8 +59,13 @@ fn start(root: &Path, pg: bool, port: u16) -> Server {
                 "--no-defaults",
                 "--bind-address=127.0.0.1",
                 "--skip-name-resolve",
-                "--skip-log-bin",
+                "--general-log",
+                "--slow-query-log",
+                "--long-query-time=0",
             ])
+            .arg(format!("--log-bin={}/bin", root.display()))
+            .arg(format!("--general-log-file={}/server.log", root.display()))
+            .arg(format!("--slow-query-log-file={}/slow.log", root.display()))
             .arg(format!("--port={port}"))
             .arg(format!("--datadir={}/db", root.display()))
             .arg(format!("--socket={}/db.sock", root.display()))
@@ -67,7 +73,12 @@ fn start(root: &Path, pg: bool, port: u16) -> Server {
         (init, server)
     };
     assert!(init.status().unwrap().success());
-    let mut child = Server(server.stderr(Stdio::null()).spawn().unwrap());
+    let stderr = if pg {
+        Stdio::from(std::fs::File::create(root.join("server.log")).unwrap())
+    } else {
+        Stdio::null()
+    };
+    let mut child = Server(server.stderr(stderr).spawn().unwrap());
     let clock = Instant::now();
     loop {
         assert!(child.0.try_wait().unwrap().is_none(), "server exited");
@@ -163,8 +174,16 @@ else:
     assert password.isalnum()
     conn = login(*(old if op=='change' else new))
     cursor = conn.cursor()
-    if pg: cursor.execute('ALTER ROLE '+name+' PASSWORD %s',(password,))
-    else: cursor.execute("ALTER USER '"+name+"'@'127.0.0.1' IDENTIFIED BY %s",(password,))
+    if pg:
+        from psycopg2.extensions import encrypt_password
+        verifier = encrypt_password(password,name,conn,'scram-sha-256')
+        cursor.execute('ALTER ROLE '+name+' PASSWORD %s',(verifier,))
+    else:
+        import subprocess
+        def digest(data):
+            return subprocess.run(['openssl','dgst','-sha1','-binary'],input=data,stdout=subprocess.PIPE,check=True).stdout
+        verifier='*'+digest(digest(password.encode())).hex().upper()
+        cursor.execute("SET PASSWORD FOR '"+name+"'@'127.0.0.1' = %s",(verifier,))
     conn.commit()
 "#;
 
@@ -195,7 +214,7 @@ printf %s "$(openssl rand -hex 24)"'''
 [profiles.default.TOKEN.generate.service]
 network = true
 unattended = true
-runtime_inputs = ["python3", "curl"]
+runtime_inputs = ["python3", "curl", "openssl"]
 verify = '''{}'''
 change = '''{}'''
 {retire}
@@ -203,6 +222,103 @@ change = '''{}'''
         hook("verify"),
         hook("change")
     )
+}
+
+fn configure_server(root: &Path, pg: bool, port: u16) {
+    let mut child = admin(root, pg, port)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let sql = if pg {
+        r#"DROP ROLE IF EXISTS blue, green, carol;
+CREATE ROLE carol LOGIN CREATEROLE PASSWORD 'authority';
+CREATE ROLE blue LOGIN PASSWORD 'initial';
+CREATE ROLE green LOGIN PASSWORD 'inactive';
+GRANT blue,green TO carol WITH ADMIN OPTION;
+"#
+    } else {
+        r#"DROP USER IF EXISTS 'blue'@'127.0.0.1','green'@'127.0.0.1';
+CREATE OR REPLACE USER 'carol'@'127.0.%' IDENTIFIED BY 'authority';
+CREATE OR REPLACE USER 'blue'@'127.0.%' IDENTIFIED BY 'initial';
+CREATE OR REPLACE USER 'green'@'127.0.%' IDENTIFIED BY 'inactive';
+GRANT SELECT ON mysql.global_priv TO 'carol'@'127.0.%';
+GRANT UPDATE ON mysql.* TO 'carol'@'127.0.%';
+"#
+    };
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(sql.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
+    configure_server(root, pg, port);
+    let f = project("", "initial", "");
+    let path = f.repo.join("safix.toml");
+    let base = std::fs::read_to_string(&path).unwrap();
+    let mut config = format!("{base}type = \"hex\"\n");
+    let client = if pg { "postgresql" } else { "mariadb" };
+    let mut database = format!(
+        "[profiles.default.TOKEN.generate.service.database]\nhost = \"127.0.0.1\"\nport = {port}\n"
+    );
+    if !pg {
+        database.push_str("account = \"127.0.%\"\n");
+    }
+    if pair {
+        let entries = "[profiles.default.LOGIN]\nheld_by = \"alice\"\n[profiles.default.ADMIN]\nheld_by = \"alice\"\n";
+        std::fs::write(&path, format!("{base}{entries}")).unwrap();
+        super::commit(&f);
+        for (key, seed) in [("login", "blue"), ("admin", "authority")] {
+            f.run_env(&["set", "alice", key], Some(seed), &[])
+                .expect_success("seed pair");
+        }
+        config.push_str(entries);
+        config.push_str("[profiles.default.TOKEN.generate.files.LOGIN]\noutput = \"login\"\n");
+    }
+    config.push_str(&format!(
+        "[profiles.default.TOKEN.generate.service]\ntype = \"{client}\"\n"
+    ));
+    if pair {
+        config.push_str("uses = [\"ADMIN\"]\n");
+        database.push_str("administrator = \"carol\"\nlogins = [\"blue\", \"green\"]\n");
+    } else {
+        database.push_str("logins = [\"blue\"]\n");
+    }
+    std::fs::write(path, config + &database).unwrap();
+    super::commit(&f);
+    let mut previous = token(&f, GET);
+    for next in ["green", "blue"] {
+        f.run(ROTATE)
+            .expect_success("rotate with the database client");
+        let installed = token(&f, GET);
+        assert!(installed != previous);
+        if pair {
+            assert!(token(&f, &["get", "alice", "login"]) == next);
+            assert!(token(&f, PREVIOUS) == previous);
+            f.run(RETIRE).expect_success("retire the other login");
+        }
+        f.run(PREVIOUS).expect_refusal("no retained password");
+        let logs: &[&str] = if pg {
+            &["server.log"]
+        } else {
+            &["server.log", "slow.log", "bin.000001"]
+        };
+        for name in logs {
+            let log = std::fs::read(root.join(name)).unwrap();
+            assert!(
+                !log.is_empty()
+                    && !log
+                        .windows(installed.len())
+                        .any(|s| s == installed.as_bytes()),
+                "candidate in {name} or log disabled"
+            );
+        }
+        previous = installed;
+    }
 }
 
 fn exercise(pg: bool) {
@@ -258,6 +374,9 @@ fn exercise(pg: bool) {
                 api.run(&f, if step == 1 { RETIRE } else { TIMER }, None);
                 f.run(PREVIOUS).expect_refusal("old login revoked");
             }
+        }
+        for pair in [false, true] {
+            builtin(&root, pg, port, pair);
         }
     }
 }

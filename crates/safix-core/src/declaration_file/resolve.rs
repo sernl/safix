@@ -755,9 +755,23 @@ fn script_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Resul
     Ok(())
 }
 
-fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
-    let at = format!("'{name}'");
+fn service_shape(refuse: &Refuse<'_>, at: &str, generator: &Generator) -> Result<()> {
     if let Some(service) = &generator.service {
+        if service.client.is_some() {
+            return service
+                .validate_builtin(
+                    generator.kind,
+                    &generator.options,
+                    generator
+                        .files
+                        .values()
+                        .map(|f| (f.output.as_deref(), f.secret)),
+                    generator.network
+                        || !generator.prompts.is_empty()
+                        || !generator.dependencies.is_empty(),
+                )
+                .map_err(|reason| refuse.at(at, reason));
+        }
         let local = matches!(
             generator.kind,
             Some(
@@ -779,7 +793,8 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
             || !generator.dependencies.is_empty()
             || (generator.network && service.retire.is_none())
             || (!generator.network && service.change.is_none())
-            || service.verify.is_empty()
+            || service.verify.as_ref().is_none_or(String::is_empty)
+            || service.database.is_some()
             || service
                 .create
                 .as_ref()
@@ -788,9 +803,15 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
             || service.retire.as_ref().is_some_and(String::is_empty)
             || service.runtime_inputs.iter().any(String::is_empty)
         {
-            return Err(refuse.at(&at, "service rotation needs a random value, command or key pair, nonempty scripts and tool names, verify and change; a network command needs retire and may omit change"));
+            return Err(refuse.at(at, "service rotation needs a random value, command or key pair, nonempty scripts and tool names, verify and change; a network command needs retire and may omit change"));
         }
     }
+    Ok(())
+}
+
+fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
+    let at = format!("'{name}'");
+    service_shape(refuse, &at, generator)?;
     let Some(typed) = generator.kind else {
         script_shape(refuse, name, generator)?;
         return Ok(Options::new());
@@ -812,7 +833,15 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
     if !command && generator.runtime_inputs != ["coreutils"] {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
     }
-    let roles = options::roles(typed);
+    let roles = if generator
+        .service
+        .as_ref()
+        .is_some_and(|s| s.database.is_some())
+    {
+        &["login"][..]
+    } else {
+        options::roles(typed)
+    };
     let mut claimed: BTreeMap<&str, &String> = BTreeMap::new();
     for (file, record) in &generator.files {
         let Some(role) = record.output.as_deref() else {

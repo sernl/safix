@@ -1249,7 +1249,17 @@ let
                   entry.generator
                   // {
                     service = lib.filterAttrs (
-                      k: v: !(k == "uses" && v == [ ] || k == "create" && v == null)
+                      k: v:
+                      !(
+                        k == "uses" && v == [ ]
+                        ||
+                          lib.elem k [
+                            "create"
+                            "type"
+                            "database"
+                          ]
+                          && v == null
+                      )
                     ) entry.generator.service;
                   }
               )
@@ -1536,6 +1546,42 @@ let
                 g = p.${n}.generator;
                 s = g.service or null;
                 uses = s.uses or [ ];
+                db = s.database or null;
+                client = s.type or null;
+                identifier = v: builtins.match "[a-z_][a-z0-9_]{0,62}" v != null;
+                validDatabase =
+                  db != null
+                  && g.type == "hex"
+                  && (g.options.bytes or 32) >= 16
+                  && (g.options.bytes or 32) <= 48
+                  && db.port > 0
+                  && builtins.match "[a-zA-Z0-9.:-]+" db.host != null
+                  && lib.all identifier db.logins
+                  && lib.unique db.logins == db.logins
+                  && (
+                    if client == "postgresql" then
+                      db.account == null && (db.name == null || identifier db.name)
+                    else
+                      client == "mariadb"
+                      && db.name == null
+                      && db.account != null
+                      && builtins.match "[a-zA-Z0-9._:%-]+" db.account != null
+                  )
+                  && (
+                    if db.administrator == null then
+                      uses == [ ]
+                    else
+                      identifier db.administrator && !(lib.elem db.administrator db.logins) && lib.length uses == 1
+                  )
+                  && (
+                    if lib.length db.logins == 1 then
+                      g.files == { }
+                    else
+                      lib.length db.logins == 2
+                      && db.administrator != null
+                      && lib.length (files n) == 1
+                      && lib.all (f: g.files.${f}.output == "login" && g.files.${f}.secret) (files n)
+                  );
               in
               lib.optional
                 (
@@ -1559,12 +1605,35 @@ let
                     || g.dependencies != [ ]
                     || lib.any (k: !(p ? ${k}) || lib.elem k (outputsOf n)) uses
                     || lib.length uses != lib.length (lib.unique (map (builtins.replaceStrings [ "-" ] [ "_" ]) uses))
-                    || (g.network && s ? create)
-                    || (g.network && s.retire == null)
-                    || (!g.network && s.change == null)
+                    || (
+                      if client == null then
+                        (
+                          db != null
+                          || s.verify == null
+                          || (g.network && s ? create)
+                          || (g.network && s.retire == null)
+                          || (!g.network && s.change == null)
+                        )
+                      else
+                        (
+                          g.network
+                          || s ? create
+                          || s.verify != null
+                          || s.retire != null
+                          || s.change != null
+                          || s.network
+                          || s.runtimeInputs != [ ]
+                          || !validDatabase
+                        )
+                    )
                   )
                 )
-                "${at n} needs a supported credential, distinct held authorities and valid verification and change operations"
+                (
+                  if client == null && s.verify == null then
+                    "${at n}.generator.service.verify is required for scripts"
+                  else
+                    "${at n} needs a supported credential, distinct held authorities and valid verification and change operations"
+                )
             ) gens;
             fileRecord = n: f: p.${n}.generator.files.${f};
 
@@ -1589,7 +1658,7 @@ let
                 g = authored n;
                 command = t == "command";
                 optionErrors = (typed.effective t g.options).errors;
-                roles = typed.roles.${t} or [ ];
+                roles = if (g.service.database or null) != null then [ "login" ] else typed.roles.${t} or [ ];
                 claimed = lib.filter (f: (fileRecord n f).output != null) (files n);
                 unroled = lib.filter (f: (fileRecord n f).output == null) (files n);
                 roleOf = f: (fileRecord n f).output;

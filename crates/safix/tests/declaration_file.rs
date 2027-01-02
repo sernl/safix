@@ -1800,6 +1800,14 @@ fn shapes_the_parser_refuses_the_editor_schema_refuses() {
         ),
         ("generate-string", declaring("generate = \"yes\"")),
         (
+            "service-needs-verify",
+            declaring(r#"generate = { service = { change = "true" } }"#),
+        ),
+        (
+            "service-mixed",
+            declaring(r#"generate = { service = { type = "postgresql", verify = "true" } }"#),
+        ),
+        (
             "files-key",
             declaring("generate = { files = { \"a--b\" = {} } }"),
         ),

@@ -43,6 +43,7 @@ pub(super) struct Scripts<'a> {
     service: &'a Service,
     authorities: Vec<Secret>,
     runner: Runner,
+    tools: Vec<String>,
 }
 
 enum Runner {
@@ -72,10 +73,27 @@ impl<'a> Scripts<'a> {
         record: &'a Generator,
         service: &'a Service,
     ) -> Result<Self> {
+        if service.client.is_some() {
+            service
+                .validate_builtin(
+                    record.kind,
+                    &record.options,
+                    record
+                        .files
+                        .values()
+                        .map(|f| (f.output.as_deref(), f.secret)),
+                    record.network || !record.prompts.is_empty() || !record.dependencies.is_empty(),
+                )
+                .map_err(fail)?;
+        }
+        let tools = service.client.map_or_else(
+            || service.runtime_inputs.clone(),
+            |client| client.tools(ws.resolved_without_nix()),
+        );
         let runner = if ws.resolved_without_nix() {
             let mut hooks = record.clone();
-            hooks.network = service.network;
-            hooks.runtime_inputs.clone_from(&service.runtime_inputs);
+            hooks.network = service.network || service.client.is_some();
+            hooks.runtime_inputs.clone_from(&tools);
             Runner::Native(NativeShell::probe(name, &hooks, None)?)
         } else {
             if ws.nix().entry().is_some() && ws.nix().nixpkgs().is_none() {
@@ -84,6 +102,7 @@ impl<'a> Scripts<'a> {
             Runner::Nix(Envelope::probe(ws.nix(), ws.root())?)
         };
         Ok(Self {
+            tools,
             ws,
             name,
             record,
@@ -130,7 +149,10 @@ impl<'a> Scripts<'a> {
                 let (tools, network) = if generating {
                     (&self.record.runtime_inputs, self.record.network)
                 } else {
-                    (&self.service.runtime_inputs, self.service.network)
+                    (
+                        &self.tools,
+                        self.service.network || self.service.client.is_some(),
+                    )
                 };
                 Ok(self.ws.nix().generator_shell(
                     self.ws.root(),
@@ -175,7 +197,7 @@ impl<'a> Scripts<'a> {
                 .map(|key| format!("use_{key}")),
         );
         let command = self.command(&inputs(names, script)?, generating, None)?;
-        run(command, old, new, authorities, None)
+        run(command, old, new, authorities, None, None)
     }
 
     fn identity(&self, outputs: &[String]) -> Result<Vec<Secret>> {
@@ -202,7 +224,20 @@ impl<'a> Scripts<'a> {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let kind = self.record.kind.ok_or_else(refused)?;
-        let values = if kind == TypedKind::Command {
+        let values = if let Some(db) = &self.service.database {
+            self.database("preflight", old, &[])?;
+            let mut parts = typed::mint(
+                kind,
+                self.record,
+                self.name,
+                outputs.get(..1).ok_or_else(refused)?,
+                false,
+            )?;
+            if self.service.overlaps() {
+                parts.push(Secret::read_from(&mut db.users(old)?.1.as_bytes())?);
+            }
+            parts
+        } else if kind == TypedKind::Command {
             let typed::options::Spec::Command { command } = typed::spec_of(kind, self.record)?
             else {
                 return Err(refused());
@@ -232,7 +267,7 @@ impl<'a> Scripts<'a> {
             for (name, value) in outputs.iter().zip(&values) {
                 let mut cmd = self.command(validation, true, None)?;
                 cmd.env("out_name", name);
-                if !run(cmd, old, &values, &[], Some(value))?.0 {
+                if !run(cmd, old, &values, &[], Some(value), None)?.0 {
                     return Err(Error::ValidationRejected {
                         generator: self.name.to_owned(),
                         output: name.clone(),
@@ -243,8 +278,48 @@ impl<'a> Scripts<'a> {
         Ok(values)
     }
 
+    fn database(&self, op: &str, old: &[Secret], new: &[Secret]) -> Result<Secret> {
+        let db = self.service.database.as_ref().ok_or_else(refused)?;
+        let client = self.service.client.ok_or_else(refused)?;
+        let header = db.header(client, op, old, new)?;
+        let command = self.command(include_str!("database.sh"), false, None)?;
+        let (ok, word) = run(command, old, new, &self.authorities, None, Some(&header))?;
+        if ok {
+            return Ok(word);
+        }
+        Err(fail(match word.expose() {
+            b"plugin" => {
+                "MariaDB rotation requires only mysql_native_password on each login. For other or multiple methods, use service scripts."
+            }
+            b"password" => {
+                "The database login failed. Check the stored password, login and account host before retrying."
+            }
+            b"input" => {
+                "Use a single-line database password without quotes, backslashes or whitespace, or use service scripts."
+            }
+            b"permission" => {
+                "The database refused the operation. Check the login's grants before retrying."
+            }
+            b"tls" => {
+                "Cannot verify the database server certificate. Check the server name and system CA bundle."
+            }
+            _ => {
+                "Cannot verify the database operation. Check connectivity, client tools, grants and certificate trust, then retry."
+            }
+        }))
+    }
+
     pub(super) fn verify(&self, old: &[Secret], new: &[Secret]) -> Result<Accepted> {
-        let (ok, word) = self.call(&self.service.verify, old, new, false)?;
+        let (ok, word) = if self.service.database.is_some() {
+            (true, self.database("verify", old, new)?)
+        } else {
+            self.call(
+                self.service.verify.as_deref().ok_or_else(refused)?,
+                old,
+                new,
+                false,
+            )?
+        };
         let answer = word.expose();
         match (ok, answer.strip_suffix(b"\n").unwrap_or(answer)) {
             (true, b"none") if old.is_empty() => Ok(Accepted::None),
@@ -257,9 +332,19 @@ impl<'a> Scripts<'a> {
         }
     }
 
-    pub(super) fn mutate(&self, script: &str, old: &[Secret], new: &[Secret]) -> Result<Accepted> {
+    pub(super) fn mutate(
+        &self,
+        op: &str,
+        script: Option<&str>,
+        old: &[Secret],
+        new: &[Secret],
+    ) -> Result<Accepted> {
         // Even a nonzero exit may mean the server committed and the reply was lost.
-        let _ = self.call(script, old, new, false)?;
+        if self.service.database.is_some() {
+            self.database(op, old, new)?;
+        } else {
+            let _ = self.call(script.ok_or_else(refused)?, old, new, false)?;
+        }
         self.verify(old, new)
     }
 }
@@ -270,6 +355,7 @@ fn run(
     new: &[Secret],
     authorities: &[Secret],
     validation: Option<&Secret>,
+    header: Option<&str>,
 ) -> Result<(bool, Secret)> {
     let mut child = command
         .stdin(Stdio::piped())
@@ -285,6 +371,9 @@ fn run(
             if let Some(value) = validation {
                 return value.write_to(&mut input);
             }
+            if let Some(header) = header {
+                input.write_all(header.as_bytes())?;
+            }
             for value in old.iter().chain(new).chain(authorities) {
                 value.write_to(&mut input)?;
                 input.write_all(&[0])?;
@@ -298,7 +387,7 @@ fn run(
     let status = child.wait().map_err(|_| refused())?;
     let output = output?;
     let errors = errors.map_err(|_| refused())??;
-    if !errors.is_empty() {
+    if header.is_none() && !errors.is_empty() {
         let mask = Redactor::credentials(
             old.iter()
                 .chain(new)

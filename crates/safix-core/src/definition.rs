@@ -164,7 +164,34 @@ fn canonical(record: &Generator) -> String {
     // in common with them and not with a list of tool names.
     field(&mut out, "network", if record.network { "1" } else { "0" });
     if let Some(service) = &record.service {
-        field(&mut out, "service.verify", &service.verify);
+        if let Some(verify) = &service.verify {
+            field(&mut out, "service.verify", verify);
+        }
+        if let Some(client) = service.client {
+            field(&mut out, "service.type", client.name());
+        }
+        if let Some(db) = &service.database {
+            field(&mut out, "service.host", &db.host);
+            field(&mut out, "service.port", &db.port.to_string());
+            field(
+                &mut out,
+                "service.name",
+                db.name.as_deref().unwrap_or_default(),
+            );
+            field(
+                &mut out,
+                "service.account",
+                db.account.as_deref().unwrap_or_default(),
+            );
+            field(
+                &mut out,
+                "service.administrator",
+                db.administrator.as_deref().unwrap_or_default(),
+            );
+            for login in &db.logins {
+                field(&mut out, "service.login", login);
+            }
+        }
         field(
             &mut out,
             "service.change",

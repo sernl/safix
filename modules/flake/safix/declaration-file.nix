@@ -1028,10 +1028,23 @@ let
           if
             !(
               builtins.isAttrs s
-              && s ? verify
+              && (s ? verify || s ? type)
+              && (
+                !(s ? type)
+                || lib.all (k: !(builtins.hasAttr k s)) [
+                  "verify"
+                  "create"
+                  "change"
+                  "retire"
+                  "runtime_inputs"
+                  "network"
+                ]
+              )
               && lib.all (
                 k:
                 builtins.elem k [
+                  "type"
+                  "database"
                   "verify"
                   "uses"
                   "create"
@@ -1048,7 +1061,43 @@ let
               "generate.service expects verify and optional change, retire, unattended, network and runtime_inputs"
           else
             {
-              verify = string file at "generate.service.verify" s.verify;
+              verify = optional s "verify" (string file at "generate.service.verify");
+              type = optional s "type" (string file at "generate.service.type");
+              database = optional s "database" (
+                d:
+                if
+                  builtins.isAttrs d
+                  && d ? host
+                  && d ? port
+                  && builtins.isInt d.port
+                  && d.port > 0
+                  && d.port <= 65535
+                  && d ? logins
+                  && lib.all (
+                    k:
+                    builtins.elem k [
+                      "host"
+                      "port"
+                      "logins"
+                      "name"
+                      "account"
+                      "administrator"
+                    ]
+                  ) (builtins.attrNames d)
+                then
+                  {
+                    host = string file at "generate.service.database.host" d.host;
+                    inherit (d) port;
+                    logins = strings file at "generate.service.database.logins" d.logins;
+                    name = optional d "name" (string file at "generate.service.database.name");
+                    account = optional d "account" (string file at "generate.service.database.account");
+                    administrator = optional d "administrator" (
+                      string file at "generate.service.database.administrator"
+                    );
+                  }
+                else
+                  invalid file at "invalid generate.service.database"
+              );
               uses = map (
                 key:
                 let

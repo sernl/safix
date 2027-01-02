@@ -1,5 +1,6 @@
 //! Rotate a credential against its service without losing either possible value.
 mod credential;
+mod database;
 mod journal;
 mod scripts;
 
@@ -366,7 +367,7 @@ pub(crate) fn needs_operator(ws: &Workspace, entry: &Placement) -> Result<bool> 
         .generator
         .as_ref()
         .and_then(|g| g.service.as_ref())
-        .is_some_and(|s| s.retire.is_none() && !s.unattended)
+        .is_some_and(|s| !s.overlaps() && !s.unattended)
         && !ws.vault_exists(&path(entry))?)
 }
 
@@ -502,12 +503,8 @@ impl Rotation<'_> {
 
     fn promote(&self, old: &[Secret], new: &[Secret]) -> Result<()> {
         let entry = self.entry;
-        let previous = self
-            .service
-            .retire
-            .as_ref()
-            .filter(|_| !old.is_empty())
-            .map(|_| Record::prepare(self.ws, self.user, entry, old, Phase::Previous))
+        let previous = (self.service.overlaps() && !old.is_empty())
+            .then(|| Record::prepare(self.ws, self.user, entry, old, Phase::Previous))
             .transpose()?;
         let generator = entry.generator.as_ref().ok_or_else(invalid)?;
         let files = credential::promote(self.ws, self.user, self.name, generator, new)?;
@@ -586,21 +583,30 @@ impl Rotation<'_> {
                 return self.abandon(accepted);
             }
             if accepted == Accepted::None {
-                let create = self.service.create.as_deref().ok_or_else(invalid)?;
-                accepted = self.scripts.mutate(create, current, &other)?;
+                accepted = self.scripts.mutate(
+                    "create",
+                    self.service.create.as_deref(),
+                    current,
+                    &other,
+                )?;
             }
             if accepted == Accepted::Old
-                && let Some(change) = &self.service.change
+                && (self.service.change.is_some() || self.service.client.is_some())
             {
-                if self.service.retire.is_none() {
+                if !self.service.overlaps() {
                     note(
                         self.progress,
                         "Changing the only password. Clients will fail to authenticate until deployment.",
                     );
                 }
-                accepted = self.scripts.mutate(change, current, &other)?;
+                accepted = self.scripts.mutate(
+                    "change",
+                    self.service.change.as_deref(),
+                    current,
+                    &other,
+                )?;
             }
-            let expected = if current.is_empty() || self.service.retire.is_none() {
+            let expected = if current.is_empty() || !self.service.overlaps() {
                 Accepted::New
             } else {
                 Accepted::Both
@@ -617,7 +623,9 @@ impl Rotation<'_> {
     }
 
     fn retire(&self, mut record: Record, other: &[Secret], current: &[Secret]) -> Result<bool> {
-        let script = self.service.retire.as_deref().ok_or_else(invalid)?;
+        if !self.service.overlaps() {
+            return Err(invalid());
+        }
         let mut accepted = self.scripts.verify(other, current)?;
         if record.phase == Phase::Previous {
             if accepted != Accepted::Both {
@@ -627,7 +635,9 @@ impl Rotation<'_> {
             self.publish(Files::new(), Some(&record), false)?;
         }
         if accepted == Accepted::Both {
-            accepted = self.scripts.mutate(script, other, current)?;
+            accepted =
+                self.scripts
+                    .mutate("retire", self.service.retire.as_deref(), other, current)?;
         }
         if accepted != Accepted::New {
             return Err(fail(

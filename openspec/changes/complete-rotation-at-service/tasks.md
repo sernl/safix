@@ -16,7 +16,7 @@
 
 ## 4. Create the first credential
 
-- [ ] 4.1 Commit before create, verify absence and recover interrupted first creation without repeating successful work.
+- [x] 4.1 Commit before create, verify absence and recover interrupted first creation without repeating successful work.
 
 ## 5. Rotate database logins
 

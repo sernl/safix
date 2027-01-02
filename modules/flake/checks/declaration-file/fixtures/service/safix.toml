@@ -20,3 +20,29 @@ runtime_inputs = ["curl"]
 
 [profiles.default.ADMIN]
 held_by = "alice"
+
+[profiles.default.PASSWORD]
+type = "hex"
+[profiles.default.PASSWORD.generate.service]
+type = "postgresql"
+[profiles.default.PASSWORD.generate.service.database]
+host = "127.0.0.1"
+port = 5432
+logins = ["blue"]
+
+[profiles.default.LOGIN]
+held_by = "alice"
+
+[profiles.default.TOKEN]
+type = "hex"
+[profiles.default.TOKEN.generate.files.LOGIN]
+output = "login"
+[profiles.default.TOKEN.generate.service]
+type = "mariadb"
+uses = ["ADMIN"]
+[profiles.default.TOKEN.generate.service.database]
+host = "127.0.0.1"
+port = 3306
+account = "127.0.%"
+logins = ["blue", "green"]
+administrator = "carol"

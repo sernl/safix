@@ -1,0 +1,17 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default.TOKEN]
+type = "hex"
+[profiles.default.TOKEN.generate]
+bytes = 8
+[profiles.default.TOKEN.generate.service]
+type = "postgresql"
+[profiles.default.TOKEN.generate.service.database]
+host = "127.0.0.1"
+port = 5432
+logins = ["blue"]

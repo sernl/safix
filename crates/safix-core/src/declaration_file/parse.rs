@@ -1123,6 +1123,16 @@ impl Reader<'_> {
             return Err(self.invalid(at, "use generate.service.runtime_inputs"));
         }
         let mut service: crate::model::Service = self.decode(item, at, "generate.service")?;
+        if service.client.is_none() == service.verify.is_none()
+            || (service.client.is_some()
+                && (service.create.is_some()
+                    || service.change.is_some()
+                    || service.retire.is_some()
+                    || item.get("network").is_some()
+                    || item.get("runtime_inputs").is_some()))
+        {
+            return Err(self.invalid(at, "invalid fields or types in generate.service"));
+        }
         for key in &mut service.uses {
             *key = names::entry_of(key).ok_or_else(|| {
                 self.invalid(at, "generate.service.uses expects declaration keys")
