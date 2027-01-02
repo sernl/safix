@@ -48,6 +48,9 @@ The first Linux and macOS runs (53256980897 and 53257190197) caught pass and pas
 GNOME Keyring with `secret-tool` also lost the tail of a long value on Linux.
 The encrypted byte envelope and EJSON setup failed in the fixture, not in the adapters.
 Passage's failure stopped the first combined test before its gopass cases, so the tools now have independent tests.
+The independent gopass run (53259463061) exposed the same field-like value and empty-value failures.
+The packaged-client checks reuse the mode and value cases with a standalone command and the distribution's clients.
+One age-dotenv mapping exercises the complete declaration path with each resolver, before the adapters receive the resolved mappings.
 These are initial failures, not the final platform results.
 
 ## Evidence required

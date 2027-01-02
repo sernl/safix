@@ -2,7 +2,7 @@
 
 ## 1. Establish the real-store baseline
 
-- [ ] 1.1 Exercise the shared modes, byte shapes, failures, changed addresses and interruptions against all nine unchanged targets.
+- [x] 1.1 Exercise the shared modes, byte shapes, failures, changed addresses and interruptions against all nine unchanged targets.
 - [x] 1.2 Capture the initial results and report platform and client limitations.
 
 ## 2. Protect writes

@@ -95,6 +95,28 @@ The client boundary tests interrupt the real client or simulate read-only, disk-
 The checks watch client arguments, environment, command output and leftover scratch files for the test value.
 Linux stages the test credentials on tmpfs; macOS uses a private disk-backed test directory removed at teardown.
 
+### Installing the clients without Nix
+
+Install Git, age and SOPS as well as the client in this table.
+These are package names, not commands to run as root.
+A dash means the distribution does not supply that client in the repositories used for the check.
+
+| Target | Debian 13 | Fedora 45 | Alpine 3.25 | Homebrew |
+| --- | --- | --- | --- | --- |
+| `keepassxc` | `keepassxc` | `keepassxc` | `keepassxc` | `keepassxc` cask |
+| `pass` | `pass`, `gnupg` | `pass`, `gnupg2` | `pass`, `gnupg` | `pass`, `gnupg` |
+| `gopass` | — | `gopass` | `gopass` | `gopass` |
+| `passage` | — | — | `passage` | — |
+| `secret-service` | `libsecret-tools`, `gnome-keyring` | `libsecret`, `gnome-keyring` | `libsecret`, `gnome-keyring` | Linux only |
+| `openbao` | — | `openbao` | `openbao` | `openbao` |
+| `sops-file` | — | — | `sops` | `sops` |
+| `age-dotenv` | `age` | `age` | `age` | `age` |
+| `ejson` | — | — | — | — |
+
+For an unpackaged client, use its upstream release: [gopass](https://github.com/gopasspw/gopass/releases), [passage](https://github.com/FiloSottile/passage), [OpenBao](https://github.com/openbao/openbao/releases), [SOPS](https://github.com/getsops/sops/releases) or [EJSON](https://github.com/Shopify/ejson/releases).
+Debian's `passage` is a game, not a password manager.
+On macOS put `/Applications/KeePassXC.app/Contents/MacOS` on `PATH` for `keepassxc-cli`.
+On Linux `secret-tool` needs a running session bus and an unlocked provider.
 
 ## audit
 
