@@ -528,11 +528,11 @@ fn a_bus_with_no_secret_service_refuses_at_the_deadline() {
 
     let started = std::time::Instant::now();
     let run = fixture
-        .run_sync(&["audit", "secret-service"], NOTHING_TO_FEED, &extra)
+        .run_env(&["audit", "secret-service"], None, &extra)
         .expect_refusal("a run on a bus with no Secret Service");
-    run.says("no Secret Service answered within 10 seconds");
+    run.says("no Secret Service answered within 5 seconds");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(60),
+        started.elapsed() < std::time::Duration::from_secs(15),
         "the refusal waited far past its deadline"
     );
     assert_eq!(recorded(&spool, "argv").len(), 1, "a mapping was read");

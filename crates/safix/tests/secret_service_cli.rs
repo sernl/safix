@@ -617,13 +617,10 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     let refuse = |case: &str| {
         eprintln!("checking {case}");
         let start = std::time::Instant::now();
-        let out = fixture
-            .command(&["sync", "secret-service"])
-            .envs(keyring.env())
-            .output()
-            .unwrap();
-        assert!(!out.status.success());
-        let said = String::from_utf8_lossy(&out.stderr);
+        let run = fixture
+            .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
+            .expect_refusal("unanswered keyring");
+        let said = run.combined();
         assert!(
             said.contains("keyring")
                 && (said.contains("locked") || said.contains("within 5 seconds")),

@@ -20,6 +20,11 @@ It does not cover the Rust API.
 - Sync refuses detected intervening edits and values that would read back differently, including passwords that look like pass fields and Secret Service writes over 8192 bytes.
 - OpenBao and HashiCorp Vault refuse `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` when it would disable certificate checks.
 
+### Fixed
+
+- A silent keyring or an unanswered desktop prompt could leave sync waiting indefinitely.
+  Safix now stops waiting after five seconds in the background or two minutes at a terminal and warns when a write may have gone through.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

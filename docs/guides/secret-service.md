@@ -103,7 +103,10 @@ Nothing is ever deleted: `secret-tool clear` is never run, and removing a mappin
   Declare the item's full attribute set, which `secret-tool search --all <attribute> <value>` lists.
 - A pulling mapping whose item is absent or empty.
 - A session with no Secret Service.
-  `secret-tool` reports a bus where nothing provides one; in case it does not exit, every run opens with one question that names no item and refuses the run if no Secret Service has answered within 10 seconds.
+  Safix stops waiting after five seconds in the background or two minutes at a terminal.
+  The limit covers all keyring calls together.
+  If KeePassXC asks for approval on every access, sync from a terminal so you can answer its prompts.
+  After an unanswered write, run `safix audit secret-service` before retrying.
 
 The refusal codes are under [Secret Service](../reference/refusals.md#secret-service).
 

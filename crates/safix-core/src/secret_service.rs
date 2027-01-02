@@ -64,18 +64,18 @@
 //! A session bus with no Secret Service on it is reported by `secret-tool` and
 //! it exits, as `crates/safix/tests/secret_service_cli.rs` observes; one
 //! earlier probe saw it report and not exit. So every run opens with one
-//! question that names no item, bounded by [`PREFLIGHT_DEADLINE`], and a
+//! question that names no item. The keyring shares one deadline across all calls. A
 //! failure or a service that has not answered by then refuses the run before
 //! any mapping is read.
 
+mod process;
+
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
-use zeroize::Zeroizing;
 
 use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 // The same variable identity custody reads: one `secret-tool` per machine.
@@ -115,11 +115,8 @@ const STORES: usize = 4;
 /// How many times an item is read for two readings to agree.
 const LOOKUPS: usize = 6;
 
-/// How long the opening question may wait for a Secret Service to answer.
-///
-/// A running keyring answers in milliseconds and one D-Bus starts on demand in
-/// well under a second; this is the bound on a bus where nothing ever will.
-pub const PREFLIGHT_DEADLINE: Duration = Duration::from_secs(10);
+/// The whole allowance for an unattended keyring, starting at preflight.
+pub const PREFLIGHT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// One mapping's store half, as `flake.safix.secretService.mappings.<id>`
 /// declares it.
@@ -157,6 +154,7 @@ struct Found {
 /// The operator's Secret Service, for the length of one run.
 pub struct SecretService {
     program: PathBuf,
+    budget: process::Budget,
     /// Each mapping's store half, by mapping id.
     sides: BTreeMap<String, Side>,
     /// Each declared address's attributes, by address.
@@ -185,6 +183,7 @@ impl SecretService {
         }
         let service = Self {
             program: named(SECRET_TOOL_OVERRIDE, "secret-tool"),
+            budget: process::Budget::new(),
             sides,
             addresses,
             found: std::cell::RefCell::new(BTreeMap::new()),
@@ -193,61 +192,67 @@ impl SecretService {
         Ok(service)
     }
 
-    /// Ask the service a question that names no item, so a bus with no
-    /// Secret Service on it refuses the run before any mapping is read.
-    ///
-    /// Bounded by [`PREFLIGHT_DEADLINE`], because a `secret-tool` that waits on
-    /// D-Bus to start a service that never comes would hold the run forever.
-    /// The question carries no value either way, so its standard output is
-    /// discarded unread.
-    fn preflight(&self) -> Result<()> {
-        let arguments = vec![
-            String::from("search"),
-            String::from("--all"),
-            String::from(STATE_ATTRIBUTE),
-            String::from("safix-preflight"),
-        ];
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        let reader = child.stderr.take().map(|mut stderr| {
-            std::thread::spawn(move || {
-                let mut said = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut stderr, &mut said);
-                said
-            })
-        });
-        let started = Instant::now();
-        loop {
-            if let Some(status) = child.try_wait().map_err(|cause| self.unavailable(cause))? {
-                if status.success() {
-                    return Ok(());
-                }
-                let said = reader
-                    .and_then(|reader| reader.join().ok())
-                    .unwrap_or_default();
-                return Err(Error::SecretServiceUnreachable {
-                    output: trimmed(&String::from_utf8_lossy(&said)),
-                });
-            }
-            if started.elapsed() >= PREFLIGHT_DEADLINE {
-                // The reader is left behind rather than joined: a service
-                // D-Bus is still starting may hold the pipe open.
-                child.kill().map_err(|cause| self.unavailable(cause))?;
-                child.wait().map_err(|cause| self.unavailable(cause))?;
-                return Err(Error::SecretServiceUnreachable {
-                    output: format!(
-                        "(nothing: no Secret Service answered within {} seconds, and safix \
-                         stopped waiting for D-Bus to start one)",
-                        PREFLIGHT_DEADLINE.as_secs()
+    // Ask about the default collection without requesting access to any item.
+    // gdbus is optional and not all providers publish the default alias.
+    fn check_lock(&self) -> Result<()> {
+        let mut probe = Command::new("gdbus");
+        probe.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.secrets",
+            "--object-path",
+            "/org/freedesktop/secrets/aliases/default",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "org.freedesktop.Secret.Collection",
+            "Locked",
+        ]);
+        match self.budget.run(&mut probe, None) {
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(cause) => Err(self.open_failure(cause)),
+            Ok(reply) if reply.status.success() && reply.stdout.trim_ascii() == b"(<true>,)" => {
+                Err(Error::SecretServiceLocked {
+                    address: "default collection".to_owned(),
+                    unlock: self.addresses.values().next().map_or_else(
+                        || "Open the default collection in your keyring window.".to_owned(),
+                        |side| unlock_command(&side.attributes),
                     ),
-                });
+                    output: "The default collection reports Locked=true.".to_owned(),
+                })
             }
-            std::thread::sleep(Duration::from_millis(10));
+            Ok(_) => Ok(()),
         }
+    }
+
+    fn preflight(&self) -> Result<()> {
+        if !self.budget.interactive {
+            self.check_lock()?;
+        }
+        let mut command = Command::new(&self.program);
+        command.args(["search", "--all", STATE_ATTRIBUTE, "safix-preflight"]);
+        let reply = self
+            .budget
+            .run(&mut command, None)
+            .map_err(|cause| self.open_failure(cause))?;
+        if !reply.status.success() {
+            return Err(Error::SecretServiceUnreachable {
+                output: trimmed(&String::from_utf8_lossy(&reply.stderr)),
+            });
+        }
+        Ok(())
+    }
+
+    fn open_failure(&self, cause: std::io::Error) -> Error {
+        if cause.kind() == std::io::ErrorKind::TimedOut {
+            return Error::SecretServiceUnreachable {
+                output: format!(
+                    "no Secret Service answered within {} seconds. Check for a locked keyring or an unanswered prompt.",
+                    self.budget.limit.as_secs()
+                ),
+            };
+        }
+        self.unavailable(cause)
     }
 
     /// Every item carrying the attributes, counted, with the one item's own
@@ -255,10 +260,8 @@ impl SecretService {
     fn search(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Found> {
         let mut arguments = vec![String::from("search"), String::from("--all")];
         arguments.extend(pairs(attributes));
-        let finished = self.run(&arguments)?;
-        // The value of every matching unlocked item is in here, so the buffer
-        // goes away zeroed; only the block openers are read out of it.
-        let listing = Zeroizing::new(finished.stdout);
+        let finished = self.run(address, &arguments, None)?;
+        let listing = finished.stdout;
         let said = String::from_utf8_lossy(&finished.stderr).into_owned();
         if !finished.status.success() {
             return Err(Error::SecretServiceCommandFailed {
@@ -330,18 +333,7 @@ impl SecretService {
     fn lookup_once(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Secret> {
         let mut arguments = vec![String::from("lookup")];
         arguments.extend(pairs(attributes));
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::null())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        let value = match child.stdout.take() {
-            Some(mut stdout) => Secret::read_from(&mut stdout)?,
-            None => Secret::empty(),
-        };
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| self.unavailable(cause))?;
+        let finished = self.run(address, &arguments, None)?;
         if !finished.status.success() {
             return Err(Error::SecretServiceCommandFailed {
                 address: address.to_owned(),
@@ -349,7 +341,7 @@ impl SecretService {
                 output: trimmed(&String::from_utf8_lossy(&finished.stderr)),
             });
         }
-        Ok(value)
+        Secret::read_from(&mut finished.stdout.as_slice())
     }
 
     fn check_attributes(&self, address: &str) -> Result<()> {
@@ -426,29 +418,7 @@ impl SecretService {
     ) -> Result<()> {
         let mut arguments = vec![String::from("store"), format!("--label={label}")];
         arguments.extend(pairs(attributes));
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        {
-            let Some(mut stdin) = child.stdin.take() else {
-                return Err(Error::SecretServiceCommandFailed {
-                    address: address.to_owned(),
-                    arguments: arguments.join(" "),
-                    output: String::from(
-                        "secret-tool was started without the pipe its value travels",
-                    ),
-                });
-            };
-            value
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| self.unavailable(cause))?;
+        let finished = self.run(address, &arguments, Some(value))?;
         if !finished.status.success() {
             let said = trimmed(&String::from_utf8_lossy(&finished.stderr));
             if said.contains(LOCKED_COLLECTION) {
@@ -473,22 +443,32 @@ impl SecretService {
         Ok(())
     }
 
-    fn run(&self, arguments: &[String]) -> Result<std::process::Output> {
-        self.command(arguments)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|cause| self.unavailable(cause))
-    }
-
-    /// One invocation. Nothing is added to the environment: the session bus
-    /// `secret-tool` reaches is the one the operator's own session names.
-    fn command(&self, arguments: &[String]) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .args(arguments)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
+    fn run(
+        &self,
+        address: &str,
+        arguments: &[String],
+        input: Option<&Secret>,
+    ) -> Result<process::Reply> {
+        self.budget
+            .run(Command::new(&self.program).args(arguments), input)
+            .map_err(|cause| {
+                if cause.kind() != std::io::ErrorKind::TimedOut {
+                    return self.unavailable(cause);
+                }
+                let consequence = if input.is_some() {
+                    "The value may have been written. Run safix audit before retrying."
+                } else {
+                    "Check for a locked keyring or an unanswered prompt."
+                };
+                Error::SecretServiceCommandFailed {
+                    address: address.to_owned(),
+                    arguments: arguments.join(" "),
+                    output: format!(
+                        "The keyring did not answer within {} seconds. {consequence}",
+                        self.budget.limit.as_secs()
+                    ),
+                }
+            })
     }
 
     fn unavailable(&self, cause: std::io::Error) -> Error {

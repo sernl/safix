@@ -231,7 +231,10 @@ An address is the mapping's attributes, written `name=value`, sorted and space-s
 Writes require non-empty UTF-8 without NUL and at most 8192 bytes, including any final newline.
 This limit belongs to the input buffer of `secret-tool`, not the keyring or the read path.
 
-The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
+The keyring has five seconds of waiting time across all mappings in a background run, or two minutes when standard error is a terminal.
+In the background, safix first checks whether the default collection is locked if `gdbus` is available and the provider publishes that property.
+An unanswered opening search refuses with `safix::secret_service_unreachable`.
+If a write times out, check `safix audit secret-service` before retrying: the keyring might already hold the new value.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
 Every item written is read back.
 A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a salted hash, never the value.
