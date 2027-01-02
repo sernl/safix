@@ -189,7 +189,6 @@ fn archived(title: &str) -> bool {
         && named("OP_INCLUDE_ARCHIVE").as_deref() != Some("true")
 }
 
-
 /// One item, printed as the documented JSON.
 fn item_get(rest: &[&str], title: &str) -> ! {
     let title = title.strip_prefix("item-id-").unwrap_or(title);
