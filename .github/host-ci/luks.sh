@@ -217,6 +217,7 @@ SH
     umount /mnt
     cryptsetup close safixroot
     sync
+    echo 'Encrypted root ready for the first reboot'
 }
 
 upgrade() {
@@ -226,9 +227,11 @@ upgrade() {
     for kernel in /boot/vmlinuz-*; do
         kernel=${kernel##*/vmlinuz-}
         [[ $kernel == "$(uname -r)" ]] && continue
+        echo "Checking both images before booting $kernel"
         check_status current
         echo "$kernel" >/root/upgraded-kernel
         select_kernel "$kernel"
+        echo "Selected the new kernel: $kernel"
         return
     done
     echo 'No additional kernel installed' >&2

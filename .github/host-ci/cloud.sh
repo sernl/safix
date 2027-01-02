@@ -24,7 +24,8 @@ EOF
     qemu-img resize "${image:?}" "${disk_size:-8G}"
     cloud-localds seed.img user-data
     start_cloud
-    options=(-F /dev/null -i "$PWD/guest" -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o "UserKnownHostsFile=$PWD/known" -o StrictHostKeyChecking=accept-new)
+    # A reboot can lose the connection without sending a TCP close.
+    options=(-F /dev/null -i "$PWD/guest" -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o IdentitiesOnly=yes -o "UserKnownHostsFile=$PWD/known" -o StrictHostKeyChecking=accept-new)
     ready test -e /root/safix-ci-guest
     options[-1]=StrictHostKeyChecking=yes
 }

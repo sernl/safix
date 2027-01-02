@@ -44,12 +44,14 @@ encrypted_root() {
     local action slot
     remote bash luks.sh prepare "${1:-false}"
     if [[ ${1:-false} == fat ]]; then return; fi
+    echo 'Requesting first encrypted boot'
     reboot_guest
     remote bash luks.sh verify first inspect
     if [[ ${1:-false} == true ]]; then return; fi
     for action in upgrade rotate rollback missing damaged; do
         echo "Testing $action"
         remote bash luks.sh "$action"
+        echo "Requesting reboot after $action"
         reboot_guest
         slot=first
         if [[ $action == rotate ]]; then slot=rotated; fi
