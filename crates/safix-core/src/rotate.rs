@@ -139,7 +139,7 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
                     upcoming.push(Upcoming {
                         user: user.to_owned(),
                         name: name.clone(),
-                        remaining_seconds: at - now,
+                        remaining_seconds: at.saturating_sub(now),
                         expires: Some(date.clone()),
                     });
                 } else {
@@ -147,7 +147,7 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
                         user: user.to_owned(),
                         name: name.clone(),
                         policy: format!("expires {date}"),
-                        overdue_seconds: now - at,
+                        overdue_seconds: now.saturating_sub(at),
                         minted_by: None,
                         producer: None,
                     });

@@ -128,7 +128,7 @@ pub fn expiration(date: &str) -> Option<u64> {
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let lengths = [
         31,
-        28 + u64::from(leap),
+        if leap { 29 } else { 28 },
         31,
         30,
         31,
@@ -144,11 +144,14 @@ pub fn expiration(date: &str) -> Option<u64> {
         return None;
     }
     let before = year.checked_sub(1)?;
-    let days = 365 * before + before / 4 - before / 100
-        + before / 400
-        + lengths[..month].iter().sum::<u64>()
-        + day;
-    Some(days.saturating_sub(719_162) * 86_400)
+    let days = before
+        .checked_mul(365)?
+        .checked_add(before / 4)?
+        .checked_sub(before / 100)?
+        .checked_add(before / 400)?
+        .checked_add(lengths.get(..month)?.iter().sum::<u64>())?
+        .checked_add(day)?;
+    days.saturating_sub(719_162).checked_mul(86_400)
 }
 
 impl Deadline {

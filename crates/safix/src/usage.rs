@@ -2341,8 +2341,10 @@ Nothing due is a quiet success: it says so and exits zero.
 their deadline, the generators that would run for each person in the order they
 would run, and the typed entries with the `safix set` each needs. It mints,
 stages and commits nothing, needs no identity, and exits zero. --json prints the
-listing as one rotate-due/1 document. A named entry, --yes and
---allow-disk-staging are refused with it, and --json is refused without it.
+listing as one rotate-due/1 document, including upcoming warnings when present.
+A named entry, --yes and --allow-disk-staging are refused with --dry-run.
+With a named --deploy, --json reports whether safix rotated, resumed or
+finished delivery and when to retry for retirement.
 ";
 
 /// `safix rotation -h`.

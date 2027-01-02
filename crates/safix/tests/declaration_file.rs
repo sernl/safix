@@ -65,6 +65,69 @@ fn run(fixture: &Fixture, arguments: &[&str], stdin: Option<&str>) -> Run {
     fixture.run_env(arguments, stdin, &[NO_NIX])
 }
 
+#[test]
+fn warnings_do_not_rotate_and_an_expired_value_needs_a_person() {
+    let fixture = Fixture::new();
+    let declare = |expires: &str| {
+        let text = format!(
+            r#"[project]
+name = "demo"
+revision = "1.0"
+[users.alice]
+recipient = "{}"
+[rotation.daily]
+every = "1d"
+warn = "1d"
+[profiles.default]
+TOKEN = {{ held_by = "alice", rotation = "daily", expires = "{expires}" }}
+"#,
+            fixture.alice
+        );
+        std::fs::write(fixture.repo.join("safix.toml"), text).unwrap();
+        commit(&fixture, "declare deadlines");
+    };
+    declare("9999-12-31");
+    run(&fixture, &["fix", "--yes"], None).expect_success("policy");
+    commit(&fixture, "policy");
+    run(&fixture, &["set", "alice", "token"], Some("canary-expiry"))
+        .expect_success("seed the countdown");
+    run(&fixture, &["check"], None)
+        .expect_success("warnings alone do not fail check")
+        .says("expires on 9999-12-31 UTC")
+        .says("is due for rotation in");
+    run(&fixture, &["list", "alice"], None)
+        .says("(soon)")
+        .says("expires 9999-12-31");
+    let preview = || run(&fixture, &["rotate", "--due", "--dry-run", "--json"], None).json();
+    let plan = preview();
+    assert_eq!(plan["due"], serde_json::json!([]));
+    assert_eq!(plan["upcoming"][0]["name"], "token");
+    assert_eq!(plan["upcoming"][1]["expires"], "9999-12-31");
+    declare("2000-02-29");
+    run(&fixture, &["check"], None)
+        .expect_refusal("expiry needs a replacement")
+        .says("expired on 2000-02-29 UTC");
+    assert_eq!(preview()["typed"][0]["remedy"], "safix set alice token");
+    let notice = fixture.repo.join(".git/notice");
+    let command = serde_json::json!(["/bin/sh", "-c", "cat > \"$1\"; exit 1", "notify", notice]);
+    run(
+        &fixture,
+        &["rotate", "--due", "--notify", &command.to_string()],
+        None,
+    )
+    .expect_success("failed notification does not change the result")
+    .says("rotation notification failed");
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(notice).unwrap()).unwrap();
+    assert_eq!(
+        report["entries"],
+        serde_json::json!([{
+            "name": "token", "user": "alice", "state": "manual", "next": "safix set alice token"
+        }])
+    );
+    assert!(!report.to_string().contains("canary-expiry"));
+}
+
 /// The first word of every line `list` prints: the names it reports.
 fn listed(run: &Run) -> Vec<String> {
     run.output()

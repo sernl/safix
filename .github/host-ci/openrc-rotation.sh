@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 [ "$SAFIX_HOST_CI" = disposable ]
-apk add --no-cache git su-exec
+apk add --no-cache git su-exec busybox-suid
 mkdir -p /run/openrc
 touch /run/openrc/softlevel
 rc-service crond start
@@ -27,7 +27,7 @@ git add safix.toml
 git commit -qm declare
 cat >../notify <<'EOF'
 #!/bin/sh
-cat > "$HOME/outcome"
+cat > /home/alice/outcome
 exit 1
 EOF
 chmod 700 ../notify

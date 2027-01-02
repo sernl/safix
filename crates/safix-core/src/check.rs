@@ -2209,7 +2209,7 @@ fn entry_records(
                         findings.push(Finding::RotationUpcoming {
                             user: holder.to_owned(),
                             name: name.clone(),
-                            remaining_seconds: at - now,
+                            remaining_seconds: at.saturating_sub(now),
                             expires: Some(date.clone()),
                         });
                     }
