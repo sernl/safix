@@ -346,7 +346,7 @@ fn gopass_contract() {
     }
 }
 
-fn check_store(tool: &str) {
+fn check_store(tool: &'static str) {
         cases::modes(tool, |mode| {
             let store = Store::new(tool, mode, &json!({}));
             cases::Cases {
