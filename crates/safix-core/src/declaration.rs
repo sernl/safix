@@ -34,6 +34,8 @@
 //! hand is exactly what the first real run meets. Adding a subject a group already
 //! holds answers the same way, and so does removing one it does not.
 
+pub(crate) mod bindings;
+
 /// What an insertion did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
@@ -594,7 +596,7 @@ fn holds_member(lines: &[&str], opening: usize, closing: usize, quoted: &str) ->
 
 /// Whether a quoted string is already in the file.
 fn quoted_present(declaration: &str, value: &str) -> bool {
-    declaration.contains(&format!("\"{value}\""))
+    bindings::quoted_present(declaration, value)
 }
 
 /// Whether an attribute of this name is already declared anywhere in the file.

@@ -199,6 +199,7 @@ pub(crate) fn converge(
     }
     // The answer just given covers what sops would ask about each file.
     let assume_yes = assume_yes || workspace.signed.is_some();
+    let recorded = !rollback && crate::exposure::losses(workspace, None)?;
     if let Some(status) = scratch::interrupted() {
         return Ok(status);
     }
@@ -242,7 +243,11 @@ pub(crate) fn converge(
             "chore(safix): update signed recipients",
             &[],
             if ignored { &[".gitignore"] } else { &[] },
-            &[".sops.yaml"],
+            if recorded {
+                &[".sops.yaml", crate::exposure::PATH]
+            } else {
+                &[".sops.yaml"]
+            },
         )?;
         if workspace.vault_root() != workspace.root() {
             workspace.record_vault_commit(progress)?;
@@ -1133,7 +1138,7 @@ fn announce(workspace: &Workspace, relative: &str, present: bool) -> String {
 }
 
 /// The recipients a governed sops file names, read from its public metadata.
-fn recipients(workspace: &Workspace, relative: &str) -> Result<Vec<String>> {
+pub(crate) fn recipients(workspace: &Workspace, relative: &str) -> Result<Vec<String>> {
     let path = workspace.vault_absolute(relative)?;
     let text = std::fs::read_to_string(&path).map_err(|cause| Error::FileUnreadable {
         path: path.display().to_string(),

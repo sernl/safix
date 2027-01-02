@@ -312,7 +312,70 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
+    execute(
+        workspace,
+        progress,
+        interaction,
+        only,
+        options,
+        collect_due(workspace, only)?,
+    )
+}
+
+/// Replace exposed entries using the same ordered generator runs as `--due`.
+///
+/// # Errors
+/// Propagates record, review and generator failures.
+pub fn exposed(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    interaction: &mut dyn generate::Interaction,
+    options: generate::Options,
+) -> Result<i32> {
+    let record = crate::exposure::Record::load(ws)?;
+    let placements = ws.placements()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut entries = Vec::new();
+    for (user, held) in &placements.0 {
+        for (name, entry) in held {
+            if !seen.insert(&entry.stamp_record) || !record.open(ws, entry)? {
+                continue;
+            }
+            let owner = placements.minted_by(user, name).unwrap_or(&entry.owner);
+            if crate::service_rotation::phase(ws, entry)?.is_some()
+                || crate::service_rotation::needs_operator(ws, entry)?
+                || placements.producer_of(owner, name).is_none()
+            {
+                note(progress, &crate::exposure::remedy(ws, owner, name, entry)?);
+                continue;
+            }
+            entries.push(Due {
+                user: owner.to_owned(),
+                name: name.clone(),
+                policy: "exposure".to_owned(),
+                overdue_seconds: 0,
+                producer: placements
+                    .producer_of(owner, name)
+                    .map(|(id, _)| id.to_owned()),
+                minted_by: None,
+            });
+        }
+    }
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    execute(ws, progress, interaction, None, options, entries)
+}
+
+fn execute(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    interaction: &mut dyn generate::Interaction,
+    only: Option<&str>,
+    options: generate::Options,
+    entries: Vec<Due>,
+) -> Result<i32> {
+    let plan = plan_for(workspace, entries)?;
     if workspace.signed.is_some() {
         let mut files = Vec::new();
         for run in &plan.runs {

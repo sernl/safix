@@ -514,7 +514,7 @@
       "additionalProperties": false,
       "required": ["code", "fails", "remedies", "user", "name"],
       "properties": {
-        "code": { "const": "safix::check::rotation_pending" },
+        "code": { "enum": ["safix::check::rotation_pending", "safix::check::exposed"] },
         "fails": { "const": true },
         "remedies": { "$ref": "#/$defs/remedies" },
         "user": { "type": "string" },
@@ -609,6 +609,7 @@
               "safix::check::derived_value_stale",
               "safix::check::rotation_due",
               "safix::check::rotation_pending",
+              "safix::check::exposed",
               "safix::check::signature_invalid",
               "safix::check::vault_gitignore_missing",
     "safix::check::vault_commit_differs",

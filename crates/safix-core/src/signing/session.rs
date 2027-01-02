@@ -430,6 +430,78 @@ impl Session {
         Ok(Some(session))
     }
 
+    pub(crate) fn sign_removal(&self, ws: &Workspace, proposed: &Workspace) -> Result<()> {
+        use std::fmt::Write as _;
+        if self.options.unattended || !self.persist {
+            return Err(fail("Removing a person requires a signer at a terminal."));
+        }
+        let author = self.author(ws)?;
+        let previous = trust::current(ws)?;
+        if Roster::parse(&previous)? != self.roster {
+            return Err(fail("The roster changed during review. Start again."));
+        }
+        let hash = super::sha256_hex(&previous);
+        let signers = proposed
+            .signing_declaration()?
+            .ok_or_else(super::malformed)?
+            .signers;
+        super::permitted(&signers, author.name(), None)?;
+        let mut readers = differences(proposed, &self.roster, &signers)?;
+        let roster = Roster {
+            version: 1,
+            repository: self.roster.repository.clone(),
+            serial: self
+                .roster
+                .serial
+                .checked_add(1)
+                .ok_or_else(super::malformed)?,
+            parents: BTreeSet::from([hash.clone()]),
+            signers,
+            recipients: subjects(proposed)?,
+            signer: author.name().to_owned(),
+        };
+        let next = inventory::inventory(proposed)?;
+        for (path, doc) in &next {
+            let names = doc.names().into_iter().collect::<Vec<_>>().join(", ");
+            if let Some(audience) = crate::fix::file_audience(proposed.audiences()?, path) {
+                require_known(&roster, path, &audience.recipients)?;
+                let holders = proposed.recipients()?.holders_of(&audience.recipients);
+                let _ = writeln!(readers, "  {path} ({names}): {}", holders.named.join(", "));
+            }
+        }
+        self.review_removal(proposed, &roster, author, &readers)?;
+        let bytes = roster.sign(author, &self.roster.signers)?;
+        put(proposed.root(), &trust::archive(&hash), &previous)?;
+        put(proposed.root(), trust::CURRENT, &bytes)?;
+        let scene = Scene {
+            ws,
+            root: ws.vault_root(),
+            roster: &self.roster,
+        };
+        let old = self.files()?;
+        for (path, doc) in old.iter() {
+            if !doc.loaded || doc.admitted {
+                return Err(fail(format!("Verify {path} before removing access.")));
+            }
+            if !next.contains_key(path) {
+                remove(proposed.vault_root(), &statement_path(path))?;
+            }
+        }
+        for (path, doc) in &next {
+            let parents = self
+                .documents
+                .parents(scene, path, old.get(path).unwrap_or(doc))?;
+            if let Some(bytes) =
+                doc.signed(proposed.vault_root(), path, &roster, author, &parents)?
+            {
+                put(proposed.vault_root(), &statement_path(path), &bytes)?;
+            } else {
+                remove(proposed.vault_root(), &statement_path(path))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn roster_author(&self, ws: &Workspace) -> Result<()> {
         let author = self.author(ws)?;
         super::permitted(&self.roster.signers, author.name(), None)?;

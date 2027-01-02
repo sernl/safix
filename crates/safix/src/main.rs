@@ -339,6 +339,11 @@ const VERBS: &[Verb] = &[
         run: adduser_command,
     },
     Verb {
+        grammar: &grammar::REMOVEUSER,
+        help: usage::REMOVEUSER,
+        run: removeuser_command,
+    },
+    Verb {
         grammar: &grammar::ENROLL,
         help: usage::ENROLL,
         run: enroll_command,
@@ -527,7 +532,7 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     );
     let _ = VERIFY.set(match subcommand.as_str() {
         "prune" => Scope::Prune,
-        "check" | "fix" | "enroll" => Scope::All,
+        "check" | "fix" | "enroll" | "removeuser" => Scope::All,
         _ => Scope::OnDemand,
     });
     if !json::requested() {
@@ -775,7 +780,12 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // cell, so the reader's own failure is raised here rather than folded
     // into the `-` a value with no record renders as.
     let mut recorded = std::collections::BTreeMap::new();
+    let exposures = safix_core::exposure::Record::load(&workspace)?;
+    let mut exposed = std::collections::BTreeSet::new();
     for (name, placement) in held {
+        if exposures.open(&workspace, placement)? {
+            exposed.insert(name.as_str());
+        }
         let _ = recorded.insert(
             name.clone(),
             safix_core::stamps::read(&workspace, placement)?,
@@ -796,6 +806,7 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 |name| json::context::contract(declared, workspace.profile(), name),
                 safix_core::stamps::now(),
             )
+            .exposing(&exposed)
             .asking(json::context::asked(declared, selected)),
         );
         return Ok(ExitCode::SUCCESS);
@@ -804,6 +815,9 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
         crate::output::outln!("{} holds no secret.", workspace.declared().user(&user));
     } else {
         crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
+        for name in exposed {
+            crate::output::outln!("{user} {name}: exposed; run safix rotate --exposed");
+        }
         for (name, entry) in held {
             if let Some(phase) = safix_core::service_rotation::phase(&workspace, entry)? {
                 let owner = workspace
@@ -2126,6 +2140,43 @@ fn adduser_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn removeuser_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let usage = || Refusal::Usage {
+        form: grammar::REMOVEUSER.form,
+    };
+    let mut args = arguments.iter().map(String::as_str);
+    let mut request = safix_core::removeuser::Request::default();
+    while let Some(arg) = args.next() {
+        match arg {
+            word if word == grammar::SUCCESSOR.spelling && request.successor.is_none() => {
+                request.successor = Some(
+                    args.next()
+                        .filter(|s| !s.starts_with('-'))
+                        .ok_or_else(usage)?,
+                );
+            }
+            word if word == grammar::DISCARD_ENTRIES.spelling => request.discard = true,
+            word if word == grammar::DRY_RUN.spelling => request.preview = true,
+            word if word == grammar::YES.spelling => request.assume_yes = true,
+            name if !name.starts_with('-') && request.name.is_empty() => request.name = name,
+            _ => return Err(usage()),
+        }
+    }
+    if request.name.is_empty() || request.discard && request.successor.is_some() {
+        return Err(usage());
+    }
+    let _held = hold_terminal();
+    let ws = safix_core::removeuser::open(
+        NIX.get().cloned().unwrap_or_default(),
+        safix_core::signing::Options {
+            scope: Scope::All,
+            ..Default::default()
+        },
+    )?;
+    safix_core::removeuser::run(&ws, &Terminal, &mut prompt::Prompted, &request)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// One hardware key, from a blank card to a proven recovery identity.
 ///
 /// The flags are read in any order and around the one positional, which is what
@@ -2341,10 +2392,56 @@ fn group_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// takes. The two are one verb because they act on one thing — a deadline —
 /// and a second verb for the bulk case would be a second place the deadline is
 /// computed.
+fn exposure_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let usage = || Refusal::Usage {
+        form: grammar::ROTATE.form,
+    };
+    if json::requested() {
+        return Err(usage());
+    }
+    let _held = hold_terminal();
+    let ws = discover(true)?;
+    if arguments
+        .first()
+        .is_some_and(|s| s == grammar::ACCEPT_EXPOSURE.spelling)
+    {
+        let (user, name, reason) = match arguments {
+            [_, name, flag, reason] if flag == grammar::REASON.spelling => {
+                (ws.default_user()?, name, reason)
+            }
+            [_, user, name, flag, reason] if flag == grammar::REASON.spelling => {
+                (user.clone(), name, reason)
+            }
+            _ => return Err(usage()),
+        };
+        safix_core::exposure::accept(&ws, &Terminal, &user, name, reason)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut options = generate::Options::default();
+    for argument in arguments {
+        match argument.as_str() {
+            word if word == grammar::EXPOSED.spelling => {}
+            word if word == grammar::YES.spelling => options.assume_yes = true,
+            word if word == grammar::ALLOW_DISK_STAGING.spelling => {
+                options.allow_disk_staging = true;
+            }
+            _ => return Err(usage()),
+        }
+    }
+    let status = rotate::exposed(&ws, &Terminal, &mut prompt::Prompted, options)?;
+    Ok(abort::exit_code(status))
+}
+
 fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     use safix_core::service_rotation::Decision;
-
     const FORM: &str = grammar::ROTATE.form;
+    if arguments
+        .iter()
+        .any(|word| word == grammar::EXPOSED.spelling || word == grammar::ACCEPT_EXPOSURE.spelling)
+    {
+        return exposure_command(arguments);
+    }
+
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;

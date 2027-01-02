@@ -123,6 +123,7 @@ refusal_codes! {
     SopsCreateFailed => "safix::sops_create_failed",
     GeneratorCycle => "safix::generator_cycle",
     ServiceRotation => "safix::service_rotation",
+    RemovalRefused => "safix::removal_refused",
     NoGenerator => "safix::no_generator",
     UnknownTag => "safix::unknown_tag",
     IntermediaryNotDelivered => "safix::intermediary_not_delivered",

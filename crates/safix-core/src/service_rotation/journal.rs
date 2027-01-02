@@ -26,12 +26,21 @@ struct Journal {
     outer: Option<String>,
     changes: BTreeMap<String, Change>,
     finished: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removal: Option<Removal>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct Change {
     before: Option<String>,
     after: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Removal {
+    version: u8,
+    declarations: BTreeMap<String, Change>,
 }
 
 fn disk(_: io::Error) -> Error {
@@ -160,26 +169,51 @@ impl Guard {
         files: &Files,
         finished: Option<String>,
     ) -> Result<()> {
-        let repo = Repo::vault(ws);
-        let mut changes = BTreeMap::new();
-        for (path, value) in files {
-            let before = committed(&repo, path)?;
-            if before != optional(&beneath(repo.root, path, false)?)?
-                || before != repo.staged(path)?
-            {
-                return Err(conflict());
-            }
-            if before != *value {
-                changes.insert(
-                    path.clone(),
-                    Change {
-                        before: digest(before.as_deref()),
-                        after: digest(value.as_deref()),
-                    },
-                );
-            }
+        self.publish_files(ws, progress, files, finished, None)
+    }
+
+    pub(crate) fn publish_removal(
+        &self,
+        ws: &Workspace,
+        progress: &dyn Progress,
+        files: &Files,
+        declarations: &Files,
+    ) -> Result<()> {
+        let result = self.publish_files(ws, progress, files, None, Some(declarations));
+        if result.is_err()
+            && let Some(bytes) = optional(&self.marker)?
+        {
+            let journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
+            self.finish(ws, &journal, progress, true)?;
         }
-        if changes.is_empty() || ws.changed_gitlink()?.is_some() {
+        result
+    }
+
+    fn publish_files(
+        &self,
+        ws: &Workspace,
+        progress: &dyn Progress,
+        files: &Files,
+        finished: Option<String>,
+        declarations: Option<&Files>,
+    ) -> Result<()> {
+        let repo = Repo::vault(ws);
+        let changes = changes(&repo, files)?;
+        let outer = Repo {
+            git: ws.git(),
+            root: ws.root(),
+        };
+        let removal = declarations
+            .map(|files| {
+                Ok::<_, Error>(Removal {
+                    version: 1,
+                    declarations: self::changes(&outer, files)?,
+                })
+            })
+            .transpose()?;
+        if (changes.is_empty() && removal.as_ref().is_none_or(|r| r.declarations.is_empty()))
+            || ws.changed_gitlink()?.is_some()
+        {
             return Err(conflict());
         }
         let journal = Journal {
@@ -190,6 +224,7 @@ impl Guard {
                 .flatten(),
             changes,
             finished,
+            removal,
         };
         let tmp = self.marker.with_extension("tmp");
         let encoded = serde_json::to_vec(&journal).map_err(|_| conflict())?;
@@ -199,6 +234,17 @@ impl Guard {
             &tmp,
             self.marker.parent().ok_or_else(conflict)?,
         )?;
+        if let (Some(edit), Some(files)) = (&journal.removal, declarations) {
+            for path in edit.declarations.keys() {
+                let target = beneath(outer.root, path, false)?;
+                install(
+                    &target,
+                    files.get(path).ok_or_else(conflict)?.as_deref(),
+                    &target.with_added_extension("safix-new"),
+                    outer.root,
+                )?;
+            }
+        }
         for path in journal.changes.keys() {
             install(
                 &beneath(repo.root, path, false)?,
@@ -207,34 +253,14 @@ impl Guard {
                 repo.root,
             )?;
         }
-        let identity = repo.git.author_identity(ws.root())?;
-        let name = format!("user.name={}", identity.name);
-        let email = format!("user.email={}", identity.email);
-        let mut add = vec!["-c", "core.fsync=all", "add", "--"];
-        add.extend(journal.changes.keys().map(String::as_str));
-        repo.run(&add)?;
-        for (path, change) in &journal.changes {
-            if digest(repo.staged(path)?.as_deref()) != change.after {
-                return Err(conflict());
-            }
+        if !journal.changes.is_empty() {
+            let message = if journal.removal.is_some() {
+                "chore(safix): remove access"
+            } else {
+                "chore(safix): advance service rotation"
+            };
+            commit(ws, &repo, &journal.changes, None, message)?;
         }
-        let mut commit = vec![
-            "-c",
-            "core.fsync=all",
-            "-c",
-            &name,
-            "-c",
-            &email,
-            "commit",
-            "-q",
-            "-m",
-            "chore(safix): advance service rotation",
-            "--",
-        ];
-        commit.extend(journal.changes.keys().map(String::as_str));
-        repo.run(&commit).map_err(|_| {
-            fail("Git refused the rotation commit. Resolve the refusal and retry in this checkout.")
-        })?;
         self.finish(ws, &journal, progress, false)?;
         Ok(())
     }
@@ -271,7 +297,13 @@ impl Guard {
                 restore.insert(path.clone(), head);
             }
         }
-        let landed = landed.ok_or_else(conflict)?;
+        let landed = landed.unwrap_or(!recovering);
+        if let Some(edit) = &journal.removal {
+            if edit.version != 1 {
+                return Err(conflict());
+            }
+            self.finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
+        }
         if let Some(path) = ws.portable_vault() {
             let recorded = repo.git.gitlink(ws.root(), path)?;
             let head = repo.git.head_oid(repo.root)?;
@@ -305,11 +337,138 @@ impl Guard {
                 )?;
             }
         }
-        if landed && ws.root() != repo.root {
+        if landed && ws.root() != repo.root && journal.removal.is_none() {
             ws.record_vault_commit(progress)?;
         }
         fs::remove_file(&self.marker).map_err(disk)?;
         sync(self.marker.parent().ok_or_else(conflict)?)?;
         Ok(landed)
     }
+
+    fn finish_declarations(
+        &self,
+        ws: &Workspace,
+        edit: &Removal,
+        landed: bool,
+        outer_only: bool,
+    ) -> Result<()> {
+        if edit.declarations.is_empty() {
+            return Ok(());
+        }
+        let repo = Repo {
+            git: ws.git(),
+            root: ws.root(),
+        };
+        let mut published = None;
+        let mut restore = Files::new();
+        for (path, change) in &edit.declarations {
+            let head = committed(&repo, path)?;
+            let after = digest(head.as_deref()) == change.after;
+            if (!after && digest(head.as_deref()) != change.before)
+                || published.replace(after).is_some_and(|old| old != after)
+            {
+                return Err(changed(path));
+            }
+            let target = beneath(repo.root, path, false)?;
+            let file = optional(&target)?;
+            for bytes in [&file, &repo.staged(path)?] {
+                let found = digest(bytes.as_deref());
+                if found != change.before && found != change.after {
+                    return Err(changed(path));
+                }
+            }
+            if !landed && !after {
+                restore.insert(path.clone(), head);
+            } else if digest(file.as_deref()) != change.after {
+                return Err(changed(path));
+            }
+        }
+        if published == Some(true) {
+            if !landed && !outer_only {
+                return Err(conflict());
+            }
+        } else if landed {
+            commit(
+                ws,
+                &repo,
+                &edit.declarations,
+                ws.changed_gitlink()?.as_deref(),
+                "chore(safix): remove access",
+            )?;
+        } else {
+            let mut reset = vec!["reset", "-q", "HEAD", "--"];
+            reset.extend(restore.keys().map(String::as_str));
+            repo.run(&reset)?;
+            for (path, bytes) in restore {
+                let target = beneath(repo.root, &path, false)?;
+                install(
+                    &target,
+                    bytes.as_deref(),
+                    &self.marker.with_extension("tmp"),
+                    repo.root,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn changes(repo: &Repo<'_>, files: &Files) -> Result<BTreeMap<String, Change>> {
+    let mut changes = BTreeMap::new();
+    for (path, value) in files {
+        let before = committed(repo, path)?;
+        if before != optional(&beneath(repo.root, path, false)?)? || before != repo.staged(path)? {
+            return Err(conflict());
+        }
+        if before != *value {
+            changes.insert(
+                path.clone(),
+                Change {
+                    before: digest(before.as_deref()),
+                    after: digest(value.as_deref()),
+                },
+            );
+        }
+    }
+    Ok(changes)
+}
+
+fn commit(
+    ws: &Workspace,
+    repo: &Repo<'_>,
+    changes: &BTreeMap<String, Change>,
+    link: Option<&str>,
+    message: &str,
+) -> Result<()> {
+    let identity = repo.git.author_identity(ws.root())?;
+    let name = format!("user.name={}", identity.name);
+    let email = format!("user.email={}", identity.email);
+    let mut add = vec!["-c", "core.fsync=all", "add", "--"];
+    add.extend(changes.keys().map(String::as_str));
+    add.extend(link);
+    repo.run(&add)?;
+    for (path, change) in changes {
+        if digest(repo.staged(path)?.as_deref()) != change.after {
+            return Err(conflict());
+        }
+    }
+    let mut args = vec![
+        "-c",
+        "core.fsync=all",
+        "-c",
+        &name,
+        "-c",
+        &email,
+        "commit",
+        "-q",
+        "-m",
+        message,
+        "--",
+    ];
+    args.extend(changes.keys().map(String::as_str));
+    args.extend(link);
+    repo.run(&args).map_err(|_| {
+        fail("Git refused the commit. Resolve the refusal and retry in this checkout.")
+    })?;
+    Ok(())
 }

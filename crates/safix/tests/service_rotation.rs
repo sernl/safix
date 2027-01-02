@@ -791,3 +791,40 @@ fn fix_changes_both_audiences_and_partial_commits_name_the_missing_file() {
         api.run(&f, RETIRE, None);
     }
 }
+
+#[test]
+fn a_promoted_credential_remains_exposed_until_the_old_one_is_retired() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(true);
+    let f = api.project("");
+    let config = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!(
+            "{original}\n[users.alice.recovery_recipients.paper]\nkey='{}'\n",
+            f.bob
+        ),
+    )
+    .unwrap();
+    commit(&f);
+    f.run(&["fix", "--yes"]).expect_success("expand access");
+    commit(&f);
+    f.run(&["list", "alice"]).silent_about("exposed");
+    fs::write(&config, original).unwrap();
+    commit(&f);
+    f.run(&["fix", "--yes"]).expect_success("withdraw access");
+    commit(&f);
+    f.run(&["list", "alice"]).says("exposed");
+    api.run(&f, &["rotate", "--exposed", "--yes"], None);
+    assert!(api.active.contains(&token(&f, PREVIOUS)));
+    f.run(&["check"])
+        .expect_refusal("previous still works")
+        .says("is exposed");
+    api.run(&f, RETIRE, None);
+    f.run(&["list", "alice"])
+        .expect_success("retired")
+        .silent_about("exposed");
+}

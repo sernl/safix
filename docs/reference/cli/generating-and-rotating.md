@@ -86,6 +86,8 @@ safix rotate --retire [<user>] <name>
 safix rotate --abandon [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
+safix rotate --exposed [--yes] [--allow-disk-staging]
+safix rotate --accept-exposure [<user>] <name> --reason <text>
 ```
 
 Mints a new value because the one there is too old.
@@ -97,6 +99,11 @@ With one password, clients cannot reconnect until deployment.
 With two, deploy and check every client before `--retire` invalidates the previous credential.
 The timer can complete that decision but cannot make it.
 `--abandon` removes a pending candidate only when verification confirms that just the old credential works.
+
+`--exposed` runs generators for values that lost a reader, regardless of deadline, and lists the commands for manual replacements and unfinished service changes.
+A service credential stays exposed until the old credential is retired.
+`--accept-exposure` records an exception without replacing a value.
+Its required single-line reason is public in the repository history.
 
 The value travels the path `generate` writes one on: the same sandbox, the same per-generator commit and the same records.
 Every generator reading a rotated value re-runs in the plan's order, and `--due` merges the cascades of everything due into one ordered set, announced and confirmed before the first commit; `--yes` answers in advance.
@@ -116,6 +123,9 @@ See the revocation rule in [Custody](../../concepts/custody.md).
 
 ```text
 --due                 rotate every entry past its deadline
+--exposed             replace generated values a former reader could know
+--accept-exposure     close one exposure without replacing the value
+--reason <text>       explain why this exposure can be accepted
 --retire              authorize retiring the previous credential for one entry
 --abandon             discard an unaccepted candidate for one entry
 --yes                 answer the cascade confirmation in advance
@@ -127,6 +137,7 @@ See the revocation rule in [Custody](../../concepts/custody.md).
 ### What it writes
 
 What `generate` writes, for each generator the rotation runs.
+`--accept-exposure` commits the decision in `.safix/exposures.json`.
 `--dry-run` writes nothing.
 
 ### Exit status

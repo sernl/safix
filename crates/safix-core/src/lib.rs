@@ -94,6 +94,7 @@ pub mod ejson;
 pub mod endpoint;
 pub mod enroll;
 mod error;
+pub mod exposure;
 pub mod fix;
 mod foreign;
 #[cfg(any(test, fuzzing))]
@@ -141,6 +142,7 @@ pub mod recipient;
 mod records;
 pub mod recovery;
 mod relocation;
+pub mod removeuser;
 pub mod rotate;
 pub mod sandbox;
 pub mod scratch;

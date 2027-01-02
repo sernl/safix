@@ -673,6 +673,30 @@ impl Nix {
         })
     }
 
+    pub(crate) fn inputs(
+        &self,
+        root: &Path,
+        attributes: &[Attribute],
+    ) -> Result<Vec<serde_json::Value>> {
+        use std::fmt::Write as _;
+        let mut apply = String::from("safix: [");
+        for attribute in attributes {
+            let optional = if attribute.optional_leaf().is_some() {
+                " or null"
+            } else {
+                ""
+            };
+            let _ = write!(apply, " ({}{optional})", attribute.as_str());
+        }
+        apply.push(']');
+        let target = self.expression(root, "safix", Some(apply));
+        let output = self.evaluate(root, "flake.safix", "--json", target)?;
+        serde_json::from_slice(&output).map_err(|cause| Error::NixSchemaMismatch {
+            attribute: "flake.safix",
+            cause: cause.to_string(),
+        })
+    }
+
     /// Standard error is inherited unless [`Nix::quiet`] was asked for: nix's
     /// own diagnosis of a broken declaration is the useful half of the
     /// failure, and a refusal of ours that swallowed it would leave the

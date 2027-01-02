@@ -161,11 +161,22 @@ impl Deadline {
 /// [`Error::StampRecordUnparsable`] when it can be read and is not the one
 /// line this format writes.
 pub fn read(workspace: &Workspace, placement: &Placement) -> Result<Option<Stamps>> {
+    Ok(read_record(workspace, placement)?.map(|(stamps, _)| stamps))
+}
+
+pub(crate) fn replacement(workspace: &Workspace, placement: &Placement) -> Result<Option<String>> {
+    Ok(read_record(workspace, placement)?.and_then(|(_, id)| id))
+}
+
+fn read_record(
+    workspace: &Workspace,
+    placement: &Placement,
+) -> Result<Option<(Stamps, Option<String>)>> {
     let relative = placement.stamp_record.as_str();
     let Some(text) = workspace.read_vault_relative(relative)? else {
         return Ok(None);
     };
-    parse(&text)
+    parse_record(&text)
         .ok_or_else(|| Error::StampRecordUnparsable {
             path: relative.to_owned(),
         })
@@ -193,7 +204,33 @@ pub fn read(workspace: &Workspace, placement: &Placement) -> Result<Option<Stamp
 /// [`Error::FileUnwritable`] when the record or a directory above it cannot be
 /// written.
 pub fn touch(workspace: &Workspace, placement: &Placement, now: u64) -> Result<()> {
-    let created = read(workspace, placement)?.map_or(now, |stamps| stamps.created);
+    record(workspace, placement, now, None)
+}
+
+pub(crate) fn updated(
+    workspace: &Workspace,
+    placement: &Placement,
+    now: u64,
+    replacement: Option<&str>,
+) -> Result<String> {
+    let (created, previous) =
+        read_record(workspace, placement)?.map_or((now, None), |(stamp, id)| (stamp.created, id));
+    Ok(match replacement.or(previous.as_deref()) {
+        Some(id) => format!("v2 created={created} updated={now} replaced={id}\n"),
+        None => line(Stamps {
+            created,
+            updated: now,
+        }),
+    })
+}
+
+pub(crate) fn record(
+    workspace: &Workspace,
+    placement: &Placement,
+    now: u64,
+    replacement: Option<&str>,
+) -> Result<()> {
+    let text = updated(workspace, placement, now, replacement)?;
     let absolute = workspace.vault_absolute(&placement.stamp_record)?;
 
     let mut name = absolute.as_os_str().to_owned();
@@ -211,14 +248,7 @@ pub fn touch(workspace: &Workspace, placement: &Placement, now: u64) -> Result<(
         })?;
     }
 
-    std::fs::write(
-        &candidate,
-        line(Stamps {
-            created,
-            updated: now,
-        }),
-    )
-    .map_err(|cause| Error::FileUnwritable {
+    std::fs::write(&candidate, text).map_err(|cause| Error::FileUnwritable {
         path: candidate.display().to_string(),
         cause,
     })?;
@@ -246,16 +276,29 @@ pub(crate) fn line(stamps: Stamps) -> String {
 /// depends on which is which, so a tolerant reader here would be one that
 /// guesses.
 pub(crate) fn parse(text: &str) -> Option<Stamps> {
+    parse_record(text).map(|(stamp, _)| stamp)
+}
+
+fn parse_record(text: &str) -> Option<(Stamps, Option<String>)> {
     let mut fields = text.strip_suffix('\n').unwrap_or(text).split(' ');
-    if fields.next()? != FORMAT {
-        return None;
-    }
+    let version = fields.next()?;
     let created = number(fields.next()?.strip_prefix("created=")?)?;
     let updated = number(fields.next()?.strip_prefix("updated=")?)?;
+    let id = match version {
+        FORMAT => None,
+        "v2" => {
+            let id = fields.next()?.strip_prefix("replaced=")?;
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            Some(id.to_owned())
+        }
+        _ => return None,
+    };
     if fields.next().is_some() {
         return None;
     }
-    Some(Stamps { created, updated })
+    Some((Stamps { created, updated }, id))
 }
 
 /// A number as [`line`] spells one: decimal digits, with no sign and no leading

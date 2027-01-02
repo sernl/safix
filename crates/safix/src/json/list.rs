@@ -54,6 +54,9 @@ pub struct Entry {
     pub updated: Option<u64>,
     /// Its rotation deadline.
     pub rotation: Rotation,
+    /// Present only while a removed reader might know the current value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exposed: bool,
     /// The recovery keys that open it besides those who hold it.
     #[serde(rename = "recoverableBy", skip_serializing_if = "Vec::is_empty")]
     pub recoverable_by: Vec<String>,
@@ -110,6 +113,7 @@ impl Document {
                     created: recorded.map(|stamps| stamps.created),
                     updated: recorded.map(|stamps| stamps.updated),
                     rotation: rotation(placement, recorded, now),
+                    exposed: false,
                     recoverable_by: placement.recoverable_by.clone(),
                     contract: contract(name),
                 }
@@ -123,6 +127,14 @@ impl Document {
             entries,
             asked: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn exposing(mut self, names: &std::collections::BTreeSet<&str>) -> Self {
+        for entry in &mut self.entries {
+            entry.exposed = names.contains(entry.name.as_str());
+        }
+        self
     }
 
     /// The listing with the entries a run asks for each time.

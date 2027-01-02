@@ -10,11 +10,11 @@ use crate::ciphertext::{self, Format, Identities, Source};
 use crate::secret::Secret;
 use crate::sops::document;
 
-pub(super) type Entries = BTreeMap<String, Secret>;
+pub(crate) type Entries = BTreeMap<String, Secret>;
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Layout {
+pub(crate) struct Layout {
     pub format: Format,
     pub keys: BTreeSet<String>,
 }

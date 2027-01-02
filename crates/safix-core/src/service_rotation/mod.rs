@@ -355,6 +355,26 @@ pub(crate) fn companions(ws: &Workspace) -> Result<Vec<String>> {
     Ok(files)
 }
 
+pub(crate) fn transfer(
+    ws: &Workspace,
+    next: &Workspace,
+    old: &Placement,
+    new: &Placement,
+) -> Result<()> {
+    let before = Record::load(ws, old)?.ok_or_else(invalid)?;
+    let value = before.decrypt(ws, old)?;
+    let after = Record::seal(next, new, &value, before.phase)?;
+    let record = path(new);
+    if record != path(old) {
+        std::fs::remove_file(next.vault_absolute(&path(old))?).map_err(|_| storage())?;
+    }
+    age_audience::write(
+        next,
+        &record,
+        &serde_json::to_string(&after).map_err(|_| invalid())?,
+    )
+}
+
 pub(crate) fn rewrap(ws: &Workspace, progress: &dyn Progress) -> Result<()> {
     for (user, name, entry) in services(ws)? {
         let relative = path(entry);
@@ -450,12 +470,10 @@ impl Rotation<'_> {
             );
         }
         files.insert(entry.file.clone(), Some(bytes));
-        let updated = stamps::now();
-        let created = stamps::read(self.ws, entry)?.map_or(updated, |s| s.created);
-        files.insert(
-            entry.stamp_record.clone(),
-            Some(stamps::line(stamps::Stamps { created, updated }).into_bytes()),
-        );
+        let exposures = crate::exposure::Record::load(self.ws)?;
+        let replacement = exposures.replacement(self.ws, entry, new, self.progress)?;
+        let stamp = stamps::updated(self.ws, entry, stamps::now(), replacement)?;
+        files.insert(entry.stamp_record.clone(), Some(stamp.into_bytes()));
         files.insert(
             entry.definition_record.clone(),
             Some(definition::line(entry.generator.as_ref().ok_or_else(invalid)?).into_bytes()),

@@ -2,7 +2,7 @@
 title: "Commands: people and identities"
 ---
 
-This page describes `keygen`, `identity`, `adduser`, `enroll`, `group` and `upload`, the subcommands that create identities and change who is declared.
+This page describes `keygen`, `identity`, `adduser`, `removeuser`, `enroll`, `group` and `upload`, the subcommands that create identities and change who is declared.
 What every subcommand shares is in [Command reference](../cli.md), and the model behind them in [Custody](../../concepts/custody.md).
 
 The commands work with either nix or `safix.toml`.
@@ -183,6 +183,46 @@ The hook runs after the commit, and whatever it writes is its own to stage.
 | `safix::unparsable`, `safix::policy_eval_after_scaffold` | The written file does not parse, or the policy could not be evaluated after it; nothing was committed |
 | `safix::hook_failed` | The hook exited non-zero, after the commit |
 
+## removeuser
+
+```text
+safix removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--yes]
+```
+
+Removes a person from literal declarations and reports the entries they could read.
+Run it from a clean checkout as someone else with access to the affected files.
+The command checks the login name, Git author name and, for a signed project, the signer name.
+It cannot tell whether you also hold a key under another name.
+It reports computed declarations that need a manual edit rather than guessing how to change them.
+
+### Options
+
+- `--successor` transfers held entries and required ownership to another declared reader.
+- `--discard-entries` deletes entries held only by that person instead of transferring them.
+- `--dry-run` shows the plan without publishing it.
+- `--yes` skips the ordinary confirmation, not a signed project's review.
+
+### What it writes
+
+The command commits the edited declarations, policy, affected encrypted files, records and approvals.
+A separate vault gets its own commit.
+The replacement list in `.safix/exposures.json` records the time of removal and a unique event identifier, using opaque entry identifiers for a vault.
+It stores no values or value digests.
+A write settles an exposure only when safix can compare the previous value in memory and the value changes.
+Concurrent edits to this record conflict in Git.
+Resolve them by keeping every outstanding replacement.
+
+### Exit status
+
+0 for a successful preview or publication.
+Success does not revoke a copy of an old value.
+Follow [After removing access](../../guides/after-removing-access.md) to finish the replacements.
+
+### Refusals
+
+`safix::removal_refused` names the unsafe transfer, ambiguous declaration or ownership problem to resolve.
+You cannot remove yourself, leave an entry unreadable or leave a signed project without an unrestricted signer.
+
 ## enroll
 
 ```text
@@ -325,6 +365,7 @@ None.
 ### What it writes
 
 The TOML file declaring the group or `safix/groups/<group>.nix`, and `.sops.yaml`, in one commit.
+If a reader loses access, the commit also records the affected values in `.safix/exposures.json`.
 
 ### Exit status
 

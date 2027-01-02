@@ -21,7 +21,7 @@ use crate::secret::Secret;
 use crate::signing::Merging;
 use crate::workspace::{DeclarationSource, beneath, declaration_source};
 use crate::{Error, Result, Workspace, age_audience, stamps};
-use document::{Entries, Layout};
+pub(crate) use document::{Entries, Layout};
 pub use driver::{drive, setup};
 pub(crate) use repository::{Index, Operation, Repo, index};
 use repository::{Scratch, Stages};
@@ -168,7 +168,7 @@ impl Versions {
 type Documents = BTreeMap<String, BTreeMap<String, Versions>>;
 pub(crate) type Files = BTreeMap<String, Option<Vec<u8>>>;
 
-fn layouts(placements: &Placements) -> Result<BTreeMap<String, Layout>> {
+pub(crate) fn layouts(placements: &Placements) -> Result<BTreeMap<String, Layout>> {
     let mut layouts = BTreeMap::new();
     for p in placements
         .0

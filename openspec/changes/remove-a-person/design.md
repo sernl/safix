@@ -16,6 +16,8 @@ It lists every value they could read, including the other values in a shared fil
 Entries the person holds need `--successor`, who must be able to decrypt the result, or an explicit `--discard-entries`.
 Refuse if the change would leave a value without a reader, a machine or service without a required owner, or a signed project without an unrestricted signer.
 Edit the declarations, regenerate the policy and rewrap in one commit, or change nothing.
+Stage edits in a private copy, compare the evaluated result against the intended changes, then publish through the recovery journal.
+Publish a separate vault first and update its pointer in the outer commit.
 If any declaration is computed or written in a shape the editor does not know, change nothing and list each place to edit by hand.
 In a signed project use the existing review for the roster, rules and documents.
 Removing yourself is refused; another person must be able to finish the work.
@@ -24,7 +26,9 @@ Removing yourself is refused; another person must be able to finish the work.
 
 Commit an exposure record with the removal: when it happened and which entries were readable.
 It holds no value and no digest of one, and uses opaque names in a vault.
-An entry is settled only when it is written again after the removal.
+A write settles the removal only when safix can compare the previous value in memory and the new value differs.
+The versioned stamp records the removal identifier, so a replacement on another branch cannot settle a later loss.
+Concurrent changes to the exposure list conflict in Git rather than silently dropping an event.
 For a credential at a service it is settled only once the previous one is retired, because until then the removed person's copy still works.
 `check` fails while entries are open and names them; `list` marks them.
 `safix rotate --exposed [--yes]` replaces all that a generator can make and lists the rest with the command for each.

@@ -283,6 +283,8 @@ pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free
 pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
+pub(crate) const EXPOSED: Flag = Flag::switch("--exposed");
+pub(crate) const ACCEPT_EXPOSURE: Flag = Flag::switch("--accept-exposure");
 pub(crate) const RETIRE: Flag = Flag::switch("--retire");
 pub(crate) const PENDING: Flag = Flag::switch("--pending");
 pub(crate) const PREVIOUS: Flag = Flag::switch("--previous");
@@ -814,6 +816,18 @@ pub(crate) const ADDUSER: Grammar = Grammar {
     forms: &[form(&[HOST, YES], &[Kind::Free, Kind::Free])],
 };
 
+pub(crate) const SUCCESSOR: Flag = Flag::valued("--successor", Kind::User);
+pub(crate) const DISCARD_ENTRIES: Flag = Flag::switch("--discard-entries");
+pub(crate) const REMOVEUSER: Grammar = Grammar {
+    name: "removeuser",
+    form: "removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--yes]",
+    summary: "remove a person and list exposed values",
+    forms: &[
+        form(&[SUCCESSOR, DRY_RUN, YES], &[Kind::User]),
+        form(&[DISCARD_ENTRIES, DRY_RUN, YES], &[Kind::User]),
+    ],
+};
+
 /// `safix enroll`.
 pub(crate) const ENROLL: Grammar = Grammar {
     name: "enroll",
@@ -875,7 +889,9 @@ pub(crate) const ROTATE: Grammar = Grammar {
            rotate --retire [<user>] <name> | \
            rotate --abandon [<user>] <name> | \
            rotate --due [--yes] [--allow-disk-staging] [<user>] | \
-           rotate --due --dry-run [--json] [<user>]",
+           rotate --due --dry-run [--json] [<user>] | \
+           rotate --exposed [--yes] [--allow-disk-staging] | \
+           rotate --accept-exposure [<user>] <name> --reason <text>",
     summary: "mint a new value for an aged one",
     forms: &[
         leading(&[RETIRE], USER_ENTRY),
@@ -883,6 +899,8 @@ pub(crate) const ROTATE: Grammar = Grammar {
         leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
         leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
+        leading(&[EXPOSED, YES, ALLOW_DISK_STAGING], &[]),
+        form(&[ACCEPT_EXPOSURE, REASON], USER_ENTRY),
     ],
 };
 
@@ -1082,6 +1100,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &MIGRATE,
     &IDENTITY_VERB,
     &ADDUSER,
+    &REMOVEUSER,
     &ENROLL,
     &GROUP,
     &ROTATE,

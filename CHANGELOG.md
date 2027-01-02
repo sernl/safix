@@ -11,8 +11,13 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
-Use `safix add` to declare a secret and store or generate its first value in one command, in TOML or Nix.
-Run it without a name on a terminal for guided setup.
+### Added
+
+- `safix add` declares a secret and stores or generates its first value in TOML or Nix.
+  Run it without a name on a terminal for guided setup.
+- `safix removeuser` transfers or discards held entries and removes access in one reviewed change.
+  `check` and `list` show which values a former reader might still know, including after `group remove` or `fix`.
+  `safix rotate --exposed` replaces generated values and lists the rest.
 
 ## [0.10.1] — 2027-01-02
 

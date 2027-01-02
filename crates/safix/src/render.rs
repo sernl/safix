@@ -240,6 +240,9 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::DefinitionDrift { .. } => push_definition(out, finding, declared),
         Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
+        Finding::Exposed { user, name, remedy } => {
+            headline(out, &format!("{user} {name} is exposed. {remedy}"));
+        }
         Finding::RotationPending { user, name } => {
             headline(
                 out,

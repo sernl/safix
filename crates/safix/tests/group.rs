@@ -87,6 +87,17 @@ fn an_addition_is_one_line_and_the_policy_is_re_derived_beside_it() {
     run.says("safix fix");
 
     let declaration = fixture.read("safix/groups/oncall.nix");
+    harness::remove_written(
+        &declaration,
+        "carol",
+        "bob",
+        &format!(
+            "users.bob = {{ recipient = \"{}\"; }}; users.alice.recipient = \"{}\"; users.carol.recipient = \"{}\";",
+            fixture.bob,
+            fixture.alice,
+            fixture.new_recipient()
+        ),
+    );
     assert_eq!(
         declaration.lines().count(),
         ONCALL.lines().count() + 1,

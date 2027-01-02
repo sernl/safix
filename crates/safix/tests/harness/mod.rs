@@ -85,6 +85,51 @@ const END_OF_INPUT: u8 = 0x04;
 /// order.
 pub const SHARED_FILE: &str = "secrets/safix/shared/alice,bob/secrets.yaml";
 
+/// Feed an actual command's output to the native resolver and removal editor.
+pub fn remove_written(text: &str, name: &str, other: &str, extra: &str) {
+    let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
+        return;
+    };
+    let f = Fixture::new();
+    f.commit_as(other, "bob@example.com");
+    f.write("written.nix", text);
+    f.write(
+        "flake.nix",
+        &format!(
+            r#"{{
+  inputs.safix.url = "path:{source}";
+  outputs = {{ self, safix }}: {{
+    safix.lib = safix.lib.mkVault {{
+      root = self;
+      modules = [ ./written.nix {{ flake.safix = {{ {extra} }}; }} ];
+    }};
+  }};
+}}"#
+        ),
+    );
+    f.git(&["add", "--force", "flake.nix", "written.nix"]);
+    f.git(&["commit", "-qm", "declare"]);
+    assert!(
+        confined("nix")
+            .current_dir(&f.repo)
+            .args(["flake", "lock"])
+            .status()
+            .expect("lock")
+            .success()
+    );
+    f.git(&["add", "flake.lock"]);
+    f.git(&["commit", "-qm", "lock"]);
+    f.run_env(
+        &["removeuser", name, "--successor", other, "--yes"],
+        None,
+        &[("SAFIX_NIX", "nix"), ("USER", other)],
+    )
+    .expect_success("remove from generated declaration");
+    assert!(!f.read("written.nix").contains(&format!("users.{name} =")));
+    assert!(!f.read("written.nix").contains(&format!("\"{name}\"")));
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
 /// The built binary under test.
 pub fn safix() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
@@ -3381,7 +3426,7 @@ impl Fixture {
                 writeln!(terminal, "{answer}").unwrap();
             }
         } else if matches!(session, Session::Review) {
-            if drawn.wait_for("[y/N] ", 0) {
+            if drawn.wait_for_review() {
                 let from = drawn.len();
                 terminal.write_all(feed.as_bytes()).unwrap();
                 if drawn.wait_for("[y/N] ", from) {
@@ -4960,6 +5005,7 @@ fn acknowledged(arguments: &[&str]) -> Vec<String> {
         || (arguments.first() == Some(&"rotate")
             && !arguments.contains(&"--dry-run")
             && !arguments.contains(&"--retire")
+            && !arguments.contains(&"--accept-exposure")
             && !arguments.contains(&"--abandon"))
         || (arguments.first() == Some(&"upload") && arguments.contains(&"--to"));
     if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_none()
@@ -5934,8 +5980,17 @@ impl Drawn {
 
     /// Block until `text` has been drawn after the first `from` bytes, the
     /// run closes the terminal, or the deadline passes.
+    // A review can evaluate a real flake before it reaches the first prompt.
+    fn wait_for_review(&self) -> bool {
+        self.wait_until("[y/N] ", 0, std::time::Duration::from_secs(180))
+    }
+
     fn wait_for(&self, text: &str, from: usize) -> bool {
-        let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
+        self.wait_until(text, from, PICKER_DRAW_DEADLINE)
+    }
+
+    fn wait_until(&self, text: &str, from: usize, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
         let mut seen = self.seen.lock().unwrap();
         while !String::from_utf8_lossy(seen.get(from..).unwrap_or_default()).contains(text) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());

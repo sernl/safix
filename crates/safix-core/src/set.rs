@@ -196,6 +196,8 @@ pub fn run_committing(
     }
 
     let _publication = crate::add::publishing(workspace)?;
+    let exposures = crate::exposure::Record::load(workspace)?;
+    let replacement = exposures.replacement(workspace, placement, &value, progress)?;
     std::fs::rename(&candidate, &absolute).map_err(|cause| Error::FileUnwritable {
         path: absolute.display().to_string(),
         cause,
@@ -211,7 +213,7 @@ pub fn run_committing(
     if changed {
         // After the value is in place and before the commit that names both, so
         // the stamp and the value it dates land in one commit or in none.
-        stamps::touch(workspace, placement, stamps::now())?;
+        stamps::record(workspace, placement, stamps::now(), replacement)?;
         written.push(placement.stamp_record.clone());
     }
 

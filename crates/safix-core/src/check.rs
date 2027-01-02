@@ -356,6 +356,15 @@ pub enum Finding {
         /// The repository-relative path of the dependency's stamp record.
         record: String,
     },
+    /// A removed reader may still know this entry.
+    Exposed {
+        /// The holder who can replace it.
+        user: String,
+        /// The exposed entry.
+        name: String,
+        /// The replacement or retirement command.
+        remedy: String,
+    },
 
     /// A service change is pending and clients may be unable to authenticate.
     RotationPending {
@@ -2151,6 +2160,8 @@ fn entry_records(
     let mut stale_pairs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut dated: BTreeSet<String> = BTreeSet::new();
     let now = stamps::now();
+    let exposures = crate::exposure::Record::load(workspace)?;
+    let mut exposed = BTreeSet::new();
 
     for user in placements.users() {
         if only.is_some_and(|wanted| wanted != user) {
@@ -2158,6 +2169,14 @@ fn entry_records(
         }
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             let producer = placements.producer_of(user, name);
+            if exposures.open(workspace, placement)? && exposed.insert(&placement.stamp_record) {
+                let owner = placements.minted_by(user, name).unwrap_or(user);
+                findings.push(Finding::Exposed {
+                    user: owner.to_owned(),
+                    name: name.clone(),
+                    remedy: crate::exposure::remedy(workspace, owner, name, placement)?,
+                });
+            }
             if matches!(
                 crate::service_rotation::phase(workspace, placement)?,
                 Some(crate::service_rotation::Phase::Pending)
@@ -2329,7 +2348,7 @@ fn stale(
 /// each file again every time; caching here changes how often the bytes are
 /// read and nothing about the answers, because nothing in a report writes.
 #[derive(Debug, Default)]
-struct Documents {
+pub(crate) struct Documents {
     text: HashMap<String, Option<String>>,
     keys: HashMap<String, BTreeMap<String, KeyState>>,
 }
@@ -2362,7 +2381,12 @@ impl Documents {
         self.keys.get(file).ok_or(Error::SopsPipeMissing)
     }
 
-    fn has_value(&mut self, workspace: &Workspace, file: &str, key: &str) -> Result<bool> {
+    pub(crate) fn has_value(
+        &mut self,
+        workspace: &Workspace,
+        file: &str,
+        key: &str,
+    ) -> Result<bool> {
         if key.is_empty() {
             return Ok(crate::public::holds_a_value(
                 &workspace.vault_absolute(file)?,

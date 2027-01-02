@@ -47,6 +47,7 @@
           "file": { "type": "string" },
           "created": { "type": ["integer", "null"], "minimum": 0, "description": "Unix seconds of the first recorded write; null when unrecorded." },
           "updated": { "type": ["integer", "null"], "minimum": 0, "description": "Unix seconds of the latest recorded write; null when unrecorded." },
+          "exposed": { "const": true, "description": "The current value still needs replacement after a reader left." },
           "rotation": {
             "type": "object",
             "additionalProperties": false,
