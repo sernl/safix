@@ -9,7 +9,9 @@ VARIABLES online, installed, applied, copied, confirmed, elapsed, phase, bad, pe
 vars == <<online, installed, applied, copied, confirmed, elapsed, phase, bad, personal, unrelated>>
 Hosts == {1, 2}
 Eligible == ~personal \/ Fault = "personal"
-Ready == online = Hosts /\ applied = Hosts /\ installed = Hosts /\ copied
+\* An earlier boot can leave apparently complete but unusable evidence.
+OldBoot == confirmed = "oldBoot"
+Ready == online = Hosts /\ applied = Hosts /\ installed = Hosts /\ copied /\ ~OldBoot
 Init == /\ online \in SUBSET Hosts /\ installed = {} /\ applied = {}
         /\ copied = FALSE /\ confirmed = "none" /\ elapsed = FALSE
         /\ personal \in BOOLEAN /\ unrelated = FALSE
@@ -23,11 +25,16 @@ Drift == /\ phase = "idle"
                                        /\ applied' = applied \ {h}
                /\ confirmed' = IF confirmed = "none" THEN "none" ELSE "stale"
                /\ UNCHANGED <<elapsed, online, copied>>
+            \/ /\ confirmed = "current" /\ confirmed' = "oldBoot"
+               /\ UNCHANGED <<elapsed, online, copied, installed, applied>>
             \/ /\ copied' = FALSE /\ confirmed' = "none" /\ elapsed' = FALSE
                /\ UNCHANGED <<online, installed, applied>>
          /\ UNCHANGED <<phase, bad, personal, unrelated>>
 Reboot == /\ phase = "idle" /\ unrelated' = ~unrelated
           /\ UNCHANGED <<online, installed, applied, copied, phase, bad, personal, confirmed, elapsed>>
+Repair == /\ phase = "idle" /\ OldBoot /\ online = Hosts
+          /\ confirmed' = "stale"
+          /\ UNCHANGED <<online, installed, applied, copied, elapsed, phase, bad>>
 Copy == /\ phase = "idle" /\ ~copied /\ copied' = TRUE
         /\ UNCHANGED <<online, installed, applied, confirmed, elapsed, phase, bad>>
 Deploy == /\ phase = "idle" /\ copied
@@ -42,8 +49,10 @@ Confirm == /\ phase = "idle" /\ Ready /\ Eligible /\ confirmed # "current"
 Tick == /\ confirmed # "none" /\ elapsed' = TRUE
         /\ UNCHANGED <<online, installed, applied, copied, confirmed, phase, bad>>
 Observe == /\ phase = "idle" /\ Eligible /\ (elapsed \/ Fault = "early")
-           /\ (confirmed = "current" \/ (Fault = "digest" /\ confirmed = "stale"))
-           /\ (Ready \/ Fault = "stale") /\ phase' = "checked"
+           /\ \/ /\ (confirmed = "current" \/ (Fault = "digest" /\ confirmed = "stale"))
+                 /\ (Ready \/ Fault = "stale")
+              \/ /\ Fault = "receipt" /\ OldBoot /\ online = Hosts
+           /\ phase' = "checked"
            /\ UNCHANGED <<online, installed, applied, copied, confirmed, elapsed, bad>>
 Crash == /\ phase = "checked" /\ phase' = "idle"
          /\ UNCHANGED <<online, installed, applied, copied, confirmed, elapsed, bad>>
@@ -51,7 +60,7 @@ Revoke == /\ phase = "checked" /\ Fault # "stall" /\ phase' = "retired"
           /\ bad' = ~(Ready /\ elapsed /\ confirmed = "current" /\ ~personal)
           /\ UNCHANGED <<online, installed, applied, copied, confirmed, elapsed>>
 Done == /\ phase = "retired" /\ UNCHANGED vars
-Step == Copy \/ Deploy \/ Apply \/ Confirm \/ Tick \/ Observe \/ Revoke \/ Done
+Step == Copy \/ Deploy \/ Apply \/ Repair \/ Confirm \/ Tick \/ Observe \/ Revoke \/ Done
 Advance == Step /\ UNCHANGED <<personal, unrelated>>
 Next == Drift \/ Reboot \/ (Crash /\ UNCHANGED <<personal, unrelated>>) \/ Advance
 Spec == Init /\ [][Next]_vars /\ WF_vars(Advance) /\ WF_vars(Observe /\ Advance) /\ WF_vars(Revoke /\ Advance)

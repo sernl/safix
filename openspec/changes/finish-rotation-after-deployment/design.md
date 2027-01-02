@@ -64,7 +64,9 @@ The checkout records a confirmation only after the last required action succeeds
 Only a break in continuous installation of the document or its unit results invalidates the wait.
 An outage blocks retirement without discarding the last confirmation.
 Unrelated updates preserve it, but a reboot that loses evidence restarts the wait.
-The model represents continuity by a current or stale observation and tests two additional faults: ignoring personal stores and comparing digests alone.
+A successful startup can preserve a standalone installation, but a skipped, failed or interrupted startup cannot.
+The model keeps a distinct state for the old receipt until a repair and tests the mistake of trusting that receipt.
+Other faulty variants ignore personal stores or compare digests alone.
 After waiting, read the stores and machines again, including on a retry after committing authorization.
 A crash drops observations but not the confirmation or service state.
 If only the new credential works after authorization, finish the existing transaction instead of revoking again.

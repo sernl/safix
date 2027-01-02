@@ -69,6 +69,13 @@ Safix SHALL wait from the last confirmation and commit the machine names, contin
 - **THEN** retirement is refused and the machine is named
 - **AND** an unchanged continuous installation identifier on retry preserves the waiting period
 
+#### Scenario: No successful installation in this boot
+
+- **WHEN** a confirmed machine misses startup installation or the last attempt fails or is interrupted
+- **THEN** safix names the machine and reason without calling the retirement script
+- **AND** a later repair requires fresh confirmation and a new waiting period
+
+
 #### Scenario: A machine rolls back
 
 - **WHEN** one machine returns to an earlier generation after confirming
