@@ -62,6 +62,7 @@ if [ -r /run/safix-for-initrd/unlock ]; then
     sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
     exec cat /run/safix-for-initrd/unlock
 fi
+echo 'safix: requesting the disk recovery passphrase' >/dev/console
 exec /lib/cryptsetup/askpass 'Unlock safixroot: ' 2>/dev/console
 SH
     chmod 755 /lib/cryptsetup/scripts/safix-test
@@ -156,6 +157,26 @@ failed_update() {
 }
 
 case $1 in
+reseal)
+    cd /root/repo
+    cred=/etc/safix/early.cred
+    replacement=$(safix host seal-initrd "$cred" --generate --replace)
+    test -s "$cred.previous"
+    safix host status --json | python3 -c 'import json, sys; assert not json.load(sys.stdin)["boot"]["identityReady"]'
+    python3 - "$replacement" <<'PY'
+import pathlib, re, sys
+declaration = pathlib.Path('safix.toml')
+old = declaration.read_text()
+text, n = re.subn(r'(\[users\.early\]\nrecipient = ")age1[0-9a-z]+"', r'\g<1>' + sys.argv[1] + '"', old)
+assert n == 1 and old != text
+declaration.write_text(text)
+PY
+    safix fix --yes
+    safix bundle web --output /root/resealed
+    safix host update --from /root/resealed
+    check_status current
+    select_kernel "$(uname -r)"
+    ;;
 prepare) prepare "${2:-false}" ;;
 upgrade) upgrade ;;
 rotate) rotate ;;

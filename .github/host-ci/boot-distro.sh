@@ -10,11 +10,11 @@ work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
 if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
     sudo swapoff -a
-    cp .github/host-ci/{guest,luks}.sh "$work/"
+    cp .github/host-ci/{guest,luks,recover}.sh "$work/"
     tpm=$(nix build --impure --no-link --print-out-paths --expr \
         '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.swtpm' | grep -v -- '-man$')
     state=$(mktemp -d /dev/shm/safix-tpm.XXXXXX)
-    "$tpm/bin/swtpm" socket --tpm2 --tpmstate "dir=$state" --ctrl "type=unixio,path=$state/sock" --daemon
+    "$tpm/bin/swtpm" socket --tpm2 --tpmstate "dir=$state" --ctrl "type=unixio,path=$state/sock" --daemon --terminate
     qemu-img create -f qcow2 "$work/root.qcow2" 10G
     extra_drives=(
         -drive file=root.qcow2,format=qcow2,if=virtio
@@ -110,23 +110,14 @@ debian)
     remote install safix /usr/local/bin/
     ;;
 esac
-step() { remote bash distro-guest.sh "$@"; }
 if [[ $1 == debian || $1 == fedora || $1 == alpine ]]; then
     fetch_test "$1"
 fi
 if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
     scp "${options[@]}" -P 2222 guest.sh luks.sh tester@127.0.0.1:
     remote install safix sops /usr/local/bin/
-    remote bash luks.sh prepare
-    reboot_guest
-    remote bash luks.sh verify first inspect
-    for action in upgrade rotate rollback missing damaged; do
-        remote bash luks.sh "$action"
-        reboot_guest
-        slot=first
-        if [[ $action == rotate ]]; then slot=rotated; fi
-        remote bash luks.sh verify "$slot"
-    done
+    source ./recover.sh
+    encrypted_root
     exit 0
 fi
 step prepare
