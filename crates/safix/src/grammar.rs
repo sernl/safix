@@ -964,6 +964,29 @@ pub(crate) const DEPLOY: Grammar = Grammar {
         ),
     ],
 };
+macro_rules! setup {
+    ($($flag:expr),*) => {
+        form(
+            &[
+                $($flag,)*
+                YES,
+                FROM,
+                TRUSTED_ROSTER,
+                GENERATE_KEY,
+                DISK_STORE,
+                ROTATE_REPO,
+                HOST_NOTIFY,
+                Flag::valued("--fetch", Kind::Free),
+                Flag::valued("--every", Kind::Free),
+                Flag::valued("--max-age", Kind::Free),
+                Flag::valued("--credential-file", Kind::Path),
+                ALLOW_DISK_STAGING,
+            ],
+            &[Kind::Words(&["setup"]), Kind::Machine],
+        )
+    };
+}
+
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
@@ -983,28 +1006,9 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         ),
         form(&[FROM], &[Kind::Words(&["verify-initrd"]), Kind::Path]),
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
-        form(
-            &[
-                USER_SCOPE,
-                MACHINE,
-                YES,
-                FROM,
-                TRUSTED_ROSTER,
-                GENERATE_KEY,
-                INITRD_KEY,
-                SEALED_INITRD_KEY,
-                ACCEPT_KEY,
-                DISK_STORE,
-                ROTATE_REPO,
-                HOST_NOTIFY,
-                Flag::valued("--fetch", Kind::Free),
-                Flag::valued("--every", Kind::Free),
-                Flag::valued("--max-age", Kind::Free),
-                Flag::valued("--credential-file", Kind::Path),
-                ALLOW_DISK_STAGING,
-            ],
-            &[Kind::Words(&["setup"]), Kind::Machine],
-        ),
+        setup!(USER_SCOPE, MACHINE),
+        setup!(INITRD_KEY, ACCEPT_KEY),
+        setup!(SEALED_INITRD_KEY),
         form(
             &[USER_SCOPE, FROM, MACHINE],
             &[Kind::Words(&["update"]), Kind::Machine],

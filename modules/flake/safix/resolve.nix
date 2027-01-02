@@ -2875,16 +2875,18 @@ let
             name = host.installer.initrdIdentity or null;
             key = bootKeys.${machine};
           in
-          lib.optional (
-            name != null
-            && (
-              name == machine
-              || key == null
-              || key == host.recipient
-              || !(lib.hasPrefix "age1" key)
-              || lib.count (other: key == other) (lib.attrValues bootKeys) > 1
+          lib.optional
+            (
+              name != null
+              && (
+                name == machine
+                || key == null
+                || key == host.recipient
+                || !(lib.hasPrefix "age1" key)
+                || lib.count (other: key == other) (lib.attrValues bootKeys) > 1
+              )
             )
-          ) "flake.safix.machines.${machine}.installer.initrdIdentity must name a separate subject with a dedicated age recipient"
+            "flake.safix.machines.${machine}.installer.initrdIdentity must name a separate subject with a dedicated age recipient"
         ) r.machines
       );
 
