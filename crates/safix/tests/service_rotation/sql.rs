@@ -520,6 +520,7 @@ fn refuse_plugin(root: &Path, port: u16) {
 
 fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
     let mut probe = admin(root, pg, port);
+    probe.stdout(Stdio::piped());
     if pg {
         probe.args(["-qAtc", "SELECT query FROM pg_stat_activity WHERE usename='carol' AND wait_event_type='Lock' AND state='active';"]);
     } else {
