@@ -215,7 +215,14 @@ fn exercise(pg: bool) {
         .port();
     let _server = start(&root, pg, port);
     if pg {
-        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../modules/flake/checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml")).unwrap();
+        let path = std::env::var_os("SAFIX_TEST_ROTATION_GUIDE").unwrap_or_else(|| {
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../modules/flake/checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml"
+            )
+            .into()
+        });
+        let guide = std::fs::read_to_string(path).unwrap();
         let mut api = Api::new(false);
         let declaration = guide.split_once("type = ").unwrap().1;
         let config = format!("type = {declaration}")

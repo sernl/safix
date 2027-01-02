@@ -1,0 +1,51 @@
+## MODIFIED Requirements
+
+### Requirement: An existing generated credential can name a service
+
+Both resolvers SHALL accept service rotation on random values, commands and typed key pairs.
+Scripts SHALL require verify and change except that a network command SHALL require retire and MAY omit change.
+Typed services SHALL exclude script fields.
+Signed rules and definitions SHALL cover options and authority names, not authority values or shipped code.
+Rotation SHALL refuse an identical candidate or a missing current credential without create.
+
+#### Scenario: A pair awaits verification
+
+- **WHEN** a key pair is prepared
+- **THEN** the version 2 record protects both parts and the public file changes only at promotion
+- **AND** existing single-part records remain version 1
+
+### Requirement: Scripts receive private files
+
+Scripts SHALL run in the generator sandbox on Linux and macOS with and without Nix, with network by grant only.
+Scripts SHALL receive old and new credentials, named further parts and declared authorities as private read-once files, never in arguments, environment values, diagnostics or plaintext disk files.
+A first creation SHALL omit the old files.
+An authority SHALL be readable, distinct from the credential and free of unfinished rotation.
+
+#### Scenario: An administrator changes password
+
+- **WHEN** an authority value changes
+- **THEN** it is available on the next rotation without invalidating the dependent credential
+
+### Requirement: Verification decides whether to promote or retire
+
+Verification SHALL report old, both or new, or none only for a first credential.
+After committing the candidate, rotation SHALL change only on old or create only on none.
+It SHALL promote on new for first creation or single replacement and on both for overlap.
+Only explicit retirement SHALL authorize revocation, and only verified new SHALL discard the previous credential.
+
+#### Scenario: First reply lost
+
+- **WHEN** verification accepts the committed first candidate on retry
+- **THEN** rotation promotes it without repeating creation
+
+## ADDED Requirements
+
+### Requirement: Built-in services need no operator scripts
+
+Safix SHALL support existing PostgreSQL and MariaDB accounts singly or in alternating pairs, requiring certificate verification outside local connections.
+Experimental GitHub deploy key rotation SHALL use a token or App, compare the keys across every page and remove the old key only on retirement.
+
+#### Scenario: The key list is unavailable
+
+- **WHEN** a rate limit prevents reading the next page
+- **THEN** no key is installed or removed on that evidence

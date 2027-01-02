@@ -351,6 +351,30 @@
             '';
       }
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # Keep the database servers out of every other integration check.
+        safix-service-rotation = craneLib.cargoTest (
+          withArtifacts
+          // {
+            cargoTestExtraArgs = "--test service_rotation -- --ignored --test-threads=1";
+            nativeBuildInputs = [
+              (pkgs.python3.withPackages (p: [
+                p.psycopg2
+                p.pymysql
+              ]))
+              pkgs.postgresql
+              pkgs.mariadb
+              pkgs.openssl
+            ]
+            ++ integration.backends;
+            env = integration.suiteEnv // {
+              SAFIX_TEST_ROTATION_GUIDE = "${./checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml}";
+            };
+            preCheck = ''
+              export HOME="$PWD"
+            '';
+          }
+        );
+
         # The search path the packaged command hands its children: the
         # operator's entries, then the packaged card plugin, last. The wrapper is
         # copied with its `exec` target replaced by `env`, so what is read is the
