@@ -11,6 +11,7 @@ let
   original = /. + builtins.getEnv "SAFIX_ORIGINAL";
   later = /. + builtins.getEnv "SAFIX_LATER";
   meanwhile = /. + builtins.getEnv "SAFIX_MEANWHILE";
+  closure = /. + builtins.getEnv "SAFIX_CLOSURE";
 in
 pkgs.testers.runNixOSTest {
   name = "safix-service-updates";
@@ -52,7 +53,8 @@ pkgs.testers.runNixOSTest {
             verify(name, "${rotated}")
         machine.succeed("test -s /run/safix/env", timeout=10)
 
-    def boot_without_writes(channel):
+    def boot_without_writes(channel, switching=False):
+        installer = "/run/booted-system/etc/safix-test-install" if switching else "/etc/safix-test-install"
         for mode in ("readonly", "full"):
             machine.succeed(f"""unshare --mount sh -eu <<'EOF'
     state=/var/lib/safix
@@ -64,14 +66,24 @@ pkgs.testers.runNixOSTest {
         mkfs.ext4 -qF -d $state /tmp/state.img
         mount -o loop,nodelalloc /tmp/state.img $state
         chmod 700 $state
+        if test {switching} = True; then
+            inactive=$((1 - $(jq -r .slot $state/managed.json)))
+            mv "$state/managed-$inactive" "$state/occupied"
+        fi
         dd if=/dev/zero of=$state/fill bs=4096 count=8192 status=none || :
     fi
     if dd if=/dev/zero of=$state/probe bs=4096 count=1 conv=fsync status=none; then exit 1; fi
     unlink /run/safix
-    /etc/safix-test-install
+    {installer} 2>/run/installer-log || {{ cat /run/installer-log >&2; exit 1; }}
     test -s /run/safix/token
     EOF""", timeout=45)
-            if channel:
+            if switching:
+                machine.succeed("grep -F 'cannot record selection' /run/installer-log", timeout=10)
+                machine.succeed("safix host status --json | jq -e '.installation == null'", timeout=10)
+                machine.fail("safix host update --from ${rotated}", timeout=20)
+                verify("token", "${rotated}")
+                verify("later", "${closure}")
+            elif channel:
                 installed()
             else:
                 verify("token", "${original}")
@@ -83,6 +95,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("chmod 600 /etc/safix-ci.key; systemctl reset-failed", timeout=10)
     machine.succeed("/run/booted-system/specialisation/earlier/bin/switch-to-configuration test >&2", timeout=90)
     machine.succeed("safix host update --from ${rotated}", timeout=45)
+    boot_without_writes(True, switching=True)
     machine.succeed("/run/booted-system/bin/switch-to-configuration test >&2", timeout=90)
     installed()
     machine.execute("poweroff", check_return=False, check_output=False, timeout=20)

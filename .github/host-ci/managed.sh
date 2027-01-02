@@ -78,6 +78,8 @@ if [[ ${SAFIX_VM:-} == yes ]]; then
     git commit -qam 'change the approved plan independently of the rotation'
     approve sign --machine web
     snapshot
+    export SAFIX_CLOSURE=$work/closure
+    safix bundle web --output "$SAFIX_CLOSURE"
     export SAFIX_LATER=$work/later SAFIX_BACK=$work/back SAFIX_MEANWHILE=$work/meanwhile
     cp -R ../rotation/secrets/. secrets/
     cp -R ../rotation/state/. state/
