@@ -1370,9 +1370,7 @@ pub(super) fn onepassword_unavailable(program: &str) -> String {
         \n\
         safix reaches the service only through its own command, under whatever\n\
         session the operator already established; it speaks no 1Password protocol\n\
-        and signs nothing in. No check of this repository runs the real command\n\
-        either — the package is unfree, there is no self-hostable server, and every\n\
-        authentication path needs the network. Install it, or point safix at the one\n\
+        and signs nothing in. Install it, or point safix at the one\
         you have:\n\
         \n\
         \x20   SAFIX_OP=/path/to/op safix sync 1password"

@@ -343,12 +343,31 @@ The preflight is that the store exists, and a locked or refusing agent is report
 Nothing beyond the shared four.
 Nothing here initialises a store or manages its recipients, because a store's own recipient file is its audience declaration.
 
+### Installing the password manager clients
+
+The standalone binary and the Nix module both run the client on your PATH, with the same account, options and limits.
+Install the client for the target you use before running a timer or a command.
+
+| System | Bitwarden (`bw`) | 1Password (`op`) |
+|---|---|---|
+| Debian | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's Debian repository |
+| Fedora | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's RPM repository |
+| Alpine | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's Alpine repository on x86_64 |
+| Homebrew | `bitwarden-cli` | `1password-cli` |
+| Nixpkgs | `bitwarden-cli` | `_1password-cli` |
+
+Follow the [Bitwarden CLI installation instructions](https://bitwarden.com/help/cli/) for a supported Node.js version or a standalone archive.
+Follow [1Password's installation instructions](https://www.1password.dev/cli/get-started/) to configure the signing key and repository.
+Check `bw --version` or `op --version` as the account that runs safix.
+
 ### bitwarden
 
 #### What it addresses
 
 An item the signed-in user can see, by folder and name.
 Use a unique name within the folder across personal and organization items.
+For each selected mapping safix asks the client to search by name, then checks the exact name and folder.
+The search returns the whole item, so an unchanged mapping needs no second read.
 The folder belongs to the user, not the organization.
 safix does not create organizations, grant collection access or select a collection for a new item.
 For a shared credential, create the item in the intended collection first and check that you can edit it.
