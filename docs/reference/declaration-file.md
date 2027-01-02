@@ -464,7 +464,7 @@ A setting marked "once mapped" is needed as soon as the target has a mapping, a 
 | `[keepassxc]` | `database`, once mapped; (`group`), (`key_file`), (`yubikey = { slot = …, serial = … }`, whose `serial` may be left out) | `path` | [KeePassXC, pass, Bitwarden and 1Password](../guides/syncing-password-managers.md#in-safixtoml) |
 | `[pass]` | (`store`) | `path` | the same |
 | `[bitwarden]` | (`server`) | `item`, (`folder`) | the same |
-| `[onepassword]` | (`account`) | `vault`, `item` | the same |
+| `[onepassword]` | (`account`) | `vault`, `item`, (`replaces_passkey`, false by default) | the same |
 | `[secret-service]` | none | `attributes = { … }`, (`label`) | [Secret Service](../guides/secret-service.md#declare-a-mapping) |
 | `[lastpass]` | none | `name` | [LastPass](../guides/lastpass.md#a-mapping) |
 | `[protonpass]` | none | `vault`, `title` | [Proton Pass](../guides/proton-pass.md#a-mapping) |

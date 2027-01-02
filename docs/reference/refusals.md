@@ -322,9 +322,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::bitwarden_unavailable` | The vault's client could not be run | Install it, or point safix at the one you have with `SAFIX_BW` |
 | `safix::bitwarden_locked` | The client is locked with no terminal to ask on, or is not logged in at all | Unlock the client, or log in yourself; safix unlocks a vault and never logs one in |
-| `safix::bitwarden_command_failed` | The client refused over one item | It prints the arguments it ran, which carry no value, and the client's own output |
+| `safix::bitwarden_command_failed` | The client refused an operation or an item changed | Run `bw status` and `safix audit bitwarden` before retrying |
 | `safix::bitwarden_server_mismatch` | The declared server is not the one the unlocked client reports reaching | Point the client at the declared server, or declare the one it reaches; the refusal precedes every read |
-| `safix::bitwarden_stale` | The client could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
+| `safix::bitwarden_stale` | The client could not refresh its local copy | Check the connection and run `bw sync` before comparing the vault |
 | `safix::bitwarden_item_ambiguous` | One declared address matches more than one item | Rename one of the items, or move it to another folder, so the address names exactly one |
 | `safix::bitwarden_item_absent` | A pulling mapping's vault holds no item at its address | Create the item, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::bitwarden_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |
@@ -334,8 +334,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::onepassword_unavailable` | The service's own command could not be run | Install it, or point safix at the one you have with `SAFIX_OP` |
-| `safix::onepassword_signed_out` | The command would not answer for the account | The session is yours: a service-account token in `OP_SERVICE_ACCOUNT_TOKEN`, or a session your own sign-in established; the command's own message is carried |
-| `safix::onepassword_command_failed` | The command refused over one item | It prints the arguments it ran, which carry no value or field, and the command's own output; the rest of the run went on |
+| `safix::onepassword_signed_out` | The command would not answer for the account | Check `op whoami`, unlock the desktop app or refresh the service account token |
+| `safix::onepassword_command_failed` | A command failed or the item changed | Check `op service-account ratelimit` for the reset time if limited, then run `safix audit 1password` before retrying |
+| `safix::onepassword_passkey_risk` | A JSON edit could remove a Login's passkey | Use a dedicated item without a passkey or accept the risk for that mapping with `onepassword.replaces_passkey = true` (Nix: `onepassword.replacesPasskey = true`) |
 | `safix::onepassword_item_absent` | A pulling mapping's vault holds no item under its title | Create the item, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_vault_absent` | This session cannot see a vault by the declared name | Grant the session that vault or name one it already has; a service account cannot reach a built-in vault at all |

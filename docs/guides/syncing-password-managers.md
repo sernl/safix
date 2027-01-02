@@ -347,7 +347,12 @@ Nothing here initialises a store or manages its recipients, because a store's ow
 
 #### What it addresses
 
-An item in a personal vault, by an optional folder and the item's own name rather than by the store's item id, because an opaque identifier is not a reviewable declaration.
+An item the signed-in user can see, by folder and name.
+Use a unique name within the folder across personal and organization items.
+The folder belongs to the user, not the organization.
+safix does not create organizations, grant collection access or select a collection for a new item.
+For a shared credential, create the item in the intended collection first and check that you can edit it.
+An inaccessible collection can look empty.
 
 #### How it is declared
 
@@ -364,13 +369,17 @@ The last agreement lives in a hidden custom field on the item.
 
 #### How it unlocks
 
-By prompting once for the master password, which travels the child's standard input.
-The session key it returns travels to every later child in that child's environment and nowhere else.
+Run `bw login` yourself and complete any two-step challenge.
+Check `bw status`, then run `safix audit bitwarden`.
+If the client is locked, safix asks once on your terminal and locks it again when done.
+It sends the password on standard input and passes the resulting session key to `bw` through `BW_SESSION`.
+An expired session needs a fresh unlock.
 
-That is the one place a value-bearing environment variable is accepted.
-An argument vector is world-readable through `/proc`, where an environment variable is readable by the same account alone.
-
-No master password and no mapped value is in an argument vector or an environment on any invocation, safix never logs a vault in, and an unauthenticated client is reported as locked.
+For a short-lived job, provide an already unlocked session to that job alone.
+Use the same account and private client directory that you used to sign in.
+An API key alone does not unlock the vault.
+If a timer or CI runner cannot obtain a fresh session without saving a password, run interactively instead.
+Never use `--session` or put a master password in the job environment.
 
 #### What it refuses
 
@@ -381,6 +390,9 @@ A declared server differing from the one the unlocked session reached.
 A failed pre-read synchronisation, since a stale local copy would be compared as though it were the vault.
 
 An absent item under a mode that needs one.
+
+If another client changed the revision after the read, review `safix audit bitwarden` before retrying.
+The last refresh and the edit are separate requests, not a server lock.
 
 ### 1password
 
@@ -402,15 +414,35 @@ All four fields, including a field sourced from another entry, because the whole
 safix never spells a `field=value` argument word, since this store's own documentation records that such assignments are logged in shell history.
 
 An edit is a round-trip rather than a template: a write starts from the item's own JSON, replaces only the declared fields, the value and the memory, and writes the whole object back.
+That does **not** protect passkeys.
+[1Password warns](https://developer.1password.com/docs/cli/reference/management-commands/item/) that a JSON template edit overwrites a passkey, which may not appear in the JSON at all.
+Use a dedicated Login and never add a passkey to it.
+safix marks new items with the custom field `safix-created` set to `yes`.
+The marker cannot detect a passkey added later.
+
+Run `safix audit 1password` first.
+An edit to an unmarked Login stops before either side changes, including a two-way import that would record agreement.
+Reading, creating, and leaving an unchanged Login alone do not require consent.
+Only if you accept possible loss for the specific mapping, set `onepassword.replaces_passkey = true` inside its TOML mapping table, or `onepassword.replacesPasskey = true;` in its Nix mapping.
+For an inline TOML table, add `replaces_passkey = true` inside the existing `onepassword = { … }`.
+If a passkey disappears, [restore the previous item version](https://support.1password.com/item-history/).
 
 #### How it unlocks
 
-By inheriting a session the operator already established, or a service-account token, from safix's own environment.
+Enable CLI integration in the desktop app or use `op signin`, then check `op whoami`.
+Approve the desktop prompt before proceeding.
+For a timer or CI, inject `OP_SERVICE_ACCOUNT_TOKEN` from the job's credential provider only for this command.
+Grant read access to the named vault, plus write access for any mode that can edit it.
+Use a separate vault, not the built-in Private vault in the interactive example.
+Do not put the token in a declaration, shell history, or an environment file.
+If limited, run `op service-account ratelimit` and wait until the reported reset.
+After an interrupted or unconfirmed write, audit before retrying: the server may have accepted it.
+The client checks a returned version before editing but cannot lock out a later concurrent change.
 
 safix runs no sign-in of its own and passes no session token in an argument vector.
 A signed-out run is refused before any mapping's safix side has been decrypted.
 
-With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, `op` talks to a 1Password Connect server, where 1Password documents no command that writes an item.
+With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, safix treats 1Password Connect as read-only.
 There `safix sync 1password` serves `1password-to-safix` alone and refuses every other chosen mapping with `safix::manager_mode_refused` before it runs `op`; `safix audit 1password` compares every mode, and neither reports items no mapping declares.
 This was tested against a stand-in and not observed against a Connect server.
 

@@ -3,7 +3,7 @@
 ## Context
 
 `bitwarden` runs with the real client against Vaultwarden, never against Bitwarden's own server.
-`1password` has only run against an imitation of `op`, written from its published reference.
+Authenticated 1Password operations have only run against an imitation; the real client has answered help and signed-out probes.
 Both are therefore marked experimental.
 
 ## Decisions
@@ -15,14 +15,25 @@ Run both targets through the shared cases of `prove-supported-stores`, and add w
 - Bitwarden: personal and organization items, collections, folders, two-step login, a locked vault, an expired session and a change made in another client since the last refresh.
 - 1Password: several vaults, a service account, the signed-in desktop app, an item changed since it was read, archived items, Connect, and the request limits.
 
-Count the requests each run makes and keep them low, because service accounts have hourly and daily limits.
-Report a reached limit as such, name when to retry, and leave nothing half-written.
+Measure the service account's daily request delta around the run.
+Report a reached limit, point to the client's reset time and audit before retrying an unconfirmed write.
+Read-back and revision checks are not a distributed transaction.
+
+### Existing Logins
+
+1Password warns that JSON edits can remove passkeys, even if the JSON includes every member the client returned.
+Mark new Logins with a custom field so that tags remain user data.
+Refuse an edit of an unmarked Login before either side changes unless that mapping accepts the risk.
+This includes two-way imports that write agreement back to the item.
 
 ### Prove it against the real service
 
 Keep the offline checks for every push: the real `bw` against Vaultwarden, and for 1Password an imitation corrected from recorded answers of the real `op`.
 Add one workflow that runs the cases against Bitwarden's cloud and 1Password.
-It starts only by hand or before a release, on `main` and release branches, from a protected GitHub environment that holds the test credentials.
+It starts only by hand on `main` or `release-*`, with matching branch-only rules on the protected GitHub environment.
+The owner reviews the exact commit and service before granting a disposable runner access.
+Only the protected unlock step receives the disposable Bitwarden password in its environment and pipes it to the client.
+This exception does not apply to safix.
 Pull requests and other branches cannot reach it.
 
 Use accounts that exist only for testing: a Bitwarden account, and a 1Password service account limited to one test vault.

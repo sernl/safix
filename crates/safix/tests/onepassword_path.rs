@@ -1,24 +1,8 @@
 //! `safix sync 1password` and `safix audit 1password`, driven against a
 //! stand-in command and the real everything else.
 //!
-//! sops, age and git are real here as everywhere in this suite; the 1Password
-//! command is the stand-in `tests/support/op-stub.rs` models. Every other stub in
-//! this suite could in principle be replaced by a check that runs the real tool
-//! in a sandbox — `store_cli.rs` is exactly that for `keepassxc-cli`. This one
-//! cannot, permanently: `_1password-cli` at this flake's pin is unfree, so naming
-//! it from a check, a package or a devshell makes evaluation fail for every
-//! consumer who has not allowed unfree packages; there is no self-hostable
-//! 1Password server to point a sandboxed node at; and every authentication path
-//! needs the network, which no `nix build` and no hermetic VM node has. Each
-//! ground alone is sufficient and none of them expires.
-//!
-//! `harness::refuse_a_real_onepassword` is the structural guard, and it is why
-//! every run below goes through [`Fixture::onepassword_env`]: a run whose
-//! override does not name the stand-in, whose service-account token is not the
-//! fixture's own fake, or which names an account through `OP_ACCOUNT`, fails
-//! before a process is spawned. A machine that develops this suite plausibly
-//! holds a real, signed-in `op` and the operator's own vaults, and there is no
-//! undo for a value overwritten there.
+//! Offline cases use the recording client and the harness's fixture guard.
+//! Only the ignored live contract accepts the protected job's client and vault.
 //!
 //! # What each fixture is
 //!

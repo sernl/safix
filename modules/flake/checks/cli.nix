@@ -1236,10 +1236,8 @@
           mode "safix-onepassword-multiline" "onepassword_path"
             "a_multi_line_value_crosses_whole";
 
-        # A passkey, a one-time-password field and a section no declaration names
-        # are byte-identical after a push rewrote the value. Reddened by
-        # assembling the edit's payload from a template instead of from the item's
-        # own JSON, which is the published danger the round trip removes.
+        # Only members returned by the client can be round-tripped.
+        # An unacknowledged Login edit must stop before op receives JSON.
         checks.safix-onepassword-round-trip =
           mode "safix-onepassword-round-trip" "onepassword_path"
             "an_edit_preserves_what_the_declaration_does_not_name";

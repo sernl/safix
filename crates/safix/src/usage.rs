@@ -855,22 +855,19 @@ exists only because its command cannot write a custom field. An unreadable or
 unrecognised recorded state is treated as absent, which converts the mapping to
 bootstrap semantics rather than to a refusal.
 
-A write onto an existing item begins from that item's own current content and
-replaces only the value, the declared fields and the recorded state; safix never
-constructs an item from a template. 1Password's documentation carries an explicit
-danger that a template-assembled edit loses the passkeys on an item, and safix
-cannot reach that outcome \u{2014} so no refusal about passkey-bearing items exists,
-and an ordinary login item carrying one stays mappable.
+JSON edits can remove a passkey. Use a dedicated Login without one. Never add a
+passkey to an item marked safix-created. Editing another Login, even to record
+two-way agreement, requires onepassword.replaces_passkey = true in that mapping
+(Nix: onepassword.replacesPasskey = true). Run safix audit 1password first.
+If an edit removes a passkey, restore a previous version from item history.
 
 A failure against the service refuses its own mapping and does not end the run:
 every declared mapping still appears in the report, and the run exits non-zero.
 Items in a declared vault that no mapping declares are reported as information
 and never removed.
 
-No check of this repository runs the real command, and that absence is permanent:
-the package is unfree, there is no self-hostable server to point a sandboxed node
-at, and every authentication path needs the network. SAFIX_OP points safix at the
-command to run.
+Offline checks use an imitation. The protected service test uses the real client.
+SAFIX_OP points safix at the command to run.
 
 \u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
 A mapping names a keyring item by its attributes and declares one of

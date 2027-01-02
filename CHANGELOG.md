@@ -11,6 +11,14 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+### Changed
+
+- Experimental 1Password sync now refuses edits to unmarked Logins unless the mapping accepts possible passkey loss.
+  Earlier help incorrectly promised that a JSON edit preserved passkeys.
+  Prefer a dedicated item without a passkey.
+- Bitwarden and 1Password check the client's revision before an edit and read back writes.
+  If a write cannot be confirmed, audit the store before retrying.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

@@ -23,16 +23,8 @@
 # companion exists only because `keepassxc-cli` cannot write a custom attribute
 # on any verb; `op` can.
 #
-# No check of this repository drives a real `op`, and that absence is permanent
-# rather than deferred. Three grounds, each sufficient on its own: `_1password-cli`
-# at this flake's pin is unfree, so naming it from a check, a package or a
-# devshell makes evaluation fail for every consumer who has not allowed unfree
-# packages; there is no self-hostable 1Password server to point a sandboxed node
-# at; and every authentication path needs the network, which no `nix build` and
-# no hermetic VM node has. None of the three is a condition that may later be
-# satisfied. The claim is written here, in the transport's own header, and in the
-# `onepassword-sync` specification, because an unstated absence is a claim
-# nobody decided to stop making.
+# Keep the unfree client and authenticated network access out of flake checks.
+# Only the protected service job needs both.
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
