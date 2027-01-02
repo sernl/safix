@@ -57,7 +57,9 @@ impl Settings {
             || local.secrets_mount_point != reviewed.secrets_mount_point
             || local.symlink_path != reviewed.symlink_path
         {
-            return Err(invalid());
+            return Err(crate::host::fail(
+                "module entries, templates or store layout differ from the approved machine plan; review and rebuild",
+            ));
         }
         let mut expected: BTreeMap<_, _> = reviewed.secrets.iter().map(|e| (&e.name, e)).collect();
         for entry in local.secrets.iter().chain(&self.early) {
@@ -65,7 +67,7 @@ impl Settings {
             entry
                 .sops_file
                 .strip_prefix(root)
-                .map_err(|_| invalid())?
+                .map_err(|_| crate::host::fail("ciphertext is outside the signed document root; review the module sources and rebuild"))?
                 .clone_into(&mut relative.sops_file);
             if json(&relative)? != json(expected.remove(&entry.name).ok_or_else(invalid)?)? {
                 return Err(crate::host::fail(format!(
@@ -111,14 +113,20 @@ pub(super) fn baseline(local: &Manifest) -> Result<Bundle> {
             path,
         )
     };
-    let review = read(false, &plans::copy(&target)?)?.ok_or_else(invalid)?;
-    let policy: Policy = serde_json::from_slice(&review).map_err(|_| invalid())?;
+    let review = read(false, &plans::copy(&target)?)?.ok_or_else(|| {
+        crate::host::fail("missing installation review; sign this machine plan and rebuild")
+    })?;
+    let policy: Policy = serde_json::from_slice(&review).map_err(|_| {
+        crate::host::fail("cannot read the signed installation review; check the safix version")
+    })?;
     settings.check_entries(local, &policy.manifest)?;
     let proof = Proof::collect(&target, read)?;
     let bundle = Bundle::reviewed(machine, settings.recipient.clone(), policy)
         .pack(Some(proof), |path| read(true, path)?.ok_or_else(invalid))?;
     if bundle.verified.as_ref().ok_or_else(invalid)?.roster.signers != settings.signers {
-        return Err(invalid());
+        return Err(crate::host::fail(
+            "the approved roster differs from the configured signers; review the roster and rebuild",
+        ));
     }
     Ok(bundle)
 }

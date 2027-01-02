@@ -976,6 +976,19 @@ let
       # written yet, so its manifest names them as text and is held to its schema.
       validate = cfg.installer.validate && !pending;
       files = lib.unique (map (e: e.sopsFile) entries);
+      # Interpolating a path to an individual ciphertext copies only that file
+      # to the store, losing the repository path covered by the signature.
+      reviewedEntry =
+        e:
+        let
+          root = cfg.lib.signingRoots.documents;
+          prefix = builtins.unsafeDiscardStringContext (toString root) + "/";
+          source = builtins.unsafeDiscardStringContext (toString e.sopsFile);
+        in
+        entryManifest e
+        // lib.optionalAttrs (updatesEnabled cfg && lib.hasPrefix prefix source) {
+          sopsFile = "${root}/${lib.removePrefix prefix source}";
+        };
       fileErrors = lib.concatMap (
         e:
         lib.optional (!builtins.pathExists e.sopsFile) (sopsFileMissingMessage {
@@ -1002,7 +1015,7 @@ let
           {
             version = 1;
             secrets = map (
-              e: entryManifest e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
+              e: reviewedEntry e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
             ) entries;
             inherit templates;
             secretsMountPoint = "${cfg.installer.secretsMountPoint}${suffix}";
@@ -1043,7 +1056,7 @@ let
                   notify
                   ;
                 recipient = (cfg.lib.installation { inherit (cfg) machine; }).recipient;
-                early = map entryManifest (
+                early = map reviewedEntry (
                   lib.filter (e: e.neededFor != "services") (builtins.attrValues cfg.secrets)
                 );
                 environment = toolEnvironment { inherit cfg pkgs; };
