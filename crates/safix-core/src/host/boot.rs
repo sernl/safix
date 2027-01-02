@@ -88,6 +88,27 @@ fn memory(path: &Path) -> Result<()> {
     )))
 }
 
+// Both builders may leave their core tools installed. Ubuntu's dracut also
+// ships update-initramfs, so check which package handles kernel updates.
+fn uses_initramfs_tools() -> Result<bool> {
+    if !install::available(Path::new("update-initramfs")) {
+        return Ok(false);
+    }
+    let query = Path::new("/usr/bin/dpkg-query");
+    if !query.exists() || !install::available(Path::new("dracut")) {
+        return Ok(true);
+    }
+    let owner = Command::new(query)
+        .args(["-S", "/usr/sbin/update-initramfs"])
+        .output()
+        .map_err(io(query))?;
+    match owner.stdout.as_slice() {
+        b"initramfs-tools: /usr/sbin/update-initramfs\n" if owner.status.success() => Ok(true),
+        b"dracut: /usr/sbin/update-initramfs\n" if owner.status.success() => Ok(false),
+        _ => Err(fail("cannot identify which package owns update-initramfs")),
+    }
+}
+
 impl Image {
     pub(super) fn detect(
         path: PathBuf,
@@ -122,8 +143,7 @@ impl Image {
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;
         }
-        // Debian keeps mkinitramfs in initramfs-tools-core when dracut owns kernel updates.
-        let builder = if install::available(Path::new("update-initramfs")) {
+        let builder = if uses_initramfs_tools()? {
             require("mkinitramfs")?;
             require("lsinitramfs")?;
             Builder::Initramfs

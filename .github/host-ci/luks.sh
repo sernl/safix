@@ -49,7 +49,7 @@ SH
 select_kernel() {
     local version=$1 prefix
     prefix=$(</root/boot-prefix)
-    test -s "/boot/vmlinuz-$version"
+        if command -v update-initramfs; then dpkg-query -S /usr/sbin/update-initramfs; fi
     test -s "/boot/initrd.img-$version"
     cat >/boot/grub/grub.cfg <<GRUB
 serial --unit=0 --speed=115200
