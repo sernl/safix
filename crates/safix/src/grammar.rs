@@ -903,7 +903,7 @@ const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
     name: "bundle",
-    form: "bundle (<name> [--user [--machine NAME]] | --all) --output DIR",
+    form: "bundle <name> --output DIR [--user [--machine NAME]] | bundle --all --output DIR",
     summary: "write a ciphertext-only installation bundle",
     forms: &[
         form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine]),
@@ -917,7 +917,7 @@ const CHANGED: Flag = Flag::switch("--changed");
 const ROLLBACK: Flag = Flag::switch("--rollback-on-failure");
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--status | --dry-run | --changed] [--rollback-on-failure] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
         form(
@@ -966,8 +966,8 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--notify JSON] [--allow-disk-store] \
-           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] | host fetch [--due] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] [--notify JSON] | host fetch [--due] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
@@ -1007,7 +1007,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
         form(&[DUE], &[Kind::Words(&["fetch"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
-        form(&[USER_SCOPE], &[Kind::Words(&["rollback"])]),
+        form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
         form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
     ],
 };
