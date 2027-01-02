@@ -143,7 +143,7 @@ git add -A
 git commit -qm policy --allow-empty
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
 if $managed; then
-    build_generation before
+    LOCAL_PROJECT=1 build_generation before
     activate before
     remote safix host status --json | jq -e --arg file "$(git ls-files ':(glob)**/secrets.yaml')" '
         .installation.entries | keys == [$file]'
