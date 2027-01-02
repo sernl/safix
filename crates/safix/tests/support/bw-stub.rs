@@ -430,13 +430,14 @@ fn write_item(identifier: &str, payload: &str) {
     let folder = text_at(payload, "folderId")
         .map(|folder| folder.trim_end_matches("-id").to_owned())
         .unwrap_or_default();
-    let mut held: serde_json::Value =
+    let mut held: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(payload).unwrap_or_else(|_| refuse("invalid item"));
-    held["id"] = serde_json::Value::from(identifier);
+    held.insert("id".into(), identifier.into());
     if !folder.is_empty() {
-        held["folder"] = serde_json::Value::from(folder);
+        held.insert("folder".into(), folder.into());
     }
-    std::fs::write(items.join(identifier), held.to_string())
+    let item = serde_json::Value::Object(held);
+    std::fs::write(items.join(identifier), item.to_string())
         .unwrap_or_else(|_| refuse("cannot persist item"));
 }
 
