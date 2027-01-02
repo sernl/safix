@@ -118,7 +118,7 @@ impl Session {
     }
 
     fn get(&mut self, url: &str) -> Result<Vec<u8>> {
-        let timeout = Duration::from_secs(30 * 60)
+        let timeout = Duration::from_mins(30)
             .saturating_sub(self.start.elapsed())
             .as_secs();
         if timeout == 0 {
@@ -201,7 +201,11 @@ pub(super) fn check(fetch: &Fetch) -> Result<()> {
     Session::open(fetch).map(drop)
 }
 
-pub(super) fn download(fetch: &Fetch, machine: &str, live: Option<&Bundle>) -> Result<Bundle> {
+pub(super) fn download(
+    fetch: &Fetch,
+    machine: &str,
+    live: Option<&bundle::Documents>,
+) -> Result<Bundle> {
     let mut session = Session::open(fetch)?;
     let root = format!("{}/{machine}", fetch.url);
     Bundle::download(live, |name| session.get(&format!("{root}/{name}")))

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
+export SAFIX_SOURCE=$PWD
+work=$(mktemp -d)
+export SAFIX_REVIEW=$work/review
+export SAFIX_AGE_KEY_FILE=$work/alice.txt
+if [[ $(uname) == Darwin ]]; then export PATH=/private/var/db/safix-tools/bin:$PATH; fi
+cli=$(command -v safix)
+cd "$work"
+age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
+age-keygen -o web.txt 2>/dev/null
+sudo install -m 600 web.txt /etc/safix-ci.key
+mkdir project
+cd project
+git init -q
+git config user.name test
+git config user.email test@example.invalid
+cat >safix.toml <<EOF
+[project]
+name = "delivery"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[machines.web]
+recipient = "$(age-keygen -y ../web.txt)"
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web"] }
+EOF
+if [[ $(uname) == Linux ]]; then
+    echo 'EARLY = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }' >>safix.toml
+fi
+git add safix.toml
+git commit -qm declare
+safix fix --yes
+git add -A
+git commit --allow-empty -qm policy
+mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice "$1"; }
+mint token
+if [[ $(uname) == Linux ]]; then mint early; fi
+sign_installation --machine web
+snapshot() {
+    git add -A
+    git commit --allow-empty -qm review
+    mkdir "$SAFIX_REVIEW"
+    git archive HEAD | tar -xf - -C "$SAFIX_REVIEW"
+}
+installer() {
+    SAFIX_TARGET=$1 nix build --impure --no-link --print-out-paths -L --file "$SAFIX_SOURCE/.github/host-ci/managed.nix"
+}
+verify() { safix get alice token | sudo cmp -s - /run/safix/token; }
+status() { sudo "$cli" host status --json; }
+snapshot
+safix bundle web --output ../old
+first=$(installer unit)
+sudo "$first"
+verify
+status | jq -e '.installation.channel == true and .updates.pendingRebuild == []'
+mint token
+if [[ $(uname) == Linux ]]; then mint early; fi
+safix bundle web --output ../new
+sudo "$cli" host update --from ../new
+verify
+if [[ $(uname) == Linux ]]; then status | jq -e '.updates.pendingRebuild == ["early (users)"]'; fi
+if sudo "$cli" host update --from ../old; then exit 1; fi
+verify
+sudo "$first"
+verify
+if [[ $(uname) == Linux ]]; then
+    sudo "$(installer activation)"
+    verify
+    sudo "$(installer manager)"
+    verify
+fi

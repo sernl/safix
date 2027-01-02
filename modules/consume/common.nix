@@ -571,10 +571,19 @@ let
       sources // convertedEntries { inherit cfg sources; };
 
   signed = cfg: cfg.lib != null && cfg.lib ? signing;
+  updatesEnabled = cfg: scope == "system" && (cfg.updates.enable or false);
   signingErrors =
     cfg:
     lib.optional (signed cfg && !cfg.installer.validate)
-      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file.";
+      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file."
+    ++ lib.optional (
+      updatesEnabled cfg && (!(signed cfg) || cfg.machine == null || isPending cfg)
+    ) "safix: updates require a signed project, an enrolled machine and its approved plan."
+    ++ lib.optional (
+      updatesEnabled cfg
+      && cfg.updates.credentialFile != null
+      && !(privatePath cfg.updates.credentialFile)
+    ) "safix: updates.credentialFile must be an absolute path outside the Nix store.";
   verifier =
     { cfg, pkgs }:
     import ./verify.nix {
@@ -895,6 +904,10 @@ let
           pkgs.coreutils
         ]
         ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.systemd
+        ++ lib.optionals (updatesEnabled cfg) [
+          pkgs.openssh
+          pkgs.curl
+        ]
       );
       SAFIX_SOPS = "${pkgs.sops}/bin/sops";
       SAFIX_SSH_TO_AGE = "${pkgs.ssh-to-age}/bin/ssh-to-age";
@@ -1013,7 +1026,28 @@ let
           // lib.optionalAttrs (phase != "initrd" && phase != "bootloader") {
             report = {
               machine = if cfg.machine != null then cfg.machine else cfg.hostname;
-              root = if cfg.lib == null then null else cfg.lib.signingRoots.documents or null;
+              root =
+                if cfg.lib == null then null else cfg.lib.documentRoot or (cfg.lib.signingRoots.documents or null);
+            }
+            // lib.optionalAttrs (phase == "services" && updatesEnabled cfg) {
+              root = cfg.lib.signingRoots.documents;
+              updates = {
+                version = 1;
+                inherit (cfg.lib.signingRoots) declarations;
+                inherit (cfg.lib.signing) signers;
+                inherit (cfg.updates)
+                  url
+                  every
+                  maxAge
+                  credentialFile
+                  notify
+                  ;
+                recipient = (cfg.lib.installation { inherit (cfg) machine; }).recipient;
+                early = map entryManifest (
+                  lib.filter (e: e.neededFor != "services") (builtins.attrValues cfg.secrets)
+                );
+                environment = toolEnvironment { inherit cfg pkgs; };
+              };
             };
           }
           // lib.optionalAttrs ((identity.gnupgHome or null) != null) {

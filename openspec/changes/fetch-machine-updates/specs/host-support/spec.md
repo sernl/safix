@@ -45,3 +45,19 @@ The machine SHALL support a credential read from a root-only file without exposi
 
 - **WHEN** the last success is in the future
 - **THEN** the timer reports the clock change and fetches immediately without weakening trust or relying on the old deadline
+
+### Requirement: A system configuration controls its own service updates
+
+An opted-in system SHALL verify the approved machine plan and accept only signed updates to its values, never its policy.
+It SHALL preserve durable trust per document, plan and roster across system switches, and refuse volatile or damaged state with recovery instructions.
+
+#### Scenario: The configuration was built before a password changed
+
+- **WHEN** activation or reboot applies a newer policy with an older document
+- **THEN** the machine keeps the newest verified document on that line, installs unaffected services and reports that the configuration was built without the latest values
+
+#### Scenario: Not every document is safe to use
+
+- **WHEN** a document forks, lacks authority under the recorded roster or cannot satisfy the closure's selector
+- **THEN** the machine withholds that entry and dependent templates, installs the others and fails with names
+- **AND** a document with early uses cannot confirm retirement and its changed early uses await a rebuild

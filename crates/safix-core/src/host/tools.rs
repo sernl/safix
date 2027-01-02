@@ -56,7 +56,11 @@ fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
     for part in path.components() {
         at.push(part);
         let meta = at.symlink_metadata().map_err(io(&at))?;
-        if meta.uid() != 0 || (!meta.is_symlink() && meta.mode() & 0o022 != 0) {
+        // A multi-user Nix store is sticky and writable by build users.
+        // All children we traverse must themselves be root-owned.
+        let store =
+            at == Path::new("/nix/store") && meta.is_dir() && meta.mode() & 0o1002 == 0o1000;
+        if meta.uid() != 0 || (!store && !meta.is_symlink() && meta.mode() & 0o022 != 0) {
             return Err(unsafe_path(&at, name));
         }
         if meta.is_symlink() {
@@ -135,6 +139,25 @@ pub fn secure_cli(user: bool, action: &Action) -> Result<()> {
     }
     let exe = env::current_exe().map_err(io(Path::new("safix")))?;
     let program = trusted(&exe, "safix")?;
+    if let Some(environment) = super::managed::environment()? {
+        if environment
+            .iter()
+            .all(|(k, v)| env::var(k).as_ref() == Ok(v))
+            && env::vars_os().all(|(k, _)| {
+                k == "__CF_USER_TEXT_ENCODING"
+                    || k.to_str().is_some_and(|k| environment.contains_key(k))
+            })
+        {
+            return Ok(());
+        }
+        return Err(io(&program)(
+            Command::new(&program)
+                .args(env::args_os().skip(1))
+                .env_clear()
+                .envs(environment)
+                .exec(),
+        ));
+    }
     let image = matches!(action, Action::Image(_));
     let early = matches!(action, Action::Early);
     let trusting = matches!(action, Action::Setup(_) | Action::Trust { .. });

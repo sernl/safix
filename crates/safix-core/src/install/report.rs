@@ -14,8 +14,14 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
-    machine: Option<String>,
-    root: Option<PathBuf>,
+    pub(crate) machine: Option<String>,
+    pub(crate) root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) updates: Option<Box<crate::host::managed::Settings>>,
+    #[serde(skip)]
+    pub(crate) bindings: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub(crate) synchronous: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,7 +60,7 @@ fn save(path: &Path, evidence: &impl Serialize) -> Result<()> {
         .map_err(|e| unwritable(path, e))
 }
 
-pub(super) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(crate) fn attempt(user: bool, run: impl FnOnce() -> Result<()>) -> Result<()> {
     let root = directory(user)?;
     if !root.try_exists().map_err(|e| unwritable(&root, e))? {
         fs::DirBuilder::new()
@@ -103,11 +109,14 @@ pub(super) fn prepare(
     };
     let mut entries = BTreeMap::new();
     let stored = |i: usize| {
-        let file = &manifest
+        let secret = manifest
             .secrets
             .get(i)
-            .ok_or_else(|| layout_error("missing secret"))?
-            .sops_file;
+            .ok_or_else(|| layout_error("missing secret"))?;
+        if let Some(path) = target.bindings.get(&secret.name) {
+            return Ok(path.as_str());
+        }
+        let file = &secret.sops_file;
         let stored = target
             .root
             .as_ref()
@@ -126,6 +135,7 @@ pub(super) fn prepare(
         }
     }
     let mut installation = Installation::new(entries, None)?;
+    installation.channel = target.updates.is_some();
     let mut previous = load(&path(manifest)?)
         .ok()
         .filter(|old| old.machine == target.machine);
@@ -157,7 +167,11 @@ pub(super) fn record(
             link,
             installation,
         },
-    )
+    )?;
+    if target.updates.is_some() {
+        crate::host::managed::commit()?;
+    }
+    Ok(())
 }
 
 fn load(path: &Path) -> Result<Evidence> {
@@ -182,7 +196,8 @@ pub(super) fn finish(
     restart: &BTreeSet<String>,
     reload: &BTreeSet<String>,
 ) -> Result<()> {
-    if restart.is_empty() && reload.is_empty() {
+    let synchronous = manifest.report.as_ref().is_some_and(|r| r.synchronous);
+    if !synchronous && restart.is_empty() && reload.is_empty() {
         return Ok(());
     }
     let path = path(manifest)?;
@@ -199,13 +214,20 @@ pub(super) fn finish(
         } else {
             (&empty, &one)
         };
-        match super::propagate(restart, reload, manifest.user_mode) {
+        let result = if synchronous {
+            crate::host::managed::perform(action)
+        } else {
+            super::propagate(restart, reload, manifest.user_mode)
+        };
+        match result {
             Err(error) => {
                 action.result = "failed".into();
                 failures.push(error.to_string());
             }
             // NixOS activation lists and systemctl --no-block only acknowledge a queue.
-            Ok(()) if cfg!(target_os = "macos") => action.result = "succeeded".into(),
+            Ok(()) if synchronous || cfg!(target_os = "macos") => {
+                action.result = "succeeded".into();
+            }
             Ok(()) => {}
         }
     }
@@ -250,12 +272,19 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
             return Err(layout_error("conflicting installation subjects"));
         }
         let other = report.installation;
+        let prefer_other = other.channel;
+        installation.channel |= other.channel;
         for (path, uses) in other.early {
             installation.early.entry(path).or_default().extend(uses);
         }
         for (key, value) in other.entries {
             if installation.entries.get(&key).is_some_and(|v| *v != value) {
-                return Err(layout_error("installation phases disagree on a ciphertext"));
+                if !installation.channel || !installation.early.contains_key(&key) {
+                    return Err(layout_error("installation phases disagree on a ciphertext"));
+                }
+                if !prefer_other {
+                    continue;
+                }
             }
             installation.entries.insert(key, value);
         }

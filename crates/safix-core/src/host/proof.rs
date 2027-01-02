@@ -197,8 +197,8 @@ pub(super) struct Verified {
 pub(super) struct Trust {
     pub(super) repository: String,
     pub(super) roster: String,
-    plan: String,
-    statements: BTreeMap<String, String>,
+    pub(super) plan: String,
+    pub(super) statements: BTreeMap<String, String>,
 }
 
 fn text(bytes: Vec<u8>) -> Result<String> {
@@ -282,6 +282,41 @@ impl Proof {
         })
     }
 
+    pub(super) fn policy_digest(&self) -> Result<String> {
+        Ok(MachinePlan::parse(self.plan.as_bytes())?.plan)
+    }
+
+    pub(super) fn directory(&self, key: &str) -> Result<&str> {
+        self.directories
+            .get(key)
+            .map(String::as_str)
+            .ok_or_else(invalid)
+    }
+
+    pub(super) fn document_history(
+        &self,
+        key: &str,
+        tip: &str,
+    ) -> Result<(String, BTreeMap<String, String>)> {
+        let mut hashes = BTreeSet::new();
+        self.walk(None, tip, Some(key), &mut hashes)?;
+        hashes.remove(tip);
+        let history = hashes
+            .into_iter()
+            .filter_map(|hash| self.ancestors.get(&hash).map(|raw| (hash, raw.clone())))
+            .collect();
+        Ok((
+            self.statements.get(key).ok_or_else(invalid)?.clone(),
+            history,
+        ))
+    }
+
+    pub(super) fn plan_ancestors(&self, tip: &str) -> Result<BTreeSet<String>> {
+        let mut hashes = BTreeSet::new();
+        self.walk(None, tip, None, &mut hashes)?;
+        Ok(hashes)
+    }
+
     pub(super) fn verify(
         &self,
         bundle: &Bundle,
@@ -358,7 +393,7 @@ impl Proof {
         })
     }
 
-    fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
+    pub(super) fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
         let mut seen = BTreeSet::new();
         self.walk(Some(from), to, path, &mut seen)
     }
@@ -418,8 +453,8 @@ impl Proof {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Lineage {
-    tip: Trust,
-    ancestors: BTreeSet<String>,
+    pub(super) tip: Trust,
+    pub(super) ancestors: BTreeSet<String>,
 }
 
 impl Lineage {

@@ -24,7 +24,15 @@ Boot(v, fits) == /\ staged = 0 /\ v \in 1..latest /\ policy' = v
                  /\ early' = v /\ pending' = (early' # latest)
                  /\ ordinary' = ~(refused' /\ Fault = "all")
                  /\ UNCHANGED <<latest, retired, staged>>
+\* A different checkout signs a newer configuration while its document is stale.
+\* Equal or older plans do not prevent the closure advancing a different document.
+Switch(plan, doc) == /\ staged = 0 /\ plan \in 1..3 /\ doc \in 1..3
+                     /\ policy' = plan /\ latest' = IF latest > doc THEN latest ELSE doc
+                     /\ current' = latest' /\ early' = doc /\ pending' = (doc # latest')
+                     /\ refused' = FALSE /\ UNCHANGED <<staged, retired>>
+                     /\ ordinary' = ~(Fault = "stale" /\ plan > policy /\ doc < latest)
 Next == Stage \/ Interrupt \/ Commit \/ Retire \/ (\E v \in 1..3, fits \in BOOLEAN : Boot(v, fits))
+        \/ (\E plan, doc \in 1..3 : Switch(plan, doc))
 Safe == /\ (current # 0 => current >= retired)
         /\ (refused <=> current = 0) /\ ordinary
         /\ (early # latest => pending)

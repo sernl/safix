@@ -237,6 +237,7 @@ let
   materialize = args: resolve.materializeFor (bound args);
 
   projection = withMachineSettings {
+    documentRoot = builtins.unsafeDiscardStringContext (toString signingRoots.documents);
     # The scoped view of one user's secrets on one host, and the names alone.
     inherit resolveSet resolveNames;
 

@@ -100,7 +100,7 @@ impl Installation {
 pub(crate) struct Attempt {
     version: u32,
     at: u64,
-    result: String,
+    pub(super) result: String,
 }
 
 impl Attempt {
@@ -129,6 +129,7 @@ impl Attempt {
 #[serde(deny_unknown_fields)]
 struct Receipt<T> {
     version: u32,
+    boot: String,
     stamp: crate::install::Stamp,
     index: String,
     installation: T,
@@ -141,11 +142,33 @@ struct Rejection {
     fingerprint: String,
 }
 
+fn boot_session() -> Result<String> {
+    let unavailable = || fail("cannot determine the current boot session; check kernel access");
+    #[cfg(target_os = "linux")]
+    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|_| unavailable())?;
+    #[cfg(target_os = "macos")]
+    let id = {
+        let output = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.bootsessionuuid"])
+            .output()
+            .map_err(|_| unavailable())?;
+        if !output.status.success() {
+            return Err(unavailable());
+        }
+        String::from_utf8(output.stdout).map_err(|_| unavailable())?
+    };
+    if id.trim().is_empty() {
+        return Err(unavailable());
+    }
+    Ok(id)
+}
+
 impl Host<'_> {
-    pub(super) fn receipt(&self, index: &[u8]) -> Option<Installation> {
+    pub(super) fn receipt(&self, index: &[u8], booting: bool) -> Option<Installation> {
         let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
         let receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
-        (receipt.version == 1
+        (receipt.version == 2
+            && (booting || receipt.boot == boot_session().ok()?)
             && receipt.stamp.matches(&self.root.join("index.json"))
             && receipt.index == crate::digest::sha256_hex(index)
             && receipt.installation.complete())
@@ -157,7 +180,8 @@ impl Host<'_> {
         self.save_report(
             "installation.json",
             &Receipt {
-                version: 1,
+                version: 2,
+                boot: boot_session()?,
                 stamp: crate::install::Stamp::of(&path)?,
                 index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
                 installation,
@@ -232,6 +256,8 @@ pub struct HostStatus {
     pub(super) last_attempt: Option<Attempt>,
     pub(super) fetch: Option<super::fetch::Freshness>,
     pub(super) rejected: Option<String>,
+    #[serde(flatten)]
+    pub(super) updates: Option<super::managed::Notice>,
 }
 
 /// Read the selected installation under the same lock as publication.
@@ -245,6 +271,12 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
+        if super::managed::enabled(&host)? {
+            super::secure_cli(user, &super::Action::Status)?;
+            private(&host.root)?;
+            let _lock = host.lock(false, LOCK_PATIENCE)?;
+            return super::managed::status(&host);
+        }
         let last_attempt = crate::install::managed_attempt(user)?;
         let interrupted = last_attempt.as_ref().is_some_and(|a| a.result == "pending");
         let (machine, installation) = if interrupted {
@@ -291,6 +323,10 @@ struct Reply {
     user: bool,
     interrupted: bool,
     installation: Installation,
+    #[serde(default, rename = "olderConfiguration")]
+    older: Option<bool>,
+    #[serde(default, rename = "refusedEntries")]
+    refused: Vec<String>,
 }
 
 pub(super) fn digest(value: &str) -> bool {
@@ -308,6 +344,8 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.machine != machine
         || reply.user != user
         || reply.interrupted
+        || reply.older == Some(true)
+        || !reply.refused.is_empty()
         || !digest(&installation.generation)
         || installation.installed_at == 0
         || !installation.complete()

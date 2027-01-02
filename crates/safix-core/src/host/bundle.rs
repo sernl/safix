@@ -41,11 +41,12 @@ struct Header {
 }
 
 pub(super) type Ciphertext = std::sync::Arc<Vec<u8>>;
+pub(super) type Documents = BTreeMap<String, Ciphertext>;
 
 pub(super) struct Bundle {
     header: Header,
     pub manifest: Manifest,
-    documents: BTreeMap<String, Ciphertext>,
+    pub(super) documents: Documents,
     pub(super) verified: Option<super::proof::Verified>,
 }
 
@@ -145,6 +146,26 @@ impl Bundle {
             documents: BTreeMap::new(),
             verified: None,
         })
+    }
+
+    pub(super) fn reviewed(machine: &str, recipient: String, policy: super::Policy) -> Self {
+        Self {
+            header: Header {
+                version: VERSION,
+                subject: machine.into(),
+                machine: machine.into(),
+                recipient: Some(recipient),
+                default_ssh: policy.default_ssh,
+                accept_unencrypted_boot: policy.accept_unencrypted_boot,
+                accept_unencrypted_identity: policy.accept_unencrypted_identity,
+                accept_hibernation: policy.accept_hibernation,
+                manifest_sha256: String::new(),
+                proof: None,
+            },
+            manifest: policy.manifest,
+            documents: BTreeMap::new(),
+            verified: None,
+        }
     }
 
     pub(super) fn target(&self) -> crate::signing::MachineTarget {
@@ -570,7 +591,7 @@ impl Bundle {
     }
 
     pub(super) fn download(
-        live: Option<&Self>,
+        live: Option<&Documents>,
         read: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let mut bundle = Self::decode(false, live, read)?;
@@ -580,7 +601,7 @@ impl Bundle {
 
     fn decode(
         early: bool,
-        live: Option<&Self>,
+        live: Option<&Documents>,
         mut read: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let header_bytes = read(HEADER)?;
@@ -610,7 +631,10 @@ impl Bundle {
             return Err(fail("noncanonical or duplicate bundle fields"));
         }
         let mut documents = BTreeMap::new();
-        let mut remaining = LIMIT.saturating_sub((bytes.len() + header_bytes.len()) as u64);
+        let mut remaining = LIMIT
+            .checked_sub(bytes.len() as u64)
+            .and_then(|n| n.checked_sub(header_bytes.len() as u64))
+            .ok_or_else(|| fail("bundle exceeds 512 MiB"))?;
         for entry in &manifest.secrets {
             let name = entry
                 .sops_file
@@ -621,8 +645,7 @@ impl Bundle {
                 continue;
             }
             if !documents.contains_key(name) {
-                let bytes = if let Some(cached) = live.and_then(|bundle| bundle.documents.get(name))
-                {
+                let bytes = if let Some(cached) = live.and_then(|documents| documents.get(name)) {
                     Ciphertext::clone(cached)
                 } else {
                     Ciphertext::new(read(name)?)
