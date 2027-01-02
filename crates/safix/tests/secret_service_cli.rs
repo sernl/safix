@@ -660,6 +660,9 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
         "token",
         &json!({"account": "alice"}),
     );
+    fixture
+        .run_with(&["set", "alice", "token"], "matrix-canary-before")
+        .expect_success("seed before asking the locked provider");
     let mut keyring = Keyring::start(&fixture, false);
     keyring.keepassxc();
     let child = keyring.service.as_ref().unwrap();
@@ -682,7 +685,12 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
     refuse("keepassxc/silent");
     rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
-    keyring.lock("aliases/default");
+    let locked = harness::confined("seed-large-item")
+        .arg("lock")
+        .env("DBUS_SESSION_BUS_ADDRESS", keyring.address())
+        .status()
+        .unwrap();
+    assert!(locked.success(), "libsecret could not lock the database");
     refuse("keepassxc/locked");
 }
 

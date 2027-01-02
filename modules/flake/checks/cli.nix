@@ -2205,7 +2205,16 @@
               $CC -x c -o "$out/bin/seed-large-item" - $(pkg-config --cflags --libs libsecret-1) <<'EOF'
               #include <libsecret/secret.h>
               #include <stdio.h>
-              int main(void) {
+              int main(int argc, char **argv) {
+                if (argc == 2 && !g_strcmp0(argv[1], "lock")) {
+                  SecretService *service = secret_service_get_sync(SECRET_SERVICE_NONE, NULL, NULL);
+                  if (!service) return 1;
+                  SecretCollection *collection = secret_collection_for_alias_sync(
+                    service, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, NULL, NULL);
+                  if (!collection) return 1;
+                  GList *collections = g_list_append(NULL, collection);
+                  return secret_service_lock_sync(service, collections, NULL, NULL, NULL) != 1;
+                }
                 char bytes[8194] = {0};
                 if (fread(bytes, 1, sizeof bytes, stdin) != sizeof bytes - 1) return 1;
                 GHashTable *attrs = g_hash_table_new(g_str_hash, g_str_equal);

@@ -204,7 +204,10 @@ fn tls_and_permissions() {
         String::from_utf8_lossy(&denied.stderr)
     );
     assert!(!denied.status.success(), "policy accepted the denied read");
-    assert!(!refusal.contains("bao login"), "policy treated as expired token");
+    assert!(
+        !refusal.contains("bao login"),
+        "policy treated as expired token"
+    );
     assert!(
         refusal.contains("permission denied") || refusal.contains("403"),
         "read refusal did not identify the denied path"
