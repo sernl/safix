@@ -182,6 +182,7 @@ fn every_command_accepts_a_project_without_nix() {
         &["migrate", "missing.json"],
         &["identity", "restore", "missing.age"],
         &["adduser", "carol", &fixture.bob],
+        &["removeuser", "bob", "--dry-run"],
         &["enroll", "alice"],
         &["group", "add", "ops", "alice"],
         &["rotate", "alice", "absent"],
