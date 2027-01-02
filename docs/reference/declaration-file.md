@@ -410,6 +410,18 @@ Use `generator.service` in Nix, with `runtimeInputs` instead of `runtime_inputs`
 List other credentials in `uses` by declaration key (placement name in Nix).
 Only service scripts receive the corresponding `$use_<name>` paths, not the generator or its validation script.
 Authorities must be held, distinct from each other and from the outputs, committed and free of outstanding rotation.
+For a built-in client, set `type` to `postgresql` or `mariadb` inside the service, not on the entry.
+Use a `hex` entry with 16 to 48 random bytes (default 32).
+Do not set scripts, `network` or `runtime_inputs` on the service.
+Set `database.host`, `database.port` and `database.logins` (one or two distinct names).
+PostgreSQL accepts `database.name` (default `postgres`); MariaDB requires `database.account` (the exact host pattern in the account grant).
+Use lower-case letters, digits and underscores for login and database names, at most 63 characters, with no leading digit.
+Stored passwords may contain ASCII letters, digits and `_+=./@%:-` only.
+For two logins set `database.administrator`, name its password in `uses`, and declare one encrypted output with `output = "login"`.
+An administrator is optional for one login.
+See [database rotation](../guides/rotating-secrets.md#rotate-a-database-login-without-a-script) for grants and examples.
+
+For a scripted service, omit `type` and `database`.
 `verify` must print `old`, `new` or `both` and exit successfully; `change` installs the candidate, and optional `retire` revokes the previous credential after deployment.
 The scripts receive read-once file paths `$old` and `$new`, their own `runtime_inputs` and a separate `network` grant, off by default.
 With `create`, the first rotation commits the candidate before contacting the service.

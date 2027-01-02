@@ -190,7 +190,88 @@ Return `none` only for confirmed absence, `new` when that candidate works, and e
 Only `none` triggers `create`; after a lost reply retry the same command, not a manual installation.
 There is no old credential to retain or fall back to.
 
-### PostgreSQL with one login
+### Rotate a database login without a script
+
+Use an existing login that connects directly with a password.
+For PostgreSQL use SCRAM and English authentication errors, not `trust` or a connection pool.
+For MariaDB the only supported method is `mysql_native_password`; use a script for other methods or a combination of methods.
+Safix changes the password, not the authentication method.
+Outside `127.0.0.1` and `::1` the client must verify the server certificate and host name against the system CA bundle.
+Only use loopback on a trusted machine.
+The examples use disposable servers.
+
+Without Nix install the tools below and put their executables on the system search path.
+With a flake safix asks Nix for the client and its tools.
+
+| System | PostgreSQL (`psql`) | MariaDB (`mariadb`, `openssl`, `od`, `tr`) |
+| --- | --- | --- |
+| Debian or Ubuntu | `postgresql-client` | `mariadb-client openssl coreutils` |
+| Fedora | `postgresql` | `mariadb openssl coreutils` |
+| Alpine | `postgresql-client` | `mariadb-client openssl coreutils` |
+| Homebrew | `libpq` | `mariadb openssl@3` and the system `od` and `tr` |
+
+For a single PostgreSQL login, create a role named `blue` with permission to connect to `postgres` and change its own password.
+Set its initial password interactively with `\password blue` in `psql`.
+Declare `TOKEN = { held_by = "alice" }` under `[profiles.default]`, commit, run `safix fix --yes`, then enter the same password at `safix set alice token`.
+Replace that declaration with these tables:
+
+```toml
+[profiles.default.TOKEN]
+held_by = "alice"
+type = "hex"
+[profiles.default.TOKEN.generate.service]
+type = "postgresql"
+[profiles.default.TOKEN.generate.service.database]
+host = "127.0.0.1"
+port = 5432
+logins = ["blue"]
+```
+
+For a single MariaDB account change the service type to `mariadb`, use port 3306 and add `account = "127.0.%"` under `database` if this is the host pattern in the account grant.
+The host in `CURRENT_USER()` must match it exactly.
+Neither single login needs an administrator.
+Commit the change, sign the rules if required, run `safix rotate alice token`, then deploy and reconnect immediately.
+
+To keep working during deployment use two accounts with the same application grants, for example `blue` and `green`.
+Use a separate administrator, `carol`, that can change both passwords.
+For MariaDB this requires `UPDATE` on `mysql.*` and a way to inspect the accounts (`SELECT` on `mysql.global_priv`).
+These grants give broad access to the privilege tables; restrict the administrator to the rotation machine.
+For PostgreSQL use `CREATEROLE` and membership with `ADMIN OPTION` on both nonsuperuser roles.
+
+Start with `TOKEN`, `LOGIN` and `ADMIN` held by alice without a generator.
+Commit and run `safix fix --yes`.
+Use `safix set alice token` for the current password, `safix set alice login` for the current login name, and `safix set alice admin` for the administrator password.
+Keep the declarations of `LOGIN` and `ADMIN` and replace `TOKEN` with these tables:
+
+```toml
+[profiles.default.TOKEN]
+held_by = "alice"
+type = "hex"
+[profiles.default.TOKEN.generate.files.LOGIN]
+output = "login"
+[profiles.default.TOKEN.generate.service]
+type = "mariadb"
+uses = ["ADMIN"]
+[profiles.default.TOKEN.generate.service.database]
+host = "127.0.0.1"
+port = 3306
+account = "127.0.%"
+logins = ["blue", "green"]
+administrator = "carol"
+```
+
+For PostgreSQL change the service type to `postgresql`, use port 5432 and remove `account`.
+Commit, sign if required and run `safix rotate alice token`.
+Deploy both `token` and `login` together and test a fresh connection.
+Only then run `safix rotate --retire alice token`.
+This invalidates the other password without dropping the login or disconnecting live sessions.
+On the next rotation the roles switch back.
+
+The clients send a verifier rather than the new password in SQL.
+The verifier can still appear in logs; restrict access to statement logs, snapshots and backups.
+Use only fresh random passwords and keep them out of interactive SQL.
+
+### PostgreSQL with a custom script
 
 Start with a [project without Nix](../tutorials/first-secret-without-nix.md), a disposable PostgreSQL server on `127.0.0.1:5432`, and Python 3 with `psycopg2` installed for the system interpreter.
 Use a fresh test database with SCRAM password authentication for TCP connections, not `trust` or a connection pool.
@@ -258,7 +339,7 @@ It tries both logins again after the change and promotes the candidate only when
 Deploy the resulting revision, reload the application and test a fresh connection.
 A second `safix rotate alice db_password` after success requests another change.
 
-### Keep both credentials until deployment
+### Keep both credentials until deployment with custom scripts
 
 For two accounts, store the login and password together in one entry.
 Use a `command` generator to read the old login from `"$old"`, choose the other login and print the new credential on standard output.

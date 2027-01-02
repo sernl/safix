@@ -49,7 +49,15 @@ Both logins must exist already and have the same rights; safix never creates or 
 The administrator, where one is used, may not be one of the two.
 Require a verified server certificate for any address other than loopback or a local socket.
 No value may reach an argument vector, an environment variable or the server's statement log.
-Establish on the real clients how each accepts a password privately before settling on a command.
+Use anonymous pipe descriptors for a PostgreSQL service file and a MariaDB defaults file.
+PostgreSQL's `\password` computes a verifier in the client.
+In MariaDB 11.4.13, `SET PASSWORD = PASSWORD(...)` exposed a synthetic password in the process list and in general and slow logs.
+`ALTER USER ... IDENTIFIED BY` also exposed it in the binary log.
+Instead send a verifier computed by OpenSSL on standard input only for a single `mysql_native_password` authentication method.
+Never select a new plugin in the update.
+A single login can inspect itself with `SHOW CREATE USER CURRENT_USER()` and change its own password with no administrator.
+For a pair inspect the account in `mysql.global_priv` as the separate administrator.
+Server logs can contain a verifier; restrict access even when rotating long random passwords.
 
 For a deploy key, install the new key beside the old one and remove the old one at retirement.
 Compare the key itself, never only its title, and page through the full list.
