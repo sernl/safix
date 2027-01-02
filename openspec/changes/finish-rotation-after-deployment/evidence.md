@@ -20,7 +20,7 @@ The PostgreSQL service runs on the controller and tests each login over a connec
 The tests advance the unsigned confirmation timestamp instead of changing a machine clock or sleeping through the waiting period.
 
 The Debian run also replaces the index before installation and checks that an earlier successful report cannot authorize retirement.
-A successful boot from an unchanged standalone index preserves the confirmation.
+A successful Linux boot from an unchanged standalone index preserves the confirmation.
 A managed boot must instead produce a new confirmation.
 The hosted Mac can exercise launchd but cannot restart macOS.
 The standalone Mac run tags the last report with a different boot session, removes the identity, removes the receiver's `sops`, blocks the mount point and kills the installer during decryption.
@@ -43,8 +43,8 @@ Check both logins and note the deadline, request count, `sysctl -n kern.bootsess
 
 1. **Clean boot.** Restart the Mac without switching configurations or deploying.
    Require a different boot UUID, a fresh `installation.generation`, the same ciphertext digest, successful service actions and a working client.
-   Standalone must keep the entry's `since` and the deadline.
-   On nix-darwin `since` must change, the first retry must refuse and the next must set a fresh deadline.
+   Both Macs must have a new `since`: launchd cannot prove continuity across a reboot.
+   The first retry must refuse and the next must set a fresh deadline.
    Run the same command after the applicable deadline and require one retirement request, only the new login working and no open rotation.
 2. **Installer absent.** Before reboot, run `sudo launchctl disable system/org.safix.install` on standalone or `sudo launchctl disable system/org.nixos.safix-install-secrets` on nix-darwin.
    After the boot UUID changes, require `installation: null` and `lastAttempt: null`.
@@ -55,7 +55,6 @@ Check both logins and note the deadline, request count, `sysctl -n kern.bootsess
 Stop at the first mismatch, restore any disabled job and keep both logins available.
 Do not force retirement or edit receipts to continue.
 Record the revision, macOS version, installation mode, boot changes, deadlines, outcomes and retirement counts, never credentials.
-
 
 ## Model
 
