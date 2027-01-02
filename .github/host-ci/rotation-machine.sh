@@ -160,7 +160,13 @@ source "$source_dir/rotation-database.sh"
 crash changed both
 named() { safix rotate --yes --deploy --json alice token; }
 refuse() {
-    if named >"$work/rejected" 2>"$work/refusal"; then
+    local result=0
+    named >"$work/rejected" 2>"$work/refusal" || result=$?
+    if [[ -f $work/retire-called ]]; then
+        echo 'The service received a retirement request without a confirmed consumer' >&2
+        exit 1
+    fi
+    if [[ $result == 0 ]]; then
         jq '.result' "$work/rejected" >&2
         remote safix host status --json | jq '.installation | {entries, actions}' >&2
         exit 1
@@ -174,6 +180,11 @@ if $managed; then
     build_generation after
     block
     activate after || echo 'The activation reported the failing consumer'
+    if [[ $platform == nixos ]]; then
+        remote systemctl is-failed client.service
+        remote safix host status --json | jq -e --arg unit "$unit" '
+            any(.installation.actions[]; .unit == $unit and .result != "succeeded")'
+    fi
     refuse
     unblock
     activate after
