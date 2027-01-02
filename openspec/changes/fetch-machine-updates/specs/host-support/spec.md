@@ -22,7 +22,8 @@ The operator SHALL be able to list current, behind, ahead, unhealthy, unreachabl
 ### Requirement: A timer installs authenticated updates
 
 A machine with established trust SHALL fetch only its published bundle over HTTPS, with bounded resources and no installation authority in the fetch account.
-It SHALL verify the roster, plan, ciphertext and ancestry before publication, retry with backoff and jitter, report failures and the age of its last success, and fail the unit past a configured age.
+It SHALL verify the roster, plan, ciphertext and ancestry before publication, retry with backoff and jitter, report failures and the age of its last success, and mark the installation stale past a configured age.
+Failed attempts SHALL fail the unit, and checks between attempts SHALL succeed without sending duplicate notifications.
 The machine SHALL support a credential read from a root-only file without exposing it in arguments, URLs or diagnostics.
 
 #### Scenario: Publication in CI
@@ -43,4 +44,4 @@ The machine SHALL support a credential read from a root-only file without exposi
 #### Scenario: The clock moves back
 
 - **WHEN** the last success is in the future
-- **THEN** the timer reports a clock failure rather than certifying freshness
+- **THEN** the timer reports the clock change and fetches immediately without weakening trust or relying on the old deadline

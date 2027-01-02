@@ -147,21 +147,46 @@ impl Installation {
         }
     }
 
-    pub(crate) fn mark_published(&mut self) {
+    pub(crate) fn mark_published(&mut self, user: bool) {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
         self.published = u64::try_from(now.tv_sec)
             .unwrap_or_default()
             .saturating_mul(1_000_000)
             .saturating_add(u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000);
+        #[cfg(target_os = "linux")]
+        let _ = user;
+        #[cfg(target_os = "macos")]
+        for action in self
+            .actions
+            .iter()
+            .chain(self.evidence.values().flat_map(|e| &e.actions))
+        {
+            if action.result != "succeeded"
+                && !self.processes.contains_key(&action.unit)
+                && let Some(pid) = launchd_pid(&action.unit, user)
+            {
+                self.processes.insert(action.unit.clone(), pid);
+            }
+        }
     }
 
     pub(crate) fn confirm_starts(&mut self, user: bool) {
         let mut checked = BTreeMap::new();
         let mut confirm = |action: &mut UnitAction| {
             if action.result != "succeeded"
-                && *checked
-                    .entry(action.unit.clone())
-                    .or_insert_with(|| started(&action.unit, user, self.published))
+                && *checked.entry(action.unit.clone()).or_insert_with(|| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        started(&action.unit, user, self.published)
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.processes.get(&action.unit).is_some_and(|before| {
+                            launchd_pid(&action.unit, user)
+                                .is_some_and(|after| after != 0 && after != *before)
+                        })
+                    }
+                })
             {
                 action.result = "succeeded".into();
             }
@@ -219,43 +244,27 @@ fn started(unit: &str, user: bool, published: u64) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn started(unit: &str, user: bool, published: u64) -> bool {
+fn launchd_pid(unit: &str, user: bool) -> Option<u32> {
     let domain = if user {
         format!("gui/{}", rustix::process::geteuid().as_raw())
     } else {
         "system".to_owned()
     };
-    let Ok(output) = std::process::Command::new("/bin/launchctl")
+    let output = std::process::Command::new("/bin/launchctl")
         .args(["print", &format!("{domain}/{unit}")])
         .output()
-    else {
-        return false;
-    };
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     let properties = String::from_utf8_lossy(&output.stdout);
-    let Some(pid) = properties
+    for line in properties.lines() {
+        if let Some(pid) = line.trim().strip_prefix("pid = ") {
+            return pid.parse().ok();
+        }
+    }
+    properties
         .lines()
-        .find_map(|s| s.trim().strip_prefix("pid = ")?.parse::<u32>().ok())
-    else {
-        return false;
-    };
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    let Ok(age) = std::process::Command::new("/bin/ps")
-        .args(["-o", "etime=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&age.stdout);
-    let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| {
-        t.checked_mul(60)?.checked_add(v.parse().ok()?)
-    });
-    output.status.success()
-        && age.status.success()
-        && published != 0
-        && elapsed.is_some_and(|secs| {
-            u64::try_from(now.tv_sec)
-                .unwrap_or_default()
-                .saturating_sub(secs)
-                > (published / 1_000_000).saturating_add(1)
-        })
+        .any(|line| line.trim() == "state = not running")
+        .then_some(0)
 }

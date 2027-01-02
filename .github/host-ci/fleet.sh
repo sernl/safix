@@ -332,9 +332,29 @@ EOF
     safix deploy --all --dry-run --json >"$work/preview"
     if [[ $project == flake ]]; then jq -e '.summary.skipped == 3' "$work/preview"; fi
     [[ ! -s $work/calls ]]
+    if [[ $(uname) == Linux && $project == toml ]]; then
+        stem=safix-0.10.1-x86_64-unknown-linux-musl
+        curl -fsSL --proto '=https' -o "$work/release.tar.gz" \
+            "https://github.com/sernl/safix/releases/download/v0.10.1/$stem.tar.gz"
+        printf '503079b1ff868ada836f9da2886911f5235e8121b009733f39c2955b56ed1e58  %s\n' "$work/release.tar.gz" | sha256sum -c -
+        tar -xzf "$work/release.tar.gz" -C "$work" "$stem/safix"
+        docker cp "$work/$stem/safix" "$(cat "$work/web.id"):/usr/local/bin/released"
+        target web released --version | grep -Fx 'safix 0.10.1'
+        target web safix host remove --yes
+        target web released host setup web --generate-key --yes
+        { printf 'command="released host receive" '; cat "$work/client.pub"; } |
+            target web sh -c 'cat >/root/.ssh/authorized_keys'
+        safix deploy web
+        safix get alice token | target web cmp -s - "$store/token"
+        target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unknown"' "$work/status"
+    fi
     safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
     verify
+    if [[ $(uname) == Linux ]]; then mkfifo "$work/overlap"; fi
     safix deploy --status --tag edge --json | jq -e --argjson n "${#names[@]}" '.schema == "deploy-status/1" and ([.machines[] | select(.status == "current")] | length) == $n'
+    rm -f "$work/overlap"
     safix deploy --changed --tag edge --json | jq -e '.ok and .summary.installed == 0 and any(.machines[]; .reason == "current")'
     openssl rand -hex 32 | tr -d '\n' | safix set alice token
     if safix deploy --status web --json >"$work/behind"; then exit 1; fi

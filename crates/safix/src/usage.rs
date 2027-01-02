@@ -2005,7 +2005,7 @@ pub const DEPLOY: &str = "\
 safix deploy (<name>... | --all | --tag TAG) [--to ADDRESS]
              [--jobs N] [--keep-going] [--dry-run] [--json]
              [--changed] [--rollback-on-failure]
-safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json]
+safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]
 
 Use deploy_to (Nix: deployTo), or --to for one name. Automatic selection skips

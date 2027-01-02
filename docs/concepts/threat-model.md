@@ -109,6 +109,9 @@ It does not undo disclosure or lower the newest versions the machine remembers.
 
 For scheduled updates, the HTTPS server sees the requested machine, bearer credential, request times and published encrypted files.
 Without per-machine authorization, anyone who can reach the server can read the names and ciphertext.
+The HTTPS client runs as `nobody` with an empty environment, so it does not use proxy environment variables.
+Where tracing is permitted, other processes running as `nobody` can read the bearer token from that client's memory.
+Grant the token read access to one machine's ciphertext and metadata only, never permission to publish or decrypt.
 The network sees endpoints, times and transfer sizes, but TLS protects the requests and responses in transit.
 The server or network can withhold an update.
 The server can replay the current release indefinitely, so check `safix deploy --status --all` against a trusted checkout even if every timer reports success.

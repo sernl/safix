@@ -64,7 +64,7 @@ For a configured SSH conversion, install `ssh-to-age` or declare the SSH public 
 safix deploy (<name>... | --all | --tag TAG) [--to [USER@]HOST]
              [--jobs N] [--keep-going] [--dry-run] [--json]
              [--changed] [--rollback-on-failure]
-safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--json]
+safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to [USER@]HOST] [--dry-run] [--json]
 ```
 
@@ -82,8 +82,9 @@ The report says why each machine was skipped.
 No eligible machines is an error.
 
 `--status` compares installations over SSH without uploading, signing or prompting for credentials.
+It queries up to four machines at once by default; `--jobs N` sets the limit.
 It returns zero only if every compared machine is current.
-`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unknown` or `unreachable`.
+`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unhealthy`, `unknown` or `unreachable`.
 An authenticated descendant of the local version is ahead.
 A fork or missing report is unknown; pending or failed service actions are unhealthy.
 `--changed` skips only current machines.
@@ -185,13 +186,18 @@ If interrupted, run the same removal command again.
 `--fetch` names the HTTPS parent of the machine directories, not a machine URL or a Git repository.
 It requires system scope, `curl`, an unprivileged `nobody` account and `--from` with a signed bundle and independently established trust.
 `--every` defaults to `1h`.
-`--max-age` must be at least the interval and makes a scheduled check fail when its last success is too old.
-Use a whole number with `s`, `m`, `h` or `d`, from 30 seconds to 365 days.
+`--max-age` must be at least the interval and marks a machine stale when its last success is too old.
+Use a whole number with `s`, `m`, `h` or `d`, from five minutes to 365 days.
 `--credential-file` is an absolute path to a root-owned regular file accessible only to root, containing one bearer token of at most 4096 bytes including an optional final newline.
 `--notify` takes a JSON array such as `'["/usr/local/bin/alert", "web"]'`.
-Failed fetches send a `fetch-failure/1` report to that command on standard input without a shell.
+Safix sends one `fetch-event/1` JSON report on standard input when a failure starts, when the machine becomes stale and when it recovers.
+It releases the installation lock first, invokes the command without a shell, passes only `PATH`, `HOME`, `USER`, `LANG` and `XDG_RUNTIME_DIR` and stops its process group after 30 seconds.
 `host fetch` checks now; `host fetch --due` honors the next scheduled time, including retry backoff and jitter.
-The transfer budget is 512 MiB and one minute, with at most 20 seconds per response.
+The service manager checks the deadline every two minutes and skips a check that is not due without failing the unit.
+The first retry waits at least five minutes.
+A clock correction that puts the last attempt in the future resets the schedule and triggers a fresh check, without resetting trust.
+Safix reads the header and manifest, then downloads only ciphertext not already installed.
+The transfer budget is 512 MiB and 30 minutes, with an eight-second connection timeout and a stall limit of 20 seconds below 128 bytes per second.
 Safix rejects redirects.
 
 - `name` pins one machine, or one person with `--user`, before any bundle can arrive.

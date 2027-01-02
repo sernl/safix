@@ -43,10 +43,13 @@ The network can prevent delivery and the server can withhold a new generation or
 The machine trusts neither party to choose its signers or installation plan.
 No successful contact proves that the latest generation was served.
 
-Add a random delay, retry with backoff, and try again after the network returns.
-Keep the installed generation when anything fails.
-Signatures do not show that something newer is being withheld, so report the age of the last successful fetch and let `--max-age` turn it into a failed unit.
-Reuse the `notify` command from finishing a rotation for failures.
+Check the deadline every two minutes and exit successfully when no fetch is due.
+Add jitter and retry with backoff, waiting at least five minutes between attempts.
+Keep the installed generation when a transfer or verification fails.
+Signatures do not show that something newer is being withheld, so report the age of the last successful fetch and let `--max-age` flag stale installations.
+A failed fetch fails the unit, but checks between attempts do not.
+Report a backwards clock once and fetch immediately, without discarding trust.
+Send `notify` only on transitions into failure, staleness and recovery, after releasing the installation lock.
 
 ### Deploying is predictable
 

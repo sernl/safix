@@ -285,7 +285,7 @@ impl Proof {
     pub(super) fn verify(
         &self,
         bundle: &Bundle,
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &BTreeMap<String, super::bundle::Ciphertext>,
         early: bool,
     ) -> Result<Verified> {
         let chain = Chain::verify(self.roster.as_bytes(), None, |hash| {

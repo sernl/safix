@@ -476,7 +476,7 @@ impl Host<'_> {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
                     let mut record =
                         super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
-                    record.mark_published();
+                    record.mark_published(self.user);
                     self.save_receipt(&record)?;
                 }
                 unlink(&self.root.join("next.json"))?;
@@ -544,7 +544,7 @@ impl Host<'_> {
             .fetch
             .as_ref()
             .ok_or_else(|| fail("no fetch source"))?;
-        let incoming = fetch.download(config.machine())?;
+        let incoming = fetch.download(config.machine(), live)?;
         config.check_target(&incoming, self.user)?;
         let fingerprint = incoming.fingerprint()?;
         if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
@@ -622,8 +622,8 @@ impl Host<'_> {
                 if let Some(old) = live {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
-                record.mark_published();
                 record.pending(&hooks.restart, &hooks.reload);
+                record.mark_published(self.user);
                 fs::rename(&next, &current).map_err(io(&next))?;
                 Ok(())
             });

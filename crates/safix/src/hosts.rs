@@ -247,7 +247,7 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     let status = args.flag("--status");
     let changed = args.flag("--changed");
     let rollback = args.flag("--rollback-on-failure");
-    if (status && (keep_going || args.flags.contains_key("--jobs") || dry_run))
+    if (status && (keep_going || dry_run))
         || ((status || dry_run) && (changed || rollback))
         || (user && (status || changed || rollback))
     {
@@ -280,7 +280,7 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     } else {
         &Terminal
     };
-    let deployment = deploy::prepare(&workspace()?, targets, mode, progress)?;
+    let deployment = deploy::prepare(&workspace()?, targets, mode, jobs, progress)?;
     if status {
         return Ok(comparisons(deployment.comparisons()));
     }
