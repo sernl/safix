@@ -668,7 +668,15 @@ fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io
         assert_eq!(f.head(), head);
         assert_eq!(f.git(&["status", "--porcelain"]), "");
         assert!(!marker.exists());
-        std::fs::write(&marker, &journal)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::io::Write::write_all(
+            &mut std::fs::File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&marker)?,
+            &journal,
+        )?;
         for (path, bytes) in writes.iter().take(cut) {
             if let Some(bytes) = bytes {
                 std::fs::write(path, bytes)?;

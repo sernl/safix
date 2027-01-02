@@ -98,7 +98,7 @@ fn add_preserves_an_edit_made_during_encryption() {
     std::fs::write(
         &sops,
         format!(
-            "#!/bin/sh\nset -e\necho '# concurrent edit' >> '{}'\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nset -e\nif [ ! -e \"$0.done\" ]; then\n  echo '# concurrent edit' >> '{}'\n  : > \"$0.done\"\nfi\nexec '{}' \"$@\"\n",
             f.repo.join("safix.toml").display(),
             harness::real_sops()
         ),
@@ -112,7 +112,7 @@ fn add_preserves_an_edit_made_during_encryption() {
     )
     .expect_refusal("concurrent edit")
     .says("commit tracked changes");
-    assert_eq!(f.read("safix.toml"), format!("{original}# concurrent edit\n"));
+    assert!(f.read("safix.toml") == format!("{original}# concurrent edit\n"));
     assert_eq!(f.head(), before);
     assert_eq!(f.status().trim(), "M safix.toml");
 }

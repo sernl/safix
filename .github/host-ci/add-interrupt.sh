@@ -129,8 +129,39 @@ EOF
     head=$(git rev-parse HEAD)
     tree=$(git write-tree)
 }
+# Bring in a newer signed value without touching the paths under publication.
+pull_newer() {
+    local peer="$work/peer"
+    cp -a "$work/signed" "$peer"
+    (cd "$peer" && safix rotate --yes alice previous)
+    git pull --quiet --ff-only "$peer" HEAD
+    test "$(git rev-parse HEAD^)" = "$head"
+    head=$(git rev-parse HEAD)
+    tree=$(git write-tree)
+}
+reject_rollback() {
+    git revert --no-edit HEAD
+    if safix get alice previous > /dev/null 2> "$work/reason"; then exit 1; fi
+    grep -q 'newer version' "$work/reason"
+}
+check_marker() {
+    local copy="$work/saved"
+    cp -p "$MARKER" "$copy"
+    chmod 644 "$MARKER"
+    if safix get alice previous > /dev/null 2> "$work/reason"; then exit 1; fi
+    grep -q 'recovery record' "$work/reason"
+    chmod 600 "$MARKER"
+    jq '.edit.vault_head = "damaged"' "$copy" > "$MARKER"
+    if safix get alice previous > /dev/null 2> "$work/reason"; then exit 1; fi
+    grep -q 'recovery record' "$work/reason"
+    cp -p "$copy" "$MARKER"
+    cp -a . "$work/foreign"
+    if (cd "$work/foreign" && safix get alice previous > /dev/null 2> "$work/reason"); then exit 1; fi
+    grep -q 'recovery record' "$work/reason"
+}
 exercise() {
     local step=$1 repo="$work/$format-$1" result=0
+    local head=$head tree=$tree
     cp -a "$work/$format" "$repo"
     cd "$repo"
     if [[ $format == nix ]]; then export SAFIX_ENTRY="$PWD/entry.nix"; fi
@@ -165,6 +196,10 @@ exercise() {
     grep -q 'safix add' "$work/reason"
     test -f "$MARKER"
     test "$state" = "$(git status --porcelain -uall)"
+    if [[ $format == signed && $step == 1 ]]; then
+        check_marker
+        pull_newer
+    fi
     if [[ $step == *commit || ($format == vault && $step == add) ]]; then
         unset SAFIX_SIGNING_KEY
         "${args[@]}" 2> "$work/reason"
@@ -184,14 +219,47 @@ exercise() {
         test "$(git rev-parse HEAD:vault)" = "$(git -C vault rev-parse HEAD)"
     fi
     safix check > /dev/null
+    if [[ $format == signed && $step == 1 ]]; then
+        reject_rollback
+    fi
     cd "$work"
     rm -rf -- "$repo"
 }
+signed_removal() {
+    local repo="$work/signed-removal" result=0
+    cp -a "$work/signed" "$repo"
+    cd "$repo"
+    echo 'interrupt signed removal after staging'
+    SAFIX_SIGNING_KEY="$work/signer" SAFIX_GIT="$shim" KILL_ROOT="$repo" AFTER=add \
+        timeout 60 python3 "$work/review" safix removeuser bob --yes || result=$?
+    [[ $result == 137 || $result == 247 ]]
+    test "$(safix get alice previous 2> "$work/reason" | wc -c)" -eq 64
+    grep -q 'safix removeuser' "$work/reason"
+    safix removeuser bob --dry-run > /dev/null
+    test "$(git rev-parse HEAD)" = "$head"
+    test -z "$(git status --porcelain -uall)"
+    safix check > /dev/null
+}
+tracked_marker() {
+    cd "$work/signed"
+    git pull --quiet --ff-only "$work/peer" HEAD
+    cp -p "$work/saved" safix-rotation.json
+    git add safix-rotation.json
+    git commit -qm 'Track a file named like the local journal'
+    test "$(safix get alice previous 2> "$work/reason" | wc -c)" -eq 64
+    if grep -q 'Interrupted addition' "$work/reason"; then exit 1; fi
+    git revert --no-edit HEAD
+    git revert --no-edit HEAD~2
+    if safix get alice previous > /dev/null 2> "$work/reason"; then exit 1; fi
+    grep -q 'newer version' "$work/reason"
+}
 for format in toml nix signed vault; do
     setup
+    if [[ $format == signed ]]; then signed_removal; fi
     exercise 1
     for ((i = 2; i <= writes; i++)); do exercise "$i"; done
     if [[ $format == vault ]]; then exercise vault-add; exercise vault-commit; fi
     exercise add
     exercise commit
+    if [[ $format == signed ]]; then tracked_marker; fi
 done
