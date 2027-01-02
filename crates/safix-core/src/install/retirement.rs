@@ -263,6 +263,12 @@ pub fn retire(user: bool) -> Result<()> {
         }
         fs::remove_file(&path).map_err(|e| unwritable(&path, e))?;
     }
+    for name in ["latest.attempt", "latest.pending"] {
+        let file = root.join(name);
+        if file.try_exists().map_err(|e| unwritable(&file, e))? {
+            fs::remove_file(&file).map_err(|e| unwritable(&file, e))?;
+        }
+    }
     remove_empty(&root)
 }
 

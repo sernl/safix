@@ -64,7 +64,10 @@ impl Installation {
 
     pub(super) fn complete(&self) -> bool {
         self.evidence.len() == self.entries.len()
-            && self.entries.iter().all(|(key, hash)| self.entry(key, hash).is_some())
+            && self
+                .entries
+                .iter()
+                .all(|(key, hash)| self.entry(key, hash).is_some())
     }
 
     pub(crate) fn track<'a>(
@@ -75,10 +78,13 @@ impl Installation {
     ) -> Result<()> {
         for (path, hash) in &self.entries {
             let old = previous.and_then(|p| p.entry(path, hash));
-            self.evidence.insert(path.clone(), EntryEvidence {
-                since: old.map_or(&self.generation, |e| &e.since).clone(),
-                actions: Vec::new(),
-            });
+            self.evidence.insert(
+                path.clone(),
+                EntryEvidence {
+                    since: old.map_or(&self.generation, |e| &e.since).clone(),
+                    actions: Vec::new(),
+                },
+            );
         }
         let mut names = BTreeMap::new();
         for (i, secret) in manifest.secrets.iter().enumerate() {
@@ -90,7 +96,8 @@ impl Installation {
         }
         for template in &manifest.templates {
             visit_template(&template.content, |reference, name| {
-                if reference && let Some(path) = names.get(name)
+                if reference
+                    && let Some(path) = names.get(name)
                     && let Some(entry) = self.evidence.get_mut(*path)
                 {
                     entry.watch(&template.restart_units, &template.reload_units);
@@ -100,19 +107,27 @@ impl Installation {
         }
         if let Some(previous) = previous {
             for (path, entry) in &mut self.evidence {
-                if let Some(old) = self.entries.get(path).and_then(|hash| previous.entry(path, hash)) {
+                if let Some(old) = self
+                    .entries
+                    .get(path)
+                    .and_then(|hash| previous.entry(path, hash))
+                {
                     for action in &mut entry.actions {
-                        if let Some(prior) = old.actions.iter().find(|a| a.unit == action.unit
-                            && (a.action == action.action || a.action == "restart"))
-                        {
+                        if let Some(prior) = old.actions.iter().find(|a| {
+                            a.unit == action.unit
+                                && (a.action == action.action || a.action == "restart")
+                        }) {
                             action.clone_from(prior);
                         }
                     }
                 }
             }
             for prior in &previous.actions {
-                if self.evidence.values().any(|e| e.actions.iter().any(|a| a.unit == prior.unit
-                    && a.action == prior.action && a.result == prior.result)) {
+                if self.evidence.values().any(|e| {
+                    e.actions.iter().any(|a| {
+                        a.unit == prior.unit && a.action == prior.action && a.result == prior.result
+                    })
+                }) {
                     self.actions.push(prior.clone());
                 }
             }
@@ -123,8 +138,9 @@ impl Installation {
     pub(crate) fn sync_actions(&mut self) {
         for entry in self.evidence.values_mut() {
             for action in &mut entry.actions {
-                if let Some(applied) = self.actions.iter().find(|a| a.unit == action.unit
-                    && (a.action == "restart" || a.action == action.action)) {
+                if let Some(applied) = self.actions.iter().find(|a| {
+                    a.unit == action.unit && (a.action == "restart" || a.action == action.action)
+                }) {
                     action.clone_from(applied);
                 }
             }
@@ -133,15 +149,20 @@ impl Installation {
 
     pub(crate) fn mark_published(&mut self) {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-        self.published = u64::try_from(now.tv_sec).unwrap_or_default().saturating_mul(1_000_000)
+        self.published = u64::try_from(now.tv_sec)
+            .unwrap_or_default()
+            .saturating_mul(1_000_000)
             .saturating_add(u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000);
     }
 
     pub(crate) fn confirm_starts(&mut self, user: bool) {
         let mut checked = BTreeMap::new();
         let mut confirm = |action: &mut UnitAction| {
-            if action.result != "succeeded" && *checked.entry(action.unit.clone())
-                .or_insert_with(|| started(&action.unit, user, self.published)) {
+            if action.result != "succeeded"
+                && *checked
+                    .entry(action.unit.clone())
+                    .or_insert_with(|| started(&action.unit, user, self.published))
+            {
                 action.result = "succeeded".into();
             }
         };
@@ -159,40 +180,82 @@ impl Installation {
 #[cfg(target_os = "linux")]
 fn started(unit: &str, user: bool, published: u64) -> bool {
     use std::path::Path;
-    let Some(tool) = ["/run/current-system/sw/bin/systemctl", "/usr/bin/systemctl", "/bin/systemctl"]
-        .into_iter().find(|tool| Path::new(tool).is_file()) else {
+    let Some(tool) = [
+        "/run/current-system/sw/bin/systemctl",
+        "/usr/bin/systemctl",
+        "/bin/systemctl",
+    ]
+    .into_iter()
+    .find(|tool| Path::new(tool).is_file()) else {
         return false;
     };
     let mut command = std::process::Command::new(tool);
     if user {
         command.arg("--user");
     }
-    let Ok(output) = command.args(["show", "-p", "ActiveState", "-p", "ExecMainStartTimestampMonotonic", "--", unit]).output() else {
+    let Ok(output) = command
+        .args([
+            "show",
+            "-p",
+            "ActiveState",
+            "-p",
+            "ExecMainStartTimestampMonotonic",
+            "--",
+            unit,
+        ])
+        .output()
+    else {
         return false;
     };
     let properties = String::from_utf8_lossy(&output.stdout);
-    output.status.success() && published != 0 && properties.lines().any(|s| s == "ActiveState=active")
-        && properties.lines().any(|s| s.strip_prefix("ExecMainStartTimestampMonotonic=")
-            .and_then(|v| v.parse::<u64>().ok()).is_some_and(|start| start > published))
+    output.status.success()
+        && published != 0
+        && properties.lines().any(|s| s == "ActiveState=active")
+        && properties.lines().any(|s| {
+            s.strip_prefix("ExecMainStartTimestampMonotonic=")
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|start| start > published)
+        })
 }
 
 #[cfg(target_os = "macos")]
 fn started(unit: &str, user: bool, published: u64) -> bool {
-    let domain = if user { format!("gui/{}", rustix::process::geteuid().as_raw()) } else { "system".to_owned() };
-    let Ok(output) = std::process::Command::new("/bin/launchctl").args(["print", &format!("{domain}/{unit}")]).output() else {
+    let domain = if user {
+        format!("gui/{}", rustix::process::geteuid().as_raw())
+    } else {
+        "system".to_owned()
+    };
+    let Ok(output) = std::process::Command::new("/bin/launchctl")
+        .args(["print", &format!("{domain}/{unit}")])
+        .output()
+    else {
         return false;
     };
     let properties = String::from_utf8_lossy(&output.stdout);
-    let Some(pid) = properties.lines().find_map(|s| s.trim().strip_prefix("pid = ")?.parse::<u32>().ok()) else {
+    let Some(pid) = properties
+        .lines()
+        .find_map(|s| s.trim().strip_prefix("pid = ")?.parse::<u32>().ok())
+    else {
         return false;
     };
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    let Ok(age) = std::process::Command::new("/bin/ps").args(["-o", "etime=", "-p", &pid.to_string()]).output() else {
+    let Ok(age) = std::process::Command::new("/bin/ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+    else {
         return false;
     };
     let text = String::from_utf8_lossy(&age.stdout);
-    let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| t.checked_mul(60)?.checked_add(v.parse().ok()?));
-    output.status.success() && age.status.success() && published != 0 && elapsed.is_some_and(|secs| {
-        u64::try_from(now.tv_sec).unwrap_or_default().saturating_sub(secs) > (published / 1_000_000).saturating_add(1)
-    })
+    let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| {
+        t.checked_mul(60)?.checked_add(v.parse().ok()?)
+    });
+    output.status.success()
+        && age.status.success()
+        && published != 0
+        && elapsed.is_some_and(|secs| {
+            u64::try_from(now.tv_sec)
+                .unwrap_or_default()
+                .saturating_sub(secs)
+                > (published / 1_000_000).saturating_add(1)
+        })
 }

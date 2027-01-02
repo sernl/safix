@@ -52,7 +52,7 @@
 
 mod report;
 pub use report::Target as ReportTarget;
-pub(crate) use report::managed_status;
+pub(crate) use report::{managed_attempt, managed_status};
 mod retirement;
 pub(crate) use retirement::Stamp;
 pub use retirement::retire;
@@ -560,6 +560,12 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             if manifest.user_mode && options.check_mode == CheckMode::Off {
                 expand_user_paths(&mut manifest, &runtime_directory()?);
             }
+            if manifest.report.is_some() && options.check_mode == CheckMode::Off && !options.dry_run
+            {
+                return report::attempt(manifest.user_mode, || {
+                    install(manifest, *options, progress, None, propagate)
+                });
+            }
             install(manifest, *options, progress, None, propagate)
         }
     }
@@ -574,11 +580,7 @@ pub(crate) fn install(
     label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
-    let mut report = if options.check_mode == CheckMode::Off && !options.dry_run {
-        report::prepare(&manifest)?
-    } else {
-        None
-    };
+    let mut report = report::prepare(&manifest, &options)?;
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)
@@ -3003,16 +3005,22 @@ mod tests {
     fn continuous_ciphertext_keeps_consumer_evidence_until_replaced() {
         use crate::host::Installation;
         let mut input = manifest_json();
-        set(&mut input, "/templates", serde_json::json!([{
-            "name":"env", "content":"TOKEN=<safix:alice-alone>", "path":"/run/safix/env",
-            "uid":0, "gid":0, "mode":"0400", "restartUnits":["app.service"], "reloadUnits":[]
-        }]));
+        set(
+            &mut input,
+            "/templates",
+            serde_json::json!([{
+                "name":"env", "content":"TOKEN=<safix:alice-alone>", "path":"/run/safix/env",
+                "uid":0, "gid":0, "mode":"0400", "restartUnits":["app.service"], "reloadUnits":[]
+            }]),
+        );
         let manifest: Manifest = serde_json::from_value(input).expect("valid template");
         let publish = |hash: &str, previous: Option<&Installation>| {
-            let mut record = Installation::new(
-                BTreeMap::from([("alice.yaml".into(), hash.into())]), None,
-            ).expect("receipt");
-            record.track(&manifest, previous, |_| Ok("alice.yaml")).expect("evidence");
+            let mut record =
+                Installation::new(BTreeMap::from([("alice.yaml".into(), hash.into())]), None)
+                    .expect("receipt");
+            record
+                .track(&manifest, previous, |_| Ok("alice.yaml"))
+                .expect("evidence");
             record
         };
         let hash = "a".repeat(64);
