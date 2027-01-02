@@ -425,20 +425,29 @@ in
         safix-installer-bootloader-destinations = mkStructuralCheck {
           name = "safix-installer-bootloader-destinations";
           actual = {
-            sealed = lib.mapAttrs (
-              _: options:
-              lib.any (lib.hasInfix "with safix.initrd.identity.sealedFrom remove") (failures [
-                efi
-                (tokenIn "initrd")
-                { safix.initrd.identity.sealedFrom = "/etc/safix/boot.cred"; }
-                { safix.initrd = options; }
-              ])
-            ) {
-              alone = { };
-              plain = { identity.keyFile = "/etc/early"; };
-              embed = { identity.embedFrom = "/etc/early"; };
-              accepted = { acceptUnencryptedIdentity = true; };
-            };
+            sealed =
+              lib.mapAttrs
+                (
+                  _: options:
+                  lib.any (lib.hasInfix "with safix.initrd.identity.sealedFrom remove") (failures [
+                    efi
+                    (tokenIn "initrd")
+                    { safix.initrd.identity.sealedFrom = "/etc/safix/boot.cred"; }
+                    { safix.initrd = options; }
+                  ])
+                )
+                {
+                  alone = { };
+                  plain = {
+                    identity.keyFile = "/etc/early";
+                  };
+                  embed = {
+                    identity.embedFrom = "/etc/early";
+                  };
+                  accepted = {
+                    acceptUnencryptedIdentity = true;
+                  };
+                };
             destinations =
               let
                 said = lib.mapAttrs (_: carriedTo) {
