@@ -16,6 +16,58 @@ use harness::Fixture;
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
 
+fn empty_project() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.write(
+        "safix.toml",
+        &format!(
+            "[users.alice]\nrecipient = {:?}\n\n[profiles.default] # keep this\n",
+            fixture.alice
+        ),
+    );
+    fixture.git(&["add", "safix.toml"]);
+    fixture.git(&["commit", "-qm", "declare alice"]);
+    fixture
+}
+
+#[test]
+fn add_stores_once_and_refuses_a_second_value() {
+    let f = empty_project();
+    let before = f.git(&["rev-parse", "HEAD"]);
+    let args = ["add", "alice", "API_TOKEN"];
+    f.run_env(&args, Some("first\nsecond"), &[NO_NIX])
+        .expect_success("add")
+        .silent_about("first");
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), before);
+    assert!(f.read("safix.toml").contains("# keep this"));
+    f.run_env(&args, Some("replacement"), &[NO_NIX])
+        .expect_refusal("already declared")
+        .says("safix set");
+    let got = f.run_env(&["get", "alice", "api_token"], None, &[NO_NIX]);
+    assert_eq!(got.expect_success("get").stdout, b"first\nsecond");
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
+    let f = empty_project();
+    let before = f.git(&["rev-parse", "HEAD"]);
+    let args = ["add", "alice", "api_token"];
+    f.run_env(&args, Some(""), &[NO_NIX]).expect_refusal("empty pipe");
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    f.write(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    std::fs::set_permissions(
+        f.repo.join(".git/hooks/pre-commit"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    f.run_env(&args, Some("rejected"), &[NO_NIX])
+        .expect_refusal("commit refused")
+        .says("commit");
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+}
+
 #[test]
 fn three_commands_from_a_dotenv_to_a_running_process() {
     let fixture = Fixture::new();

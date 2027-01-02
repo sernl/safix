@@ -1,0 +1,29 @@
+## ADDED Requirements
+
+### Requirement: Add one secret without editing declarations by hand
+
+The command `safix add [USER] NAME` SHALL declare one entry in TOML or Nix and store a value as `set` does, generate it for `--type`, or leave it unset for `--no-value`.
+It SHALL accept generator options and a named public output, a description, readers, machines, a rotation policy, an expiry date and a profile where the declaration format supports them.
+It SHALL refuse a value on the command line, an existing name or an ambiguous edit.
+It SHALL resolve the new declaration before asking for the value, preserve unrelated bytes and publish the declaration, policy and outputs together.
+
+#### Scenario: A shared generated entry
+
+- **WHEN** Alice adds a password with a length, a reader and a rotation policy
+- **THEN** the declared reader can use the generated password and the entry is governed by that policy
+- **AND** safix shows the next command
+
+#### Scenario: An interactive run is cancelled
+
+- **WHEN** the operator starts `safix add` on a terminal and declines the summary, interrupts a prompt or closes the terminal
+- **THEN** the checkout and index remain unchanged
+
+#### Scenario: A commit is refused
+
+- **WHEN** Git refuses to commit the new secret
+- **THEN** no new declaration, policy, value, signature or record remains staged or installed
+
+#### Scenario: A Nix module cannot be edited safely
+
+- **WHEN** safix cannot locate an unambiguous insertion point
+- **THEN** it gives the operator the Nix lines and where to insert them without changing the module
