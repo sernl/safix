@@ -64,6 +64,7 @@
             || (builtins.match ".*/src/typed/x509\\.sh$" path != null)
             || (builtins.match ".*/src/service_rotation/.*\\.sh$" path != null)
             || (builtins.match ".*/src/host/dracut\\.conf$" path != null)
+            || (builtins.match ".*/src/host/boot/keyscript$" path != null)
             # The dotenv cases the import reader's corpus test reads; it fails
             # on a corpus with fewer than twenty cases.
             || (builtins.match ".*/tests/corpus(/.*)?$" path != null)

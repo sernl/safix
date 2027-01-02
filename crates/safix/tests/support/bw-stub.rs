@@ -430,44 +430,23 @@ fn write_item(identifier: &str, payload: &str) {
     let folder = text_at(payload, "folderId")
         .map(|folder| folder.trim_end_matches("-id").to_owned())
         .unwrap_or_default();
-    let mut held = payload.trim().to_owned();
-    // The identifier and the folder's own name, spliced in as the client's own
-    // answer would carry them. Textual rather than parsed because this file
-    // takes no dependency: a stub that pulled in a JSON crate would be a stub
-    // whose build is the suite's problem.
-    held = splice(&held, "id", identifier);
+    let mut held: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(payload).unwrap_or_else(|_| refuse("invalid item"));
+    held.insert("id".into(), identifier.into());
     if !folder.is_empty() {
-        held = splice(&held, "folder", &folder);
+        held.insert("folder".into(), folder.into());
     }
-    let _ = std::fs::write(items.join(identifier), held);
+    let item = serde_json::Value::Object(held);
+    std::fs::write(items.join(identifier), item.to_string())
+        .unwrap_or_else(|_| refuse("cannot persist item"));
 }
 
-/// One member set on a JSON object's front, replacing any existing one.
-fn splice(object: &str, key: &str, value: &str) -> String {
-    let pattern = format!(r#""{key}":"#);
-    let without = match object.find(&pattern) {
-        Some(at) => {
-            let head = object.get(..at).unwrap_or_default();
-            let tail = object.get(at..).unwrap_or_default();
-            let end = tail
-                .find(',')
-                .map_or(tail.len(), |comma| comma.saturating_add(1));
-            format!("{head}{}", tail.get(end..).unwrap_or_default())
-        }
-        None => object.to_owned(),
-    };
-    let body = without.trim_start_matches('{');
-    format!(r#"{{"{key}":"{value}",{body}"#)
-}
-
-/// One string member of a JSON object, read textually.
 fn text_at(object: &str, key: &str) -> Option<String> {
-    let pattern = format!(r#""{key}":"#);
-    let at = object.find(&pattern)?;
-    let tail = object.get(at.saturating_add(pattern.len())..)?.trim_start();
-    let quoted = tail.strip_prefix('"')?;
-    let end = quoted.find('"')?;
-    quoted.get(..end).map(str::to_owned)
+    serde_json::from_str::<serde_json::Value>(object)
+        .ok()?
+        .get(key)?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The payload one write carried, decoded.

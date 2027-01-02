@@ -15,7 +15,25 @@ if [[ ${2:-} == databases ]]; then
     test -s "$work/bwrap-profile.sh"
 elif [[ $1 == alpine ]]; then
     cp .github/host-ci/{openrc-rotation,rotation-pair}.sh "$work/"
-elif [[ ${2:-} != rotation ]]; then
+fi
+fedora_boot=false
+if [[ $1 == fedora && ${2:-} == dracut ]]; then fedora_boot=true; fi
+if [[ ${2:-} != databases && ${2:-} != rotation && ($1 == debian || $1 == noble || $1 == resolute || $fedora_boot == true) ]]; then
+    sudo swapoff -a
+    cp .github/host-ci/{guest,luks,recover}.sh "$work/"
+    tpm=$(nix build --impure --no-link --print-out-paths --expr \
+        '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.swtpm' | grep -v -- '-man$')
+    state=$(mktemp -d /dev/shm/safix-tpm.XXXXXX)
+    "$tpm/bin/swtpm" socket --tpm2 --tpmstate "dir=$state" --ctrl "type=unixio,path=$state/sock" --daemon --terminate
+    qemu-img create -f qcow2 "$work/root.qcow2" 10G
+    extra_drives=(
+        -drive file=root.qcow2,format=qcow2,if=virtio
+        -chardev "socket,id=ctpm,path=$state/sock"
+        -tpmdev emulator,id=tpm0,chardev=ctpm
+        -device tpm-tis,tpmdev=tpm0
+    )
+fi
+if [[ $1 != alpine && ${2:-} != databases && ${2:-} != rotation && $fedora_boot == false ]]; then
     if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
@@ -45,6 +63,7 @@ EOF
     qemu-img convert -f raw -O qcow2 alpine.raw "$image"
 }
 
+step() { remote bash distro-guest.sh "$@"; }
 reboot_guest() {
     local before
     before=$(remote cat /proc/sys/kernel/random/boot_id)
@@ -92,17 +111,16 @@ if [[ ${2:-} == databases ]]; then
     remote bash database-guest.sh
     exit 0
 fi
-if [[ $1 != alpine && ${2:-} != rotation ]]; then
+if [[ $1 != alpine && ${2:-} != rotation && $fedora_boot == false ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
-    if [[ $1 != fedora && $1 != debian ]]; then exit 0; fi
 fi
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 if [[ ${2:-} == rotation ]]; then
     sudo apt-get install -y bubblewrap postgresql python3-psycopg2
-    if [[ $1 == debian ]]; then
+    if [[ $1 == debian || $1 == noble ]]; then
         remote apt-get update -q
         remote apt-get install -y age git jq bubblewrap dbus-user-session
     elif [[ $1 == alpine ]]; then
@@ -122,7 +140,9 @@ alpine)
     scp "${options[@]}" -P 2222 rotation-pair.sh tester@127.0.0.1:/tmp/
     remote sh -s <openrc-rotation.sh
     ;;
-fedora) remote dnf -y install age openssh-clients ;;
+fedora)
+    if [[ $fedora_boot == false ]]; then remote dnf -y install age openssh-clients; fi
+    ;;
 debian)
     remote apt-get install -y curl ca-certificates jq
     remote install safix /usr/local/bin/
@@ -131,9 +151,17 @@ debian)
     remote /opt/released/safix --version | grep -Fx 'safix 0.10.1'
     ;;
 esac
-fetch_test "$1"
-if [[ $1 == debian ]]; then exit 0; fi
-step() { remote bash distro-guest.sh "$@"; }
+if [[ $1 == debian || ($1 == fedora && $fedora_boot == false) || $1 == alpine ]]; then
+    fetch_test "$1"
+fi
+if [[ -f recover.sh ]]; then
+    sudo systemd-creds encrypt --with-key=null --name=safix-initrd - - </dev/null >null.cred
+    scp "${options[@]}" -P 2222 guest.sh luks.sh null.cred tester@127.0.0.1:
+    remote install safix sops /usr/local/bin/
+    source ./recover.sh
+    dist=$1 encrypted_root "${2:-false}"
+    exit 0
+fi
 step prepare
 export SAFIX_AGE_KEY_FILE="$work/operator.txt"
 kind=()

@@ -51,6 +51,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::recovery_key_pending` | A note: a file's audience names a recovery key that cannot open it yet; `fix` widens it |
 | `safix::check::recovery_audience_changed` | A note: an entry's recovery keys changed and a value of it is still in the file it left, with the commands that finish the move |
 | `safix::check::machine_pending` | A machine is declared pending, so nothing is encrypted to it and its installer refuses; lists the files whose audience names it |
+| `safix::check::initrd_identity_missing` | An early entry does not grant the machine's declared boot subject access; add that subject to the entry's audience and run `safix fix` |
 
 The notes do not fail the run.
 A report holding notes alone closes with `safix: no drift; the note(s) above qualify that.`

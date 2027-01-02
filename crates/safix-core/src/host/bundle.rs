@@ -15,7 +15,7 @@ use crate::digest::sha256_hex;
 use crate::install::{self, CheckMode, Delivery, Manifest, Options, Phase};
 use crate::progress::{Progress, Silent, log};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 pub(super) const LIMIT: u64 = 512 * 1024 * 1024;
 const HEADER: &str = "bundle.json";
 const MANIFEST: &str = "manifest.json";
@@ -34,6 +34,8 @@ struct Header {
     default_ssh: bool,
     accept_unencrypted_boot: bool,
     accept_unencrypted_identity: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initrd_recipient: Option<String>,
     accept_hibernation: bool,
     manifest_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,7 +131,8 @@ impl Bundle {
             report: None,
         };
         let header = Header {
-            version: VERSION,
+            version: if resolved.initrd_recipient.is_some() { VERSION } else { 1 },
+            initrd_recipient: resolved.initrd_recipient,
             subject: subject.to_owned(),
             machine: host.to_owned(),
             recipient: resolved.recipient,
@@ -151,7 +154,12 @@ impl Bundle {
     pub(super) fn reviewed(machine: &str, recipient: String, policy: super::Policy) -> Self {
         Self {
             header: Header {
-                version: VERSION,
+                version: if policy.initrd_recipient.is_some() {
+                    VERSION
+                } else {
+                    1
+                },
+                initrd_recipient: policy.initrd_recipient,
                 subject: machine.into(),
                 machine: machine.into(),
                 recipient: Some(recipient),
@@ -188,6 +196,7 @@ impl Bundle {
             default_ssh: self.default_ssh(),
             accept_unencrypted_boot: self.accepts_boot(),
             accept_unencrypted_identity: self.accepts_identity(),
+            initrd_recipient: self.header.initrd_recipient.clone(),
             accept_hibernation: self.header.accept_hibernation,
         }
     }
@@ -466,6 +475,9 @@ impl Bundle {
     pub(super) fn recipient(&self) -> Option<&str> {
         self.header.recipient.as_deref()
     }
+    pub(super) fn initrd_recipient(&self) -> Option<&str> {
+        self.header.initrd_recipient.as_deref()
+    }
     pub(super) fn default_ssh(&self) -> bool {
         self.header.default_ssh
     }
@@ -610,12 +622,12 @@ impl Bundle {
             supported: VERSION,
         };
         let header: Header = serde_json::from_slice(&header_bytes).map_err(|_| {
-            if let Some(found) = crate::records::version(&header_bytes).filter(|v| *v != VERSION) {
+            if let Some(found) = crate::records::version(&header_bytes).filter(|v| !(1..=VERSION).contains(v)) {
                 return unsupported(found);
             }
             fail("unrecognized bundle header; check the safix version")
         })?;
-        if header.version != VERSION {
+        if header.version != if header.initrd_recipient.is_some() { VERSION } else { 1 } {
             return Err(unsupported(header.version));
         }
         let bytes = read(MANIFEST)?;

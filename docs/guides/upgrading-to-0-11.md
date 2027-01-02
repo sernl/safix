@@ -11,10 +11,14 @@ Before your next sync, check these mappings if you used safix 0.10.0 or 0.10.1:
   `pass` could report success; `gopass` and `passage` could report failure after writing.
 - `age-dotenv`, `sops-file` or `secret-service`: a successful write of an empty value could look like a missing value on the next read.
 - `secret-service`: a write longer than 8192 bytes could leave just the first 8192 bytes in the keyring even though sync reported failure.
-- Bitwarden and 1Password: this concerns only empty values.
+- Bitwarden and 1Password: check empty passwords.
   If 0.10 sent an empty value to Bitwarden or 1Password, look at the login: its password may be blank or missing.
   What the services themselves keep in that case was not tested.
   Put the intended value back on the authoritative side and run `safix audit` before the next sync.
+- 1Password: 0.10 help incorrectly promised that JSON edits preserve passkeys.
+  Check the history of any Login that safix edited and restore a previous version if necessary.
+  Use a dedicated Login without a passkey.
+  Safix now refuses to edit unmarked Logins unless you [accept possible passkey loss](syncing-password-managers.md#1password).
 
 With the stores available and unlocked, run this in the declaration repository:
 

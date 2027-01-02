@@ -359,12 +359,16 @@ impl Host<'_> {
         let mut index = self.index()?;
         let pending = self.root.join("next.json");
         let interrupted = pending.try_exists().map_err(io(&pending))?;
+        let mut fingerprint = None;
+        let mut current = None;
         if let Some(slot) = index.current {
             let bundle = Bundle::open(&self.slot(slot))?;
             config.check_target(&bundle, self.user)?;
             index.selected(&bundle, false)?;
+            fingerprint = Some(bundle.fingerprint()?);
+            current = Some(bundle);
             if let Some(record) = &index.installation
-                && record.bundle.as_deref() != Some(&bundle.fingerprint()?)
+                && record.bundle != fingerprint
             {
                 return Err(fail("installed bundle differs from the publication record"));
             }
@@ -377,6 +381,11 @@ impl Host<'_> {
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,
+            boot: config
+                .initrd
+                .as_ref()
+                .map(|image| image.status(fingerprint.as_deref().filter(|_| !interrupted), current.as_ref()))
+                .transpose()?,
             installation: if interrupted {
                 None
             } else {
@@ -400,6 +409,9 @@ impl Host<'_> {
                 config.subject, index.current, index.previous
             ),
         );
+        if let Some(boot) = self.report(config)?.boot {
+            log(self.progress, &boot.summary());
+        }
         if index.installation.is_none() && index.current.is_some() {
             let attempt = self.last_attempt()?;
             log(
@@ -737,9 +749,9 @@ impl Host<'_> {
             runtime::localize(manifest, &runtime);
             if phase(manifest) == Phase::Initrd {
                 let image = config.initrd.as_ref().ok_or_else(|| {
-                    fail("set up --initrd-identity with --accept-unencrypted-identity first")
+                    fail("set up --sealed-initrd-identity or explicitly accept an unencrypted initrd identity first")
                 })?;
-                image.verify(manifest)?;
+                image.verify(manifest, bundle)?;
             } else if manifests_need_preflight(bundle) {
                 install::install(
                     manifest.clone(),

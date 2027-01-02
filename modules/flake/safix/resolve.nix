@@ -2981,6 +2981,35 @@ let
             lib.filter (m: isPending r m && r.machines.${m}.recipient != null) (builtins.attrNames r.machines)
           );
 
+      bootKeys = lib.mapAttrs (
+        _: host:
+        let
+          name = host.installer.initrdIdentity or null;
+        in
+        if name == null then null else (r.users // r.machines).${name}.recipient or null
+      ) r.machines;
+      invalidBootIdentity = lib.concatLists (
+        lib.mapAttrsToList (
+          machine: host:
+          let
+            name = host.installer.initrdIdentity or null;
+            key = bootKeys.${machine};
+          in
+          lib.optional
+            (
+              name != null
+              && (
+                name == machine
+                || key == null
+                || key == host.recipient
+                || !(lib.hasPrefix "age1" key)
+                || lib.count (other: key == other) (lib.attrValues bootKeys) > 1
+              )
+            )
+            "flake.safix.machines.${machine}.installer.initrdIdentity must name a separate subject with a dedicated age recipient"
+        ) r.machines
+      );
+
       # An organization is excluded because the sentence is not true of one: it has
       # no `recipient` field to be null, and `emptyCustodyReach` says what is wrong
       # in the words its own declaration uses.
@@ -3299,6 +3328,7 @@ let
         ++ undeclaredManager
         ++ undeclaredManagedBy
         ++ pendingWithRecipient
+        ++ invalidBootIdentity
         ++ noRecipientKey
         ++ ownerWithoutRecipient
         ++ keylessCarrier

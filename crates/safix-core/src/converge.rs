@@ -468,7 +468,7 @@ fn compare_one(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) 
         Ok(declared) => declared,
         Err(reason) => return Compared::Unjudgeable(reason),
     };
-    let reading = match endpoint.read(&link.address, &declared) {
+    let mut reading = match endpoint.read(&link.address, &declared) {
         Ok(reading) => reading,
         Err(reason) => return Compared::Unjudgeable(reason),
     };
@@ -482,6 +482,32 @@ fn compare_one(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) 
         Ok(ours) => ours,
         Err(reason) => return Compared::Unjudgeable(reason),
     };
+    if let Some(present) = reading.as_mut()
+        && let Err(reason) = endpoint.check_remember(&link.address)
+    {
+        let compared = judged(
+            ours.as_ref(),
+            present.record.value.as_ref(),
+            &declared,
+            &present.record.fields,
+        );
+        let decision = decide(
+            workspace,
+            endpoint,
+            link,
+            ours,
+            present.record.value.as_ref(),
+            Existing::Present,
+            present.memory.take(),
+            &declared.diff(&present.record.fields),
+        );
+        return match decision {
+            Decision::Push { .. } | Decision::Pull { remember: true } => {
+                Compared::Unjudgeable(reason)
+            }
+            _ => compared,
+        };
+    }
     let (theirs, held) = match reading {
         Some(reading) => (reading.record.value, reading.record.fields),
         None => (None, ResolvedFields::default()),

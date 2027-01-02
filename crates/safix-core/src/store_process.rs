@@ -32,7 +32,7 @@ impl Budget {
         let interactive = io::stderr().is_terminal();
         let limit = if interactive {
             Duration::from_secs(120)
-        } else if target == "keepassxc" {
+        } else if matches!(target, "keepassxc" | "bitwarden" | "1password") {
             Duration::from_secs(30)
         } else {
             BACKGROUND

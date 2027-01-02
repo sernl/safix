@@ -1,6 +1,6 @@
 //! A 1Password command whose behaviour is asserted rather than assumed.
 //!
-//! # Why this one is stubbed, and why it can never be anything else
+//! # What an offline check can establish
 //!
 //! The reason `clan-stub.rs` gives applies here: the service is a boundary safix
 //! delegates across, so what is under test is the delegation — that the value and
@@ -9,20 +9,9 @@
 //! vault, that a refusal reaches the operator in the program's own words, and
 //! that an edit preserves the members of an item that no declaration names.
 //!
-//! And one more reason `clan-stub.rs` does not have: no check of this repository
-//! may drive a real `op`, permanently. `_1password-cli` at this flake's pin is
-//! unfree, so naming it from a check, a package or a devshell fails evaluation
-//! for every consumer who has not allowed unfree packages; there is no
-//! self-hostable 1Password server to point a sandboxed node at; and every
-//! authentication path needs the network, which no `nix build` and no hermetic VM
-//! node has. Each ground alone is sufficient and none of them expires — so this
-//! file is not a convenience standing in until a real check exists. It is the
-//! only `op` this suite will ever have.
-//!
-//! What a stub cannot establish is that the arguments and the payload mean to
-//! `op` what safix thinks they mean. `crates/safix-core/src/onepassword.rs`'s
-//! header records which facts are documented rather than measured, and names
-//! what a contributor holding a licensed program should re-measure.
+//! The client is unfree and authenticated operations require a network.
+//! Only a separately approved service job can check these payloads against
+//! the real API. See CONTRIBUTING.md for the account and vault constraints.
 //!
 //! # The contract this stands in for
 //!
@@ -35,7 +24,7 @@
 //!   [{ id, type, purpose, label, value }] }`, with `--reveal` turning a
 //!   concealed field's placeholder into its value.
 //! - `op item create --vault <v> --category login --title <t> -` and
-//!   `op item edit <t> --vault <v> -` take the whole item as one JSON object on
+//!   `op item edit <id> --vault <v>` take the whole item as one JSON object on
 //!   standard input.
 //! - `op item list --vault <vault> --format json` prints one object per item.
 //! - `--account <shorthand>` selects the account and precedes the verb.
@@ -195,15 +184,20 @@ fn vault_list(rest: &[&str]) -> ! {
     );
     std::process::exit(0);
 }
+fn archived(title: &str) -> bool {
+    named("SAFIX_OP_STUB_ARCHIVED").as_deref() == Some(title)
+        && named("OP_INCLUDE_ARCHIVE").as_deref() != Some("true")
+}
 
 /// One item, printed as the documented JSON.
 fn item_get(rest: &[&str], title: &str) -> ! {
+    let title = title.strip_prefix("item-id-").unwrap_or(title);
     let vault = vault_of(rest);
     if let Some(unknown) = named(UNKNOWN_VAULT) {
         record("exit", "unknown-vault");
         refuse(&not_a_vault(&unknown));
     }
-    if named(UNKNOWN_ITEM).is_some() {
+    if named(UNKNOWN_ITEM).is_some() || archived(title) {
         record("exit", "unknown-item");
         refuse(&not_an_item(title));
     }
@@ -218,6 +212,19 @@ fn item_get(rest: &[&str], title: &str) -> ! {
         record("exit", "absent");
         refuse(&not_an_item(title));
     };
+    match named("SAFIX_OP_STUB_READ").as_deref() {
+        Some("limit") => refuse("429 too many requests: rejected-payload"),
+        Some("change") => {
+            let mut next: serde_json::Value =
+                serde_json::from_str(&held).unwrap_or_else(|_| refuse("invalid fixture item"));
+            let version = next
+                .get_mut("version")
+                .unwrap_or_else(|| refuse("expected a versioned fixture item"));
+            *version = serde_json::json!(2);
+            store(&vault, title, &next.to_string());
+        }
+        _ => {}
+    }
     record("exit", "item-get");
     println!("{held}");
     std::process::exit(0);
@@ -235,7 +242,11 @@ fn item_create(rest: &[&str]) -> ! {
 
 /// One item, edited from the payload on standard input.
 fn item_edit(rest: &[&str], title: &str) -> ! {
+    if rest.contains(&"-") {
+        refuse("edit reads JSON directly; '-' is not an assignment");
+    }
     let vault = vault_of(rest);
+    let title = title.strip_prefix("item-id-").unwrap_or(title);
     write_item(&vault, title, "item-edit")
 }
 
@@ -247,6 +258,9 @@ fn write_item(vault: &str, title: &str, path: &str) -> ! {
     // — that the value crossed here and nowhere else — is about the runs that
     // refused too.
     record("stdin", payload.trim_end_matches('\n'));
+    if named("SAFIX_OP_STUB_WRITE_LIMIT").is_some() {
+        refuse("HTTP 429 too many requests: rejected-payload");
+    }
 
     if let Some(unknown) = named(UNKNOWN_VAULT) {
         record("exit", "unknown-vault");
@@ -295,23 +309,25 @@ fn item_list(rest: &[&str]) -> ! {
             let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".item")) else {
                 continue;
             };
-            if let Some(title) = decoded_name(name) {
+            if let Some(title) = decoded_name(name)
+                && !archived(&title)
+            {
                 titles.push(title);
             }
         }
     }
     titles.sort();
     record("exit", "item-list");
-    println!(
-        "[{}]",
-        titles
-            .iter()
-            .map(|title| format!(
-                "{{\"id\":\"{title}\",\"title\":\"{title}\",\"category\":\"LOGIN\"}}"
-            ))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
+    let rows: Vec<_> = titles
+        .iter()
+        .map(|title| {
+            serde_json::json!({
+                "id": format!("item-id-{title}"), "title": title,
+                "vault": {"id": format!("vault-id-{vault}")}, "category": "LOGIN"
+            })
+        })
+        .collect();
+    println!("{}", serde_json::Value::Array(rows));
     std::process::exit(0);
 }
 
@@ -322,13 +338,14 @@ fn item_list(rest: &[&str]) -> ! {
 /// whatever vault the session happened to reach, which for an operator running
 /// this by hand is their own personal one.
 fn vault_of(rest: &[&str]) -> String {
-    flag_of(rest, "--vault").unwrap_or_else(|| {
+    let vault = flag_of(rest, "--vault").unwrap_or_else(|| {
         record("exit", "no-vault");
         refuse(
             "[ERROR] 2026/09/16 12:00:00 this command needs --vault: a service account \
              cannot resolve an item without one",
         )
-    })
+    });
+    vault.strip_prefix("vault-id-").unwrap_or(&vault).to_owned()
 }
 
 /// One flag's value, where the vector carries it.

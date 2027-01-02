@@ -344,11 +344,41 @@ Safix refuses an empty password or a record that would read back with different 
 For example, without a field separator a final `login: alice` line reads as a username, not part of the password.
 Nothing here initialises a store or manages its recipients, because a store's own recipient file is its audience declaration.
 
+### Installing the password manager clients
+
+The standalone binary and the Nix module both run the client on your PATH, with the same account, options and limits.
+Install the client for the target you use before running a timer or a command.
+
+| System | Bitwarden (`bw`) | 1Password (`op`) |
+|---|---|---|
+| Debian | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's Debian repository |
+| Fedora | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's RPM repository |
+| Alpine | `nodejs` and `npm`, then `npm install -g @bitwarden/cli` | `1password-cli` from 1Password's Alpine repository on x86_64 |
+| Homebrew | `bitwarden-cli` | `1password-cli` |
+| Nixpkgs | `bitwarden-cli` | `_1password-cli` |
+
+Follow the [Bitwarden CLI installation instructions](https://bitwarden.com/help/cli/) for a supported Node.js version or a standalone archive.
+Follow [1Password's installation instructions](https://www.1password.dev/cli/get-started/) to configure the signing key and repository.
+Check `bw --version` or `op --version` as the account that runs safix.
+
 ### bitwarden
 
 #### What it addresses
 
-An item in a personal vault, by an optional folder and the item's own name rather than by the store's item id, because an opaque identifier is not a reviewable declaration.
+An item the signed-in user can see, by folder and name.
+Use a unique name within the folder across personal and organization items.
+For each selected mapping safix asks the client to search by name, then checks the exact name and folder.
+The search returns the whole item, so an unchanged mapping needs no second read.
+The client can also return other items matching the search, including their passwords.
+Use distinct names.
+Neither `audit` nor `sync` lists the whole vault or folder to find unmapped items.
+To find leftovers after removing a mapping, search the Bitwarden app for its old title or look in its folder.
+On one Ubuntu runner, 50 unchanged Logins took 33 seconds with the standalone command against local Vaultwarden.
+Allow for client startup time when setting a timer.
+The folder belongs to the user, not the organization.
+safix does not create organizations, grant collection access or select a collection for a new item.
+For a shared credential, create the item in the intended collection first and check that you can edit it.
+An inaccessible collection can look empty.
 
 #### How it is declared
 
@@ -365,15 +395,21 @@ The last agreement lives in a hidden custom field on the item.
 
 #### How it unlocks
 
-By prompting once for the master password, which travels the child's standard input.
-The session key it returns travels to every later child in that child's environment and nowhere else.
+Run `bw login` yourself and complete any two-step challenge.
+Check `bw status`, then run `safix audit bitwarden`.
+If the client is locked, safix asks once on your terminal and locks it again when done.
+It sends the password on standard input and passes the resulting session key to `bw` through `BW_SESSION`.
+An expired session needs a fresh unlock.
 
-That is the one place a value-bearing environment variable is accepted.
-An argument vector is world-readable through `/proc`, where an environment variable is readable by the same account alone.
-
-No master password and no mapped value is in an argument vector or an environment on any invocation, safix never logs a vault in, and an unauthenticated client is reported as locked.
+For a short-lived job, provide an already unlocked session to that job alone.
+Use the same account and private client directory that you used to sign in.
+An API key alone does not unlock the vault.
+If a timer or CI runner cannot obtain a fresh session without saving a password, run interactively instead.
+Never use `--session` or put a master password in the job environment.
 
 #### What it refuses
+
+A blank title, because the client would return every item.
 
 Two items of one name in one folder, reported as ambiguous rather than guessed at.
 
@@ -383,11 +419,18 @@ A failed pre-read synchronisation, since a stale local copy would be compared as
 
 An absent item under a mode that needs one.
 
+If another client changed the revision after the read, review `safix audit bitwarden` before retrying.
+Bitwarden and 1Password cannot reliably distinguish an empty password from a missing one.
+safix refuses an empty value before sending a write to either client.
+The last refresh and the edit are separate requests, not a server lock.
+
 ### 1password
 
 #### What it addresses
 
 An item in a named vault.
+safix excludes archived items even when your shell sets `OP_INCLUDE_ARCHIVE`.
+Restore an archived Login before syncing it, or a push can create a new one under the same title.
 
 #### How it is declared
 
@@ -403,15 +446,51 @@ All four fields, including a field sourced from another entry, because the whole
 safix never spells a `field=value` argument word, since this store's own documentation records that such assignments are logged in shell history.
 
 An edit is a round-trip rather than a template: a write starts from the item's own JSON, replaces only the declared fields, the value and the memory, and writes the whole object back.
+That does **not** protect passkeys.
+[1Password warns](https://developer.1password.com/docs/cli/reference/management-commands/item/) that a JSON template edit overwrites a passkey, which may not appear in the JSON at all.
+Use a dedicated Login and never add a passkey to it.
+safix marks new items with the custom field `safix-created` set to `yes`.
+The marker cannot detect a passkey added later.
+
+Run `safix audit 1password` first.
+An edit to an unmarked Login stops before either side changes, including a two-way import that would record agreement.
+Reading, creating, and leaving an unchanged Login alone do not require consent.
+Only if you accept possible loss for the specific mapping, set `onepassword.replaces_passkey = true` inside its TOML mapping table, or `onepassword.replacesPasskey = true;` in its Nix mapping.
+For an inline TOML table, add `replaces_passkey = true` inside the existing `onepassword = { … }`.
+If a passkey disappears, [restore the previous item version](https://support.1password.com/item-history/).
 
 #### How it unlocks
 
-By inheriting a session the operator already established, or a service-account token, from safix's own environment.
+Enable CLI integration in the desktop app or use `op signin`, then check `op whoami`.
+Approve the desktop prompt before proceeding.
+For a timer or CI, inject `OP_SERVICE_ACCOUNT_TOKEN` from the job's credential provider only for this command.
+Grant read access to the named vault, plus write access for any mode that can edit it.
+Use a separate vault, not the built-in Private vault in the interactive example.
+Do not put the token in a declaration, shell history, or an environment file.
+If limited, run `op service-account ratelimit` and wait until the reported reset.
+After an interrupted or unconfirmed write, audit before retrying: the server may have accepted it.
+The client checks a returned version before editing but cannot lock out a later concurrent change.
 
 safix runs no sign-in of its own and passes no session token in an argument vector.
 A signed-out run is refused before any mapping's safix side has been decrypted.
 
-With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, `op` talks to a 1Password Connect server, where 1Password documents no command that writes an item.
+#### Budgeting a service account
+
+The [daily allowance](https://developer.1password.com/docs/service-accounts/rate-limits/) covers **all service accounts** on the same 1Password account.
+Individual and Families share 1,000 requests a day, Teams 5,000 and Business 50,000.
+The smallest hourly allowance per token is 1,000 reads and 100 writes.
+Check `op service-account ratelimit` before setting up a timer.
+
+For N unchanged items in one vault, the imitation checks for one `whoami`, one `item list` and N `item get` calls by item and vault ID.
+Using 1Password's [published command costs](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/), budget N + 3 reads with a vault name, or N + 2 with a vault ID, plus the session check whose cost is not listed.
+An edit of a versioned item adds six reads and one write: check the revision, edit by ID and read back.
+A new item needs title lookups instead, including one after creation.
+Allow extra for these, for retries after a failure and for other service accounts.
+With a named vault the theoretical ceiling is 997 unchanged mappings a day **before** session checks, not a safe schedule.
+Even with no changes, 50 mappings every hour cost at least 1,248 requests a day with a vault ID.
+Start with one run a day, measure the change in usage and leave room for edits.
+
+With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, safix treats 1Password Connect as read-only.
 There `safix sync 1password` serves `1password-to-safix` alone and refuses every other chosen mapping with `safix::manager_mode_refused` before it runs `op`; `safix audit 1password` compares every mode, and neither reports items no mapping declares.
 This was tested against a stand-in and not observed against a Connect server.
 

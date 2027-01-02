@@ -437,6 +437,7 @@ let
             keep_generations = number;
             use_tmpfs = bool;
             accept_unencrypted_identity = bool;
+            initrd_identity = str;
             accept_hibernation = bool;
             log =
               at: key: v:
@@ -1478,10 +1479,14 @@ let
       option = "onepassword";
       side = "onepassword";
       optionSide = "onepassword";
-      address = spelled [
-        "vault"
-        "item"
-      ];
+      address =
+        spelled [
+          "vault"
+          "item"
+        ]
+        // {
+          replaces_passkey = "replacesPasskey";
+        };
       scalars = spelled [ "account" ];
     };
   }

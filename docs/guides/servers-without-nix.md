@@ -242,15 +242,74 @@ For a bootloader entry, set `accept_unencrypted_boot = true` on that entry and i
 Keep `/boot` protected: generated configuration and images can survive a later removal.
 
 An `initrd` entry requires an additional, dedicated age identity that can open the document by itself.
-Declare its public recipient in the document's audience and set `installer.accept_unencrypted_identity = true` on the machine.
-Never choose the SSH host key or an operator's key.
+Never use an operator's identity or the machine's regular identity.
+Keep a separate LUKS passphrase, verify that it works and have recovery media ready.
+On the Linux machine, install `age`, `systemd-creds` and its TPM 2.0 runtime libraries.
+Disable unencrypted disk swap.
+
+```sh
+sudo install -d -m 0700 /etc/safix
+sudo safix host seal-initrd /etc/safix/early.cred --generate
+```
+
+Declare the printed recipient under `[users.early]` and set `installer.initrd_identity = "early"` under `[machines.web]`.
+For the entry set `needed_for = "initrd"` and include both `"web"` and `"early"` in `shared_with`.
+Run `safix fix`, check the changes and build the bundle.
+On the target, with the bundle in `/root/bundle`:
+
+```sh
+sudo safix host setup web --from /root/bundle --sealed-initrd-identity /etc/safix/early.cred
+sudo safix host update --from /root/bundle
+sudo safix host status
+```
+
+Safix installs an early entry named `unlock` at `/run/safix-for-initrd/unlock` before the root opens.
+On Debian and Ubuntu with initramfs-tools, install `cryptsetup-initramfs` and use the keyscript installed by setup.
+Edit the existing root mapping in `/etc/crypttab`, keeping your own target, source and other disk options.
+For example, for an entry named `unlock`:
+
+```text
+root UUID=DISK-UUID unlock luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix
+```
+
+The third field is a plain entry name, not a path.
+The script asks for the passphrase when the entry is unavailable or empty.
+Run `sudo update-initramfs -u -k all` and check `sudo safix host status` before rebooting.
+Keep the recovery passphrase at hand for the first boot.
+If you remove safix while the row still names the script, removal keeps it so the disk can still prompt.
+To remove the script too, restore the original passphrase mapping before `sudo safix host remove`.
+
+With systemd cryptsetup in dracut on Debian 13, Ubuntu 24.04, Ubuntu 26.04 or Fedora 45, use the path to the early file instead of a keyscript.
+The Fedora test uses the cloud image’s Btrfs `/boot` subvolume with SELinux enforcing.
+Check the builder that setup reports: on Ubuntu 26.04, dracut also supplies an `update-initramfs` command.
+Include the crypt module, systemd and your crypttab in the image.
+For example:
+
+```text
+safixroot UUID=DISK-UUID /run/safix-for-initrd/unlock luks,x-initrd.attach
+```
+
+Keep the device name consistent with the root mapping on the kernel command line.
+Rebuild the image, check `sudo safix host status` and keep the recovery passphrase ready for the first boot.
+
+Safix does not format the disk or manage its key slots.
+When rotating, add the new slot before publishing the value and retain the old slot through a successful reboot and the rollback period.
+
+The TPM binds to no boot measurements and needs no PIN.
+It protects a copied disk, not a machine stolen whole or somebody starting another system on the machine.
+If the TPM is unavailable, use the recovery passphrase.
+After replacing the TPM, run `sudo safix host seal-initrd /etc/safix/early.cred --generate --replace`, change the declared recipient, run `safix fix` and redeploy before rebooting.
+If you kept a recovery copy, pipe the old identity into the same command without `--generate` instead.
+Keep the previous credential until a successful boot.
+
+Without a TPM, explicitly set `installer.accept_unencrypted_identity = true` and use `sudo safix host setup web --initrd-identity /root/initrd.txt --accept-unencrypted-identity` instead.
 Keep the identity file root-only.
-Set up with `sudo safix host setup web --initrd-identity /root/initrd.txt --accept-unencrypted-identity` before the first deployment.
 This authorizes a **plaintext identity in each boot image**; anyone who can read the image can decrypt everything granted to that identity.
 
 Use a conventional `/boot` with initramfs-tools or dracut, a static safix binary, `age` and `sops`.
 Allow at least 1 GiB of available memory for the private build mount and room for both a replacement and a recovery image on `/boot`.
-Use a filesystem with hard links and Unix permissions.
+For a sealed identity on a FAT EFI partition mounted at `/boot`, use `umask=0077` and root ownership.
+For an unencrypted identity use a filesystem with hard links and Unix permissions.
 Setup refuses `--initrd-identity` on FAT, including an EFI system partition mounted at `/boot`, even with a restrictive mount mask.
 Safix saves the original image for each supported kernel under `/boot/.safix-previous/` until removal.
 If the new image fails, boot recovery media, mount `/boot` and copy the matching original image back under its original name before rebooting.

@@ -48,7 +48,7 @@ fn unsafe_path(path: &Path, name: &str) -> super::Error {
 
 // Check each directory before following a link in it. Canonicalization alone loses the
 // replaceable prefix, including intermediate links in a chain of otherwise safe targets.
-fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
+pub(super) fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
     if !path.is_absolute() || depth > 40 {
         return Err(unsafe_path(path, name));
     }
@@ -159,7 +159,7 @@ pub fn secure_cli(user: bool, action: &Action) -> Result<()> {
         ));
     }
     let image = matches!(action, Action::Image(_));
-    let early = matches!(action, Action::Early);
+    let early = matches!(action, Action::Early | Action::EarlySealed);
     let trusting = matches!(action, Action::Setup(_) | Action::Trust { .. });
     if env::var_os("PATH").as_deref() == Some(PATH.as_ref())
         && env::vars_os().all(|(key, value)| {

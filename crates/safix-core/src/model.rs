@@ -2034,6 +2034,9 @@ pub struct OpSide {
     pub vault: String,
     /// The item's title inside that vault.
     pub item: String,
+    /// Consent to a JSON edit of an existing Login not created by safix.
+    #[serde(default, rename = "replacesPasskey")]
+    pub replaces_passkey: bool,
     /// What the item carries beside its value. All four are carried, because
     /// the whole item crosses as one JSON object on standard input.
     pub fields: Fields,
@@ -2111,6 +2114,9 @@ pub struct MachineSubject {
     /// Optional SSH destination for a standalone installation.
     #[serde(rename = "deployTo")]
     pub deploy_to: Option<String>,
+    /// Subject with the dedicated early-boot recipient, if declared.
+    #[serde(rename = "initrdIdentity")]
+    pub initrd_identity: Option<String>,
     /// Whether the machine is declared before its recipient is known; absent
     /// from the projection when false.
     #[serde(default)]

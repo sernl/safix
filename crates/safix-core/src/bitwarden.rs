@@ -76,9 +76,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
@@ -91,6 +90,7 @@ use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
 use crate::model::{Bitwarden as Declared, BitwardenMapping, BitwardenMode};
 use crate::secret::Secret;
+use crate::store_process::Budget;
 use crate::sync::{Outcome, Tally};
 
 /// The environment variable naming the client, so a hermetic check can point
@@ -176,6 +176,7 @@ struct Claim {
 /// through the field.
 pub struct Bitwarden {
     program: PathBuf,
+    budget: Budget,
     /// The declared server, or none for whichever one the client is configured
     /// against.
     server: Option<String>,
@@ -187,13 +188,13 @@ pub struct Bitwarden {
     /// Every declared address, with what it resolves against and which mapping
     /// declared it.
     claims: BTreeMap<String, Claim>,
-    /// Every folder a declaration names, for [`Endpoint::list`].
-    declared_folders: Vec<Option<String>>,
     /// The vault's folders, name to identifier, read once per run.
     folders: RefCell<Option<BTreeMap<String, String>>>,
     /// Each address's resolution, memoized for the run: the item's identifier,
     /// or none where the vault holds no such item.
     resolved: RefCell<BTreeMap<String, Option<String>>>,
+    /// Server revisions seen by the decision, before another client can edit.
+    revisions: RefCell<BTreeMap<String, String>>,
 }
 
 impl Bitwarden {
@@ -201,7 +202,6 @@ impl Bitwarden {
     #[must_use]
     pub fn new(declared: &Declared) -> Self {
         let mut claims = BTreeMap::new();
-        let mut declared_folders: Vec<Option<String>> = Vec::new();
         for mapping in &declared.mappings {
             claims.insert(
                 declared.address_of(mapping),
@@ -211,20 +211,17 @@ impl Bitwarden {
                     item: mapping.bitwarden.item.clone(),
                 },
             );
-            let folder = mapping.bitwarden.folder.clone();
-            if !declared_folders.contains(&folder) {
-                declared_folders.push(folder);
-            }
         }
         Self {
             program: program(),
+            budget: Budget::new("bitwarden"),
             server: declared.server.clone(),
             session: None,
             unlocked_by_us: false,
             claims,
-            declared_folders,
             folders: RefCell::new(None),
             resolved: RefCell::new(BTreeMap::new()),
+            revisions: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -324,6 +321,10 @@ impl Bitwarden {
         if let Some(known) = self.resolved.borrow().get(address) {
             return Ok(known.clone());
         }
+        Ok(self.search(address)?.map(|(id, _)| id))
+    }
+
+    fn search(&self, address: &str) -> Result<Option<(String, Value)>> {
         let Some(claim) = self.claims.get(address) else {
             // An address no declaration carries is one the caller invented,
             // which is a defect here rather than a state of the vault.
@@ -333,14 +334,23 @@ impl Bitwarden {
                 output: String::from("no declared mapping names this address"),
             });
         };
+        // bw ignores whitespace and strips combining diacritics before searching.
+        if claim
+            .item
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{300}'..='\u{36f}'))
+        {
+            return Err(Error::BitwardenBlankSearch {
+                mapping: claim.mapping.clone(),
+            });
+        }
         let folder = self.folder_id(claim.folder.as_deref())?;
         let printed = self.invoke(&search_arguments(&claim.item), None)?;
-        let found = array_of(&printed)?;
-        let matched: Vec<&Value> = found
-            .iter()
-            .filter(|item| text_at_value(item, "name").as_deref() == Some(claim.item.as_str()))
+        let mut matched = array_of(&printed)?
+            .into_iter()
+            .filter(|item| item.get("name").and_then(Value::as_str) == Some(claim.item.as_str()))
             .filter(|item| text_at_value(item, "folderId") == folder)
-            .collect();
+            .collect::<Vec<_>>();
 
         // Nothing picks between two items with one name: a vault legitimately
         // holds both, and a mirror that chose would converge a person's secret
@@ -352,14 +362,16 @@ impl Bitwarden {
                 matched: matched.len(),
             });
         }
-        let identifier = matched
-            .first()
-            .and_then(|item| text_at_value(item, "id"))
-            .clone();
+        let Some(item) = matched.pop() else {
+            self.resolved.borrow_mut().insert(address.to_owned(), None);
+            return Ok(None);
+        };
+        let identifier = text_at_value(&item, "id")
+            .ok_or_else(|| self.failed(address, "The listed item has no identifier.".into()))?;
         self.resolved
             .borrow_mut()
-            .insert(address.to_owned(), identifier.clone());
-        Ok(identifier)
+            .insert(address.to_owned(), Some(identifier.clone()));
+        Ok(Some((identifier, item)))
     }
 
     /// Which mapping declared one address, for a refusal that names it.
@@ -388,6 +400,9 @@ impl Bitwarden {
         memory: Option<&str>,
         existing: Existing,
     ) -> Result<()> {
+        if value.is_empty() {
+            return Err(Error::EmptyValue);
+        }
         let identifier = self.resolve(address)?;
         let claim = self.claims.get(address);
         let folder = match claim {
@@ -397,7 +412,17 @@ impl Bitwarden {
         let name = claim.map_or(address, |claim| claim.item.as_str());
 
         let base = match (existing, identifier.as_deref()) {
-            (Existing::Present, Some(identifier)) => Some(self.read_item(identifier)?),
+            (Existing::Present, Some(identifier)) => {
+                let expected = self.revisions.borrow_mut().remove(identifier);
+                if expected.is_some() {
+                    self.invoke(&sync_arguments(), None)?;
+                }
+                let current = self.read_item(identifier)?;
+                if expected.is_some() && text_at_value(&current, "revisionDate") != expected {
+                    return Err(self.failed(address, "The item changed after it was read. Run safix audit bitwarden before retrying.".into()));
+                }
+                Some(current)
+            }
             _ => None,
         };
         let payload = payload_of(
@@ -417,7 +442,20 @@ impl Bitwarden {
         // The item's identifier is new after a create, and stale after an edit
         // that moved it, so the memo is dropped rather than guessed at.
         self.resolved.borrow_mut().remove(address);
-        Ok(())
+        if let Some((_, held)) = self.search(address)?
+            && value_of(&held).is_some_and(|actual| actual.as_bytes() == value.expose())
+            && fields.diff(&held_fields(&held, fields)?).is_empty()
+            && memory.is_none_or(|expected| {
+                custom_field(&held, STATE_FIELD).as_deref() == Some(expected)
+            })
+        {
+            return Ok(());
+        }
+        Err(self.failed(
+            address,
+            "Read-back did not confirm the write. Run safix audit bitwarden before retrying."
+                .into(),
+        ))
     }
 
     /// One item, as the client prints it.
@@ -467,50 +505,36 @@ impl Bitwarden {
     /// # Errors
     ///
     /// [`Error::BitwardenUnavailable`] when the client cannot be run, and
-    /// [`Error::BitwardenCommandFailed`] carrying the argument vector as
-    /// printed and the client's own standard error verbatim when it exits
-    /// non-zero.
-    fn invoke(&self, arguments: &[String], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
+    /// [`Error::BitwardenCommandFailed`] with a safe diagnostic when it exits non-zero.
+    fn invoke(&self, arguments: &[String], stdin: Option<&[u8]>) -> Result<Zeroizing<Vec<u8>>> {
+        self.call(arguments, stdin.as_slice(), stdin.is_some())
+    }
+
+    fn call(
+        &self,
+        arguments: &[String],
+        input: &[&[u8]],
+        writing: bool,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let mut command = Command::new(&self.program);
         command.arg("--nointeraction");
         command.args(arguments);
         for (name, value) in session_environment(self.session.as_ref().map(|key| key.as_str())) {
             command.env(name, value);
         }
-        command
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = command
-            .spawn()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        if let Some(payload) = stdin {
-            let mut pipe = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            pipe.write_all(payload)
-                .and_then(|()| pipe.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let unavailable = |cause| Error::BitwardenUnavailable {
+            program: self.program.display().to_string(),
+            cause,
+        };
+        let finished = self
+            .budget
+            .run(&mut command, input)
+            .map_err(|cause| self.budget.failure(cause, writing, unavailable))?;
         if !finished.status.success() {
             return Err(Error::BitwardenCommandFailed {
                 address: address_in(arguments),
                 arguments: arguments.join(" "),
-                output: String::from_utf8_lossy(&finished.stderr)
-                    .trim_end_matches('\n')
-                    .to_owned(),
+                output: diagnostic(&finished.stderr),
             });
         }
         Ok(finished.stdout)
@@ -519,43 +543,7 @@ impl Bitwarden {
     /// The unlock, with the master password on the child's standard input and
     /// the session key read off its standard output.
     fn unlock(&mut self, master: &Secret) -> Result<()> {
-        let mut child = Command::new(&self.program)
-            .arg("--nointeraction")
-            .args(unlock_arguments())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        {
-            let mut pipe = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            // The newline is what ends the line the client reads, and the
-            // module header records the measurement that it reads exactly one.
-            master
-                .write_to(&mut pipe)
-                .and_then(|()| pipe.write_all(b"\n"))
-                .and_then(|()| pipe.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::BitwardenUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        if !finished.status.success() {
-            return Err(Error::BitwardenCommandFailed {
-                address: String::from("<the vault>"),
-                arguments: unlock_arguments().join(" "),
-                output: String::from_utf8_lossy(&finished.stderr)
-                    .trim_end_matches('\n')
-                    .to_owned(),
-            });
-        }
-        let output = Zeroizing::new(finished.stdout);
+        let output = self.call(&unlock_arguments(), &[master.expose(), b"\n"], false)?;
         let printed = std::str::from_utf8(&output).map_err(|_| Error::BitwardenCommandFailed {
             address: "<the vault>".into(),
             arguments: unlock_arguments().join(" "),
@@ -582,10 +570,24 @@ impl Endpoint for Bitwarden {
     /// the client prints the whole item as JSON, so they arrive together and
     /// there is no second pipe for any of them to travel.
     fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
-        let Some(identifier) = self.resolve(id)? else {
-            return Ok(None);
+        let known = self.resolved.borrow().get(id).cloned();
+        let (identifier, item) = match known {
+            Some(Some(identifier)) => {
+                let item = self.read_item(&identifier)?;
+                (identifier, item)
+            }
+            Some(None) => return Ok(None),
+            None => match self.search(id)? {
+                Some(found) => found,
+                None => return Ok(None),
+            },
         };
-        let item = self.read_item(&identifier)?;
+        if let Some(revision) = text_at_value(&item, "revisionDate") {
+            self.revisions
+                .borrow_mut()
+                .entry(identifier)
+                .or_insert(revision);
+        }
         let value = match value_of(&item) {
             Some(value) => Some(Secret::read_from(&mut value.as_bytes())?),
             None => None,
@@ -659,11 +661,12 @@ impl Endpoint for Bitwarden {
         }
     }
 
-    /// An ambiguous address is a refusal of the mapping rather than an
-    /// unjudgeable side: nothing about the vault is unknown, and what the
-    /// operator has to do is rename one of two items.
+    /// These addresses need a different title, not a retry.
     fn refuses(&self, error: &Error) -> bool {
-        matches!(error, Error::BitwardenItemAmbiguous { .. })
+        matches!(
+            error,
+            Error::BitwardenItemAmbiguous { .. } | Error::BitwardenBlankSearch { .. }
+        )
     }
 
     fn failed(&self, address: &str, output: String) -> Error {
@@ -674,33 +677,9 @@ impl Endpoint for Bitwarden {
         }
     }
 
-    /// Every item under the folders the declarations name.
-    ///
-    /// The addresses, in the shape a report names them, so that a lingering
-    /// item reads the same way a declared one does.
     fn list(&self) -> Result<Vec<String>> {
-        let mut held = Vec::new();
-        for folder in &self.declared_folders {
-            let wanted = self.folder_id(folder.as_deref())?;
-            let printed = self.invoke(&list_arguments(), None)?;
-            for item in array_of(&printed)? {
-                if text_at_value(&item, "folderId") != wanted {
-                    continue;
-                }
-                let Some(name) = text_at_value(&item, "name") else {
-                    continue;
-                };
-                let address = match folder {
-                    Some(folder) => format!("{folder}/{name}"),
-                    None => name,
-                };
-                if !held.contains(&address) {
-                    held.push(address);
-                }
-            }
-        }
-        held.sort();
-        Ok(held)
+        // Even a folder listing returns passwords and can log a view of each item.
+        Ok(Vec::new())
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -720,6 +699,17 @@ fn line_of(memory: &Secret) -> Result<String> {
     std::str::from_utf8(&bytes)
         .map(str::to_owned)
         .map_err(|_| Error::NoValueRead)
+}
+fn diagnostic(stderr: &[u8]) -> String {
+    let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if lower.contains("unknown option") || lower.contains("unknown command") {
+        return "Unsupported Bitwarden CLI. Check bw --version and update bw.".into();
+    }
+    if lower.contains("locked") || lower.contains("session") {
+        return "The session expired or the vault is locked. Check bw status and run bw unlock."
+            .into();
+    }
+    "Check bw status, bw sync and item permissions.".into()
 }
 
 /// The client [`PROGRAM_OVERRIDE`] names, or `bw`.
@@ -785,12 +775,6 @@ pub fn lock_arguments() -> Vec<String> {
 #[must_use]
 pub fn folders_arguments() -> Vec<String> {
     vec![String::from("list"), String::from("folders")]
-}
-
-/// The argument vector every item is listed through, for the lingering report.
-#[must_use]
-pub fn list_arguments() -> Vec<String> {
-    vec![String::from("list"), String::from("items")]
 }
 
 /// The argument vector one declared item name is searched for through.
@@ -1232,11 +1216,7 @@ pub struct Report {
     /// One entry per declared mapping, in declaration order. Every declared
     /// mapping is here, whatever happened to it.
     pub converged: Vec<Converged>,
-    /// Items under a declared folder that no declared mapping names.
-    ///
-    /// Information rather than a finding: no mode deletes an item, so a mapping
-    /// that was removed leaves its last value behind on purpose, and only a
-    /// person removes it.
+    /// Always empty: Bitwarden is not checked for unmapped items.
     pub lingering: Vec<String>,
 }
 
@@ -1338,7 +1318,6 @@ mod tests {
             sync_arguments(),
             lock_arguments(),
             folders_arguments(),
-            list_arguments(),
             search_arguments("grafana"),
             get_arguments("3a1c"),
             create_arguments(),

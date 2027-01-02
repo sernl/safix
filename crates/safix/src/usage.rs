@@ -343,10 +343,9 @@ under sync. Each mapping's outcome is reported as agreeing, diverged,
 diverged in named fields, or unjudgeable; a value divergence takes
 precedence over a field divergence for the same mapping. A diverged mapping
 under a pushing mode is given safix sync bitwarden <mapping> as its remedy;
-one declared bitwarden-to-safix is told instead that the declaration is the
-author of a field. A diverged field is named and never printed. Items under
-a declared folder that no mapping declares are reported alongside as
-information \u{2014} lingering \u{2014} and never move the exit status.
+for bitwarden-to-safix, correct the declared fields in the project. A diverged
+field is named and never printed. Unmapped items are not checked: listing a
+folder would also return its passwords. A blank item search is refused.
 
 \u{2500}\u{2500} the 1password target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written \u{2014}
@@ -781,9 +780,8 @@ website or your own custom field survives a value repair. Tags are refused at
 evaluation rather than approximated: this vault has no tag concept, only folders
 and collections, and both are placements rather than labels.
 
-A value carrying newlines is written and read back byte-identically. There is no
-value-shape refusal for this target, and that is a property of the transport
-rather than an omission.
+A value carrying newlines is written and read back byte-identically. An empty
+password is refused before the write.
 
 A two-way mapping's last agreement is a hidden custom field of the mapped item
 itself, named safix-sync-state, written in the same item write as the value. So
@@ -797,13 +795,9 @@ It converges a declared safix entry with one item in the operator's vault, per
 mapping and per mode \u{2014} see flake.safix.bitwarden.mappings. Each mapping is
 reported as unchanged, updated, pulled, fields updated, fields diverged,
 conflict, refused, or not judged, and every declared mapping appears whatever
-happened to it. A diverged field is named and never printed. Items under a
-declared folder that no mapping declares are reported as information and never
-removed.
-
-No check of this repository runs the real client, and that absence is written
-down where this target's checks live: the client cannot authenticate without a
-network and a nix build has none. SAFIX_BW points safix at the command to run.
+happened to it. A diverged field is named and never printed. Unmapped items
+are not checked: listing a folder would also return its passwords.
+SAFIX_BW points safix at the command to run.
 
 \u{2500}\u{2500} the 1password target: the four modes \u{2500}\u{2500}
 The mode is declared per mapping, not passed here, for the reason the keepassxc
@@ -834,10 +828,8 @@ admissible on every one of the four. A declared url becomes the item's own
 autofill website rather than a similarly named custom field, because the custom
 field is not what a browser fills from.
 
-A value carrying newlines is written and read back byte-identically. There is no
-value-shape refusal for this target, and that is a property of the transport
-rather than an omission: the refusal keepassxc has exists because its own
-command reads a password as one line.
+Newlines travel inside the JSON string. An empty password is refused before
+the write. After an unconfirmed write, run safix audit 1password before retrying.
 
 \u{2500}\u{2500} the 1password target: the session is yours \u{2500}\u{2500}
 Before any mapping's side is read, one invocation establishes that the service
@@ -858,22 +850,19 @@ exists only because its command cannot write a custom field. An unreadable or
 unrecognised recorded state is treated as absent, which converts the mapping to
 bootstrap semantics rather than to a refusal.
 
-A write onto an existing item begins from that item's own current content and
-replaces only the value, the declared fields and the recorded state; safix never
-constructs an item from a template. 1Password's documentation carries an explicit
-danger that a template-assembled edit loses the passkeys on an item, and safix
-cannot reach that outcome \u{2014} so no refusal about passkey-bearing items exists,
-and an ordinary login item carrying one stays mappable.
+JSON edits can remove a passkey. Use a dedicated Login without one. Never add a
+passkey to an item marked safix-created. Editing another Login, even to record
+two-way agreement, requires onepassword.replaces_passkey = true in that mapping
+(Nix: onepassword.replacesPasskey = true). Run safix audit 1password first.
+If an edit removes a passkey, restore a previous version from item history.
 
 A failure against the service refuses its own mapping and does not end the run:
 every declared mapping still appears in the report, and the run exits non-zero.
 Items in a declared vault that no mapping declares are reported as information
 and never removed.
 
-No check of this repository runs the real command, and that absence is permanent:
-the package is unfree, there is no self-hostable server to point a sandboxed node
-at, and every authentication path needs the network. SAFIX_OP points safix at the
-command to run.
+Offline checks use an imitation. The protected service test uses the real client.
+SAFIX_OP points safix at the command to run.
 
 \u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
 A mapping names a keyring item by its attributes and declares one of
@@ -2030,11 +2019,13 @@ For signed projects, establish host trust on the receiving machine first.
 pub const HOST: &str = "\
 safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
-                 [--initrd-identity PATH --accept-unencrypted-identity]
+                 [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
                  [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
                   [--credential-file PATH]] [--notify JSON]
 safix host fetch [--due]
+safix host seal-initrd PATH [--generate] [--replace]
+safix host verify-initrd PATH [--from MANIFEST]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
@@ -2059,7 +2050,13 @@ Use --rotate for a daily user rotation from a clone.
 Only --allow-disk-staging permits rotation to stage plaintext on disk.
 On macOS an administrator sets up the user's tmpfs with --user-store NAME.
 On macOS --allow-disk-store explicitly selects disk for a user store.
-An initrd identity is embedded in the boot images, not encrypted.
+Seal a separate age identity from a pipe or generate one on this machine.
+Changing recipients requires --replace and keeps the old credential as PATH.previous.
+Verify opens the TPM credential and optionally checks its initrd documents.
+Both commands print only the public recipient on standard output.
+Sealing protects a disk copy, not the whole machine or a different OS on it.
+--sealed-initrd-identity embeds only the TPM credential. Keep a recovery passphrase.
+--initrd-identity embeds the unencrypted identity in the boot images.
 ";
 
 /// `safix upload -h`.

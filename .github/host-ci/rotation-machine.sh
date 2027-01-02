@@ -10,7 +10,7 @@ store=/run/safix
 state=/var/lib/safix
 managed=false
 case $platform in
-    debian | fedora)
+    debian | noble | fedora)
         cleanup() { kill "$pid"; }
         remote bash -eu <<'SH'
 cat >/etc/systemd/system/client.service <<'UNIT'
@@ -149,26 +149,35 @@ safix fix --yes
 git add -A
 git commit -qm policy --allow-empty
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
-if $managed; then
+updates=false
+if [[ $platform == nixos && ${WITH_UPDATES:-} == yes ]]; then
+    updates=true
+    source "$source_dir/rotation-database.sh"
+    sign_installation --machine web
+    build_generation before
+    BOOT_VM=1 build_generation booted
+elif $managed; then
     LOCAL_PROJECT=1 build_generation before
+fi
+if $managed; then
     activate before
     remote safix host status --json | jq -e --arg file "$(git ls-files ':(glob)**/secrets.yaml')" '
         .installation.entries | keys == [$file]'
 else
     case $platform in
-        debian | fedora) remote systemctl is-active safix.service ;;
+        debian | noble | fedora) remote systemctl is-active safix.service ;;
         alpine) remote rc-service safix status ;;
     esac
     safix deploy web
 fi
 verify() { safix get alice token | remote cmp -s - "$store/token"; }
 verify
-source "$source_dir/rotation-database.sh"
+if ! $updates; then source "$source_dir/rotation-database.sh"; fi
 crash changed both
 named() { safix rotate --yes --deploy --json alice token; }
 refuse() {
     local result=0
-    named >"$work/rejected" 2>"$work/refusal" || result=$?
+    "${1:-named}" >"$work/rejected" 2>"$work/refusal" || result=$?
     if [[ -f $work/retire-called ]]; then
         echo 'The service received a retirement request without a confirmed consumer' >&2
         exit 1
@@ -182,7 +191,7 @@ refuse() {
     [[ $(cat "$work/events") == change ]]
     database both
 }
-if $managed; then
+if $managed && ! $updates; then
     named | jq -e '.result.waitingForRebuild == ["web"] and (.result.next | contains("rebuild"))'
     build_generation after
     block
@@ -206,28 +215,41 @@ fi
 named | jq -e '.result.action == "resume" and .result.waitingUntil != null'
 verify
 database both
-age_confirmation
-if $managed; then activate before; else remote safix host rollback; fi
-safix get --previous alice token | remote cmp -s - "$store/token"
-refuse
-jq -e '.confirmation.since == null' "$record"
-if $managed; then
-    activate after
+if $updates; then
+    remote safix host status --json | jq -e '.installation.channel == true and .updates.pendingRebuild == []'
+    # Move only the test controller's clock. The signed confirmation must not be edited.
+    past_deadline() {
+        FAKETIME=+2h FAKETIME_DONT_FAKE_MONOTONIC=1 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 \
+            "$controller" rotate --yes --deploy --json alice token
+    }
 else
-    # Exercise the failed restart after rollback. Retrying a failed deployment
-    # earlier would replace the rollback slot with the same new ciphertext.
-    block
+    age_confirmation
+    if $managed; then activate before; else remote safix host rollback; fi
+    safix get --previous alice token | remote cmp -s - "$store/token"
     refuse
-    unblock
+    jq -e '.confirmation.since == null' "$record"
+    if $managed; then
+        activate after
+    else
+        # Retrying a failed deployment before rollback would replace the
+        # rollback slot with the same new ciphertext.
+        block
+        refuse
+        unblock
+    fi
+    rotate
+    verify
 fi
-rotate
-verify
 case $platform in
-    alpine | debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
+    alpine | debian | noble | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
     macos) source "$source_dir/rotation-faults.sh" ;;
 esac
-age_confirmation
-rotate
+if $updates; then
+    past_deadline
+else
+    age_confirmation
+    rotate
+fi
 database new
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
 if $managed; then check_schedule; fi

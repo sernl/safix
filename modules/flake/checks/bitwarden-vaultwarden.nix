@@ -28,6 +28,10 @@
   perSystem =
     { pkgs, self', ... }:
     let
+      drivers = import ./bitwarden-vaultwarden/suite.nix {
+        inherit pkgs;
+        integration = self'.checks.safix-integration;
+      };
       register = pkgs.writers.writePython3Bin "register" {
         libraries = [ pkgs.python3Packages.cryptography ];
         flakeIgnore = [ "E501" ];
@@ -55,7 +59,11 @@
           pkgs.util-linux
           self'.packages.safix
         ];
-        text = builtins.readFile ./bitwarden-vaultwarden/walk.sh;
+        text = ''
+          # shellcheck source=/dev/null
+          source ${drivers}/setup
+        ''
+        + builtins.readFile ./bitwarden-vaultwarden/walk.sh;
       };
     in
     {

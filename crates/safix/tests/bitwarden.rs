@@ -1,17 +1,9 @@
-//! `safix sync bitwarden` and `safix audit bitwarden`, driven against a
-//! stand-in client and the real everything else.
+//! Ordinary tests use the recording client with real sops, age and git.
+//! The ignored service contract runs only on disposable test vaults.
 //!
-//! sops, age and git are real here as everywhere in this suite; the vault's
-//! client is the stand-in `tests/support/bw-stub.rs` models. No test here runs the
-//! real `bw`, which reaches a session only through a server. The check that does
-//! is `safix-bitwarden-vaultwarden`, against a Vaultwarden server on virtual
-//! machines; what it asks is in `modules/flake/checks/bitwarden-vaultwarden.nix`.
-//!
-//! `harness::refuse_a_real_vault` is the structural guard, and it is why every
-//! run below goes through [`Fixture::bitwarden_env`]: a run whose override does
-//! not name the stand-in, whose client data directory is outside the fixture's
-//! own scratch, or whose declaration names a server that could be somebody's
-//! vault, fails before a process is spawned. A machine that develops this suite
+//! For offline cases, `harness::refuse_a_real_vault` checks the override, client
+//! data directory and declared server before any process starts.
+//! A machine that develops this suite
 //! plausibly holds a `bw` an operator left unlocked, and there is no undo for a
 //! value written into a person's own vault.
 //!
@@ -36,7 +28,7 @@
 //! | `safix-bitwarden-multiline` | [`a_multi_line_value_crosses_whole`] |
 //! | `safix-bitwarden-tags` | [`tags_are_refused_at_evaluation`] |
 //! | `safix-bitwarden-audit` | [`audit_bitwarden_writes_nothing`] |
-//! | `safix-bitwarden-lingering` | [`a_lingering_item_is_information_and_does_not_move_the_exit_status`] |
+//! | `safix-bitwarden-lingering` | [`only_mapped_titles_are_searched`] |
 //! | `safix-bitwarden-fields` | [`the_report_names_a_diverged_field_and_never_its_content`] |
 //!
 //! The seven tests no per-mode entry names — the narrowing pair, the refresh
@@ -60,10 +52,25 @@
     clippy::too_many_lines
 )]
 
+#[path = "support/store_cases.rs"]
+mod cases;
 mod harness;
+#[path = "support/password_manager.rs"]
+mod manager;
 
 use harness::{ALICE_FILE, BW_FIXTURE_PASSWORD, Fixture, Run};
 use serde_json::{Value, json};
+
+#[test]
+fn supported_store_contract() {
+    manager::matrix("bitwarden", false);
+}
+
+#[test]
+#[ignore = "isolated Vaultwarden or protected test account only"]
+fn live_store_contract() {
+    manager::matrix("bitwarden", true);
+}
 
 /// The master password the locked-client runs type, as a person types it.
 const UNLOCK: &str = "fixture-vault-master-password\n";
@@ -514,7 +521,7 @@ fn a_failed_refresh_refuses_every_mapping() {
 
     run.says("could not refresh its local copy");
     run.says("every bitwarden");
-    run.says("connect ECONNREFUSED 127.0.0.1:8222");
+    run.says("Check bw status");
     assert_eq!(
         subcommands(&fixture),
         vec![String::from("status"), String::from("sync")],
@@ -559,7 +566,7 @@ fn the_refresh_happens_once_before_the_first_read() {
     let refreshed = order.iter().position(|word| word == "sync").unwrap();
     let first_read = order
         .iter()
-        .position(|word| word == "get")
+        .position(|word| word == "list")
         .expect("no item was read at all, so the ordering claim is vacuous");
     assert!(
         refreshed < first_read,
@@ -573,6 +580,28 @@ fn self_named(name: &str) -> Value {
 }
 
 // ── addressing ──────────────────────────────────────────────────────────────
+
+#[test]
+fn a_blank_search_cannot_become_a_vault_listing() {
+    for title in [" ", "\u{feff}\u{301}"] {
+        let mut fixture = Fixture::new();
+        fixture.seed_output("token", ALICE_FILE);
+        fixture.seed_bitwarden_mapping(
+            "blank",
+            "bitwarden-to-safix",
+            ("alice", "token"),
+            None,
+            title,
+            json!({}),
+        );
+        for verb in ["audit", "sync"] {
+            let run = converge(&fixture, &[verb, "bitwarden"], &[])
+                .expect_refusal("a title without a search term");
+            assert_eq!(issued(&fixture, "list"), 0);
+            run.says("blank search");
+        }
+    }
+}
 
 /// An address two items answer to is refused rather than resolved, and nothing
 /// is written for it.
@@ -1238,7 +1267,7 @@ fn audit_refuses_on_a_failed_refresh_exactly_as_sync_does() {
     )
     .expect_refusal("an audit whose refresh failed");
     compared.says("could not refresh its local copy");
-    compared.says("connect ECONNREFUSED 127.0.0.1:8222");
+    compared.says("Check bw status");
 
     let converged = converge(
         &fixture,
@@ -1275,14 +1304,8 @@ fn lingering_fixture() -> Fixture {
     fixture
 }
 
-/// An item under a declared folder that no mapping names is reported, and the
-/// run still exits zero.
-///
-/// Run by `safix-bitwarden-lingering`. No mode deletes an item, so a mapping
-/// that was removed leaves its last value behind on purpose: the report says so
-/// and the exit status does not move.
 #[test]
-fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
+fn only_mapped_titles_are_searched() {
     let fixture = lingering_fixture();
     fixture
         .set("alice", "routed", "safix-before-the-pull")
@@ -1291,7 +1314,8 @@ fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
     let run = converge(&fixture, &["sync", "bitwarden"], &[])
         .expect_success("one pulling mapping and one undeclared item");
 
-    run.says("fleet/stray");
+    run.says("not checked for unmapped items");
+    assert!(!run.combined().contains("stray"));
     run.says("router");
     run.says("pulled");
     assert_eq!(
@@ -1299,6 +1323,26 @@ fn a_lingering_item_is_information_and_does_not_move_the_exit_status() {
         "vault-router",
         "the declared mapping did not converge"
     );
+    converge(&fixture, &["audit", "bitwarden"], &[])
+        .expect_success("compare mapped item only")
+        .says("not checked for unmapped items");
+    for verb in ["sync", "audit"] {
+        let run = converge(&fixture, &[verb, "bitwarden", "--json"], &[])
+            .expect_success("report unchecked inventory");
+        let report: Value = serde_json::from_slice(&run.stdout).unwrap();
+        let target = report.pointer("/targets/bitwarden").unwrap();
+        assert_eq!(target.get("lingering"), Some(&json!([])));
+        assert_eq!(target.get("lingering_checked"), Some(&json!(false)));
+    }
+    let calls = fixture.bitwarden_invocations();
+    let mut searches = calls.iter().filter(|call| call.contains("list items"));
+    for _ in 0..4 {
+        assert_eq!(
+            searches.next().map(String::as_str),
+            Some("--nointeraction list items --search router")
+        );
+    }
+    assert!(searches.next().is_none());
 }
 
 /// A diverged field is named and its content never is.

@@ -27,6 +27,7 @@ scp "${options[@]}" -P 2222 guest.sh sign.sh safix sops tester@127.0.0.1:
 remote install safix sops /usr/local/bin/
 remote install sign.sh /root/sign.sh
 remote bash guest.sh prepare
+remote bash guest.sh no-tpm
 for builder in initramfs dracut; do
     echo "Testing $builder"
     remote bash guest.sh "$builder"

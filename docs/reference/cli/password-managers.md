@@ -40,8 +40,8 @@ Please report problems without including tokens, keys or secret values.
 | `clan` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `clan`; no version recorded | `clan-to-safix`, `safix-to-clan`, `two-way` | Standard input of `clan vars set`, standard output of `clan vars get` | The safix entry `<entry>-safix-bridge-sync-state` | Current tests imitate `clan`; the real check was removed in 0.3.0 |
 | `keepassxc` | [Real store](../../guides/syncing-password-managers.md) | `keepassxc-cli` 2.7.12, checked with 2.8.0 | All four | One line on standard input; declared fields in the argument vector, as literals only | The entry `<path>.safix-sync-state` | Real tool (`safix-store-cli`) |
 | `pass` | [Real store](../../guides/syncing-password-managers.md) | `pass` 1.7.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool (`safix-pass-cli`) |
-| `bitwarden` | [Experimental: real client](../../guides/syncing-password-managers.md) | `bw` 2026.8.0, checked with 2026.10.1 | All four | The item as base64 JSON on standard input; the session key in the client's environment | A hidden custom field of the item, `safix-sync-state` | Real client against a Vaultwarden 1.37.4 server in a virtual machine (`safix-bitwarden-vaultwarden`); Bitwarden's service was not |
-| `1password` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `op`, from its published reference; no version recorded | All four; with a Connect server, `1password-to-safix` | The item as JSON on standard input | A concealed field of the item, `safix-sync-state` | Stand-in |
+| `bitwarden` | [Experimental: real client](../../guides/syncing-password-managers.md) | `bw` 2026.8.0, checked with 2026.10.1 | All four | Base64 JSON on standard input; session key in the client's environment | Hidden `safix-sync-state` field | Vaultwarden VM, including organization and collection placement; the cloud test covers personal items only |
+| `1password` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `op` 2.41.1 for help and signed-out behavior | All four; with Connect, `1password-to-safix` | JSON on standard input | Concealed `safix-sync-state` field | Authenticated operations and Connect use an imitation offline |
 | `secret-service` | [Real store](../../guides/secret-service.md) | `secret-tool` 0.21.7 | All four | Standard input of `secret-tool store` | An item whose one attribute is `safix-sync-state`, valued the address | Linux: GNOME Keyring 50.0 and KeePassXC 2.8.0 (`safix-secret-service-cli`) |
 | `lastpass` | [Experimental: real client](../../guides/lastpass.md) | `lpass` 1.6.2 | All four | Standard input of one `lpass edit` per field | The account `<name>.safix-sync-state` | Real client built with the mock server of its own test suite (`safix-lastpass-mock`) |
 | `protonpass` | [Experimental: imitation](../../guides/proton-pass.md) | `pass-cli` 2.5.1, with the reference for 2.8.2 | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; never changes an existing item | A template on the standard input of `item create login` | None | Stand-in; the real client's help and signed-out answers were read by hand |
@@ -89,7 +89,7 @@ After a lost reply, check both copies with `safix audit` before retrying.
 See [Concurrent edits](#concurrent-edits) for the limits of that check.
 
 Safix waits up to two minutes per store command when standard error is a terminal, so you can answer a prompt or touch a hardware key.
-With standard error redirected, each command has five seconds, except `keepassxc-cli`, which has thirty seconds for databases with slow key derivation.
+With standard error redirected, each command has five seconds, except `keepassxc-cli`, `bw` and `op`, which have thirty seconds for slow key derivation or remote calls.
 The first timeout stops further calls to that store in the run.
 Check for a prompt or an unavailable service before retrying.
 For `sops-file` and `age-dotenv`, a timed-out client works only on an unpublished candidate; `ejson` only reads.
@@ -147,7 +147,8 @@ Each mapping is reported as agreeing, diverged, diverged in named fields, or unj
 A diverged field is named and never printed.
 A mapping this operator cannot decrypt, or that the store's command refused, is reported as unjudgeable rather than skipped.
 
-Entries the other store holds where no mapping declares one are reported alongside as lingering, scoped to the selected mappings' machines, database group, store, folder or vault, and never move the exit status.
+Where a store supports it, entries that no mapping declares are reported as lingering and never move the exit status.
+Bitwarden skips this check because even a folder listing returns passwords.
 Nothing here removes one.
 
 When the selected mappings name one safix entry on more than one store, on any targets but `clan`, an `across stores:` table follows every target's section: one block per entry, one line per mapping, saying whether that store `agrees` with safix, `differs`, `holds nothing`, has `fields differ`, or is `unreadable`.
