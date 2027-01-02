@@ -23,7 +23,7 @@ A completed subtest counts only up to the first failed assertion.
 | TPM clear invalidates credential; re-enrolment boots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
 | Removal returns to passphrase prompt | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53276492246 / `44fb0e67` | 53277375043 / `ae9e6177` | — |
 | Null credential refused | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
-| Setup reports builder and usable TPM | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
+| Setup reports builder and usable TPM | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53279455665 / `6244868f` |
 | Mismatched recipient refused before setup writes | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
 | Status detects missing and stale kernel images | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
 | Managed keyscript and broken line report | — | 53270713732 / `c63e6d60` | — | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
@@ -60,3 +60,5 @@ A completed subtest counts only up to the first failed assertion.
 - 53276157020 and 53276156927 / `4a32426b` passed the entire dracut sequence on Ubuntu 24.04 and 26.04 respectively: first boot, kernel installation, rotation, rollback, missing and damaged credentials, scans, both recovery prompts, original TPM, re-enrolment and removal. Ubuntu 26.04 uses dracut’s `update-initramfs` wrapper.
 - 53277375043 / `ae9e6177` passed the entire Ubuntu 26.04 initramfs-tools sequence including the retained keyscript after removal.
 - 53278093963 / `f3afa365` found Fedora 45 systemd 262 and dracut 111 with SELinux enforcing, `/boot` on Btrfs and no `/usr/lib64/libcrypto.so.3`.
+- 53278772402 / `bcaf3ba2` found OpenSSL 4 in `/usr/lib64`; setup saw a usable TPM but dracut failed to build and the previous deployment was restored.
+- 53279455665 / `6244868f` passed Fedora 45 setup and update with SELinux enforcing. Status reported a ready TPM identity and current images. The installed image contained the sealed credential, OpenSSL 4 and TSS. This run did not boot the new image.
