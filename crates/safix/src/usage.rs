@@ -2270,7 +2270,7 @@ Share and recover
 Move and sync
   safix migrate      convert and verify before publishing
   safix audit        report bridge or mirror drift
-  safix sync         converge declared relationships
+  safix sync         converge declared relationships; preview with --dry-run
 
 Install on a machine
   safix upload       seed a machine's host identity
