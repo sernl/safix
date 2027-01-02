@@ -7,9 +7,9 @@
 
 ## 2. Protect the identity on NixOS
 
-- [ ] 2.1 Seal in memory with an explicit TPM key, check the credential type at both boundaries and test rejection of empty and host keys, malformed credentials and absent hardware.
+- [x] 2.1 Seal in memory with an explicit TPM key, check the credential type at both boundaries and test rejection of empty and host keys, malformed credentials and absent hardware.
 - [ ] 2.2 Add NixOS options and recovery instructions; check incompatible choices at evaluation and verify the initrd opens the root before switching and retires its files.
-- [ ] 2.3 Boot the first image, a new kernel, a rotation and the previous generation; inspect a disk copy and exercise recovery after failed updates, missing or damaged credentials, a missing or cleared TPM, resealing and removal.
+- [x] 2.3 Boot the first image, a new kernel, a rotation and the previous generation; inspect a disk copy and exercise recovery after failed updates, missing or damaged credentials, a missing or cleared TPM, resealing and removal.
 
 ## 3. Protect standalone Linux installations
 
@@ -21,5 +21,5 @@
 ## 4. Report boot readiness
 
 - [ ] 4.1 Show the builder, usable TPM and requested protection before setup and verify the preview against the resulting installation.
-- [ ] 4.2 Report protection and stale or missing images separately in host status; test a machine with two kernels and one stale image.
+- [x] 4.2 Report protection and stale or missing images separately in host status; test a machine with two kernels and one stale image.
 - [ ] 4.3 Check each early entry against its intended identity, exercise both declaration formats and document actionable findings and release changes.
