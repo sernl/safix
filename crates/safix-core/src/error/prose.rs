@@ -1901,6 +1901,14 @@ pub(super) fn sync_group_incomplete(mapping: &str, unjudged: &[String]) -> Strin
     )
 }
 
+/// An unattended rotation cannot resolve a conflicting or missing copy.
+pub(super) fn sync_copy_unconfirmed(mapping: &str) -> String {
+    format!(
+        "the store copy for '{mapping}' is not confirmed. Rotation never pulls from a store. \
+         Run safix audit, resolve the disagreement and retry before retiring the old credential."
+    )
+}
+
 /// A mapping of a group left unwritten because safix refused the group's pull.
 pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String {
     format!(

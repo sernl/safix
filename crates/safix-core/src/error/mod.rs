@@ -3054,6 +3054,13 @@ pub enum Error {
         unjudged: Vec<String>,
     },
 
+    /// A store would pull, conflicts, or failed to confirm a rotated copy.
+    #[error("{}", prose::sync_copy_unconfirmed(mapping))]
+    SyncCopyUnconfirmed {
+        /// The affected mapping.
+        mapping: String,
+    },
+
     /// A mapping was not written because safix's own write path refused the
     /// value another mapping of the same entry pulled.
     #[error("{}", prose::sync_group_pull_refused(mapping, pulled_by))]
