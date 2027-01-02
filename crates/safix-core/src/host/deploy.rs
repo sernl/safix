@@ -201,6 +201,17 @@ pub enum Mode {
     },
 }
 
+fn outputs(bundle: &Bundle) -> Vec<String> {
+    let manifest = &bundle.manifest;
+    manifest
+        .secrets
+        .iter()
+        .map(|entry| &entry.path)
+        .chain(manifest.templates.iter().map(|entry| &entry.path))
+        .cloned()
+        .collect()
+}
+
 /// Resolve and validate all bundles, approving changed plans together unless previewing.
 ///
 /// # Errors
@@ -259,14 +270,6 @@ pub fn prepare(
                 bundle.attach(proof::prepared(ws, session, &subject, &policy)?)?;
             }
         }
-        let outputs = bundle
-            .manifest
-            .secrets
-            .iter()
-            .map(|s| &s.path)
-            .chain(bundle.manifest.templates.iter().map(|t| &t.path))
-            .cloned()
-            .collect();
         log(
             progress,
             &format!(
@@ -279,7 +282,7 @@ pub fn prepare(
         let report = Machine {
             name: target.name.into(),
             address: Some(target.address),
-            outputs,
+            outputs: outputs(&bundle),
             status: if dry_run {
                 Status::Planned
             } else {

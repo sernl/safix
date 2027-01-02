@@ -50,6 +50,9 @@
 //! is named by an absolute path on the sealed system volume, which is as fixed
 //! as a store path and is not something nixpkgs ships.
 
+mod report;
+pub use report::Target as ReportTarget;
+pub(crate) use report::managed_status;
 mod retirement;
 pub use retirement::retire;
 mod verify;
@@ -406,6 +409,9 @@ pub struct Manifest {
     /// refuses the field by name instead of installing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_machine: Option<String>,
+    /// Module installations only, excluded from standalone bundle manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<ReportTarget>,
 }
 
 impl Manifest {
@@ -641,7 +647,7 @@ pub(crate) fn install(
             if options.managed {
                 retirement::record(&manifest, &directory, entries())?;
             }
-            Ok(())
+            report::record(&manifest, &restart, &reload)
         },
     )?;
     pending.published = true;
@@ -661,7 +667,11 @@ pub(crate) fn install(
         }
         result
     };
-    hooks(&restart, &reload, manifest.user_mode)?;
+    if manifest.report.is_some() {
+        report::finish(&manifest, &restart, &reload)?;
+    } else {
+        hooks(&restart, &reload, manifest.user_mode)?;
+    }
     retired
 }
 

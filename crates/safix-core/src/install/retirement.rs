@@ -17,14 +17,14 @@ use super::{
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Stamp {
+pub(super) struct Stamp {
     device: u64,
     inode: u64,
     change: Option<(i64, i64)>,
 }
 
 impl Stamp {
-    fn of(path: &Path) -> Result<Self> {
+    pub(super) fn of(path: &Path) -> Result<Self> {
         let meta = fs::symlink_metadata(path).map_err(|e| unwritable(path, e))?;
         Ok(Self {
             device: meta.dev(),
@@ -33,7 +33,7 @@ impl Stamp {
         })
     }
 
-    fn matches(&self, path: &Path) -> bool {
+    pub(super) fn matches(&self, path: &Path) -> bool {
         Self::of(path).is_ok_and(|found| found == *self)
     }
 }
@@ -55,9 +55,13 @@ struct Receipt {
     files: BTreeMap<PathBuf, Stamp>,
 }
 
-fn directory(user: bool) -> Result<PathBuf> {
+pub(super) fn directory(user: bool) -> Result<PathBuf> {
     if !user {
-        return Ok(PathBuf::from("/run/safix-installer"));
+        return Ok(PathBuf::from(if cfg!(target_os = "macos") {
+            "/var/run/safix-installer"
+        } else {
+            "/run/safix-installer"
+        }));
     }
     #[cfg(target_os = "linux")]
     let runtime = super::runtime_directory()?;
@@ -66,7 +70,7 @@ fn directory(user: bool) -> Result<PathBuf> {
     Ok(Path::new(&runtime).join("safix-installer"))
 }
 
-fn check_directory(root: &Path) -> Result<()> {
+pub(super) fn check_directory(root: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(root).map_err(|e| unwritable(root, e))?;
     if !meta.is_dir()
         || meta.uid() != rustix::process::geteuid().as_raw()
@@ -253,6 +257,10 @@ pub fn retire(user: bool) -> Result<()> {
     }
     for (receipt, path) in receipts {
         receipt.remove(user)?;
+        let status = path.with_extension("status");
+        if status.try_exists().map_err(|e| unwritable(&status, e))? {
+            fs::remove_file(&status).map_err(|e| unwritable(&status, e))?;
+        }
         fs::remove_file(&path).map_err(|e| unwritable(&path, e))?;
     }
     remove_empty(&root)

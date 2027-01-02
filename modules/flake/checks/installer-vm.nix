@@ -257,6 +257,7 @@
           # under twenty minutes.
           globalTimeout = 1800;
           testScript = ''
+            import json
             import re
             import threading
             import time
@@ -423,6 +424,11 @@
                 assert g.succeed("readlink /run/safix").strip() == "/run/safix.d/1"
                 assert store_mount(g, "/run/safix.d")[0] == "ramfs", "the default store is not its own ramfs mount"
                 assert g.succeed("cat /run/safix/shared-token") == "first-shared"
+                report = json.loads(g.succeed("${self'.packages.safix}/bin/safix host status --json"))
+                assert report["machine"] == "vm"
+                document = "${fixture}/first.yaml"
+                digest = g.succeed(f"sha256sum {document}").split()[0]
+                assert report["installation"]["entries"] == {document: digest}
                 assert g.succeed("cat /run/safix/private-token") == "first-private"
                 assert g.succeed("cat /run/safix/application") == "token=first-private\n"
                 assert g.succeed("stat -c %a /run/safix/shared-token").strip() == "400"

@@ -140,6 +140,14 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
+        if let Some((machine, installation)) = crate::install::managed_status(user)? {
+            return Ok(HostStatus {
+                machine,
+                user,
+                installation: Some(installation),
+                ..HostStatus::default()
+            });
+        }
         return Ok(HostStatus {
             user,
             ..HostStatus::default()

@@ -30,63 +30,113 @@ struct Evidence {
 
 fn path(manifest: &Manifest) -> Result<PathBuf> {
     let name = sha256_hex(manifest.secrets_mount_point.as_bytes());
-    Ok(directory(manifest.user_mode)?.join(name).with_extension("status"))
+    Ok(directory(manifest.user_mode)?
+        .join(name)
+        .with_extension("status"))
 }
 
 fn save(path: &Path, evidence: &Evidence) -> Result<()> {
     let bytes = crate::host::json(evidence)?;
     let tmp = path.with_extension("pending");
-    let mut file = fs::OpenOptions::new().create(true).truncate(true).write(true)
-        .custom_flags(i32::from_ne_bytes(rustix::fs::OFlags::NOFOLLOW.bits().to_ne_bytes()))
-        .mode(0o600).open(&tmp).map_err(|e| unwritable(&tmp,e))?;
-    file.write_all(&bytes).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&tmp, path))
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .custom_flags(i32::from_ne_bytes(
+            rustix::fs::OFlags::NOFOLLOW.bits().to_ne_bytes(),
+        ))
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| unwritable(&tmp, e))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&tmp, path))
         .map_err(|e| unwritable(path, e))
 }
 
-pub(super) fn record(manifest: &Manifest, restart: &BTreeSet<String>, reload: &BTreeSet<String>) -> Result<()> {
-    let Some(target) = &manifest.report else { return Ok(()); };
+pub(super) fn record(
+    manifest: &Manifest,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+) -> Result<()> {
+    let Some(target) = &manifest.report else {
+        return Ok(());
+    };
     let root = directory(manifest.user_mode)?;
     if !root.try_exists().map_err(|e| unwritable(&root, e))? {
-        fs::DirBuilder::new().mode(0o700).create(&root).map_err(|e| unwritable(&root, e))?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .map_err(|e| unwritable(&root, e))?;
     }
     check_directory(&root)?;
     let mut entries = BTreeMap::new();
     for entry in &manifest.secrets {
         let file = &entry.sops_file;
-        let stored = target.root.as_ref().and_then(|root|file.strip_prefix(root).ok()).unwrap_or(file);
-        let name = stored.to_str().ok_or_else(|| layout_error("invalid stored path"))?;
+        let stored = target
+            .root
+            .as_ref()
+            .and_then(|root| file.strip_prefix(root).ok())
+            .unwrap_or(file);
+        let name = stored
+            .to_str()
+            .ok_or_else(|| layout_error("invalid stored path"))?;
         if !entries.contains_key(name) {
-            let bytes = fs::read(file).map_err(|e|unwritable(file,e))?;
+            let bytes = fs::read(file).map_err(|e| unwritable(file, e))?;
             entries.insert(name.to_owned(), sha256_hex(&bytes));
         }
     }
     let mut installation = Installation::new(entries, None)?;
     installation.pending(restart, reload);
     let link = PathBuf::from(&manifest.symlink_path);
-    save(&path(manifest)?, &Evidence {
-        version: 1, machine: target.machine.clone(), stamp: Stamp::of(&link)?, link, installation,
-    })
+    save(
+        &path(manifest)?,
+        &Evidence {
+            version: 1,
+            machine: target.machine.clone(),
+            stamp: Stamp::of(&link)?,
+            link,
+            installation,
+        },
+    )
 }
 
 fn load(path: &Path) -> Result<Evidence> {
     let bytes = fs::read(path).map_err(|e| unwritable(path, e))?;
-    let evidence: Evidence = serde_json::from_slice(&bytes).map_err(|_| layout_error("invalid installation status"))?;
-    if evidence.version != 1 { return Err(crate::Error::RecordUnsupported { kind: "installation status" }); }
+    let evidence: Evidence =
+        serde_json::from_slice(&bytes).map_err(|_| layout_error("invalid installation status"))?;
+    if evidence.version != 1 {
+        return Err(crate::Error::RecordUnsupported {
+            kind: "installation status",
+        });
+    }
     if !evidence.stamp.matches(&evidence.link) || !evidence.link.exists() {
-        return Err(layout_error("installation status no longer matches the live store"));
+        return Err(layout_error(
+            "installation status no longer matches the live store",
+        ));
     }
     Ok(evidence)
 }
 
-pub(super) fn finish(manifest: &Manifest, restart: &BTreeSet<String>, reload: &BTreeSet<String>) -> Result<()> {
-    if restart.is_empty() && reload.is_empty() {return Ok(());}
+pub(super) fn finish(
+    manifest: &Manifest,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+) -> Result<()> {
+    if restart.is_empty() && reload.is_empty() {
+        return Ok(());
+    }
     let path = path(manifest)?;
     let mut evidence = load(&path)?;
     let mut failures = Vec::new();
     for action in &mut evidence.installation.actions {
         let one = BTreeSet::from([action.unit.clone()]);
         let empty = BTreeSet::new();
-        let (restart, reload) = if action.action == "restart" { (&one, &empty) } else { (&empty, &one) };
+        let (restart, reload) = if action.action == "restart" {
+            (&one, &empty)
+        } else {
+            (&empty, &one)
+        };
         match super::propagate(restart, reload, manifest.user_mode) {
             Err(error) => {
                 action.result = "failed".into();
@@ -98,27 +148,43 @@ pub(super) fn finish(manifest: &Manifest, restart: &BTreeSet<String>, reload: &B
         }
     }
     save(&path, &evidence)?;
-    if failures.is_empty() { Ok(()) } else { Err(super::hook_refusal("service actions failed", &failures)) }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(super::hook_refusal("service actions failed", &failures))
+    }
 }
 
 pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Installation)>> {
     let root = directory(user)?;
-    if !root.try_exists().map_err(|e| unwritable(&root,e))? { return Ok(None); }
+    if !root.try_exists().map_err(|e| unwritable(&root, e))? {
+        return Ok(None);
+    }
     check_directory(&root)?;
     let mut stores = BTreeSet::new();
-    for entry in fs::read_dir(&root).map_err(|e| unwritable(&root,e))? {
-        let path = entry.map_err(|e| unwritable(&root,e))?.path();
-        if path.extension().is_some_and(|s|s == "status") {stores.insert(path);}
+    for entry in fs::read_dir(&root).map_err(|e| unwritable(&root, e))? {
+        let path = entry.map_err(|e| unwritable(&root, e))?.path();
+        if path.extension().is_some_and(|s| s == "status") {
+            stores.insert(path);
+        }
     }
     let mut reports = stores.iter().map(|path| load(path));
-    let Some(first) = reports.next() else { return Ok(None); };
-    let Evidence { machine, mut installation, .. } = first?;
+    let Some(first) = reports.next() else {
+        return Ok(None);
+    };
+    let Evidence {
+        machine,
+        mut installation,
+        ..
+    } = first?;
     for report in reports {
         let report = report?;
-        if machine != report.machine { return Err(layout_error("conflicting installation subjects")); }
+        if machine != report.machine {
+            return Err(layout_error("conflicting installation subjects"));
+        }
         let other = report.installation;
         for (key, value) in other.entries {
-            if installation.entries.get(&key).is_some_and(|v|*v != value) {
+            if installation.entries.get(&key).is_some_and(|v| *v != value) {
                 return Err(layout_error("installation phases disagree on a ciphertext"));
             }
             installation.entries.insert(key, value);
@@ -127,6 +193,8 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
         installation.installed_at = installation.installed_at.max(other.installed_at);
         installation.generation.push_str(&other.generation);
     }
-    if installation.generation.len() > 64 { installation.generation = sha256_hex(installation.generation.as_bytes()); }
+    if installation.generation.len() > 64 {
+        installation.generation = sha256_hex(installation.generation.as_bytes());
+    }
     Ok(Some((machine, installation)))
 }

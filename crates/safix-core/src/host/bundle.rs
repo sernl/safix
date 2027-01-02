@@ -125,6 +125,7 @@ impl Bundle {
             logging: resolved.logging,
             manifest_input_hash: None,
             pending_machine: resolved.pending.then(|| host.to_owned()),
+            report: None,
         };
         let header = Header {
             version: VERSION,
@@ -301,6 +302,9 @@ impl Bundle {
     }
 
     fn validate_stage(&mut self, early: bool) -> Result<()> {
+        if self.manifest.report.is_some() {
+            return Err(fail("standalone bundles cannot write module status"));
+        }
         if let Some(proof) = self.proof() {
             self.verified = Some(proof.verify(self, &self.documents, early)?);
         }
