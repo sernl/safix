@@ -147,12 +147,16 @@ fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
             owner,
             tags: _,
             deploy_to: _,
+            initrd_identity,
             pending: _,
         },
     ) in machines
     {
         if owner.as_deref() == Some(name) {
             places.push(format!("machines.{id}.owner"));
+        }
+        if initrd_identity.as_deref() == Some(name) {
+            places.push(format!("machines.{id}.installer.initrdIdentity"));
         }
     }
     for (
