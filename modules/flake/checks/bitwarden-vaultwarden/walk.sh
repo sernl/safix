@@ -219,14 +219,14 @@ TOML
   safix sync bitwarden >/dev/null
   git add -A
   git commit -qm imported
-  cat > "$work/count" <<'SCRIPT'
+  cat > "$HOME/count" <<'SCRIPT'
 #!/usr/bin/env bash
 printf '%s\n' "$2" >> "$work/calls"
 exec bw "$@"
 SCRIPT
-  chmod 700 "$work/count"
+  chmod 700 "$HOME/count"
   start=$SECONDS
-  SAFIX_BW="$work/count" safix sync bitwarden >/dev/null
+  SAFIX_BW="$HOME/count" safix sync bitwarden >/dev/null
   elapsed=$((SECONDS - start))
   echo "50 unchanged: $elapsed seconds, $(wc -l < "$work/calls") bw calls"
   [[ $(grep -cx list "$work/calls") == 50 ]] || fail 'expected one search per item'
