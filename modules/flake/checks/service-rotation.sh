@@ -123,6 +123,14 @@ EOF
         fi
     } >>safix.toml
     commit
+    if [[ $mode == refuse ]]; then
+        before=$(git rev-parse HEAD)
+        if message=$(safix rotate alice token 2>&1); then exit 1; fi
+        [[ $message == *sandbox_unavailable* && $message == *pivot_root* ]]
+        [[ $(git rev-parse HEAD) == "$before" && -z $(git status --porcelain) ]]
+        echo 'Refused before preparation in a default container'
+        exit 0
+    fi
     for login in green blue; do
         safix rotate alice token
         if [[ $1 == pair ]]; then
@@ -132,6 +140,11 @@ EOF
     done
     echo "$client $1 OK"
 )
+if [[ ${2:-} == refuse ]]; then
+    client=postgresql port=5432 mode=refuse
+    rotate single
+    exit
+fi
 for client in postgresql mariadb; do
     start
     for mode in single pair; do

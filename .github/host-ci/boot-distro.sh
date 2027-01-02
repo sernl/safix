@@ -7,7 +7,9 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
-if [[ $1 != alpine ]]; then
+if [[ ${2:-} == databases ]]; then
+    cp .github/host-ci/database-guest.sh modules/flake/checks/service-rotation.sh "$work/"
+elif [[ $1 != alpine ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
     cp .github/host-ci/package-guest.sh "$work/"
@@ -78,6 +80,11 @@ case $1 in
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
+if [[ ${2:-} == databases ]]; then
+    scp "${options[@]}" -P 2222 database-guest.sh service-rotation.sh tester@127.0.0.1:
+    remote bash database-guest.sh
+    exit 0
+fi
 if [[ $1 != alpine ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh

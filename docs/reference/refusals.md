@@ -116,7 +116,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::dependency_has_no_value` | A declared dependency has no value yet, so its file cannot be written into `$in` | Give the dependency a value first |
 | `safix::generate_needs_nixpkgs` | A fragment uses a plain Nix `--entry` and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set | Drop `--entry` and run against the declaring flake, or pass `--nixpkgs <flake-ref>` or set `SAFIX_NIXPKGS` |
 | `safix::generator_command_unavailable` | The built-in resolver could not prepare a command for a fragment | Put the named executable on `PATH` in a [system program directory](../guides/generators.md#the-sandbox); for `x509_identity` use OpenSSL 3 or 4 |
-| `safix::sandbox_unavailable` | The sandbox backend is missing or cannot apply its restrictions, so no generator ran | Check the named backend and, on Linux, permission to create user namespaces, including the AppArmor profile for `bwrap`; no flag runs a generator unsandboxed |
+| `safix::sandbox_unavailable` | The sandbox backend is missing or cannot apply its restrictions, so no generator ran | Check the named backend and, on Linux, permission to create user namespaces and the `bwrap` AppArmor profile; if a container blocks namespace creation, mounts or `pivot_root`, run on the host or in a VM |
 | `safix::sandbox_unsupported` | This platform has no sandbox backend | It names the platform and the two backends safix uses |
 | `safix::generator_output_missing` | A generator did not write a file for a declared output | It lists what `$out` did contain; nothing was written |
 | `safix::no_value_for_prompt` | Nothing was read for a declared prompt | Re-run and answer it |
