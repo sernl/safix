@@ -13,13 +13,13 @@ fetch_test() (
     cd "$scratch"
     umask 077
     if [[ $guest == local ]]; then
-        export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+        export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
         if [[ $(uname) == Darwin ]]; then
             state=/var/db/safix
             store=/var/run/safix
         fi
         privileged() { sudo "$@"; }
-        machine() { privileged "$(command -v safix)" host "$@"; }
+        machine() { privileged env PATH="$PATH" "$(command -v safix)" host "$@"; }
         bootstrap="$scratch/base/web"
     else
         ip=10.0.2.2
@@ -189,6 +189,21 @@ PY
     machine fetch
     wait "$other"
     machine status --json | jq -e --arg id "$generation" '.installation.generation == $id and .fetch.record.failures == 0'
+    if [[ $guest == local && $(uname) == Linux ]]; then
+        sudo unshare --mount bash -eu - "$state" <<'EOF'
+mount -t tmpfs -o size=8M,mode=0700 tmpfs /mnt
+cp -a "$1"/. /mnt/
+mount --bind /mnt "$1"
+dd if=/dev/zero of=/mnt/fill bs=4096 count=2048 status=none || :
+if safix host fetch; then exit 1; fi
+EOF
+        machine status --json | jq -e --arg id "$generation" '.installation.generation == $id'
+        privileged cp "$state/fetch.json" "$state/saved"
+        privileged cat "$state/saved" | jq '.attempted += 3600' | privileged tee "$state/fetch.json" >/dev/null
+        if machine fetch; then exit 1; fi
+        machine status --json | jq -e --arg id "$generation" '.fetch.clockError and .fetch.stale and .installation.generation == $id'
+        privileged mv "$state/saved" "$state/fetch.json"
+    fi
     privileged rm "$source"
     machine remove --yes
 )
