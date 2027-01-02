@@ -177,11 +177,7 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn merge(
-        &mut self,
-        base: &Bundle,
-        held: Option<Selection>,
-    ) -> Result<Selection> {
+    pub(super) fn merge(&mut self, base: &Bundle, held: Option<Selection>) -> Result<Selection> {
         self.advance_policy(base)?;
         let mut next = Selection::from_bundle(base)?;
         let mut sources = if let Some(mut previous) = held {

@@ -910,7 +910,11 @@ impl Host<'_> {
         let tracking = begin();
         let result = config.and_then(|c| self.boot(&c, &index?));
         let finish = || {
-            self.attempt(if result.is_ok() { "succeeded" } else { "failed" })?;
+            self.attempt(if result.is_ok() {
+                "succeeded"
+            } else {
+                "failed"
+            })?;
             if let Ok(Some(record)) = &result {
                 self.save_receipt(record)?;
             }
