@@ -1,0 +1,45 @@
+# Design
+
+## Context
+
+Removing somebody takes edits in several declarations, a rewrap, and a new value for everything they could read.
+Nothing records which values still need replacing, so `check` is satisfied as soon as the files are rewrapped.
+
+## Decisions
+
+### One reviewed command removes the person
+
+`safix removeuser NAME [--successor NAME] [--dry-run] [--yes]` mirrors `adduser`.
+Before changing anything it lists every declaration that names the person: entries they hold, grants, carried entries, groups, recovery keys, ownership of machines and services, management of other people, and signing.
+It lists every value they could read, including the other values in a shared file, and how each is replaced.
+
+Entries the person holds need `--successor`, who must be able to decrypt the result, or an explicit `--discard-entries`.
+Refuse if the change would leave a value without a reader, a machine or service without a required owner, or a signed project without an unrestricted signer.
+Edit the declarations, regenerate the policy and rewrap in one commit, or change nothing.
+If any declaration is computed or written in a shape the editor does not know, change nothing and list each place to edit by hand.
+In a signed project use the existing review for the roster, rules and documents.
+Removing yourself is refused; another person must be able to finish the work.
+
+### Replacement is tracked until it is done
+
+Commit an exposure record with the removal: when it happened and which entries were readable.
+It holds no value and no digest of one, and uses opaque names in a vault.
+An entry is settled only when it is written again after the removal.
+For a credential at a service it is settled only once the previous one is retired, because until then the removed person's copy still works.
+`check` fails while entries are open and names them; `list` marks them.
+`safix rotate --exposed [--yes]` replaces all that a generator can make and lists the rest with the command for each.
+An entry may be settled without replacing it only by `safix rotate --accept-exposure [USER] NAME --reason TEXT`, which is committed.
+
+Write the same record when `group remove` or `fix` narrows who can read a value, so every removal is tracked and not only whole people.
+
+## Limits
+
+This cannot take back a value somebody copied, or reach machines and clones they still hold.
+Access to Git hosting, servers and other services is outside safix; the command ends with that reminder.
+
+## Evidence required
+
+- Both declaration formats, with every kind of reference above, alone and combined.
+- Interrupt at each write and at the commit; the result is the old state or the new one.
+- Signed projects, vaults, raw age files, shared files with unrelated values, and a person who is the only reader.
+- Prove with the removed person's own key that values written afterwards do not open.

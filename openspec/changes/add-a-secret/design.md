@@ -1,0 +1,33 @@
+# Design
+
+## Context
+
+`safix import --declare` adds names found in a file to `safix.toml`.
+A single secret, a generated one, or any secret in a Nix project starts with editing a file by hand.
+
+## Decisions
+
+`safix add [USER] NAME` declares one entry and gives it a value in one step, in `safix.toml` and in Nix.
+
+- With `--type TYPE` and `--option KEY=VALUE`, safix generates the value; a key type also declares its public half with `--public NAME`.
+- Otherwise it asks for the value as `set` does, or reads standard input.
+- `--description`, `--rotation POLICY`, `--expires DATE`, `--share-with NAME`, `--machine NAME` and `--profile NAME` fill in the declaration.
+- `--no-value` declares the entry only.
+- On a terminal, `safix add` without a name asks for these in plain words, shows the result and confirms.
+
+Use the existing editors for both formats rather than a second writer, and the existing paths of `set` and `generate` for the value.
+Keep every byte of the file that is not part of the insertion.
+Load the edited declarations with the normal resolver before anything is replaced.
+Validate everything, including the type's options, the policy and the readers, before asking for a value.
+Commit the declaration, the policy and the value together; if the value cannot be stored, put the declaration back.
+Never accept a value as an argument; say why when somebody tries.
+Refuse an existing name and point to `set` or `rotate`.
+When a Nix declaration is not in a shape the editor knows, print the exact lines to add and where.
+
+Show the one command that uses the new secret next.
+
+## Evidence required
+
+- Every generator type, both formats, all options alone and together, inside a vault, and in a signed project.
+- Comments, ordering, inline tables, dotted keys and split Nix modules stay as they were.
+- Cancelling at the prompt, closing the terminal and a refused commit leave no trace.
