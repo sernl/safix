@@ -1149,6 +1149,13 @@ pub enum Error {
     )]
     InvalidNotification,
 
+    /// The configured machine update could not safely proceed.
+    #[error("cannot fetch machine update: {reason}")]
+    MachineUpdate {
+        /// Public diagnosis without a source URL, response body or credential.
+        reason: &'static str,
+    },
+
     /// A generated file does not parse, so nothing is staged.
     #[error("generated {path} does not parse; nothing was staged")]
     Unparsable {

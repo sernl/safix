@@ -50,6 +50,9 @@
 //! is named by an absolute path on the sealed system volume, which is as fixed
 //! as a store path and is not something nixpkgs ships.
 
+mod report;
+pub use report::Target as ReportTarget;
+pub(crate) use report::managed_status;
 mod retirement;
 pub use retirement::retire;
 mod verify;
@@ -406,6 +409,9 @@ pub struct Manifest {
     /// refuses the field by name instead of installing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_machine: Option<String>,
+    /// Module installations only, excluded from standalone bundle manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<ReportTarget>,
 }
 
 impl Manifest {
@@ -567,6 +573,11 @@ pub(crate) fn install(
     label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
+    let mut report = if options.check_mode == CheckMode::Off && !options.dry_run {
+        report::prepare(&manifest)?
+    } else {
+        None
+    };
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)
@@ -641,7 +652,7 @@ pub(crate) fn install(
             if options.managed {
                 retirement::record(&manifest, &directory, entries())?;
             }
-            Ok(())
+            report::record(&manifest, report.take(), &restart, &reload)
         },
     )?;
     pending.published = true;
@@ -661,7 +672,11 @@ pub(crate) fn install(
         }
         result
     };
-    hooks(&restart, &reload, manifest.user_mode)?;
+    if manifest.report.is_some() {
+        report::finish(&manifest, &restart, &reload)?;
+    } else {
+        hooks(&restart, &reload, manifest.user_mode)?;
+    }
     retired
 }
 
@@ -1290,7 +1305,7 @@ fn validate_layout<'a>(
     Ok(())
 }
 
-fn visit_template<'a>(
+pub(crate) fn visit_template<'a>(
     content: &'a str,
     mut visit: impl FnMut(bool, &'a str) -> Result<()>,
 ) -> Result<()> {
@@ -2981,6 +2996,40 @@ mod tests {
             "restartUnits": [],
             "reloadUnits": []
         })
+    }
+
+    #[test]
+    fn continuous_ciphertext_keeps_consumer_evidence_until_replaced() {
+        use crate::host::Installation;
+        let mut input = manifest_json();
+        set(&mut input, "/templates", serde_json::json!([{
+            "name":"env", "content":"TOKEN=<safix:alice-alone>", "path":"/run/safix/env",
+            "uid":0, "gid":0, "mode":"0400", "restartUnits":["app.service"], "reloadUnits":[]
+        }]));
+        let manifest: Manifest = serde_json::from_value(input).expect("valid template");
+        let publish = |hash: &str, previous: Option<&Installation>| {
+            let mut record = Installation::new(
+                BTreeMap::from([("alice.yaml".into(), hash.into())]), None,
+            ).expect("receipt");
+            record.track(&manifest, previous, |_| Ok("alice.yaml")).expect("evidence");
+            record
+        };
+        let hash = "a".repeat(64);
+        let mut first = publish(&hash, None);
+        first.pending(&BTreeSet::from(["app.service".into()]), &BTreeSet::new());
+        first.actions.first_mut().expect("listener").result = "failed".into();
+        first.sync_actions();
+        let same = publish(&hash, Some(&first));
+        assert!(same.entry("other.yaml", &hash).is_none());
+        let receipt = same.entry("alice.yaml", &hash).expect("matching document");
+        assert_eq!(receipt.since, first.generation);
+        assert_eq!(receipt.actions.first().expect("template").result, "failed");
+        let changed = publish(&"b".repeat(64), Some(&same));
+        assert!(changed.entry("alice.yaml", &hash).is_none());
+        let restored = publish(&hash, Some(&changed));
+        let now = restored.entry("alice.yaml", &hash).expect("restored");
+        assert_ne!(now.since, receipt.since);
+        assert_eq!(now.actions.first().expect("template").result, "pending");
     }
 
     /// One field of a fixture, set by JSON pointer, whether or not the

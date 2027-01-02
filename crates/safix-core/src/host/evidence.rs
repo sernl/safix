@@ -1,0 +1,198 @@
+//! A generation identifies a publication; `since` identifies uninterrupted use of one document.
+use super::{Installation, Result, UnitAction, report::digest};
+use crate::install::{Manifest, visit_template};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Evidence for one continuously installed ciphertext, including its derived outputs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EntryEvidence {
+    /// Opaque identifier of the publication that made this ciphertext current.
+    pub since: String,
+    /// Actions required by consumers of this document, including templates.
+    pub actions: Vec<UnitAction>,
+}
+
+impl UnitAction {
+    pub(super) fn valid(&self) -> bool {
+        !self.unit.is_empty()
+            && matches!(self.action.as_str(), "restart" | "reload")
+            && matches!(self.result.as_str(), "pending" | "failed" | "succeeded")
+    }
+}
+
+impl EntryEvidence {
+    fn watch(&mut self, restart: &[String], reload: &[String]) {
+        for (verb, units) in [("restart", restart), ("reload", reload)] {
+            for unit in units {
+                if let Some(action) = self.actions.iter_mut().find(|a| a.unit == *unit) {
+                    if verb == "restart" && action.action == "reload" {
+                        action.action = verb.into();
+                        action.result = "pending".into();
+                    }
+                } else {
+                    self.actions.push(UnitAction {
+                        action: verb.into(),
+                        unit: unit.clone(),
+                        result: "pending".into(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl Installation {
+    /// Return evidence only for this exact ciphertext. Unsigned v1 bundles have
+    /// no stored paths, so their content address alone identifies the document.
+    #[must_use]
+    pub fn entry(&self, path: &str, hash: &str) -> Option<&EntryEvidence> {
+        if path.is_empty() || !digest(hash) {
+            return None;
+        }
+        let key = if self.bundle.is_some() && self.lineage.is_none() {
+            hash
+        } else {
+            path
+        };
+        let entry = self.evidence.get(key)?;
+        (self.entries.get(key)? == hash
+            && digest(&entry.since)
+            && entry.actions.iter().all(UnitAction::valid))
+        .then_some(entry)
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        self.evidence.len() == self.entries.len()
+            && self.entries.iter().all(|(key, hash)| self.entry(key, hash).is_some())
+    }
+
+    pub(crate) fn track<'a>(
+        &mut self,
+        manifest: &Manifest,
+        previous: Option<&Self>,
+        key: impl Fn(usize) -> Result<&'a str>,
+    ) -> Result<()> {
+        for (path, hash) in &self.entries {
+            let old = previous.and_then(|p| p.entry(path, hash));
+            self.evidence.insert(path.clone(), EntryEvidence {
+                since: old.map_or(&self.generation, |e| &e.since).clone(),
+                actions: Vec::new(),
+            });
+        }
+        let mut names = BTreeMap::new();
+        for (i, secret) in manifest.secrets.iter().enumerate() {
+            let path = key(i)?;
+            if let Some(entry) = self.evidence.get_mut(path) {
+                entry.watch(&secret.restart_units, &secret.reload_units);
+                names.insert(secret.name.as_str(), path);
+            }
+        }
+        for template in &manifest.templates {
+            visit_template(&template.content, |reference, name| {
+                if reference && let Some(path) = names.get(name)
+                    && let Some(entry) = self.evidence.get_mut(*path)
+                {
+                    entry.watch(&template.restart_units, &template.reload_units);
+                }
+                Ok(())
+            })?;
+        }
+        if let Some(previous) = previous {
+            for (path, entry) in &mut self.evidence {
+                if let Some(old) = previous.entry(path, &self.entries[path]) {
+                    for action in &mut entry.actions {
+                        if let Some(prior) = old.actions.iter().find(|a| a.unit == action.unit
+                            && (a.action == action.action || a.action == "restart"))
+                        {
+                            action.clone_from(prior);
+                        }
+                    }
+                }
+            }
+            for prior in &previous.actions {
+                if self.evidence.values().any(|e| e.actions.iter().any(|a| a.unit == prior.unit
+                    && a.action == prior.action && a.result == prior.result)) {
+                    self.actions.push(prior.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sync_actions(&mut self) {
+        for entry in self.evidence.values_mut() {
+            for action in &mut entry.actions {
+                if let Some(applied) = self.actions.iter().find(|a| a.unit == action.unit
+                    && (a.action == "restart" || a.action == action.action)) {
+                    action.clone_from(applied);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn mark_published(&mut self) {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        self.published = u64::try_from(now.tv_sec).unwrap_or_default() * 1_000_000
+            + u64::try_from(now.tv_nsec).unwrap_or_default() / 1_000;
+    }
+
+    pub(crate) fn confirm_starts(&mut self, user: bool) {
+        let mut checked = BTreeMap::new();
+        let mut confirm = |action: &mut UnitAction| {
+            if action.result != "succeeded" && *checked.entry(action.unit.clone())
+                .or_insert_with(|| started(&action.unit, user, self.published)) {
+                action.result = "succeeded".into();
+            }
+        };
+        for action in &mut self.actions {
+            confirm(action);
+        }
+        for entry in self.evidence.values_mut() {
+            for action in &mut entry.actions {
+                confirm(action);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn started(unit: &str, user: bool, published: u64) -> bool {
+    use std::path::Path;
+    let Some(tool) = ["/run/current-system/sw/bin/systemctl", "/usr/bin/systemctl", "/bin/systemctl"]
+        .into_iter().find(|tool| Path::new(tool).is_file()) else {
+        return false;
+    };
+    let mut command = std::process::Command::new(tool);
+    if user {
+        command.arg("--user");
+    }
+    let Ok(output) = command.args(["show", "-p", "ActiveState", "-p", "ExecMainStartTimestampMonotonic", "--", unit]).output() else {
+        return false;
+    };
+    let properties = String::from_utf8_lossy(&output.stdout);
+    output.status.success() && published != 0 && properties.lines().any(|s| s == "ActiveState=active")
+        && properties.lines().any(|s| s.strip_prefix("ExecMainStartTimestampMonotonic=")
+            .and_then(|v| v.parse::<u64>().ok()).is_some_and(|start| start > published))
+}
+
+#[cfg(target_os = "macos")]
+fn started(unit: &str, user: bool, published: u64) -> bool {
+    let domain = if user { format!("gui/{}", rustix::process::geteuid().as_raw()) } else { "system".to_owned() };
+    let Ok(output) = std::process::Command::new("/bin/launchctl").args(["print", &format!("{domain}/{unit}")]).output() else {
+        return false;
+    };
+    let properties = String::from_utf8_lossy(&output.stdout);
+    let Some(pid) = properties.lines().find_map(|s| s.trim().strip_prefix("pid = ")?.parse::<u32>().ok()) else {
+        return false;
+    };
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let Ok(age) = std::process::Command::new("/bin/ps").args(["-o", "etime=", "-p", &pid.to_string()]).output() else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&age.stdout);
+    let elapsed = text.trim().split(':').try_fold(0_u64, |t, v| t.checked_mul(60)?.checked_add(v.parse().ok()?));
+    output.status.success() && age.status.success() && published != 0 && elapsed.is_some_and(|secs| {
+        u64::try_from(now.tv_sec).unwrap_or_default().saturating_sub(secs) > published / 1_000_000 + 1
+    })
+}

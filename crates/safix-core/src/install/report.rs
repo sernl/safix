@@ -1,0 +1,233 @@
+//! A module may publish several stores at different points during activation.
+use super::retirement::{Stamp, check_directory, directory};
+use super::{Manifest, Result, layout_error, unwritable};
+use crate::digest::sha256_hex;
+use crate::host::Installation;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+
+/// Identifies the machine and the root against which stored paths are relative.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    machine: Option<String>,
+    root: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Evidence {
+    version: u32,
+    machine: Option<String>,
+    link: PathBuf,
+    stamp: Stamp,
+    installation: Installation,
+}
+
+fn path(manifest: &Manifest) -> Result<PathBuf> {
+    let name = sha256_hex(manifest.secrets_mount_point.as_bytes());
+    Ok(directory(manifest.user_mode)?
+        .join(name)
+        .with_extension("status"))
+}
+
+fn save(path: &Path, evidence: &Evidence) -> Result<()> {
+    let bytes = crate::host::json(evidence)?;
+    let tmp = path.with_extension("pending");
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .custom_flags(i32::from_ne_bytes(
+            rustix::fs::OFlags::NOFOLLOW.bits().to_ne_bytes(),
+        ))
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| unwritable(&tmp, e))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|e| unwritable(path, e))
+}
+
+pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
+    let Some(target) = &manifest.report else {
+        return Ok(None);
+    };
+    let root = directory(manifest.user_mode)?;
+    if !root.try_exists().map_err(|e| unwritable(&root, e))? {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .map_err(|e| unwritable(&root, e))?;
+    }
+    check_directory(&root)?;
+    let mut entries = BTreeMap::new();
+    let stored = |i: usize| {
+        let file = &manifest.secrets[i].sops_file;
+        let stored = target
+            .root
+            .as_ref()
+            .and_then(|root| file.strip_prefix(root).ok())
+            .unwrap_or(file);
+        stored.to_str().ok_or_else(|| layout_error("invalid stored path"))
+    };
+    for (i, entry) in manifest.secrets.iter().enumerate() {
+        let name = stored(i)?;
+        if !entries.contains_key(name) {
+            let file = &entry.sops_file;
+            let bytes = fs::read(file).map_err(|e| unwritable(file, e))?;
+            entries.insert(name.to_owned(), sha256_hex(&bytes));
+        }
+    }
+    let mut installation = Installation::new(entries, None)?;
+    let mut previous = load(&path(manifest)?).ok().filter(|old| old.machine == target.machine);
+    if let Some(old) = &mut previous {
+        old.installation.confirm_starts(manifest.user_mode);
+    }
+    installation.track(manifest, previous.as_ref().map(|e| &e.installation), stored)?;
+    Ok(Some(installation))
+}
+
+pub(super) fn record(
+    manifest: &Manifest,
+    installation: Option<Installation>,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+) -> Result<()> {
+    let (Some(target), Some(mut installation)) = (&manifest.report, installation) else {
+        return Ok(());
+    };
+    installation.mark_published();
+    installation.pending(restart, reload);
+    let link = PathBuf::from(&manifest.symlink_path);
+    save(
+        &path(manifest)?,
+        &Evidence {
+            version: 1,
+            machine: target.machine.clone(),
+            stamp: Stamp::of(&link)?,
+            link,
+            installation,
+        },
+    )
+}
+
+fn load(path: &Path) -> Result<Evidence> {
+    let bytes = fs::read(path).map_err(|e| unwritable(path, e))?;
+    let evidence: Evidence =
+        serde_json::from_slice(&bytes).map_err(|_| layout_error("invalid installation status"))?;
+    if evidence.version != 1 {
+        return Err(crate::Error::RecordUnsupported {
+            kind: "installation status",
+        });
+    }
+    if !evidence.stamp.matches(&evidence.link) || !evidence.link.exists() {
+        return Err(layout_error(
+            "installation status no longer matches the live store",
+        ));
+    }
+    Ok(evidence)
+}
+
+pub(super) fn finish(
+    manifest: &Manifest,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+) -> Result<()> {
+    if restart.is_empty() && reload.is_empty() {
+        return Ok(());
+    }
+    let path = path(manifest)?;
+    let mut evidence = load(&path)?;
+    let mut failures = Vec::new();
+    for action in &mut evidence.installation.actions {
+        if action.result == "succeeded" {
+            continue;
+        }
+        let one = BTreeSet::from([action.unit.clone()]);
+        let empty = BTreeSet::new();
+        let (restart, reload) = if action.action == "restart" {
+            (&one, &empty)
+        } else {
+            (&empty, &one)
+        };
+        match super::propagate(restart, reload, manifest.user_mode) {
+            Err(error) => {
+                action.result = "failed".into();
+                failures.push(error.to_string());
+            }
+            // NixOS activation lists and systemctl --no-block only acknowledge a queue.
+            Ok(()) if cfg!(target_os = "macos") => action.result = "succeeded".into(),
+            Ok(()) => {}
+        }
+    }
+    evidence.installation.sync_actions();
+    save(&path, &evidence)?;
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(super::hook_refusal("service actions failed", &failures))
+    }
+}
+
+pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Installation)>> {
+    let root = directory(user)?;
+    if !root.try_exists().map_err(|e| unwritable(&root, e))? {
+        return Ok(None);
+    }
+    check_directory(&root)?;
+    let mut stores = BTreeSet::new();
+    for entry in fs::read_dir(&root).map_err(|e| unwritable(&root, e))? {
+        let path = entry.map_err(|e| unwritable(&root, e))?.path();
+        if path.extension().is_some_and(|s| s == "status") {
+            stores.insert(path);
+        }
+    }
+    let mut reports = stores.iter().map(|path| {
+        let mut report = load(path)?;
+        report.installation.confirm_starts(user);
+        Ok::<_, crate::Error>(report)
+    });
+    let Some(first) = reports.next() else {
+        return Ok(None);
+    };
+    let Evidence {
+        machine,
+        mut installation,
+        ..
+    } = first?;
+    for report in reports {
+        let report = report?;
+        if machine != report.machine {
+            return Err(layout_error("conflicting installation subjects"));
+        }
+        let other = report.installation;
+        for (key, value) in other.entries {
+            if installation.entries.get(&key).is_some_and(|v| *v != value) {
+                return Err(layout_error("installation phases disagree on a ciphertext"));
+            }
+            installation.entries.insert(key, value);
+        }
+        for (key, evidence) in other.evidence {
+            if let Some(first) = installation.evidence.get_mut(&key) {
+                first.since.push_str(&evidence.since);
+                first.since = sha256_hex(first.since.as_bytes());
+                first.actions.extend(evidence.actions);
+            } else {
+                installation.evidence.insert(key, evidence);
+            }
+        }
+        installation.actions.extend(other.actions);
+        installation.installed_at = installation.installed_at.max(other.installed_at);
+        installation.generation.push_str(&other.generation);
+    }
+    if installation.generation.len() > 64 {
+        installation.generation = sha256_hex(installation.generation.as_bytes());
+    }
+    Ok(Some((machine, installation)))
+}

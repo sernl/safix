@@ -3,6 +3,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/cloud.sh
 source .github/host-ci/sign.sh
+source .github/host-ci/fetch.sh
 sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
@@ -45,49 +46,59 @@ reboot_guest() {
 }
 
 case $1 in
-    debian)
-        base=https://cloud.debian.org/images/cloud/trixie/latest
-        image=debian-13-genericcloud-amd64.qcow2
-        curl -fsSLO "$base/$image"
-        curl -fsSL "$base/SHA512SUMS" | grep -F "  $image" | sha512sum -c -
-        ;;
-    noble | resolute)
-        base="https://cloud-images.ubuntu.com/$1/current"
-        image="$1-server-cloudimg-amd64.img"
-        curl -fsSLO "$base/$image"
-        curl -fsSL "$base/SHA256SUMS" | grep -F "*$image" | sha256sum -c -
-        ;;
-    fedora)
-        consumer=nginx.service
-        image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
-        curl --retry 3 -fsSLO "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/$image"
-        echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  $image" | sha256sum -c -
-        ;;
-    alpine)
-        consumer=consumer
-        image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
-        curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
-        echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
-        export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server
+debian)
+    base=https://cloud.debian.org/images/cloud/trixie/latest
+    image=debian-13-genericcloud-amd64.qcow2
+    curl -fsSLO "$base/$image"
+    curl -fsSL "$base/SHA512SUMS" | grep -F "  $image" | sha512sum -c -
+    ;;
+noble | resolute)
+    base="https://cloud-images.ubuntu.com/$1/current"
+    image="$1-server-cloudimg-amd64.img"
+    curl -fsSLO "$base/$image"
+    curl -fsSL "$base/SHA256SUMS" | grep -F "*$image" | sha256sum -c -
+    ;;
+fedora)
+    consumer=nginx.service
+    image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+    curl --retry 3 -fsSLO "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/$image"
+    echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  $image" | sha256sum -c -
+    ;;
+alpine)
+    consumer=consumer
+    image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
+    curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
+    echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
+    export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server curl ca-certificates
   - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester
   - echo "tester:*" | chpasswd -e
   - rc-service sshd restart'
-        printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
-        ;;
-    *) exit 2 ;;
+    printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
+    ;;
+*) exit 2 ;;
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
 if [[ $1 != alpine ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
-    if [[ $1 != fedora ]]; then exit 0; fi
+    if [[ $1 != fedora && $1 != debian ]]; then exit 0; fi
 fi
-step() { remote bash distro-guest.sh "$@"; }
-step prepare
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
+case $1 in
+alpine) remote install safix sops /usr/local/bin/ ;;
+fedora) remote dnf -y install age openssh-clients ;;
+debian)
+    remote apt-get install -y curl ca-certificates
+    remote install safix /usr/local/bin/
+    ;;
+esac
+fetch_test "$1"
+if [[ $1 == debian ]]; then exit 0; fi
+step() { remote bash distro-guest.sh "$@"; }
+step prepare
 export SAFIX_AGE_KEY_FILE="$work/operator.txt"
 kind=()
 if age-keygen --help 2>&1 | grep -q -- '-pq'; then kind=(-pq=false); fi

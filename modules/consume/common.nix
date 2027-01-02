@@ -1010,6 +1010,12 @@ let
               else
                 null;
           }
+          // lib.optionalAttrs (phase != "initrd" && phase != "bootloader") {
+            report = {
+              machine = if cfg.machine != null then cfg.machine else cfg.hostname;
+              root = if cfg.lib == null then null else cfg.lib.signingRoots.documents or null;
+            };
+          }
           // lib.optionalAttrs ((identity.gnupgHome or null) != null) {
             gnupgHome = toString identity.gnupgHome;
           }

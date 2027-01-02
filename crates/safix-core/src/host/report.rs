@@ -26,12 +26,16 @@ pub struct Installation {
     pub generation: String,
     /// Seconds since the Unix epoch.
     pub installed_at: u64,
-    /// Stored document paths to SHA-256 digests of their ciphertext.
+    /// Stored path to ciphertext SHA-256, keyed by digest for unsigned v1 bundles.
     pub entries: BTreeMap<String, String>,
+    /// Continuous installation evidence by the same key as `entries`.
+    pub(crate) evidence: BTreeMap<String, super::EntryEvidence>,
+    pub(crate) published: u64,
     /// One result per service operation.
     pub actions: Vec<UnitAction>,
     /// Complete standalone bundle identity, including the plan.
     pub(crate) bundle: Option<String>,
+    pub(super) lineage: Option<super::proof::Lineage>,
 }
 
 pub(super) fn now() -> Result<u64> {
@@ -49,8 +53,11 @@ impl Installation {
             generation: crate::digest::sha256_hex(&nonce),
             installed_at: now()?,
             entries,
+            evidence: BTreeMap::new(),
+            published: 0,
             actions: Vec::new(),
             bundle,
+            lineage: None,
         })
     }
 
@@ -60,6 +67,7 @@ impl Installation {
                 if action == "reload" && restart.contains(unit) {
                     continue;
                 }
+                self.actions.retain(|a| a.unit != *unit);
                 self.actions.push(UnitAction {
                     unit: unit.clone(),
                     action: action.into(),
@@ -67,13 +75,14 @@ impl Installation {
                 });
             }
         }
+        self.sync_actions();
     }
 
-    pub(super) fn for_bundle(bundle: &Bundle) -> Result<Option<Self>> {
-        bundle
-            .entries()?
-            .map(|entries| Self::new(entries, Some(bundle.fingerprint()?)))
-            .transpose()
+    pub(super) fn for_bundle(bundle: &Bundle, previous: Option<&Self>) -> Result<Self> {
+        let mut record = Self::new(bundle.entries()?, Some(bundle.fingerprint()?))?;
+        record.lineage = super::proof::Lineage::of(bundle)?;
+        record.track(&bundle.manifest, previous, |i| bundle.key(i))?;
+        Ok(record)
     }
 }
 
@@ -122,6 +131,7 @@ pub struct HostStatus {
     pub(super) interrupted: bool,
     pub(super) installation: Option<Installation>,
     pub(super) last_attempt: Option<Attempt>,
+    pub(super) fetch: Option<super::fetch::Freshness>,
 }
 
 /// Read the selected installation under the same lock as publication.
@@ -135,11 +145,21 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
+        if let Some((machine, installation)) = crate::install::managed_status(user)? {
+            return Ok(HostStatus {
+                machine,
+                user,
+                installation: Some(installation),
+                ..HostStatus::default()
+            });
+        }
         return Ok(HostStatus {
             user,
             ..HostStatus::default()
         });
     }
+    // Only the standalone report can run external verification tools.
+    super::secure_cli(user, &super::Action::Status)?;
     private(&host.root)?;
     let _lock = host.lock(false, LOCK_PATIENCE)?;
     let config = host.config()?;
@@ -169,7 +189,7 @@ struct Reply {
     installation: Installation,
 }
 
-fn digest(value: &str) -> bool {
+pub(super) fn digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -186,16 +206,13 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.interrupted
         || !digest(&installation.generation)
         || installation.installed_at == 0
+        || !installation.complete()
         || installation.bundle.as_deref().is_some_and(|id| !digest(id))
         || installation
             .entries
             .iter()
             .any(|(path, hash)| path.is_empty() || !digest(hash))
-        || installation.actions.iter().any(|action| {
-            action.unit.is_empty()
-                || !matches!(action.action.as_str(), "restart" | "reload")
-                || !matches!(action.result.as_str(), "pending" | "failed" | "succeeded")
-        })
+        || installation.actions.iter().any(|action| !action.valid())
     {
         return None;
     }

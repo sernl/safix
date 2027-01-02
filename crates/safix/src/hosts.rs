@@ -30,7 +30,8 @@ impl<'a> Args<'a> {
         while let Some(word) = words.next() {
             let value = match word {
                 "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
-                | "--notify" | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
+                | "--notify" | "--fetch" | "--every" | "--max-age" | "--credential-file"
+                | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .ok_or_else(|| Refusal::OptionNeedsValue {
@@ -38,6 +39,10 @@ impl<'a> Args<'a> {
                     })?,
                 "--user"
                 | "--all"
+                | "--status"
+                | "--changed"
+                | "--rollback-on-failure"
+                | "--due"
                 | "--keep-going"
                 | "--dry-run"
                 | "--forget"
@@ -96,8 +101,17 @@ pub(super) fn bundle(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::BUNDLE.form)?;
     let user = args.flag("--user");
     let machine = args.machine(user);
-    let destination = Destination::Directory(Path::new(args.required("--output")?));
+    let output = Path::new(args.required("--output")?);
+    let all = args.flag("--all");
     args.finish()?;
+    if all && !user && args.words.is_empty() {
+        host::publish(&workspace()?, output)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if all {
+        return Err(args.usage());
+    }
+    let destination = Destination::Directory(output);
     let [subject] = args.words.as_slice() else {
         return Err(args.usage());
     };
@@ -180,6 +194,41 @@ struct Report {
     summary: Summary,
 }
 
+fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
+    let ok = machines
+        .iter()
+        .all(|machine| machine.status == deploy::State::Current);
+    if json::requested() {
+        #[derive(Serialize)]
+        struct Fleet {
+            #[serde(flatten)]
+            envelope: json::Envelope,
+            machines: Vec<deploy::Comparison>,
+        }
+        json::emit(&Fleet {
+            envelope: json::Envelope::new("deploy-status/1", ok),
+            machines,
+        });
+    } else {
+        for machine in machines {
+            let status = match machine.status {
+                deploy::State::Current => "current",
+                deploy::State::Behind => "behind",
+                deploy::State::Ahead => "ahead",
+                deploy::State::Unreachable => "unreachable",
+                deploy::State::Unhealthy => "unhealthy",
+                deploy::State::Unknown => "unknown",
+            };
+            output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 pub(super) fn deploy(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::DEPLOY.form)?;
     let user = args.flag("--user");
@@ -189,6 +238,22 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     let tag = args.flags.remove("--tag");
     let dry_run = args.flag("--dry-run");
     let keep_going = args.flag("--keep-going");
+    let status = args.flag("--status");
+    let changed = args.flag("--changed");
+    let rollback = args.flag("--rollback-on-failure");
+    if (status && (keep_going || args.flags.contains_key("--jobs") || dry_run))
+        || ((status || dry_run) && (changed || rollback))
+        || (user && (status || changed || rollback))
+    {
+        return Err(args.usage());
+    }
+    let mode = if status {
+        deploy::Mode::Status
+    } else if dry_run {
+        deploy::Mode::Preview
+    } else {
+        deploy::Mode::Install { changed, rollback }
+    };
     let jobs = args
         .flags
         .remove("--jobs")
@@ -209,7 +274,10 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     } else {
         &Terminal
     };
-    let deployment = deploy::prepare(&workspace()?, targets, dry_run, progress)?;
+    let deployment = deploy::prepare(&workspace()?, targets, mode, progress)?;
+    if status {
+        return Ok(comparisons(deployment.comparisons()));
+    }
     let mut summary = Summary::default();
     let mut machines = Vec::new();
     super::abort::drain_transfers();
@@ -257,27 +325,30 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     })
 }
 
+fn status(args: &Args<'_>, user: bool) -> Outcome {
+    #[derive(Serialize)]
+    struct StatusReport {
+        #[serde(flatten)]
+        envelope: json::Envelope,
+        #[serde(flatten)]
+        state: host::HostStatus,
+    }
+    if args.words != ["status"] {
+        return Err(args.usage());
+    }
+    args.finish()?;
+    json::emit(&StatusReport {
+        envelope: json::Envelope::new("host-status/1", true),
+        state: host::status(user)?,
+    });
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(super) fn host(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
     if json::requested() {
-        if args.words != ["status"] {
-            return Err(args.usage());
-        }
-        args.finish()?;
-        host::secure_cli(user, &Action::Status)?;
-        #[derive(Serialize)]
-        struct StatusReport {
-            #[serde(flatten)]
-            envelope: json::Envelope,
-            #[serde(flatten)]
-            state: host::HostStatus,
-        }
-        json::emit(&StatusReport {
-            envelope: json::Envelope::new("host-status/1", true),
-            state: host::status(user)?,
-        });
-        return Ok(ExitCode::SUCCESS);
+        return status(&args, user);
     }
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
     let forget = args.words == ["trust"] && args.flag("--forget");
@@ -319,6 +390,18 @@ pub(super) fn host(input: &[String]) -> Outcome {
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(|_| safix_core::Error::InvalidNotification)?,
+                fetch: args
+                    .flags
+                    .remove("--fetch")
+                    .map(|url| {
+                        host::Fetch::parse(
+                            url,
+                            args.flags.remove("--every"),
+                            args.flags.remove("--max-age"),
+                            args.flags.remove("--credential-file").map(Into::into),
+                        )
+                    })
+                    .transpose()?,
                 allow_disk_staging: args.flag("--allow-disk-staging"),
                 allow_disk_store: args.flag("--allow-disk-store"),
             })
@@ -334,7 +417,16 @@ pub(super) fn host(input: &[String]) -> Outcome {
             from: args.required("--from")?.into(),
             machine: args.machine(user).map(str::to_owned),
         },
-        ["receive"] => Action::Receive,
+        ["receive"] => {
+            if !user && args.flag("--rollback-on-failure") {
+                Action::ReceiveProtected
+            } else {
+                Action::Receive
+            }
+        }
+        ["fetch"] if !user => Action::Fetch {
+            scheduled: args.flag("--due"),
+        },
         ["image", tree] if !user => Action::Image((*tree).into()),
         ["boot"] => Action::Boot,
         ["remove"] => Action::Remove,

@@ -192,7 +192,7 @@ pub(super) struct Verified {
     pub(super) versions: Trust,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Trust {
     pub(super) repository: String,
@@ -359,11 +359,21 @@ impl Proof {
     }
 
     fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
-        let mut pending = vec![to.to_owned()];
         let mut seen = BTreeSet::new();
+        self.walk(Some(from), to, path, &mut seen)
+    }
+
+    fn walk(
+        &self,
+        from: Option<&str>,
+        to: &str,
+        path: Option<&str>,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<bool> {
+        let mut pending = vec![to.to_owned()];
         let mut gap = false;
         while let Some(hash) = pending.pop() {
-            if hash == from {
+            if Some(hash.as_str()) == from {
                 return Ok(true);
             }
             if !seen.insert(hash.clone()) {
@@ -397,12 +407,46 @@ impl Proof {
                 pending.extend(record.parents);
             }
         }
-        if gap {
+        if gap && from.is_some() {
             return Err(refuse(
                 "Missing signed history. Restore .safix/ancestors from Git and rebuild the bundle. If history is lost, independently review the installation before safix host trust --forget and safix host trust --from DIR.",
             ));
         }
         Ok(false)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Lineage {
+    tip: Trust,
+    ancestors: BTreeSet<String>,
+}
+
+impl Lineage {
+    pub(super) fn of(bundle: &Bundle) -> Result<Option<Self>> {
+        let Some(verified) = &bundle.verified else {
+            return Ok(None);
+        };
+        let proof = bundle.proof().ok_or_else(invalid)?;
+        let tip = &verified.versions;
+        let mut ancestors = verified.chain.clone();
+        proof.walk(None, &tip.plan, None, &mut ancestors)?;
+        for (file, hash) in &tip.statements {
+            proof.walk(None, hash, Some(file), &mut ancestors)?;
+        }
+        Ok(Some(Self {
+            tip: tip.clone(),
+            ancestors,
+        }))
+    }
+
+    pub(super) fn succeeds(&self, old: &Self) -> bool {
+        self.tip.repository == old.tip.repository
+            && self.ancestors.contains(&old.tip.roster)
+            && self.ancestors.contains(&old.tip.plan)
+            && old.tip.statements.iter().all(|(name, hash)| {
+                !self.tip.statements.contains_key(name) || self.ancestors.contains(hash)
+            })
     }
 }
 

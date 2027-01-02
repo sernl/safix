@@ -23,6 +23,7 @@ The plan identifies stored paths rather than current ciphertext digests.
 
 ```text
 safix bundle <name> --output DIR [--user [--machine NAME]]
+safix bundle --all --output DIR
 ```
 
 Resolve the named machine from the project's declarations, check the manifest and encrypted documents and prepare a directory without decrypting any values.
@@ -34,6 +35,10 @@ Only [machine declarations](../declarations.md#machine-installation) apply, not 
 `--output` names a new directory.
 `--user` selects a person instead of a machine.
 `--machine` applies machine and tag overrides to that person's entries.
+`--all` requires a signed project and approved plans for all enrolled standalone machines, even those without a deployment address.
+It creates `DIR/NAME` per machine without a fleet index, a decryption identity or a signing operation.
+Pending machines and machines managed by system configurations are omitted.
+Use a new output path for each publication.
 
 ### What it writes
 
@@ -58,6 +63,8 @@ For a configured SSH conversion, install `ssh-to-age` or declare the SSH public 
 ```text
 safix deploy (<name>... | --all | --tag TAG) [--to [USER@]HOST]
              [--jobs N] [--keep-going] [--dry-run] [--json]
+             [--changed] [--rollback-on-failure]
+safix deploy --status (<name>... | --all | --tag TAG) [--to [USER@]HOST] [--json]
 safix deploy <person> --user [--machine NAME] [--to [USER@]HOST] [--dry-run] [--json]
 ```
 
@@ -73,6 +80,17 @@ List machines in the order you want to start them, or use `--all` to select them
 `--tag` TAG limits this selection to machines with that tag.
 The report says why each machine was skipped.
 No eligible machines is an error.
+
+`--status` compares installations over SSH without uploading, signing or prompting for credentials.
+It returns zero only if every compared machine is current.
+`deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unknown` or `unreachable`.
+An authenticated descendant of the local version is ahead.
+A fork, a missing report or a pending or failed service action is unknown, never current.
+`--changed` skips only current machines.
+`--rollback-on-failure` requires an installed generation and restores it when a service action fails.
+Restoring the previous selection does not reset the highest trusted version.
+A failed first installation stops the rollout even after a successful rollback.
+These three flags apply only to machine installations and cannot accompany `--dry-run`.
 
 Set `deploy_to` in the machine declaration (`deployTo` in Nix).
 For one named target, `--to` supplies or overrides the address.
@@ -122,11 +140,15 @@ safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] 
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
                  [--trusted-roster DIGEST]
+                 [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
+                  [--credential-file PATH]] [--notify JSON]
+safix host fetch [--due]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
-safix host status|rollback [--user]
+safix host status [--user] [--json]
+safix host rollback [--user]
 safix host remove [--user] [--yes]
 ```
 
@@ -142,12 +164,30 @@ For a machine, use `sudo install -d -m 700 /root/safix-source` and `sudo git clo
 Alternatively, build a bundle as an ordinary user and review it before `sudo safix host update --from <bundle>`.
 `setup --from` and `update --from` display the same actions as `deploy` before applying them.
 `status` reports the selected and previous bundle without decrypting values.
+`status --json` returns `host-status/1` with the machine, scope, interruption flag, `installation`, `lastAttempt` and `fetch`.
+The installation records a fresh generation identifier, `installed_at` in Unix seconds, stored paths mapped to ciphertext SHA-256 digests in `entries`, and `actions` with the unit, operation and result.
+It is null without evidence of a completed publication.
+`fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.
+`fetch.ageSeconds` is null until the first success.
+`fetch.stale` and `fetch.clockError` report an exceeded age limit or a clock that has gone backwards.
 `rollback` reinstalls the previous bundle, exchanging the two selections.
 `remove` unregisters installation and removes the bundles and runtime files, but does not stop consumers or revoke their cached values.
 After unregistration, removal cannot be undone.
 If interrupted, run the same removal command again.
 
 ### Options
+
+`--fetch` names the HTTPS parent of the machine directories, not a machine URL or a Git repository.
+It requires system scope, `curl`, an unprivileged `nobody` account and `--from` with a signed bundle and independently established trust.
+`--every` defaults to `1h`.
+`--max-age` must be at least the interval and makes a scheduled check fail when its last success is too old.
+Use a whole number with `s`, `m`, `h` or `d`, from 30 seconds to 365 days.
+`--credential-file` is an absolute path to a root-owned regular file accessible only to root, containing one bearer token of at most 4096 bytes including an optional final newline.
+`--notify` takes a JSON array such as `'["/usr/local/bin/alert", "web"]'`.
+Failed fetches send a `fetch-failure/1` report to that command on standard input without a shell.
+`host fetch` checks now; `host fetch --due` honors the next scheduled time, including retry backoff and jitter.
+The transfer budget is 52 MiB and one minute, with at most 20 seconds per response.
+Safix rejects redirects.
 
 - `name` pins one machine, or one person with `--user`, before any bundle can arrive.
   Pin `--machine` at setup too when using machine-specific overrides for that person.

@@ -18,6 +18,9 @@ It does not cover the Rust API.
 - Rotation policies can warn before a deadline and entries can name an external expiry date.
   Scheduled runs can notify a local program of failures or manual work.
   On Alpine with OpenRC, `host setup --user --rotate DIR` registers a daily cron job.
+- Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
+- Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
+  Inspect installation and update evidence with `safix host status --json`.
 
 ## [0.10.1] — 2027-01-02
 
