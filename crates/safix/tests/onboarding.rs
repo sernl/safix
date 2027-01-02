@@ -170,6 +170,8 @@ fn add_combines_generation_grants_rotation_and_profile() {
         "web",
         "--rotation",
         "weekly",
+        "--expires",
+        "9999-12-31",
         "--description",
         "sample",
         "--profile",
@@ -188,8 +190,25 @@ fn add_combines_generation_grants_rotation_and_profile() {
     let value = read("alice");
     assert_eq!(value.len(), 26);
     assert!(read("bob").eq(&value));
+    f.run_env(&["--profile", "production", "list", "alice"], None, &[NO_NIX])
+        .expect_success("external deadline")
+        .says("expires 9999-12-31");
     f.run_env(&["get", "alice", "secret"], None, &[NO_NIX])
         .expect_refusal("not in default");
+}
+
+#[test]
+fn add_preserves_a_past_issuer_deadline() {
+    let f = empty_project();
+    f.run_env(
+        &["add", "alice", "token", "--expires", "2000-02-29"],
+        Some("canary"),
+        &[NO_NIX],
+    )
+    .expect_success("record the issuer date");
+    f.run_env(&["check"], None, &[NO_NIX])
+        .expect_refusal("expired")
+        .says("expired on 2000-02-29 UTC");
 }
 
 #[test]
@@ -198,6 +217,8 @@ fn add_refuses_invalid_settings_without_accepting_a_value() {
     let before = f.head();
     for extra in [
         &["--rotation", "unknown"][..],
+        &["--expires", "2100-02-29"],
+        &["--expires", "tomorrow"],
         &["--machine", "alice"],
         &["--share-with", "unknown"],
         &["--type", "hex", "--option", "bytes=0"],
@@ -401,6 +422,7 @@ fn add_guides_the_holder_and_requires_approval() {
                 ("What is its name", "session"),
                 ("What is it for", "test"),
                 ("Name the public", ""),
+                ("When does it expire", "9999-12-31"),
                 ("Add this secret", answer),
             ],
             &[NO_NIX],
@@ -408,6 +430,7 @@ fn add_guides_the_holder_and_requires_approval() {
         if answer == "no" {
             run.expect_refusal("declined")
                 .says("Add session for alice")
+                .says("9999-12-31")
                 .says("session_public");
             assert_eq!(f.head(), head);
             assert_eq!(f.git(&["write-tree"]), index);

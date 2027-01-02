@@ -52,7 +52,9 @@ let
     git add .
     git commit -qm declarations
     before=$(git rev-parse HEAD)
-    safix add alice token --type hex --option bytes=12 --share-with bob --machine web --rotation weekly --description 'for "web"'
+    safix add alice token --type hex --option bytes=12 --share-with bob --machine web --rotation weekly --expires 9999-12-31 --description 'for "web"'
+    safix list alice > ../list
+    grep -q 'expires 9999-12-31' ../list
     test "$(git rev-parse HEAD^)" = "$before"
     test "$(safix get alice token | wc -c)" = 24
     git diff --exit-code "$before" -- entry.nix machines.nix
@@ -62,7 +64,15 @@ let
     safix rotate --yes alice token
     test "$(git rev-parse HEAD^)" = "$before"
     test "$(safix get alice token | wc -c)" = 24
-    head -c 16 /dev/urandom | base64 | tr -d '\n' | safix add alice supplied
+    head -c 16 /dev/urandom | base64 | tr -d '\n' | safix add alice supplied --expires 2000-02-29
+    if safix check > ../report 2>&1; then exit 1; fi
+    grep -q 'expired on 2000-02-29 UTC' ../report
+    before=$(git rev-parse HEAD)
+    for date in tomorrow 2100-02-29; do
+      if safix add alice invalid --expires "$date" --no-value; then exit 1; fi
+      test "$(git rev-parse HEAD)" = "$before"
+      test -z "$(git status --porcelain)"
+    done
     test "$(safix get alice supplied | wc -c)" = 24
     safix add alice identity --type age_identity --public recipient
     safix get alice identity | age-keygen -y | grep -q '^age1'
