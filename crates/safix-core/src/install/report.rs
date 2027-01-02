@@ -18,7 +18,7 @@ pub struct Target {
     pub(crate) root: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) updates: Option<Box<crate::host::managed::Settings>>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) bindings: BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) synchronous: bool,

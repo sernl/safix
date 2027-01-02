@@ -2,6 +2,7 @@
   lib,
   pkgs,
   registry,
+  retainRoot ? false,
   validator ?
     if pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform then
       pkgs.safix
@@ -11,7 +12,14 @@
 let
   inherit (registry.signingRoots) declarations documents;
   source = path: documents + "/${path}";
-  member = path: if builtins.pathExists (source path) then source path else null;
+  member =
+    path:
+    if !builtins.pathExists (source path) then
+      null
+    else if retainRoot then
+      "${documents}/${path}"
+    else
+      source path;
   placements = lib.concatMap builtins.attrValues (builtins.attrValues registry.placements);
   grouped = lib.groupBy (p: p.file) placements;
 
