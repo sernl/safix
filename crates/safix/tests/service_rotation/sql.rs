@@ -455,13 +455,19 @@ fn observed_rotation(f: &super::Fixture) -> Command {
     let probe = r#"set -eu
 args=("$@")
 if [[ ${args[-1]} == *'pg_settings()'* ]]; then
-    audit='inspect() {
+    audit='private() {
         local field value
         for field in $(compgen -e); do
-            for value in "$authority" "$current" "${candidate:-}"; do
-                if [[ -n $value && ${!field} == *"$value"* ]]; then exit 99; fi
+            for value; do
+                if [[ -n $value && ${!field-} == *"$value"* ]]; then return 1; fi
             done
         done
+    }
+    export INSPECTION_SENTINEL=synthetic_export
+    if private synthetic_export; then exit 98; fi
+    unset INSPECTION_SENTINEL
+    inspect() {
+        private "$authority" "$current" "${candidate:-}" || exit 99
         command "$@"
     }
     psql() { inspect psql "$@"; }
