@@ -134,6 +134,19 @@ EOF
         safix fix --yes
         git add -A
         git commit -qm policy --allow-empty
+        cat >>safix.toml <<'EOF'
+[profiles.default.BROKEN]
+held_by = "alice"
+rotation = "daily"
+generate.script = 'exit 42'
+EOF
+        git commit -qam 'Include an independent failing generator'
+        if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
+        grep -F broken "$work/fault"
+        safix get alice three | target db cmp -s - "$store/three"
+        git show HEAD:'safix.toml' | head -n -4 >"$work/working"
+        mv "$work/working" safix.toml
+        git commit -qam 'Remove the failure'
         safix rotate --due --deploy --yes
         : >"$work/calls"
         safix rotate --due --deploy --yes

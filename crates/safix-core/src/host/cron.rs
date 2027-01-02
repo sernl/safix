@@ -37,7 +37,12 @@ fn table() -> Result<String> {
         return String::from_utf8(output.stdout).map_err(|_| fail("the crontab is not UTF-8"));
     }
     let error = String::from_utf8_lossy(&output.stderr);
-    if error.starts_with("no crontab for ") || error.starts_with("crontab: no crontab for ") {
+    let error = error.trim_end();
+    if error.starts_with("no crontab for ")
+        || error.starts_with("crontab: no crontab for ")
+        || (error.starts_with("crontab: can't open '")
+            && error.ends_with("': No such file or directory"))
+    {
         return Ok(String::new());
     }
     Err(fail(

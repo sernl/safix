@@ -343,6 +343,7 @@ pub fn due(
         match credential.stage(password, machines, &snapshot) {
             Ok(saved) => ready.push((*credential, machines, saved)),
             Err(error) => {
+                snapshot.exclude(machines);
                 failures.push(format!("{}/{}: {error}", credential.user, credential.name))
             }
         }

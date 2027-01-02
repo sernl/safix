@@ -1,6 +1,6 @@
 //! One SSH snapshot per rollout, refreshed for transfers and again before revocation.
 use super::machines::Machines;
-use super::{Progress, Result, Workspace, fail};
+use super::{Progress, Result, Workspace};
 use crate::host::{self, Installation, ObservationError, deploy};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -10,14 +10,27 @@ const JOBS: usize = 4;
 type Observation = std::result::Result<Installation, ObservationError>;
 
 #[derive(Default)]
-pub(super) struct Snapshot(BTreeMap<String, Observation>);
+pub(super) struct Snapshot {
+    observations: BTreeMap<String, Observation>,
+    excluded: BTreeSet<String>,
+}
 
 impl Snapshot {
+    // A bundle contains all the machine's credentials, including any whose
+    // copies failed to converge. Another credential must not bypass that stop.
+    pub(super) fn exclude(&mut self, machines: &Machines<'_>) {
+        self.excluded
+            .extend(machines.addresses().map(|(name, _)| name.to_owned()));
+    }
+
     pub(super) fn installation(
         &self,
         machine: &str,
     ) -> std::result::Result<&Installation, &'static str> {
-        match self.0.get(machine) {
+        if self.excluded.contains(machine) {
+            return Err("deployment blocked or not acknowledged");
+        }
+        match self.observations.get(machine) {
             Some(Ok(status)) => Ok(status),
             Some(Err(ObservationError::Unreachable)) => Err("unreachable"),
             _ => Err("unknown installation"),
@@ -46,7 +59,7 @@ impl Snapshot {
                     })
                     .collect();
                 for (name, result) in requests {
-                    self.0
+                    self.observations
                         .insert(name.to_owned(), result.join().expect("observation worker"));
                 }
             });
@@ -59,7 +72,10 @@ impl Snapshot {
         progress: &dyn Progress,
         machines: impl Iterator<Item = &'a Machines<'a>>,
     ) -> Result<()> {
-        let stale: BTreeMap<_, _> = machines.flat_map(|m| m.stale(self)).collect();
+        let stale: BTreeMap<_, _> = machines
+            .flat_map(|m| m.stale(self))
+            .filter(|(name, _)| !self.excluded.contains(*name))
+            .collect();
         if stale.is_empty() {
             return Ok(());
         }
@@ -70,23 +86,18 @@ impl Snapshot {
         };
         let deployment =
             deploy::prepare(ws, deploy::Targets::Named(&targets, None), mode, progress)?;
-        let mut failed = BTreeSet::new();
+        let excluded = &mut self.excluded;
         deployment.run(
             NonZeroUsize::new(JOBS).expect("positive fanout"),
             false,
             progress,
             |result| {
                 if result.status != deploy::Status::Installed {
-                    failed.insert(result.name);
+                    excluded.insert(result.name);
                 }
             },
         );
         self.refresh(stale);
-        if failed.is_empty() {
-            return Ok(());
-        }
-        Err(fail(format!(
-            "Deployment failed or was not acknowledged on {failed:?}. Retry --deploy."
-        )))
+        Ok(())
     }
 }

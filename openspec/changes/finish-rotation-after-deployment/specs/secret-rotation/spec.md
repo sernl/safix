@@ -38,6 +38,12 @@ Only `--push` SHALL request a non-forced push to the current upstream.
 - **THEN** safix names the machine and retains the previous credential
 - **AND** repeating the command finishes deployment without replacing the promoted credential again
 
+#### Scenario: Outbound copy fails
+
+- **WHEN** a store refuses a copy and a second credential uses the same machine
+- **THEN** safix does not send that machine a bundle containing the unconfirmed change
+- **AND** safix continues delivery on independent machines and reports every failure
+
 ### Requirement: Retirement depends on fresh evidence
 
 Automatic retirement SHALL require a declared delay, at least one installing machine, every current digest, successful unit actions and agreement of all mapped copies.
