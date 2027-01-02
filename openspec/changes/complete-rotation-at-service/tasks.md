@@ -2,7 +2,7 @@
 
 ## 1. Exercise recovery automatically
 
-- [ ] 1.1 Run the PostgreSQL, MariaDB and full object store tests in a Linux flake check.
+- [x] 1.1 Run the PostgreSQL, MariaDB and full object store tests in a Linux flake check.
 
 ## 2. Promote a whole credential
 
