@@ -79,6 +79,8 @@ EOF
         wrappers=$(mktemp -d)
         printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >"$wrappers/ssh"
         chmod 700 "$wrappers/ssh"
+        # Startup faults remove the receiver's sops, not the operator's.
+        if [[ $platform == macos ]]; then cp "$tools/bin/sops" "$wrappers/"; fi
         export PATH=$wrappers:$pgbin:$PATH
         cleanup() { sudo kill "$(sudo cat "$work/pid")"; }
         plist=/Library/LaunchDaemons/$unit.plist
