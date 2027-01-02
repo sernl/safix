@@ -252,6 +252,41 @@ impl Cases<'_> {
         self.run("audit", "").expect_success("competing write kept");
     }
 
+    fn byte_value(&self, body: &str) -> &'static str {
+        let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
+        let encrypted = pipe(
+            harness::confined("sops").args([
+                "--config",
+                "/dev/null",
+                "encrypt",
+                "--age",
+                &self.fixture.alice,
+                "--input-type",
+                "yaml",
+                "--output-type",
+                "yaml",
+                "/dev/stdin",
+            ]),
+            yaml.as_bytes(),
+        );
+        assert!(encrypted.status.success());
+        fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
+        self.fixture.git(&["add", "--", ALICE_FILE]);
+        self.fixture
+            .git(&["commit", "-q", "-m", "fixture: encrypted byte value"]);
+        let run = self.run("sync", "");
+        if run.succeeded() {
+            self.run("audit", "").expect_success("exact bytes");
+            "exact"
+        } else {
+            assert!(
+                !self.fixture.scratch("boundary").exists(),
+                "refused too late"
+            );
+            "refused before write"
+        }
+    }
+
     fn probe(&self) -> bool {
         let reading = self.target == "ejson";
         let mut ok = self.check("missing-client", || {
@@ -298,40 +333,7 @@ impl Cases<'_> {
             });
         } else {
             for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
-                ok &= self.observe(name, || {
-                    let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
-                    let encrypted = pipe(
-                        harness::confined("sops").args([
-                            "--config",
-                            "/dev/null",
-                            "encrypt",
-                            "--age",
-                            &self.fixture.alice,
-                            "--input-type",
-                            "yaml",
-                            "--output-type",
-                            "yaml",
-                            "/dev/stdin",
-                        ]),
-                        yaml.as_bytes(),
-                    );
-                    assert!(encrypted.status.success());
-                    fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
-                    self.fixture.git(&["add", "--", ALICE_FILE]);
-                    self.fixture
-                        .git(&["commit", "-q", "-m", "fixture: encrypted byte value"]);
-                    let run = self.run("sync", "");
-                    if run.succeeded() {
-                        self.run("audit", "").expect_success("exact bytes");
-                        "exact"
-                    } else {
-                        assert!(
-                            !self.fixture.scratch("boundary").exists(),
-                            "refused too late"
-                        );
-                        "refused before write"
-                    }
-                });
+                ok &= self.observe(name, || self.byte_value(body));
             }
         }
         for fault in ["before", "during", "after", "readonly", "full", "lost"] {
@@ -355,7 +357,7 @@ impl Cases<'_> {
         }
         ok &= self.check("private-channels", || {
             assert!(self.fixture.holds_anywhere("matrix-canary-").is_none());
-            assert!(self.fixture.scratch_files().is_empty());
+            assert_eq!(self.fixture.scratch_files(), [] as [std::path::PathBuf; 0]);
             assert!(!self.fixture.scratch("boundary.leak").exists());
         });
         ok

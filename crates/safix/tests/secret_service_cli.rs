@@ -275,17 +275,17 @@ impl Keyring {
         let attributes = ["account", "boundary"];
         let fits = vec![b'a'; 8192];
         self.store("boundary", &attributes, &fits);
-        assert!(self.lookup(&attributes) == fits);
+        assert!(self.lookup(&attributes).eq(&fits));
         let too_long = vec![b'b'; 8193];
         self.store("boundary", &attributes, &too_long);
-        assert!(self.lookup(&attributes) == vec![b'b'; 8192]);
+        assert!(self.lookup(&attributes).eq(&too_long[..8192]));
         // Bypass secret-tool's input buffer, not the provider or the read path.
         let out = cases::pipe(
             harness::confined("seed-large-item").env("DBUS_SESSION_BUS_ADDRESS", self.address()),
             &too_long,
         );
         assert!(out.status.success());
-        assert!(self.lookup(&attributes) == too_long);
+        assert!(self.lookup(&attributes).eq(&too_long));
     }
 
     fn store(&self, label: &str, attributes: &[&str], value: &[u8]) {
