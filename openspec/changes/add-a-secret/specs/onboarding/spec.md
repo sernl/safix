@@ -33,3 +33,15 @@ It SHALL resolve the new declaration before asking for the value, preserve unrel
 - **WHEN** a generator needs files but no memory-backed staging directory is available
 - **THEN** safix refuses before changing the project unless the operator explicitly supplies `--allow-disk-staging`
 - **AND** safix removes its staging directory on success or interruption
+
+#### Scenario: Publication stops abruptly
+
+- **WHEN** the writer dies during publication
+- **THEN** `check` and `list` direct the operator to repeat the command
+- **AND** readers warn but can still use entries that verify, without changing the checkout
+- **AND** repeating the command restores the old state and retries, or completes the new state without asking for another value
+
+#### Scenario: Someone edits the declaration during encryption
+
+- **WHEN** another editor changes the tracked declaration before publication
+- **THEN** safix refuses the addition without replacing or committing the other editor's work

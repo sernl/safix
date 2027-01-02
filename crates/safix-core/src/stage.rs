@@ -49,12 +49,14 @@ fn files(repo: &Repo<'_>, live: &Repo<'_>, skip: Option<&str>) -> Result<Files> 
         return Err(refuse("The repository changed during review. Start again."));
     }
     let mut changed = Files::new();
+    // An ignored output must make Git refuse the whole commit, not disappear
+    // from the proposal. Only the temporary vault policy is never published.
     let names = repo.text(&[
         "ls-files",
         "-z",
         "--modified",
         "--others",
-        "--exclude-standard",
+        &format!("--exclude=/{}", crate::workspace::VAULT_RULES_FILE),
     ])?;
     for name in names.split_terminator('\0') {
         if Some(name.trim_end_matches('/')) == skip {

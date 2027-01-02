@@ -91,11 +91,19 @@ On macOS, [mount a private tmpfs](../../guides/macs-without-nix.md#install-for-o
 As with `generate`, `--allow-disk-staging` explicitly accepts disk-backed temporary files, whose bytes may remain after deletion.
 It has no effect when the generator does not need files or you supply the value.
 
+Commit tracked changes first.
 The command checks the declaration before asking for a value.
 It commits the declaration, policy, encrypted file and associated records together and prints the next command.
 A separate vault has its own commit.
 Use `set` or `rotate` instead for an existing name.
 If the Nix module cannot be edited safely, add the lines the diagnostic gives you by hand.
+
+If the command stops during publication, repeat it with the same arguments in the same checkout.
+Safix uses Git and a local recovery record, without a signing key or password, to finish the commit or restore the previous files.
+If it finishes the addition, it reports that the entry was already added and does not ask for the value again.
+If it restores the old files, it starts the requested addition, so supply the value again.
+Until recovery, `check` and `list` show the recovery command instead of reporting a partial state.
+Readers such as `get` and `run` warn without changing the checkout and still work if the requested entry can be read and verified.
 
 ## set
 

@@ -22,6 +22,13 @@ Keep every byte of the file that is not part of the insertion.
 Load the edited declarations with the normal resolver before anything is replaced.
 Validate everything, including the type's options, the policy and the readers, before asking for a value.
 Commit the declaration, the policy and the value together; if the value cannot be stored, put the declaration back.
+Prepare the proposal in the private checkout shared with `removeuser`.
+Check the original checkout and its Git revision again before publishing.
+Keep only file digests, Git revisions and the operation identity in the recovery journal shared with rotation and removal.
+After an interruption, `check` and `list` direct the user to repeat the command.
+Readers can still use entries that verify but never repair the checkout.
+An editing command repairs the checkout first, without asking for a password or signing key.
+Repeating an addition completed by recovery succeeds without storing a second value.
 Never accept a value as an argument; say why when somebody tries.
 Refuse an existing name and point to `set` or `rotate`.
 When a Nix declaration is not in a shape the editor knows, print the exact lines to add and where.
@@ -33,3 +40,5 @@ Show the one command that uses the new secret next.
 - Every generator type, both formats, all options alone and together, inside a vault, and in a signed project.
 - Comments, ordering, inline tables, dotted keys and split Nix modules stay as they were.
 - Cancelling at the prompt, closing the terminal and a refused commit leave no trace.
+- Killing the writer at each installation, index update and commit in TOML, Nix, a signed project and a vault recovers one complete state.
+- An edit made during encryption survives unchanged.

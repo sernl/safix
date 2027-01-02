@@ -104,17 +104,17 @@ pub(crate) fn require_finished_edit(ws: &Workspace) -> Result<()> {
 
 fn disk(_: io::Error) -> Error {
     fail(
-        "Cannot save or sync rotation files. Check space and permissions, then retry in this checkout.",
+        "Cannot save or sync files. Check space and permissions, then retry in this checkout.",
     )
 }
 fn conflict() -> Error {
     fail(
-        "A rotation file or the vault pointer has unrelated changes. Preserve your edits and restore the named paths from Git before retrying.",
+        "A file or the vault pointer has unrelated changes. Preserve your edits and restore the named paths from Git before retrying.",
     )
 }
 fn changed(path: &str) -> Error {
     fail(format!(
-        "Unrelated changes in {}. Preserve your edits and restore this rotation file and its index entry from Git before retrying.",
+        "Unrelated changes in {}. Preserve your edits and restore this file and its index entry from Git before retrying.",
         crate::terminal::inline(path)
     ))
 }
@@ -139,6 +139,11 @@ fn install(path: &Path, bytes: Option<&[u8]>, tmp: &Path, root: &Path) -> Result
             .mode(0o600)
             .open(tmp)
             .map_err(disk)?;
+        match fs::metadata(path) {
+            Ok(old) => out.set_permissions(old.permissions()).map_err(disk)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(disk(e)),
+        }
         out.write_all(bytes)
             .and_then(|()| out.sync_all())
             .and_then(|()| fs::rename(tmp, path))

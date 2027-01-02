@@ -19,13 +19,13 @@ for image in "$@"; do
     docker run --rm -i -v "$PWD:/fixture:ro" "$image" sh -eu <<'SH'
 case "$(. /etc/os-release; echo "$ID")" in
     alpine)
-        apk add --no-cache bash age git openssh-client
+        apk add --no-cache bash age git openssh-client diffutils
         cp /fixture/safix /usr/local/bin/safix
         ;;
-    fedora) dnf -y install /fixture/*.rpm git-core age openssh-clients ;;
+    fedora) dnf -y install /fixture/*.rpm git-core age openssh-clients diffutils ;;
     *)
         apt-get -qq update
-        DEBIAN_FRONTEND=noninteractive apt-get -qq install -y /fixture/*.deb git age openssh-client
+        DEBIAN_FRONTEND=noninteractive apt-get -qq install -y /fixture/*.deb git age openssh-client diffutils
         ;;
 esac
 cmp "$(command -v safix)" /fixture/safix
