@@ -345,3 +345,156 @@ fn only_reader_requires_a_deliberate_decision() -> std::io::Result<()> {
     assert!(!f.git(&["show", "HEAD:safix.toml"]).contains("PRIVATE"));
     Ok(())
 }
+
+#[test]
+fn a_repair_without_a_group_edit_schedules_generated_replacement() -> std::io::Result<()> {
+    if !harness::envelope_or_skip() {
+        return Ok(());
+    }
+    let f = Fixture::new();
+    let body = format!(
+        "[users.alice.recovery_recipients.paper]\nkey='{}'\n[profiles.default]\nTOKEN={{held_by='alice', type='hex', generate={{bytes=32}}}}\n",
+        harness::recipient_of(&{
+            let key = f.work.join("paper.age");
+            harness::mint_identity(&key);
+            key
+        })
+    );
+    declare(&f, &body)?;
+    f.run(&["generate", "alice", "token"])
+        .expect_success("generate");
+    let before = f
+        .run(&["get", "alice", "token"])
+        .expect_success("generated")
+        .output();
+    let path = f.repo.join("safix.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let (users, _) = text
+        .split_once("[users.alice.recovery_recipients.paper]")
+        .ok_or_else(|| std::io::Error::other("missing test declaration"))?;
+    let (_, profile) = text
+        .split_once("[profiles.default]")
+        .ok_or_else(|| std::io::Error::other("missing test declaration"))?;
+    std::fs::write(path, format!("{users}[profiles.default]{profile}"))?;
+    commit(&f);
+    f.run(&["fix", "--yes"]).expect_success("narrow access");
+    commit(&f);
+    f.run(&["check", "--json"])
+        .expect_refusal("no group edit")
+        .says("safix::check::exposed");
+    f.run(&["list", "--json", "alice"])
+        .expect_success("list exposure")
+        .says("\"exposed\"");
+    f.run(&["rotate", "--exposed", "--yes"])
+        .expect_success("generated replacement");
+    let after = f
+        .run(&["get", "alice", "token"])
+        .expect_success("replaced")
+        .output();
+    assert!(before != after);
+    f.run(&["check"]).expect_success("resolved");
+    Ok(())
+}
+
+fn interrupt(f: &Fixture, checkpoint: usize) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::time::{Duration, Instant};
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
+    let mut child = f
+        .command(&["removeuser", "bob", "--yes"])
+        .env("SAFIX_GIT", harness::git_shim())
+        .env("SAFIX_SHIM_GIT", harness::real_git())
+        .env("SAFIX_GIT_SHIM_BARRIER", server.local_addr()?.to_string())
+        .spawn()?;
+    let start = Instant::now();
+    let mut count = 0usize;
+    loop {
+        match server.accept() {
+            Ok((mut stream, _)) => {
+                use std::io::Read as _;
+                let mut request = [0; 128];
+                assert!(stream.read(&mut request)? > 0);
+                count = count.saturating_add(1);
+                if count == checkpoint {
+                    child.kill()?;
+                    child.wait()?;
+                    return Ok(());
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    child.try_wait()?.is_none(),
+                    "publication ended before checkpoint"
+                );
+                assert!(start.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[test]
+fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io::Result<()> {
+    let f = Fixture::new();
+    declare(
+        &f,
+        "[profiles.default]\nTOKEN={held_by='alice', shared_with=['bob']}\n",
+    )?;
+    f.run_with(&["set", "alice", "token"], "before")
+        .expect_success("write");
+    let head = f.head();
+    let preview = ["removeuser", "bob", "--dry-run"];
+    let marker = f.repo.join(".git/safix-rotation.json");
+    interrupt(&f, 1)?;
+    let journal = std::fs::read(&marker)?;
+    let parsed: serde_json::Value = serde_json::from_slice(&journal)?;
+    let changes = parsed
+        .get("changes")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| std::io::Error::other("missing changes"))?;
+    assert!(changes.contains_key("safix.toml") && changes.contains_key(".safix/exposures.json"));
+    let mut writes = Vec::new();
+    for path in changes.keys() {
+        let target = f.repo.join(path);
+        let bytes = match std::fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        writes.push((target, bytes));
+    }
+    writes.sort_by(|a, b| a.0.cmp(&b.0));
+    // Replay each durable prefix of the actual ordered writes, without a production fail point.
+    for cut in 0..=writes.len() {
+        f.run(&preview).expect_success("undo interrupted writes");
+        assert_eq!(f.head(), head);
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
+        assert!(!marker.exists());
+        std::fs::write(&marker, &journal)?;
+        for (path, bytes) in writes.iter().take(cut) {
+            if let Some(bytes) = bytes {
+                std::fs::write(path, bytes)?;
+            } else {
+                std::fs::remove_file(path)?;
+            }
+        }
+    }
+    f.run(&preview).expect_success("undo last cut");
+    interrupt(&f, 2)?;
+    f.run(&preview).expect_success("undo staged change");
+    assert_eq!(f.head(), head);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    interrupt(&f, 3)?;
+    f.run(&preview).expect_refusal("already removed");
+    assert!(!marker.exists());
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), head);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    f.run(&["check"])
+        .expect_refusal("committed removal")
+        .says("is exposed");
+    assert_eq!(f.run(&["get", "alice", "token"]).output().trim(), "before");
+    Ok(())
+}
