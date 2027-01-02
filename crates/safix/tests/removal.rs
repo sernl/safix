@@ -761,6 +761,8 @@ fn interrupt(f: &Fixture, checkpoint: usize) -> std::io::Result<()> {
 
 #[test]
 fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     let f = Fixture::new();
     declare(
         &f,
@@ -796,7 +798,6 @@ fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io
         assert_eq!(f.head(), head);
         assert_eq!(f.git(&["status", "--porcelain"]), "");
         assert!(!marker.exists());
-        use std::os::unix::fs::OpenOptionsExt;
         std::io::Write::write_all(
             &mut std::fs::File::options()
                 .create_new(true)
