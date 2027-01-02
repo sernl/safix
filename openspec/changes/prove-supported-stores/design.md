@@ -42,6 +42,12 @@ For `secret-tool` 0.21.7 the input buffer stops at 8192 bytes; test the read pat
 The macOS fixture uses the suite's private disk-backed staging, not Linux's tmpfs.
 The `safix-supported-stores` check combines the observations and rejects missing or repeated cases.
 
+A client that accepts a write and never exits must also fail the run.
+Each client gets two minutes per interactive call and five seconds per unattended call, except that an unattended KeePassXC call gets thirty seconds.
+In run 53272479045, `keepassxc-cli ls` took 1.006 and 5.006 seconds with databases created for 1000 and 5000 milliseconds of key derivation respectively.
+The same run showed that `pass` could wait through a sixty-second stall after accepting an insert.
+On Fedora 45 without `getopt`, `pass init` and `pass show` also stalled (53271782738 and 53272147363).
+
 ## Baseline
 
 The first Linux and macOS runs (53256980897 and 53257190197) caught pass and passage reinterpreting a password line as a field, and pass and KeePassXC reporting a write even when the client returned success without saving.

@@ -88,6 +88,12 @@ A refusal after a write does not roll it back.
 After a lost reply, check both copies with `safix audit` before retrying.
 See [Concurrent edits](#concurrent-edits) for the limits of that check.
 
+Safix waits up to two minutes per store command when standard error is a terminal, so you can answer a prompt or touch a hardware key.
+With standard error redirected, each command has five seconds, except `keepassxc-cli`, which has thirty seconds for databases with slow key derivation.
+The first timeout stops further calls to that store in the run.
+Check for a prompt or an unavailable service before retrying.
+For `sops-file` and `age-dotenv`, a timed-out client works only on an unpublished candidate; `ejson` only reads.
+
 Build `checks.<system>.safix-supported-stores` to get a tab-separated table of target, case, platform and result.
 It covers absent, create, unchanged, change and conflicting edits in each supported mode.
 For byte cases, `exact` means an independent read agreed and `refused before write` means the store's write command was not called.

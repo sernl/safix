@@ -149,6 +149,7 @@ impl Tool {
 
 /// One password store, for the length of one run.
 pub struct PassTree {
+    budget: crate::store_process::Budget,
     tool: Tool,
     program: PathBuf,
     sides: BTreeMap<String, Side>,
@@ -234,6 +235,7 @@ impl PassTree {
     fn declared(tool: Tool, declared: &StoreDeclared) -> Result<Self> {
         let fallback = tool.target().word();
         Ok(Self {
+            budget: crate::store_process::Budget::new(fallback),
             program: named(tool.variable(), fallback),
             sides: declared
                 .mappings
@@ -260,7 +262,7 @@ impl PassTree {
             command.env("PASSAGE_DIR", root);
         }
         command.args(arguments);
-        crate::target_report::run(self.word(), self.tool.variable(), &mut command, body)
+        self.budget.tool(self.tool.variable(), &mut command, body)
     }
 
     fn failure(&self, address: &str, arguments: &[&str], output: String) -> Error {

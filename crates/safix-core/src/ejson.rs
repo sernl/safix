@@ -68,6 +68,7 @@ impl Side {
 
 /// The declared EJSON files, for the length of one run.
 pub struct Ejson {
+    budget: crate::store_process::Budget,
     program: PathBuf,
     keydir: Option<PathBuf>,
     sides: BTreeMap<String, Side>,
@@ -105,6 +106,7 @@ impl Ejson {
         }
         Ok(Self {
             program: named(EJSON_OVERRIDE, "ejson"),
+            budget: crate::store_process::Budget::new(TARGET),
             keydir: settings
                 .keydir
                 .map(|keydir| foreign::locate(workspace, &keydir)),
@@ -127,7 +129,7 @@ impl Ejson {
             command.arg("--keydir").arg(keydir);
         }
         command.arg("decrypt").arg(path);
-        let mut finished = crate::target_report::run(TARGET, EJSON_OVERRIDE, &mut command, None)?;
+        let mut finished = self.budget.tool(EJSON_OVERRIDE, &mut command, None)?;
         let shown = Zeroizing::new(std::mem::take(&mut finished.stdout));
         if !finished.status.success() {
             return Err(Error::StoreUnusable {

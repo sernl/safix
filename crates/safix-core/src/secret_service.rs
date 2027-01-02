@@ -68,8 +68,6 @@
 //! failure or a service that has not answered by then refuses the run before
 //! any mapping is read.
 
-mod process;
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -82,6 +80,7 @@ use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record
 use crate::enroll::custody::{SECRET_TOOL_OVERRIDE, named};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
+use crate::store_process as process;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
 
 /// The attribute a companion item carries, valued the address it remembers.
@@ -118,7 +117,7 @@ const STORES: usize = 4;
 const LOOKUPS: usize = 6;
 
 /// Maximum wait for one unattended keyring call, including preflight.
-pub const PREFLIGHT_DEADLINE: Duration = Duration::from_secs(5);
+pub const PREFLIGHT_DEADLINE: Duration = process::BACKGROUND;
 
 /// One mapping's store half, as `flake.safix.secretService.mappings.<id>`
 /// declares it.
@@ -185,7 +184,7 @@ impl SecretService {
         }
         let service = Self {
             program: named(SECRET_TOOL_OVERRIDE, "secret-tool"),
-            budget: process::Budget::new(),
+            budget: process::Budget::new("secret-service"),
             sides,
             addresses,
             found: std::cell::RefCell::new(BTreeMap::new()),
@@ -210,7 +209,7 @@ impl SecretService {
             "org.freedesktop.Secret.Collection",
             "Locked",
         ]);
-        match self.budget.run(&mut probe, None) {
+        match self.budget.run(&mut probe, &[]) {
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(cause) => Err(self.open_failure(cause)),
             Ok(reply) if reply.status.success() && reply.stdout.trim_ascii() == b"(<true>,)" => {
@@ -229,7 +228,7 @@ impl SecretService {
         command.args(["search", "--all", STATE_ATTRIBUTE, "safix-preflight"]);
         let reply = self
             .budget
-            .run(&mut command, None)
+            .run(&mut command, &[])
             .map_err(|cause| self.open_failure(cause))?;
         if !reply.status.success() {
             return Err(Error::SecretServiceUnreachable {
@@ -450,7 +449,10 @@ impl SecretService {
         input: Option<&Secret>,
     ) -> Result<process::Reply> {
         self.budget
-            .run(Command::new(&self.program).args(arguments), input)
+            .run(
+                Command::new(&self.program).args(arguments),
+                input.map(Secret::expose).as_slice(),
+            )
             .map_err(|cause| {
                 if cause.kind() != std::io::ErrorKind::TimedOut {
                     return self.unavailable(cause);

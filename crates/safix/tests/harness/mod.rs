@@ -3347,7 +3347,7 @@ impl Fixture {
                 "the terminal did not echo the typed lines before startup"
             );
         }
-        let mut child = command.spawn().expect("could not spawn the command");
+        let child = command.spawn().expect("could not spawn the command");
         drop(command);
         if matches!(session, Session::Review) {
             if drawn.wait_for("[y/N] ", 0) {

@@ -304,6 +304,35 @@ fn first_success<T>(
     Err(refusal.unwrap_or_else(|| document_error(operation, path, "nothing was tried")))
 }
 
+pub(crate) fn drain_private(
+    mut pipe: impl Read,
+    limit: Option<u64>,
+) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut output = PrivateBytes {
+        limit,
+        ..PrivateBytes::default()
+    };
+    let mut scratch = Zeroizing::new([0_u8; 16 * 1024]);
+    loop {
+        match pipe.read(&mut *scratch) {
+            Ok(0) => return Ok(output.bytes),
+            Ok(count) => {
+                let chunk = scratch.get(..count).ok_or(io::ErrorKind::InvalidData)?;
+                output.write_all(chunk)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => (),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Limit<'a> {
+    Normal,
+    Bytes(u64),
+    Store(&'a crate::store_process::Budget),
+}
+
 /// Run a filter without retaining diagnostics that could contain decrypted data.
 /// The feeder and reader run concurrently to avoid pipe-capacity deadlocks.
 ///
@@ -314,9 +343,31 @@ fn filter(
     input: Option<&[u8]>,
     source: &Source,
     operation: &'static str,
-    limit: Option<u64>,
+    limit: Limit<'_>,
     offered: Option<Offered<'_>>,
 ) -> crate::Result<PrivateBytes> {
+    let limit = match limit {
+        Limit::Normal => None,
+        Limit::Bytes(bytes) => Some(bytes),
+        Limit::Store(budget) => {
+            let reply = budget.filter(command, input.as_slice()).map_err(|cause| {
+                budget.failure(cause, false, |_| {
+                    document_error(operation, &source.path, "could not run cryptographic subprocess")
+                })
+            })?;
+            if !reply.status.success() {
+                return Err(crate::Error::DocumentOperation {
+                    operation,
+                    path: source.path.to_string_lossy().into_owned(),
+                    cause: failure_cause(command, Some(reply.status), true, offered),
+                });
+            }
+            return Ok(PrivateBytes {
+                bytes: reply.stdout,
+                limit: None,
+            });
+        }
+    };
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -334,7 +385,7 @@ fn filter(
         )
     })?;
 
-    let Some(mut stdout) = child.stdout.take() else {
+    let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
         return Err(document_error(
@@ -344,10 +395,7 @@ fn filter(
         ));
     };
 
-    let mut output = PrivateBytes {
-        limit,
-        ..PrivateBytes::default()
-    };
+    let mut output = PrivateBytes::default();
     let (writer_ok, reader_ok) = std::thread::scope(|scope| {
         let feeder = match input {
             Some(bytes) => match child.stdin.take() {
@@ -357,23 +405,13 @@ fn filter(
             None => None,
         };
 
-        let mut scratch = Zeroizing::new([0_u8; 16 * 1024]);
-        let reader_ok = loop {
-            match stdout.read(&mut *scratch) {
-                Ok(0) => break true,
-                Ok(count) => {
-                    let Some(chunk) = scratch.get(..count) else {
-                        break false;
-                    };
-                    if output.write_all(chunk).is_err() {
-                        break false;
-                    }
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break false,
+        let reader_ok = match drain_private(stdout, limit) {
+            Ok(bytes) => {
+                output.bytes = bytes;
+                true
             }
+            Err(_) => false,
         };
-        drop(stdout);
         if !reader_ok {
             let _ = child.kill();
         }
@@ -603,7 +641,7 @@ fn decrypt(
     source: &Source,
     identities: &Identities,
     json: bool,
-    limit: Option<u64>,
+    limit: Limit<'_>,
 ) -> crate::Result<PrivateBytes> {
     if !identities.inherit_environment {
         require_local_recipients(source)?;
@@ -634,7 +672,7 @@ fn parse_document(bytes: &[u8], source: &Source) -> crate::Result<PrivateJson> {
 /// Refuses unavailable identities, corrupt ciphertext and unsupported selections.
 pub fn read(source: &Source, identities: &Identities) -> crate::Result<Secret> {
     check_key(source, "read")?;
-    let plaintext = decrypt(source, identities, !source.key.is_empty(), None)?;
+    let plaintext = decrypt(source, identities, !source.key.is_empty(), Limit::Normal)?;
     if source.key.is_empty() {
         return Secret::read_from(&mut plaintext.as_slice()).map_err(|_| {
             document_error("read", &source.path, "could not load decrypted document")
@@ -656,7 +694,7 @@ pub(crate) fn read_bounded(
             "bounded recovery reads require a whole document",
         ));
     }
-    let plaintext = decrypt(source, identities, false, Some(limit))?;
+    let plaintext = decrypt(source, identities, false, Limit::Bytes(limit))?;
     Secret::read_from(&mut plaintext.as_slice())
 }
 
@@ -773,6 +811,30 @@ pub(crate) fn extract_pointer(bytes: &[u8], pointer: &str) -> Option<Secret> {
 ///
 /// Refuses whole-file formats and failed cryptographic operations.
 pub fn read_document_json(source: &Source, identities: &Identities) -> crate::Result<Secret> {
+    structured_document(source, identities, Limit::Normal)
+}
+
+pub(crate) fn store_document(
+    source: &Source,
+    identities: &Identities,
+    budget: &crate::store_process::Budget,
+) -> crate::Result<Secret> {
+    structured_document(source, identities, Limit::Store(budget))
+}
+
+pub(crate) fn store_age(
+    source: &Source,
+    identities: &Identities,
+    budget: &crate::store_process::Budget,
+) -> crate::Result<Zeroizing<Vec<u8>>> {
+    decrypt(source, identities, false, Limit::Store(budget)).map(|output| output.bytes)
+}
+
+fn structured_document(
+    source: &Source,
+    identities: &Identities,
+    limit: Limit<'_>,
+) -> crate::Result<Secret> {
     if matches!(source.format, Format::Binary | Format::Age) {
         return Err(document_error(
             "decode",
@@ -780,7 +842,7 @@ pub fn read_document_json(source: &Source, identities: &Identities) -> crate::Re
             "format has no structured document",
         ));
     }
-    let plaintext = decrypt(source, identities, true, None)?;
+    let plaintext = decrypt(source, identities, true, limit)?;
     Secret::read_from(&mut plaintext.as_slice())
 }
 
@@ -1047,7 +1109,7 @@ fn prepare_plaintext(
     encoded = encode_value(destination, value)?;
     let mut replacement = parse_document(encoded.as_slice(), destination)?;
     let mut document = if exists {
-        let plaintext = decrypt(destination, identities, true, None)?;
+        let plaintext = decrypt(destination, identities, true, Limit::Normal)?;
         parse_document(plaintext.as_slice(), destination)?
     } else {
         PrivateJson(Value::Object(Map::new()))
@@ -1219,7 +1281,7 @@ pub(crate) fn set_value(
         return Ok(false);
     };
     let encoded = encode_value(destination, value)?;
-    set_encoded(destination, &index, &encoded, identities, None)?;
+    set_encoded(destination, &index, &encoded, identities, None, Limit::Normal)?;
     Ok(true)
 }
 
@@ -1239,12 +1301,13 @@ pub(crate) fn set_text(
     value: &Secret,
     identities: &Identities,
     directory: Option<&Path>,
+    budget: &crate::store_process::Budget,
 ) -> crate::Result<()> {
     let mut encoded = PrivateBytes::default();
     value
         .write_json_to(&mut encoded)
         .map_err(|_| document_error("encode", &destination.path, "the value is not UTF-8 text"))?;
-    set_encoded(destination, index, &encoded, identities, directory)
+    set_encoded(destination, index, &encoded, identities, directory, Limit::Store(budget))
 }
 
 /// Run `sops set` with an encoded value on its standard input, keeping the
@@ -1255,6 +1318,7 @@ fn set_encoded(
     encoded: &PrivateBytes,
     identities: &Identities,
     directory: Option<&Path>,
+    limit: Limit<'_>,
 ) -> crate::Result<()> {
     if matches!(destination.format, Format::Ini | Format::Dotenv) {
         let mut replacement = parse_document(encoded.as_slice(), destination)?;
@@ -1287,7 +1351,7 @@ fn set_encoded(
             Some(encoded.as_slice()),
             destination,
             "update",
-            None,
+            limit,
             offered,
         )
         .map(drop)
@@ -1325,7 +1389,7 @@ pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) ->
                 None,
                 destination,
                 "replace data key",
-                None,
+                Limit::Normal,
                 offered,
             )
         },
@@ -1344,6 +1408,7 @@ pub(crate) fn encrypt_age(
     plaintext: &[u8],
     recipients: &[String],
     armored: bool,
+    budget: &crate::store_process::Budget,
 ) -> crate::Result<Vec<u8>> {
     let destination = Source {
         path: path.to_path_buf(),
@@ -1365,7 +1430,7 @@ pub(crate) fn encrypt_age(
         Some(plaintext),
         &destination,
         "encrypt",
-        None,
+        Limit::Store(budget),
         None,
     )
     .map(|ciphertext| ciphertext.as_slice().to_vec())
@@ -1472,7 +1537,7 @@ fn encrypt_document(
         Some(plaintext),
         destination,
         "encrypt",
-        None,
+        Limit::Normal,
         None,
     )?;
     atomic_replace(destination, ciphertext.as_slice())

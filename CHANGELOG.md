@@ -25,8 +25,9 @@ It does not cover the Rust API.
 - In 0.10.1 `pass` could read a password's last lines as fields, and `pass`, `age-dotenv`, `sops-file` and `secret-service` could read an empty value as absent after a successful sync.
   `gopass` and `passage` could report the problem after writing, and a failed Secret Service write could leave only the first 8192 bytes.
   Run `safix audit` before syncing again and [check the affected mappings](docs/guides/upgrading-to-0-11.md#check-values-synced-by-010).
-- A silent keyring or an unanswered desktop prompt could leave sync waiting indefinitely.
-  Safix now waits up to five seconds per keyring call in the background or two minutes at a terminal, stops on the first timeout and warns when a write may have gone through.
+- A silent store program or an unanswered prompt could leave sync waiting indefinitely.
+  Safix now bounds each call to the nine supported stores, stops contacting a store after a timeout and warns when a write may have gone through.
+  See [wait times and recovery](docs/reference/cli/password-managers.md#what-support-covers).
 
 ## [0.10.1] — 2027-01-02
 

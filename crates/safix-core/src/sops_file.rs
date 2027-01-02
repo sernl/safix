@@ -122,6 +122,7 @@ impl Place {
 
 /// The declared SOPS files, for the length of one run.
 pub struct SopsFile {
+    budget: crate::store_process::Budget,
     identities: Identities,
     sides: BTreeMap<String, Side>,
     places: BTreeMap<String, Place>,
@@ -178,6 +179,7 @@ impl SopsFile {
         }
         Ok(Self {
             identities: absolute(Identities::from_environment()?),
+            budget: crate::store_process::Budget::new(TARGET),
             sides,
             places,
             documents: RefCell::new(BTreeMap::new()),
@@ -196,7 +198,10 @@ impl SopsFile {
 
     /// The document at `source`, decrypted to JSON in memory.
     fn decrypt(&self, place: &Place, source: &Source) -> Result<Secret> {
-        ciphertext::read_document_json(source, &self.identities).map_err(|cause| {
+        ciphertext::store_document(source, &self.identities, &self.budget).map_err(|cause| {
+            if matches!(cause, Error::StoreUnusable { .. }) {
+                return cause;
+            }
             Error::StoreUnusable {
                 target: TARGET,
                 place: place.declared.clone(),
@@ -315,7 +320,7 @@ impl SopsFile {
             key: key.join("/"),
             ..source.clone()
         };
-        ciphertext::set_text(&keyed, index, value, &self.identities, place.path.parent())
+        ciphertext::set_text(&keyed, index, value, &self.identities, place.path.parent(), &self.budget)
     }
 }
 

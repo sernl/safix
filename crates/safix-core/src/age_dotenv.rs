@@ -100,6 +100,7 @@ struct Place {
 
 /// The declared files, for the length of one run.
 pub struct AgeDotenv {
+    budget: crate::store_process::Budget,
     identities: Identities,
     sides: BTreeMap<String, Side>,
     places: BTreeMap<String, Place>,
@@ -160,6 +161,7 @@ impl AgeDotenv {
         }
         Ok(Self {
             identities: Identities::from_environment()?,
+            budget: crate::store_process::Budget::new(TARGET),
             sides,
             places,
             addresses,
@@ -185,8 +187,11 @@ impl AgeDotenv {
             format: Format::Age,
             key: String::new(),
         };
-        let value =
-            ciphertext::read(&source, &self.identities).map_err(|cause| Error::StoreUnusable {
+        ciphertext::store_age(&source, &self.identities, &self.budget).map_err(|cause| {
+            if matches!(cause, Error::StoreUnusable { .. }) {
+                return cause;
+            }
+            Error::StoreUnusable {
                 target: TARGET,
                 place: name.to_owned(),
                 reason: format!("age did not decrypt it: {cause}"),
@@ -194,12 +199,8 @@ impl AgeDotenv {
                     "safix reads it with your own identities; ask the file's owner to add you \
                      if none of them is a recipient.",
                 ),
-            })?;
-        let mut text = Zeroizing::new(Vec::with_capacity(value.len()));
-        value
-            .write_to(&mut *text)
-            .map_err(|cause| Error::SecretRead { cause })?;
-        Ok(text)
+            }
+        })
     }
 
     /// The encrypted bytes of a declared file, refused where age would ask a
@@ -267,8 +268,11 @@ impl AgeDotenv {
             reason,
             remedy: remedy.to_owned(),
         };
-        let encrypted = ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored)
+        let encrypted = ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored, &self.budget)
             .map_err(|cause| {
+                if matches!(cause, Error::StoreUnusable { .. }) {
+                    return cause;
+                }
                 refused(
                     format!("age did not encrypt it: {cause}"),
                     "Correct allRecipientsAfterWrite; the file is unchanged.",
@@ -277,7 +281,10 @@ impl AgeDotenv {
         let candidate = Candidate::beside(&place.path, seen, &encrypted)?;
         let held = self
             .decrypt(&side.file, candidate.path().to_path_buf())
-            .map_err(|_| {
+            .map_err(|cause| {
+                if self.budget.timed_out() {
+                    return cause;
+                }
                 refused(
                     String::from(
                         "none of allRecipientsAfterWrite is an identity safix reads with, so \

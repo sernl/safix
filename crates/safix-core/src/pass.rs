@@ -116,9 +116,8 @@
 //! for a 292 MB whole-file rewrite that has no analogue here.
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use zeroize::Zeroizing;
 
@@ -448,6 +447,7 @@ pub(crate) fn confirm_record(
 /// No `Debug`: nothing here is a value, but a listing of an operator's entry
 /// names is not something a stray formatting call should be able to print.
 pub struct Store {
+    budget: crate::store_process::Budget,
     program: PathBuf,
     root: PathBuf,
     names: BTreeSet<String>,
@@ -481,6 +481,7 @@ impl Store {
             program: pass_cli(),
             root,
             names,
+            budget: crate::store_process::Budget::new("pass"),
         })
     }
 
@@ -546,13 +547,7 @@ impl Store {
             return Ok(None);
         }
         let arguments = vec![String::from("show"), entry.to_owned()];
-        let finished =
-            self.command(&arguments)
-                .output()
-                .map_err(|cause| Error::PassUnavailable {
-                    program: self.program.display().to_string(),
-                    cause,
-                })?;
+        let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             let output = trimmed(&String::from_utf8_lossy(&finished.stderr));
             if declined(&output) {
@@ -567,8 +562,7 @@ impl Store {
                 output,
             });
         }
-        let body = Zeroizing::new(finished.stdout);
-        record_from(&body).map(Some)
+        record_from(&finished.stdout).map(Some)
     }
 
     /// Put one record in the store, value and declared fields in one body.
@@ -586,38 +580,7 @@ impl Store {
             entry.to_owned(),
         ];
         let body = checked_body(self.target(), entry, record)?;
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::PassUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        {
-            // The analogue of `Error::StorePipeMissing`, raised as this target's
-            // own refusal: a command started without the pipe its whole record
-            // travels wrote nothing, and saying so names this entry.
-            let Some(mut stdin) = child.stdin.take() else {
-                return Err(Error::PassCommandFailed {
-                    entry: entry.to_owned(),
-                    arguments: arguments.join(" "),
-                    output: String::from(
-                        "the store's own command was started without the pipe its record travels",
-                    ),
-                });
-            };
-            stdin
-                .write_all(&body)
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::PassUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let finished = self.run(&arguments, Some(&body))?;
         if !finished.status.success() {
             return Err(Error::PassCommandFailed {
                 entry: entry.to_owned(),
@@ -637,12 +600,21 @@ impl Store {
     /// two refusals below carry.
     fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(&self.program);
+        command.args(arguments).env("PASSWORD_STORE_DIR", &self.root);
         command
-            .args(arguments)
-            .env("PASSWORD_STORE_DIR", &self.root)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
+    }
+
+    fn run(&self, arguments: &[String], input: Option<&[u8]>) -> Result<crate::store_process::Reply> {
+        self.budget
+            .run(&mut self.command(arguments), input.as_slice())
+            .map_err(|cause| {
+                self.budget.failure(cause, input.is_some(), |cause| {
+                    Error::PassUnavailable {
+                        program: self.program.display().to_string(),
+                        cause,
+                    }
+                })
+            })
     }
 }
 
@@ -1178,6 +1150,7 @@ mod tests {
             program: PathBuf::from("pass"),
             root: PathBuf::from("/nowhere"),
             names: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("pass"),
         };
         let carried = Store::capabilities(&store);
         for field in FieldName::ALL {
@@ -1199,6 +1172,7 @@ mod tests {
             program: PathBuf::from("pass"),
             root: PathBuf::from("/tmp/fixture-store"),
             names: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("pass"),
         };
         let arguments = vec![
             String::from("insert"),
