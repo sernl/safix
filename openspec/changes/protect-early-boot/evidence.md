@@ -47,3 +47,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53271899291 / `de1ac929` rejected a null credential without a TPM but did not print the builder or TPM availability.
 - 53271591074 / `0729b713` passed both snapshot prompts, re-enrolment and removal on NixOS. The final null-key injection used a second loader entry that never appeared on the kernel command line; the original image booted.
 - 53273232189 / `ea49eebd` passed all NixOS sealed cases, including the rejection and real passphrase prompt after appending the tampered archive to the boot image itself.
+- 53272910817 / `d0a670cd` passed setup without a TPM, including the builder and unavailable TPM report before refusal, treefmt and the boot loader assertion checks. The only clippy finding was `install/report.rs:96`; declaration agreement could not run because its integration dependency failed only on `deploy` completion forms (comparison: 53267417979).
