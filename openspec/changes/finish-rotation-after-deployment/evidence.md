@@ -4,11 +4,11 @@ Each result names the tested source commit and GitHub Actions run, not the tempo
 
 | Case | NixOS | nix-darwin | Debian | Ubuntu | Fedora | Alpine | macOS without Nix |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Interrupt a PostgreSQL change, retry, wait, retire and test both logins | Stopped at restart, `b049f93f` / 53270652012 | Not shown: activation unverified | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | Running, `b049f93f` / 53270651598 |
-| Refuse rollback and failed restart | Failed assertion, `b049f93f` / 53270652012 | Not shown: activation unverified | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | Running, `b049f93f` / 53270651598 |
-| Run the account schedule with a failing notifier | Not reached, `b049f93f` / 53270652012 | Not shown: activation unverified | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `6d5126b0` / 53271288045 | `5bff92f5` / 53265585250 |
-| Reject absent, failed and interrupted startup before contacting the retirement hook | Not shown: managed boot uses a new receipt | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | `b049f93f` / 53270651388 | No reboot on hosted Macs |
-| Reboot after confirmation and check the waiting period | Not reached, `b049f93f` / 53270652012 | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | Fault injection only, `b049f93f` / 53270651388 | No reboot on hosted Macs |
+| Interrupt a PostgreSQL change, retry, wait, retire and test both logins | `65f53c92` / 53273625400 | `e59813ee` / 53273340961, before scheduler failure | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | `c00fe516` / 53273552879 |
+| Refuse rollback and failed restart | `65f53c92` / 53273625400 | `e59813ee` / 53273340961, before scheduler failure | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | `c00fe516` / 53273552879 |
+| Run the account schedule with a failing notifier | `65f53c92` / 53273625400 | Agent missing from the system directory, `e59813ee` / 53273340961 | `b049f93f` / 53270652573 | `6d5126b0` / 53271287780 | `6d5126b0` / 53271287344 | `6d5126b0` / 53271288045 | `5bff92f5` / 53265585250 |
+| Reject absent, failed and interrupted startup before contacting the retirement hook | Not shown: managed boot uses a new receipt | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | `b049f93f` / 53270651388 | Simulated boot change and real startup faults, `c00fe516` / 53273552879 |
+| Reboot after confirmation and check the waiting period | `65f53c92` / 53273625400 | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | Fault injection only, `b049f93f` / 53270651388 | No reboot on hosted Macs |
 
 ## What the runs establish
 
@@ -23,6 +23,8 @@ The Debian run also replaces the index before installation and checks that an ea
 A successful boot from an unchanged standalone index preserves the confirmation.
 A managed boot must instead produce a new confirmation.
 The hosted Mac can exercise launchd but cannot restart macOS.
+The standalone Mac run tags the last report with a different boot session, removes the identity, removes the receiver's `sops`, blocks the mount point and kills the installer during decryption.
+Each fault must leave both credentials usable and the retirement endpoint untouched until repair and a new confirmation.
 The earlier Mac run exercised a failing notifier through `host setup` and a separate home-manager launch agent.
 It did not exercise a nix-darwin switch.
 

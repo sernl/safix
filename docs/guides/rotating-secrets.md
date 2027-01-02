@@ -381,16 +381,18 @@ The home-manager profile installs a systemd user timer on Linux or a launchd age
 }
 ```
 
+To declare the same job in the NixOS or nix-darwin module instead, add `safix.rotation.account = "alice";` to the example.
+Choose one scheduler per checkout.
 Each option is described in [Profile options](../reference/profile-options.md#scheduled-rotation).
 The timer is off by default and independent of `safix.enable`: this is the workstation where the declarations and your git identity are, and a machine that only consumes secrets holds neither.
 
 `repository` is the mutable working tree the unit runs in, as an absolute path in a string rather than a nix path, so the repository is not copied into the nix store.
 Linux takes a systemd `OnCalendar` expression and catches up on missed runs.
 On a Mac use the paths under `/Users/alice` instead of `/home/alice` and a [schedule launchd can express](../reference/profile-options.md#safixrotationoncalendar).
-Activation checks the scheduled generators, including their tools and staging requirements, before enabling the job.
+Home-manager checks the scheduled generators, including their tools and staging requirements, during activation.
 
-Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac, Linux with a systemd user manager, or Alpine with OpenRC and `crond`.
-Configure `safix.rotation.notify` in home-manager or pass `--notify '["/home/alice/bin/report-rotation"]'` at setup to receive a [public JSON report](../reference/cli/generating-and-rotating.md#rotate) when the run fails or needs a person.
+Without Nix, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac, Linux with a systemd user manager, or Alpine with OpenRC and `crond`.
+Configure `safix.rotation.notify` in the module or pass `--notify '["/home/alice/bin/report-rotation"]'` at setup to receive a [public JSON report](../reference/cli/generating-and-rotating.md#rotate) when the run fails or needs a person.
 The notifier runs as the same user and receives only public arguments.
 Do not put credentials in those arguments.
 

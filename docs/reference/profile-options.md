@@ -448,13 +448,13 @@ The endpoint still serves only repositories whose root is on the user's provider
 
 ## Scheduled rotation
 
-These options schedule rotation under a person's identity on Linux or macOS.
-They are **home only** and independent of `safix.enable`.
+The home-manager, NixOS and nix-darwin modules can schedule rotation under a person's identity.
+These options are independent of `safix.enable`.
 See [Rotating secrets](../guides/rotating-secrets.md).
 
 #### `safix.rotation.enable`
 
-*Type:* boolean. *Default:* `false`. **Home only.**
+*Type:* boolean. *Default:* `false`.
 
 Install a systemd user timer on Linux or a launchd agent on macOS running `safix rotate --due --yes` against `safix.rotation.repository`.
 The identity it runs under must decrypt without a prompt and without a card, since a unit has no terminal and no pinentry.
@@ -463,17 +463,26 @@ With [service rotation](../guides/rotating-secrets.md#change-a-password-at-the-s
 Clients with only one password cannot reconnect until deployed.
 The timer can finish a manual retirement decision but cannot authorize retirement.
 
+#### `safix.rotation.account`
+
+*Type:* string. **NixOS and nix-darwin only.**
+
+Name the local account that owns the checkout and its identity, for example `"alice"`.
+The system modules require this option when rotation is enabled and refuse `root`.
+On macOS the agent exits for every other account before entering the checkout.
+In home-manager the job runs as the profile owner instead.
+
 #### `safix.rotation.repository`
 
-*Type:* null or string. *Default:* `null`. **Home only.**
+*Type:* null or string. *Default:* `null`.
 
-The absolute path of the declaring repository the verb runs in, as the unit's `WorkingDirectory`.
+The absolute path of the working checkout where the scheduled command runs.
 A string rather than a path, so the repository is not copied into the nix store at evaluation.
 Enabling the timer without one is an assertion failure.
 
 #### `safix.rotation.onCalendar`
 
-*Type:* string. *Default:* `"daily"`. **Home only.**
+*Type:* string. *Default:* `"daily"`.
 
 Linux takes a systemd `OnCalendar` expression and uses a persistent timer.
 On macOS use `hourly`, `daily`, `weekly` (Monday), `monthly`, `yearly`, `HH:MM` or a weekday and time such as `Mon *-*-* 03:00:00`.
@@ -482,7 +491,7 @@ Evaluation refuses a schedule the agent cannot express.
 
 #### `safix.rotation.allowDiskStaging`
 
-*Type:* boolean. *Default:* `false`. **Home only.**
+*Type:* boolean. *Default:* `false`.
 
 Permit temporary plaintext on disk if rotation needs staging and no suitable memory filesystem is available.
 On macOS prefer the [private tmpfs for this account](../guides/macs-without-nix.md#install-for-one-account).
@@ -490,7 +499,7 @@ This option does not change the store where installed secrets live.
 
 #### `safix.rotation.notify`
 
-*Type:* list of strings. *Default:* `[ ]`. **Home only.**
+*Type:* list of strings. *Default:* `[ ]`.
 
 For example, `notify = [ "/home/alice/bin/report-rotation" "daily" ];` runs the named program on failure or when work remains for a person.
 The first string must be an absolute path.
@@ -499,7 +508,7 @@ Leave the list empty to disable notifications.
 
 #### `safix.rotation.environment`
 
-*Type:* attribute set of strings. *Default:* `{ }`. **Home only.**
+*Type:* attribute set of strings. *Default:* `{ }`.
 
 The environment the rotation unit runs with: the identity the values are decrypted and re-encrypted under, and anything a generator's own script needs.
 It names no secret value, because a value set here would be world-readable in the nix store.

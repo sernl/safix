@@ -49,7 +49,7 @@ let
     ExecStart = execStart;
   };
   description = "Rotate safix values past their deadlines";
-  # nix-darwin installs user agents for all accounts. Check the account before
+  # A system LaunchAgent runs at every login. Check the account before
   # entering the checkout or exporting the operator's environment.
   launch = pkgs.writeShellScript "safix-rotate" ''
     set -eu
@@ -182,7 +182,7 @@ in
         };
       })
       (lib.optionalAttrs (manager == "darwin") {
-        launchd.user.agents.safix-rotate.serviceConfig = {
+        launchd.agents.safix-rotate.serviceConfig = {
           ProgramArguments = [ "${launch}" ];
           StartCalendarInterval = calendar;
         };
