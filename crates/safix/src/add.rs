@@ -99,11 +99,11 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [] => return Err(usage()),
         [key] => {
             request.user = first_user(&ws)?;
-            request.key = (*key).to_owned();
+            (*key).clone_into(&mut request.key);
         }
         [user, key] if ws.placements()?.held_by(user).is_some() => {
-            request.user = (*user).to_owned();
-            request.key = (*key).to_owned();
+            (*user).clone_into(&mut request.user);
+            (*key).clone_into(&mut request.key);
         }
         _ => return Err(no_argument()),
     }

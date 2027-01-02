@@ -160,6 +160,7 @@ fn every_command_accepts_a_project_without_nix() {
     env.extend([NO_NIX, ("PATH", bin.to_str().unwrap())]);
     let commands: &[&[&str]] = &[
         &["init"],
+        &["add", "alice", "session", "--no-value"],
         &["set", "alice", "absent"],
         &["import", "alice", "missing.env"],
         &["edit", "alice", "absent"],
