@@ -352,6 +352,26 @@
             '';
       }
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-service-rotation-vm = pkgs.testers.runNixOSTest {
+          name = "safix-service-rotation";
+          nodes.machine = {
+            virtualisation.memorySize = 2048;
+            users.users.alice.isNormalUser = true;
+            environment.systemPackages = [
+              config.packages.safix
+              pkgs.git
+              pkgs.age
+              pkgs.bubblewrap
+              pkgs.postgresql
+              pkgs.mariadb
+              pkgs.openssl
+            ];
+          };
+          testScript = ''
+            machine.wait_for_unit("multi-user.target")
+            print(machine.succeed("su - alice -c 'bash ${./checks/service-rotation.sh} /dev/shm' 2>&1"))
+          '';
+        };
         # Keep the database servers out of every other integration check.
         safix-service-rotation = craneLib.cargoTest (
           withArtifacts

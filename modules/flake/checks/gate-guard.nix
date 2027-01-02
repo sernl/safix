@@ -112,6 +112,9 @@
         "safix-secretspec-provider-vm"
         # A NixOS VM, as the provider's own end-to-end run is.
         "safix-secretspec-walk"
+        # Disposable database servers, including a NixOS guest.
+        "safix-service-rotation"
+        "safix-service-rotation-vm"
         "safix-signed-builds-vm"
         # Only NixOS publishes all four early manifests.
         "safix-signed-phases"
