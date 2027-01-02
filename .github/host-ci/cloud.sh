@@ -41,6 +41,6 @@ ready() {
         sleep 2
     done
     remote true || :
-    grep -Ei 'safix:|Kernel panic|initramfs.*failed|cloud-init|failed to start|login:|eth0|dhcp|sshd|apk|error|warning' "${work:-.}/serial.log" | grep -Ev 'ssh-(ed25519|rsa)|keygen|PRIVATE|PUBLIC' || true
+    grep -Ei 'safix:|safixroot|cryptsetup:|Kernel panic|Kernel command line:|initramfs.*failed|failed to start|login:|eth0|dhcp|sshd|apk|error|warning' "${work:-.}/serial.log" | grep -Ev 'ssh-(ed25519|rsa)|keygen|PRIVATE|PUBLIC' || true
     exit 1
 }

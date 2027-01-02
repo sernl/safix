@@ -29,7 +29,11 @@ prepare() {
     umount /mnt
     # Leave the cloud image's GRUB installation in place and point it at the new boot disk.
     cat >/boot/grub/grub.cfg <<'GRUB'
+serial --unit=0 --speed=115200
+terminal_output serial
+echo 'safix: searching for boot disk'
 search --no-floppy --label --set=root safixboot
+echo "safix: selected $root"
 set prefix=($root)/grub
 configfile /grub/grub.cfg
 GRUB
@@ -46,8 +50,10 @@ SH
     cat >/boot/grub/grub.cfg <<GRUB
 set timeout=0
 menuentry 'Encrypted root' {
+    echo 'safix: loading encrypted root kernel'
     linux /vmlinuz-$(uname -r) root=/dev/mapper/safixroot ro console=ttyS0
     initrd /initrd.img-$(uname -r)
+    echo 'safix: starting encrypted root kernel'
 }
 GRUB
     mount /dev/mapper/safixroot /mnt
