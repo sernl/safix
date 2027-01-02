@@ -2337,10 +2337,10 @@ fn group_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// and a second verb for the bulk case would be a second place the deadline is
 /// computed.
 fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
-    let mut offline = false;
     use safix_core::service_rotation::Decision;
 
     const FORM: &str = grammar::ROTATE.form;
+    let mut offline = false;
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;
@@ -2427,6 +2427,20 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         };
         return scheduled::due(only, options, notify.as_deref(), deploy, push);
     }
+    rotate_named(rest, options, decision, offline, deploy, push)
+}
+
+fn rotate_named(
+    rest: &[String],
+    options: generate::Options,
+    decision: Option<safix_core::service_rotation::Decision>,
+    offline: bool,
+    deploy: bool,
+    push: bool,
+) -> Result<ExitCode, Refusal> {
+    use safix_core::service_rotation::{Decision, rollout};
+
+    const FORM: &str = grammar::ROTATE.form;
     let workspace = discover(true)?;
 
     let (user, name) = match rest {
@@ -2434,11 +2448,10 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
-    if retire {
+    if decision == Some(Decision::Retire) {
         return retire_command(&workspace, &user, &name, offline, options.assume_yes);
     }
     if deploy {
-        use safix_core::service_rotation::rollout;
         let report = rollout::named(
             &workspace,
             &Terminal,
@@ -2472,6 +2485,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     )?;
     Ok(abort::exit_code(status))
 }
+
 fn retire_command(
     workspace: &Workspace,
     user: &str,
