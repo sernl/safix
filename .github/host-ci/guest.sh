@@ -65,6 +65,7 @@ recipient = "$(age-keygen -y /root/early.txt)"
 recipient = "$(age-keygen -y /root/web.txt)"
 identity.key_file = "/root/web.txt"
 installer.accept_unencrypted_identity = ${plaintext:-true}
+installer.initrd_identity = "early"
 [profiles.default]
 SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
 UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }

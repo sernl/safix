@@ -113,14 +113,22 @@ let
   sealedPath = "/etc/safix-initrd/identity.cred";
   checkCredential = pkgs.writeShellScript "safix-verify-initrd" ''
     set -euo pipefail
-    export PATH=${lib.makeBinPath [ pkgs.age pkgs.sops pkgs.systemd ]}
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.age
+        pkgs.sops
+        pkgs.systemd
+      ]
+    }
     ${initrdPackage}/bin/safix host verify-initrd ${lib.escapeShellArg (toString cfg.initrd.identity.sealedFrom)} --from ${initrdManifest} >/dev/null
   '';
-  checkBeforeBoot = loader: pkgs.writeShellScript "safix-check-before-boot" ''
-    set -euo pipefail
-    ${checkCredential}
-    exec ${loader} "$@"
-  '';
+  checkBeforeBoot =
+    loader:
+    pkgs.writeShellScript "safix-check-before-boot" ''
+      set -euo pipefail
+      ${checkCredential}
+      exec ${loader} "$@"
+    '';
   initrdIdentity = {
     inherit (cfg.initrd.identity) keyFile;
     sshKeyCommand = null;
@@ -157,26 +165,31 @@ let
       }
       // cfg.installer.environment
     )}
-    ${if sealed then ''
-      for attempt in {1..50}; do
-        [ ! -e /dev/tpmrm0 ] || break
-        ${pkgs.coreutils}/bin/sleep 0.1
-      done
-      if ! ${initrdPackage}/bin/safix host early --from ${initrdManifest}; then
-        echo 'safix: cannot open the TPM boot identity or its entries; use the disk recovery passphrase.' >/dev/console
-        exit 1
-      fi
-    '' else ''
-      ${common.identityPreflight {
-        inherit cfg;
-        sshKeyPaths = [ ];
-        identity = initrdIdentity;
-        remedy = initrdOrderingRemedy;
-      }}
-      ${common.boundedInstall {
-        inherit cfg pkgs;
-      } "${initrdPackage}/bin/safix install --ignore-passwd ${initrdManifest}"}
-    ''}
+    ${
+      if sealed then
+        ''
+          for attempt in {1..50}; do
+            [ ! -e /dev/tpmrm0 ] || break
+            ${pkgs.coreutils}/bin/sleep 0.1
+          done
+          if ! ${initrdPackage}/bin/safix host early --from ${initrdManifest}; then
+            echo 'safix: cannot open the TPM boot identity or its entries; use the disk recovery passphrase.' >/dev/console
+            exit 1
+          fi
+        ''
+      else
+        ''
+          ${common.identityPreflight {
+            inherit cfg;
+            sshKeyPaths = [ ];
+            identity = initrdIdentity;
+            remedy = initrdOrderingRemedy;
+          }}
+          ${common.boundedInstall {
+            inherit cfg pkgs;
+          } "${initrdPackage}/bin/safix install --ignore-passwd ${initrdManifest}"}
+        ''
+    }
   '';
   initrdOrderingRemedy = ''
 
@@ -415,7 +428,8 @@ let
   # Declared by NixOS without `apply`, which is what lets this one reach every
   # boot loader's definition. Check a sealed identity before writing boot files.
   declarations.system.build.installBootLoader = lib.mkOption {
-    apply = loader:
+    apply =
+      loader:
       let
         install = if hasBootloader then withBootloaderSecrets loader else loader;
       in
@@ -540,7 +554,13 @@ let
             message = "safix: set safix.initrd.identity.sealedFrom or safix.initrd.identity.keyFile for the initrd phase.";
           }
           {
-            assertion = !sealed || (cfg.initrd.identity.keyFile == null && cfg.initrd.identity.embedFrom == null && !cfg.initrd.acceptUnencryptedIdentity);
+            assertion =
+              !sealed
+              || (
+                cfg.initrd.identity.keyFile == null
+                && cfg.initrd.identity.embedFrom == null
+                && !cfg.initrd.acceptUnencryptedIdentity
+              );
             message = "safix: with safix.initrd.identity.sealedFrom remove keyFile, embedFrom and acceptUnencryptedIdentity.";
           }
           {
@@ -656,7 +676,10 @@ let
           })
           (lib.mkIf sealed { ${sealedPath} = cfg.initrd.identity.sealedFrom; })
         ];
-        kernelModules = lib.optionals sealed [ "tpm_tis" "tpm_crb" ];
+        kernelModules = lib.optionals sealed [
+          "tpm_tis"
+          "tpm_crb"
+        ];
         systemd = {
           # make-initrd-ng copies what is listed here, with the libraries
           # its executables link, and nothing a script or a manifest merely

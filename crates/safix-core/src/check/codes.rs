@@ -85,6 +85,7 @@ finding_codes! {
     RecoveryKeyPending => "safix::check::recovery_key_pending",
     RecoveryAudienceChanged => "safix::check::recovery_audience_changed",
     MachinePending => "safix::check::machine_pending",
+    InitrdIdentityMissing => "safix::check::initrd_identity_missing",
     AskedEachRun => "safix::check::asked_each_run",
 }
 

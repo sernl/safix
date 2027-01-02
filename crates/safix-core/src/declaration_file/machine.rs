@@ -22,6 +22,8 @@ pub struct MachineInstall {
     pub pending: bool,
     /// The selected subject's public key, if enrolled.
     pub recipient: Option<String>,
+    /// The public key of the dedicated subject selected for early boot.
+    pub initrd_recipient: Option<String>,
     /// Every bootloader entry consents to an unencrypted boot partition.
     pub accept_unencrypted_boot: bool,
     /// This machine accepts an identity on unencrypted storage.
@@ -69,6 +71,7 @@ pub(super) struct Installer {
     keep_generations: Option<usize>,
     use_tmpfs: bool,
     accept_unencrypted_identity: bool,
+    pub(super) initrd_identity: Option<String>,
     accept_hibernation: bool,
     log: Vec<Log>,
 }
@@ -234,6 +237,7 @@ impl Machine {
         accept_unencrypted_boot: bool,
     ) -> MachineInstall {
         MachineInstall {
+            initrd_recipient: None,
             accept_unencrypted_identity: self.installer.accept_unencrypted_identity,
             accept_hibernation: self.installer.accept_hibernation,
             secrets,
@@ -460,9 +464,13 @@ pub(crate) fn select_machine(
         Ok(install)
     } else {
         selection.system(machine, host)?;
-        Ok(host.install(
+        let mut install = host.install(
             selection.entries.into_values().collect(),
             selection.accept_boot,
-        ))
+        );
+        if let Some(name) = &host.installer.initrd_identity {
+            install.initrd_recipient = registry.boot_recipient(name).map(str::to_owned);
+        }
+        Ok(install)
     }
 }

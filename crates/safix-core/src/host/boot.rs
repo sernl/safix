@@ -45,7 +45,7 @@ pub(super) struct Image {
     builder: Builder,
 }
 
-fn check_identity(path: &Path) -> Result<()> {
+fn check_identity(path: &Path) -> Result<crate::Secret> {
     let meta = path.symlink_metadata().map_err(io(path))?;
     if !path.is_absolute() || !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o077 != 0 {
         return Err(fail(
@@ -68,7 +68,7 @@ fn check_identity(path: &Path) -> Result<()> {
             "initrd requires exactly one age identity, never an SSH host key",
         ));
     }
-    Ok(())
+    Ok(value)
 }
 
 fn memory(path: &Path) -> Result<()> {
@@ -296,13 +296,16 @@ install() {{
         Ok(())
     }
 
+    pub(super) fn check_recipient(&self, expected: &str) -> Result<()> {
+        self.checked_identity(Some(expected)).map(|_| ())
+    }
+
     pub(super) fn verify(&self, manifest: &mut Manifest, bundle: &Bundle) -> Result<crate::Secret> {
         let path = match &self.identity {
             Identity::Plain(path) => {
                 if !bundle.accepts_identity() {
                     return Err(fail("initrd values require installer.accept_unencrypted_identity"));
                 }
-                check_identity(path)?;
                 path
             }
             Identity::Sealed { tpm2_v1 } => tpm2_v1,
@@ -317,16 +320,15 @@ install() {{
         manifest.age_ssh_key_paths.clear();
         manifest.age_ssh_key_command = None;
         manifest.gnupg_home = None;
+        let identity = self.checked_identity(bundle.initrd_recipient())?;
         if self.protected() {
-            let credential = sealed::read(path)?;
-            sealed::with_credential(credential.expose(), |key| {
+            sealed::with_credential(identity.expose(), |key| {
                 install::decrypt_documents(manifest, Some(key)).map(|_| ())
             })?;
-            Ok(credential)
         } else {
             install::decrypt_documents(manifest, Some(path))?;
-            crate::Secret::read_from(&mut File::open(path).map_err(io(path))?)
         }
+        Ok(identity)
     }
 
     pub(super) fn rebuild(&self, bundle: Option<&Path>) -> Result<()> {

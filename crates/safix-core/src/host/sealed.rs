@@ -19,8 +19,8 @@ const NAME: &str = "--name=safix-initrd";
 const LIMIT: u64 = 1024 * 1024;
 // systemd's CRED_AES256_GCM_BY_TPM2_HMAC and its PINNED_SRK successor.
 // --with-key=tpm2 selects encryption; decrypt accepts even a null key.
-const TPM: [u8; 16] = 0x0c7cc07b117645919c4b0bea08bc20fe_u128.to_be_bytes();
-const PINNED: [u8; 16] = 0xd4062dfb71ad4c86804b40ef1180f1fc_u128.to_be_bytes();
+const TPM: [u8; 16] = 0x0c7c_c07b_1176_4591_9c4b_0bea_08bc_20fe_u128.to_be_bytes();
+const PINNED: [u8; 16] = 0xd406_2dfb_71ad_4c86_804b_40ef_1180_f1fc_u128.to_be_bytes();
 
 fn refused(reason: &'static str) -> Error {
     Error::BootIdentity { reason }
@@ -44,7 +44,7 @@ fn tool(name: &str) -> Result<Command> {
     Ok(command)
 }
 
-fn recipient(key: &[u8]) -> Result<String> {
+pub(super) fn recipient(key: &[u8]) -> Result<String> {
     let invalid = || refused("Supply exactly one native age identity.");
     let mut keys = std::str::from_utf8(key)
         .map_err(|_| invalid())?
@@ -163,6 +163,11 @@ fn with_key<T>(bytes: &[u8], use_key: impl FnOnce(&Path) -> Result<T>) -> Result
 #[cfg(not(target_os = "linux"))]
 fn with_key<T>(_: &[u8], _: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     Err(refused("Only Linux has an initrd."))
+}
+
+pub(super) fn public(bytes: &[u8]) -> Result<String> {
+    check_host()?;
+    recipient(&decrypt(bytes)?)
 }
 
 pub(super) fn open<T>(path: &Path, use_key: impl FnOnce(&Path) -> Result<T>) -> Result<T> {

@@ -356,11 +356,13 @@ impl Host<'_> {
         let pending = self.root.join("next.json");
         let interrupted = pending.try_exists().map_err(io(&pending))?;
         let mut fingerprint = None;
+        let mut recipient = None;
         if let Some(slot) = index.current {
             let bundle = Bundle::open(&self.slot(slot))?;
             config.check_target(&bundle, self.user)?;
             index.selected(&bundle, false)?;
             fingerprint = Some(bundle.fingerprint()?);
+            recipient = bundle.initrd_recipient().map(str::to_owned);
             if let Some(record) = &index.installation
                 && record.bundle != fingerprint
             {
@@ -377,7 +379,7 @@ impl Host<'_> {
             boot: config
                 .initrd
                 .as_ref()
-                .map(|image| image.status(fingerprint.as_deref().filter(|_| !interrupted)))
+                .map(|image| image.status(fingerprint.as_deref().filter(|_| !interrupted), recipient.as_deref()))
                 .transpose()?,
             installation: if interrupted {
                 None

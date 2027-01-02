@@ -74,6 +74,11 @@ else
     templates = lib.mapAttrsToList template (settings.templates or { });
     pending = settings.pending or false;
     recipient = if personal then registry.users.${user}.recipient else host.recipient;
+    initrdRecipient =
+      if installer ? initrdIdentity then
+        (registry.users // registry.machines).${installer.initrdIdentity}.recipient
+      else
+        null;
     acceptUnencryptedBoot = lib.all (
       entry: entry.neededFor != "bootloader" || entry.acceptUnencryptedBoot or false
     ) (lib.attrValues entries);

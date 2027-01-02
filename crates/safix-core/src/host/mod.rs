@@ -292,7 +292,7 @@ pub enum Action {
     /// Manage a local account's macOS runtime without a system deployment.
     UserStore(String, UserStore),
     /// Register the host with its service manager.
-    Setup(Setup),
+    Setup(Box<Setup>),
     /// Establish a local signing requirement independently of future bundles.
     Trust {
         /// Signed bundle or local checkout.
@@ -573,7 +573,7 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn check_source(&self, options: &Setup) -> Result<Option<proof::Trust>> {
+    fn check_source(&self, options: &Setup, image: Option<&boot::Image>) -> Result<Option<proof::Trust>> {
         let Some(path) = &options.from else {
             if options.trusted_roster.is_some()
                 || std::env::var_os("SAFIX_TRUSTED_ROSTER").is_some()
@@ -596,6 +596,10 @@ impl Host<'_> {
         }
         let trust = self.establish(&bundle, options.trusted_roster.as_deref(), "")?;
         bundle.preview(self.progress);
+        if let Some(expected) = bundle.initrd_recipient() {
+            image.ok_or_else(|| fail("select the declared initrd identity at setup"))?
+                .check_recipient(expected)?;
+        }
         if !options.generate_key || self.key().exists() {
             runtime::identity(self, options.generate_key, &bundle)?;
         } else if bundle.manifest.pending_machine.is_none() {
@@ -659,7 +663,7 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn setup(&self, mut options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
         self.validate_setup(&options)?;
         let record = self.root.join("setup.json");
         if record.exists() {
@@ -673,10 +677,6 @@ impl Host<'_> {
         if self.user && !options.allow_disk_store {
             darwin::directory()?;
         }
-        let trust = self.check_source(&options)?;
-        if let Some(fetch) = &options.fetch {
-            fetch.check(&options.subject, !self.user && trust.is_some())?;
-        }
         if options.generate_key {
             require("age-keygen")?;
         }
@@ -688,12 +688,16 @@ impl Host<'_> {
         if self.user && (options.initrd_identity.is_some() || options.sealed_initrd_identity.is_some()) {
             return Err(fail("a user service cannot build an initrd"));
         }
-        let initrd = match (options.initrd_identity, options.sealed_initrd_identity) {
+        let initrd = match (options.initrd_identity.take(), options.sealed_initrd_identity.take()) {
             (Some(_), Some(_)) => return Err(fail("select only one initrd identity")),
             (Some(path), None) => Some(boot::Image::detect(path, false)?),
             (None, Some(path)) => Some(boot::Image::detect(path, true)?),
             (None, None) => None,
         };
+        let trust = self.check_source(&options, initrd.as_ref())?;
+        if let Some(fetch) = &options.fetch {
+            fetch.check(&options.subject, !self.user && trust.is_some())?;
+        }
         let rotation = options
             .rotation
             .map(|dir| dir.canonicalize().map_err(io(&dir)))
@@ -874,7 +878,7 @@ pub fn execute(
     }
     let _lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
     if let Action::Setup(options) = action {
-        return host.setup(options, confirm);
+        return host.setup(*options, confirm);
     }
     // The operation this one waited for may have been a removal.
     if !host.configured()? {

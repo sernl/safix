@@ -86,7 +86,9 @@ in
           stat -L -c %a:%u /run/safix-for-initrd/disk-key
         } > /run/safix-initrd-probe 2>&1
       '';
-      phases = sealed: pkgs.testers.runNixOSTest {
+      phases =
+        sealed:
+        pkgs.testers.runNixOSTest {
           name = if sealed then "safix-installer-sealed-vm" else "safix-installer-phases-vm";
           # A host brought up with nothing granted: it mints its identity at
           # its first activation, and a value encrypted to the recipient it
@@ -171,13 +173,17 @@ in
                     keyFile = "/run/safix-for-initrd/disk-key";
                   };
                 };
-                safix.initrd = if sealed then {
-                  identity.sealedFrom = "/var/lib/safix/early.cred";
-                } else {
-                  identity.keyFile = "/etc/safix/initrd-identity";
-                  identity.embedFrom = "/var/lib/safix/initrd-identity";
-                  acceptUnencryptedIdentity = true;
-                };
+                safix.initrd =
+                  if sealed then
+                    {
+                      identity.sealedFrom = "/var/lib/safix/early.cred";
+                    }
+                  else
+                    {
+                      identity.keyFile = "/etc/safix/initrd-identity";
+                      identity.embedFrom = "/var/lib/safix/initrd-identity";
+                      acceptUnencryptedIdentity = true;
+                    };
                 boot.initrd.systemd.storePaths = [ initrdProbe ];
                 boot.initrd.systemd.services.safix-initrd-probe = {
                   wantedBy = [ "sysinit.target" ];

@@ -50,6 +50,7 @@
           { "$ref": "#/$defs/recoveryKeyPending" },
           { "$ref": "#/$defs/recoveryAudienceChanged" },
           { "$ref": "#/$defs/machinePending" },
+          { "$ref": "#/$defs/initrdIdentityMissing" },
           { "$ref": "#/$defs/askedEachRun" },
           { "$ref": "#/$defs/unknownFinding" }
         ]
@@ -390,6 +391,19 @@
         "mint": { "$ref": "#/$defs/mint" }
       }
     },
+    "initrdIdentityMissing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "machine", "name", "identity"],
+      "properties": {
+        "code": { "const": "safix::check::initrd_identity_missing" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "machine": { "type": "string" },
+        "name": { "type": "string" },
+        "identity": { "type": "string" }
+      }
+    },
     "machinePending": {
       "type": "object",
       "additionalProperties": false,
@@ -618,6 +632,7 @@
               "safix::check::presence_unsatisfied",
               "safix::check::tool_resolved_from_path",
               "safix::check::machine_pending",
+              "safix::check::initrd_identity_missing",
               "safix::check::asked_each_run"
             ]
           }

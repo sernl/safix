@@ -67,11 +67,13 @@ let
         recipient = "${person}"
         per_host.web.omit.key = {}
         per_tag.edge.force.extra = {mode = "0600", path = "/srv/one"}
+        [users.early]
+        recipient = "age1early"
         [machines.web]
         recipient = "${host}"
         tags = ["edge"]
         identity = {key_file = "/etc/key", ssh_key_paths = [], ssh_key_command = ["/bin/key", "read"], gnupg_home = "/var/keys"}
-        installer = {keep_generations = 0, log = ["key_import"], accept_hibernation = true, accept_unencrypted_identity = true}
+        installer = {keep_generations = 0, log = ["key_import"], accept_hibernation = true, accept_unencrypted_identity = true, initrd_identity = "early"}
         templates.env = {content = "EXTRA=<safix:extra>", uid = 42, gid = 81, reload_units = ["api.service"], delivery = "${delivery}"}
         converted_secrets.cert = {from = "extra", type = "x509_certificate", format = "der", path = "/srv/cert", mode = "0440", owner = "api", group = "keys"}
         [profiles.default]
@@ -101,6 +103,7 @@ let
                 extra = { };
               };
             };
+            users.early.recipient = "age1early";
             machines.web = {
               recipient = host;
               tags = [ "edge" ];
@@ -118,6 +121,7 @@ let
                 log = [ "keyImport" ];
                 acceptHibernation = true;
                 acceptUnencryptedIdentity = true;
+                initrdIdentity = "early";
               };
               templates.env = {
                 content = "EXTRA=<safix:extra>";
@@ -145,6 +149,12 @@ compare "fleet-system" (fixtures + "/fleet") fleet "web" null
 + compare "fleet-person" (fixtures + "/fleet") fleet "web" "alice"
 + compare "fleet-alone" (fixtures + "/fleet") fleet "alice" "alice"
 + compare "fleet-pending" (fixtures + "/fleet") fleet "spare" null
++ rejected "undeclared initrd subject" {
+  installer.initrdIdentity = "unknown";
+} ''installer.initrd_identity = "unknown"''
++ rejected "ordinary identity for early boot" {
+  installer.initrdIdentity = "web";
+} ''installer.initrd_identity = "web"''
 + rejected "identity in the store" {
   identity.keyFile = "/nix/store/key";
 } ''identity.key_file = "/nix/store/key"''

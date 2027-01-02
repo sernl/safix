@@ -407,7 +407,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
             if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
                 return Err(args.usage());
             }
-            Action::Setup(Setup {
+            Action::Setup(Box::new(Setup {
                 subject,
                 machine: args.machine(user).map(str::to_owned),
                 from: args.flags.remove("--from").map(Into::into),
@@ -436,7 +436,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
                     .transpose()?,
                 allow_disk_staging: args.flag("--allow-disk-staging"),
                 allow_disk_store: args.flag("--allow-disk-store"),
-            })
+            }))
         }
         ["trust"] if forget => Action::Forget,
         ["trust"] => Action::Trust {

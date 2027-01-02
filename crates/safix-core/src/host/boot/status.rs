@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 use serde::Serialize;
@@ -48,22 +48,29 @@ pub(super) fn marker(bundle: &str, identity: &Secret) -> String {
 }
 
 impl Image {
-    fn checked_identity(&self) -> Result<Secret> {
-        match &self.identity {
+    pub(super) fn checked_identity(&self, expected: Option<&str>) -> Result<Secret> {
+        let (bytes, recipient) = match &self.identity {
             Identity::Plain(path) => {
-                check_identity(path)?;
-                Secret::read_from(&mut File::open(path).map_err(io(path))?)
+                let bytes = check_identity(path)?;
+                let recipient = sealed::recipient(bytes.expose())?;
+                (bytes, recipient)
             }
             Identity::Sealed { tpm2_v1 } => {
                 let credential = sealed::read(tpm2_v1)?;
-                sealed::with_credential(credential.expose(), |_| Ok(()))?;
-                Ok(credential)
+                let recipient = sealed::public(credential.expose())?;
+                (credential, recipient)
             }
+        };
+        if expected.is_some_and(|key| key != recipient) {
+            return Err(crate::Error::BootIdentity {
+                reason: "The boot identity does not match the declared initrd recipient.",
+            });
         }
+        Ok(bytes)
     }
 
-    pub(in crate::host) fn status(&self, bundle: Option<&str>) -> Result<Status> {
-        let identity = self.checked_identity().ok();
+    pub(in crate::host) fn status(&self, bundle: Option<&str>, recipient: Option<&str>) -> Result<Status> {
+        let identity = self.checked_identity(recipient).ok();
         let expected = bundle.zip(identity.as_ref()).map(|(id, key)| marker(id, key));
         let boot = Path::new("/boot");
         let mut found = false;
