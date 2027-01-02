@@ -429,6 +429,8 @@
                 document = "${fixture}/first.yaml"
                 digest = g.succeed(f"sha256sum {document}").split()[0]
                 assert report["installation"]["entries"] == {document: digest}
+                receipt = report["installation"]["evidence"][document]
+                assert any(action["unit"] == "safix-observer.service" and action["result"] == "succeeded" for action in receipt["actions"]), receipt
                 assert g.succeed("cat /run/safix/private-token") == "first-private"
                 assert g.succeed("cat /run/safix/application") == "token=first-private\n"
                 assert g.succeed("stat -c %a /run/safix/shared-token").strip() == "400"
@@ -436,6 +438,7 @@
                 assert g.succeed("stat -c %U:%G /run/safix/shared-token").strip() == "root:root"
                 assert g.succeed("stat -c %U:%G /run/safix/private-token").strip() == "observer:observers"
                 g.fail("getent passwd late-user")
+                return receipt["since"]
 
 
             def dry_activate(g):
@@ -512,7 +515,13 @@
                 with step(g, "boot"):
                     g.wait_for_unit("multi-user.target")
                 with step(g, "first boot"):
-                    first_boot(g)
+                    since = first_boot(g)
+                if g is primary:
+                    with step(g, "confirm the service after a managed reboot"):
+                        g.power_off()
+                        g.start()
+                        g.wait_for_unit("multi-user.target")
+                        assert first_boot(g) != since
                 with step(g, "dry-activate the rotated profile"):
                     dry_activate(g)
                 with step(g, "switch to the rotated profile"):

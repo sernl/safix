@@ -54,6 +54,7 @@ mod report;
 pub use report::Target as ReportTarget;
 pub(crate) use report::managed_status;
 mod retirement;
+pub(crate) use retirement::Stamp;
 pub use retirement::retire;
 mod verify;
 

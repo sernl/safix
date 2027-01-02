@@ -27,9 +27,7 @@ struct Index {
     accepted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retained: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    version: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     installation: Option<super::Installation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checksum: Option<String>,
@@ -37,12 +35,10 @@ struct Index {
 
 impl Index {
     fn encode(&mut self) -> Result<Vec<u8>> {
-        self.version = self.installation.as_ref().map(|_| 2);
         self.checksum = None;
         if self.trust.is_some()
             || self.accepted.is_some()
             || self.retained.is_some()
-            || self.installation.is_some()
         {
             self.checksum = Some(sha256_hex(&json(self)?));
         }
@@ -52,11 +48,6 @@ impl Index {
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut state: Self = serde_json::from_slice(bytes)
             .map_err(|_| fail("invalid deployment index; if a newer release wrote it, upgrade safix; otherwise restore a trusted copy"))?;
-        if state.version != state.installation.as_ref().map(|_| 2) {
-            return Err(fail(
-                "unsupported deployment index; check the safix version",
-            ));
-        }
         let checksum = state.checksum.take();
         state.encode()?;
         if state.checksum != checksum {
@@ -111,7 +102,6 @@ impl Index {
                 .map(|_| bundle.fingerprint())
                 .transpose()?,
             retained: self.accepted.clone(),
-            version: None,
             installation: None,
             checksum: None,
         })
@@ -179,7 +169,13 @@ impl Host<'_> {
     fn index(&self) -> Result<Index> {
         let path = self.root.join("index.json");
         match fs::read(&path) {
-            Ok(bytes) => Index::decode(&bytes),
+            Ok(bytes) => {
+                let mut index = Index::decode(&bytes)?;
+                if index.current.is_some() {
+                    index.installation = self.receipt(&bytes);
+                }
+                Ok(index)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Index::default()),
             Err(error) => Err(io(&path)(error)),
         }
@@ -385,6 +381,7 @@ impl Host<'_> {
                 index.installation
             },
             last_attempt: self.last_attempt()?,
+            rejected: self.rejected()?,
             fetch: config
                 .fetch
                 .as_ref()
@@ -445,10 +442,7 @@ impl Host<'_> {
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
         let mut index = self.index()?;
-        let live = self
-            .current()?
-            .map(|path| Bundle::open(&path))
-            .transpose()?;
+        let live = index.current.map(|slot| Bundle::open(&self.slot(slot))).transpose()?;
         if let Some(bundle) = &live {
             config.check_target(bundle, self.user)?;
             index.selected(bundle, false)?;
@@ -467,37 +461,19 @@ impl Host<'_> {
             ));
         }
         let incoming = match action {
-            Action::Fetch { .. } => {
-                let trust = index
-                    .trust
-                    .as_ref()
-                    .ok_or_else(|| refuse("establish trust before fetching"))?;
-                let fetch = config
-                    .fetch
-                    .as_ref()
-                    .ok_or_else(|| fail("no fetch source"))?;
-                let incoming = fetch.download(config.machine())?;
-                config.check_target(&incoming, self.user)?;
-                if let Some(current) = &live
-                    && current.fingerprint()? == incoming.fingerprint()?
-                    && index.installation.as_ref().is_some_and(|record| {
-                        record.actions.iter().all(|a| a.result == "succeeded")
-                    })
-                {
-                    trust.advance(&incoming)?;
+            Action::Fetch { scheduled } => {
+                let Some(incoming) = self.candidate(config, &index, live.as_ref(), scheduled)? else {
                     return Ok(());
-                }
+                };
                 incoming
             }
             Action::Boot => {
                 runtime::prepare(self, config)?;
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
-                    let mut installed = index;
-                    let mut record = super::Installation::for_bundle(&bundle, installed.installation.as_ref())?;
+                    let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
                     record.mark_published();
-                    installed.installation = Some(record);
-                    self.save_index(installed)?;
+                    self.save_receipt(&record)?;
                 }
                 unlink(&self.root.join("next.json"))?;
                 return Ok(());
@@ -531,6 +507,9 @@ impl Host<'_> {
             if installed.current != index.current
                 && let Some(previous) = index.current
             {
+                if config.fetch.is_some() {
+                    self.reject(&incoming.fingerprint()?)?;
+                }
                 self.commit(config, &installed, previous, Some(&incoming))
                     .map_err(|restore| {
                         fail(format!(
@@ -540,7 +519,29 @@ impl Host<'_> {
                 return Err(fail(format!("{error}; restored previous installation")));
             }
         }
+        if result.is_ok() && config.fetch.is_some() {
+            unlink(&self.root.join("rejected.json"))?;
+        }
         result
+    }
+
+    fn candidate(&self, config: &Config, index: &Index, live: Option<&Bundle>, scheduled: bool) -> Result<Option<Bundle>> {
+        let trust = index.trust.as_ref().ok_or_else(|| refuse("establish trust before fetching"))?;
+        let fetch = config.fetch.as_ref().ok_or_else(|| fail("no fetch source"))?;
+        let incoming = fetch.download(config.machine())?;
+        config.check_target(&incoming, self.user)?;
+        let fingerprint = incoming.fingerprint()?;
+        if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
+            return Err(super::fetch::refused("this bundle failed a protected deployment; publish a newer bundle or run host fetch to retry"));
+        }
+        if let Some(current) = live
+            && current.fingerprint()? == fingerprint
+            && index.installation.as_ref().is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded"))
+        {
+            trust.advance(&incoming)?;
+            return Ok(None);
+        }
+        Ok(Some(incoming))
     }
 
     fn stage(
@@ -578,7 +579,7 @@ impl Host<'_> {
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
         let mut proposed = index.next(slot, &bundle)?;
-        proposed.installation = Some(super::Installation::for_bundle(&bundle, index.installation.as_ref())?);
+        let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
         let snapshot = bundle.snapshot()?;
         let manifests = self.prepare_bundle(
             config,
@@ -600,38 +601,27 @@ impl Host<'_> {
                 if let Some(old) = live {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
-                if let Some(record) = &mut proposed.installation
-                    && (!record.evidence.is_empty() || !hooks.restart.is_empty() || !hooks.reload.is_empty())
-                {
-                    record.mark_published();
-                    record.pending(&hooks.restart, &hooks.reload);
-                    write_new(&temporary, &proposed.encode()?, 0o600)?;
-                    fs::rename(&temporary, &next).map_err(io(&next))?;
-                }
+                record.mark_published();
+                record.pending(&hooks.restart, &hooks.reload);
                 fs::rename(&next, &current).map_err(io(&next))?;
-                Ok(hooks)
+                Ok(())
             });
-        match install {
-            Ok(_) => (),
-            Err(error) => {
+        if let Err(error) = install {
                 self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
                     "{error}; restoring the previous deployment also failed: {recovery}; run safix host boot after repair"
                 )))?;
                 unlink(&next)?;
                 return Err(error);
-            }
-        };
+        }
         sync(&self.root)?;
+        self.save_receipt(&record)?;
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
         }
-        self.finish_hooks(config, proposed)
+        self.finish_hooks(config, &mut record)
     }
 
-    fn finish_hooks(&self, config: &Config, mut proposed: Index) -> Result<()> {
-        let Some(record) = &mut proposed.installation else {
-            return Err(fail("missing publication record"));
-        };
+    fn finish_hooks(&self, config: &Config, record: &mut super::Installation) -> Result<()> {
         let mut failed = Vec::new();
         if record.actions.iter().all(|a| a.result == "succeeded") {
             return Ok(());
@@ -645,7 +635,7 @@ impl Host<'_> {
             }
         }
         record.sync_actions();
-        self.save_index(proposed)?;
+        self.save_receipt(record)?;
         if failed.is_empty() {
             Ok(())
         } else {
@@ -790,8 +780,7 @@ impl Host<'_> {
                 clean_bundle(&bundle, &runtime::directory(self, config)?)?;
             }
         }
-        unlink(&self.root.join("attempt.tmp"))?;
-        unlink(&self.root.join("attempt.json"))?;
+        self.clear_reports()?;
         unlink(&self.root.join("fetch.tmp"))?;
         unlink(&self.root.join("fetch.json"))?;
         unlink(&self.root.join("journal.tmp"))?;

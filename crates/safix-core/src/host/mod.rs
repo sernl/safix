@@ -724,6 +724,9 @@ impl Host<'_> {
                 })
                 .collect(),
         };
+        if !self.root.join("index.json").exists() {
+            self.clear_reports()?;
+        }
         if options.generate_key {
             self.generate()?;
         } else if !self.user {

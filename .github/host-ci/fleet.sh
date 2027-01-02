@@ -190,6 +190,11 @@ PY
         target web safix host status --json | jq -e --argjson old "$before" '
             .lastAttempt.result == "failed" and .installation.entries == $old.installation.entries and
             .installation.generation != $old.installation.generation'
+        refused web
+        refused web --changed
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unhealthy"' "$work/status"
+        target web safix host status --json | jq -e '.installation.evidence[] | any(.actions[]; .result == "failed")'
         mv "$work/healthy" safix.toml
         safix deploy --tag edge
         verify

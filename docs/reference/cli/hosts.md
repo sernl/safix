@@ -85,10 +85,11 @@ No eligible machines is an error.
 It returns zero only if every compared machine is current.
 `deploy-status/1` lists each name and its `status`: `current`, `behind`, `ahead`, `unknown` or `unreachable`.
 An authenticated descendant of the local version is ahead.
-A fork, a missing report or a pending or failed service action is unknown, never current.
+A fork or missing report is unknown; pending or failed service actions are unhealthy.
 `--changed` skips only current machines.
 `--rollback-on-failure` requires an installed generation and restores it when a service action fails.
 Restoring the previous selection does not reset the highest trusted version.
+A configured timer will not reinstall that rejected bundle until a newer bundle succeeds or an operator explicitly retries with `host fetch`.
 A failed first installation stops the rollout even after a successful rollback.
 These three flags apply only to machine installations and cannot accompany `--dry-run`.
 
@@ -166,6 +167,10 @@ Alternatively, build a bundle as an ordinary user and review it before `sudo saf
 `status` reports the selected and previous bundle without decrypting values.
 `status --json` returns `host-status/1` with the machine, scope, interruption flag, `installation`, `lastAttempt` and `fetch`.
 The installation records a fresh generation identifier, `installed_at` in Unix seconds, stored paths mapped to ciphertext SHA-256 digests in `entries`, and `actions` with the unit, operation and result.
+Each `evidence` entry carries a `since` identifier for uninterrupted use of that ciphertext and the service actions required by the entry and its templates.
+On a module-managed machine a reboot restarts this waiting period, because the runtime record cannot prove continuity across a reboot.
+Service starts after publication can confirm a pending action; queuing a restart alone does not.
+An unsigned version 1 bundle carries no stored paths, so its entries use ciphertext digests as keys.
 It is null without evidence of a completed publication.
 `fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.
 `fetch.ageSeconds` is null until the first success.
@@ -186,7 +191,7 @@ Use a whole number with `s`, `m`, `h` or `d`, from 30 seconds to 365 days.
 `--notify` takes a JSON array such as `'["/usr/local/bin/alert", "web"]'`.
 Failed fetches send a `fetch-failure/1` report to that command on standard input without a shell.
 `host fetch` checks now; `host fetch --due` honors the next scheduled time, including retry backoff and jitter.
-The transfer budget is 52 MiB and one minute, with at most 20 seconds per response.
+The transfer budget is 512 MiB and one minute, with at most 20 seconds per response.
 Safix rejects redirects.
 
 - `name` pins one machine, or one person with `--user`, before any bundle can arrive.

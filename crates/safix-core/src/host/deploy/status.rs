@@ -51,7 +51,7 @@ pub(super) fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
         Err(ObservationError::Unknown) => return Ok(State::Unknown),
         Err(ObservationError::Unreachable) => return Ok(State::Unreachable),
     };
-    if installed.actions.iter().any(|a| a.result != "succeeded") {
+    if installed.actions.iter().chain(installed.evidence.values().flat_map(|entry| &entry.actions)).any(|a| a.result != "succeeded") {
         return Ok(State::Unhealthy);
     }
     if report.needs_approval {

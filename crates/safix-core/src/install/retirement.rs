@@ -17,14 +17,14 @@ use super::{
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     device: u64,
     inode: u64,
     change: Option<(i64, i64)>,
 }
 
 impl Stamp {
-    pub(super) fn of(path: &Path) -> Result<Self> {
+    pub(crate) fn of(path: &Path) -> Result<Self> {
         let meta = fs::symlink_metadata(path).map_err(|e| unwritable(path, e))?;
         Ok(Self {
             device: meta.dev(),
@@ -33,7 +33,7 @@ impl Stamp {
         })
     }
 
-    pub(super) fn matches(&self, path: &Path) -> bool {
+    pub(crate) fn matches(&self, path: &Path) -> bool {
         Self::of(path).is_ok_and(|found| found == *self)
     }
 }
