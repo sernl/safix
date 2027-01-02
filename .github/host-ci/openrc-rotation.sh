@@ -6,9 +6,9 @@ mkdir -p /run/openrc
 touch /run/openrc/softlevel
 rc-service crond start
 adduser -D alice
-mkdir -m 700 /run/alice
-chown alice /run/alice
-su-exec alice env HOME=/home/alice XDG_RUNTIME_DIR=/run/alice sh -eu <<'USER'
+mkdir -m 700 /dev/shm/alice
+chown alice /dev/shm/alice
+su-exec alice env HOME=/home/alice XDG_RUNTIME_DIR=/dev/shm/alice sh -eu <<'USER'
 cd "$HOME"
 mkdir repo
 cd repo

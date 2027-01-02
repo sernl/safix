@@ -1,4 +1,5 @@
 //! Reconcile delivery from the current checkout, stores and installed generations.
+mod fleet;
 mod machines;
 
 use super::{Intent, Phase, Record, Selection, act, fail, invalid};
@@ -6,7 +7,8 @@ use crate::enroll::custody::DatabasePassword;
 use crate::merge::Repo;
 use crate::progress::note;
 use crate::{Progress, Result, Workspace, definition, generate, rotate, stamps, sync};
-use machines::{Machines, Receipt};
+use fleet::Snapshot;
+use machines::{Inventory, Machines, Receipt};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -78,10 +80,13 @@ impl<'a> Credential<'a> {
         Ok(())
     }
 
-    fn finish(&self, password: &mut dyn DatabasePassword, report: &mut Report) -> Result<()> {
+    fn stage(
+        &self,
+        password: &mut dyn DatabasePassword,
+        machines: &Machines<'_>,
+        snapshot: &Snapshot,
+    ) -> Result<Option<Confirmation>> {
         let entry = self.ws.resolve(self.user, self.name)?;
-        let generator = entry.generator.as_ref().ok_or_else(super::missing)?;
-        let machines = Machines::for_entries(self.ws, &self.entries)?;
         let open = super::phase(self.ws, entry)?;
         if open == Some(Phase::Pending) {
             return Err(fail("Finish the pending service change before deployment."));
@@ -94,21 +99,40 @@ impl<'a> Credential<'a> {
         if let Some(previous) = &saved
             && previous.since.is_some()
         {
-            let check = self
-                .copies(password, true)
-                .and_then(|()| machines.observe());
-            if !matches!(&check,Ok(receipt) if *receipt == previous.machines) {
+            let current = self.confirm(machines, snapshot)?;
+            if current != previous.machines {
                 self.record(Intent::Invalidate)?;
-                let current = check?;
                 return Err(changed(&previous.machines, &current));
             }
+            self.copies(password, true)?;
+        } else {
+            note(self.progress, "Checking outbound copies before deployment.");
+            self.copies(password, false)?;
         }
-        note(self.progress, "Checking outbound copies before deployment.");
-        self.copies(password, false)?;
-        machines.deploy(self.ws, self.progress)?;
-        let receipt = machines.observe()?;
+        Ok(saved)
+    }
+
+    fn confirm(&self, machines: &Machines<'_>, snapshot: &Snapshot) -> Result<Receipt> {
+        let receipt = machines.observe(snapshot);
+        if receipt.is_err() && machines.changed(snapshot) {
+            self.record(Intent::Invalidate)?;
+        }
+        receipt
+    }
+
+    fn finish(
+        &self,
+        password: &mut dyn DatabasePassword,
+        report: &mut Report,
+        machines: &Machines<'_>,
+        snapshot: &Snapshot,
+        saved: Option<&Confirmation>,
+    ) -> Result<()> {
+        let entry = self.ws.resolve(self.user, self.name)?;
+        let generator = entry.generator.as_ref().ok_or_else(super::missing)?;
+        let receipt = machines.observe(snapshot)?;
         self.copies(password, true)?;
-        if open.is_none() {
+        if super::phase(self.ws, entry)?.is_none() {
             return Ok(());
         }
         let Some(policy) = generator.automatic_retirement else {
@@ -128,7 +152,7 @@ impl<'a> Credential<'a> {
         let definition = definition::digest(generator);
         let now = stamps::now();
         let since = saved
-            .as_ref()
+            .filter(|old| old.since.is_some())
             .filter(|old| old.definition == definition && old.machines == receipt)
             .and_then(|old| old.since);
         let until = since.unwrap_or(now).saturating_add(policy.after_seconds);
@@ -139,8 +163,8 @@ impl<'a> Credential<'a> {
                 machines: receipt,
             }))?;
         } else if now >= until {
-            self.copies(password, true)?;
-            let current = machines.observe()?;
+            let fresh = Snapshot::query(std::iter::once(machines));
+            let current = self.confirm(machines, &fresh)?;
             if receipt != current {
                 self.record(Intent::Invalidate)?;
                 return Err(changed(&receipt, &current));
@@ -180,6 +204,9 @@ fn review(ws: &Workspace) -> Result<()> {
 }
 
 /// Reconcile an interrupted delivery before considering a new named change.
+///
+/// # Errors
+/// Refuses a failed rotation or an unconfirmed delivery step.
 pub fn named(
     ws: &Workspace,
     progress: &dyn Progress,
@@ -205,9 +232,12 @@ pub fn named(
         next: None,
         waiting_until: None,
     };
+    let inventory = Inventory::load(ws)?;
+    let mut machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
+    let mut snapshot = Snapshot::query(std::iter::once(&machines));
     if open.is_none() {
-        let machines = Machines::for_entries(ws, &credential.entries)?;
-        let current = machines.observe().is_ok() && credential.copies(interaction, true).is_ok();
+        let current =
+            machines.observe(&snapshot).is_ok() && credential.copies(interaction, true).is_ok();
         let plain = format!("safix rotate {user} {producer}");
         let question = if current {
             report.action = "rotate";
@@ -235,8 +265,17 @@ pub fn named(
                 "Rotation stopped before delivery. Resolve the generator failure and retry.",
             ));
         }
+        machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
     }
-    credential.finish(interaction, &mut report)?;
+    let saved = credential.stage(interaction, &machines, &snapshot)?;
+    snapshot.deploy(ws, progress, std::iter::once(&machines))?;
+    credential.finish(
+        interaction,
+        &mut report,
+        &machines,
+        &snapshot,
+        saved.as_ref(),
+    )?;
     if report.action == "deliver"
         && let Some(next) = &report.next
     {
@@ -249,6 +288,9 @@ pub fn named(
 }
 
 /// Deliver every governed generator, even after promotion reset its stamp.
+///
+/// # Errors
+/// Reports each failed credential after attempting independent deliveries.
 pub fn due(
     ws: &Workspace,
     progress: &dyn Progress,
@@ -257,6 +299,7 @@ pub fn due(
 ) -> Result<()> {
     review(ws)?;
     let placements = ws.placements()?;
+    let mut credentials = Vec::new();
     for user in placements.users().filter(|u| only.is_none_or(|v| v == *u)) {
         let Some(plan) = ws.generator_plan()?.for_user(user) else {
             continue;
@@ -277,20 +320,62 @@ pub fn due(
             if !open && ws.stored_at(entry)?.is_none() {
                 continue;
             }
-            let credential = Credential::new(ws, progress, user, name)?;
+            credentials.push(Credential::new(ws, progress, user, name)?);
+        }
+    }
+    if credentials.is_empty() {
+        return Ok(());
+    }
+    let inventory = Inventory::load(ws)?;
+    let mut failures = Vec::new();
+    let mut jobs = Vec::new();
+    for credential in &credentials {
+        match Machines::for_entries(ws, &inventory, &credential.entries) {
+            Ok(machines) => jobs.push((credential, machines)),
+            Err(error) => {
+                failures.push(format!("{}/{}: {error}", credential.user, credential.name))
+            }
+        }
+    }
+    let mut snapshot = Snapshot::query(jobs.iter().map(|(_, machines)| machines));
+    let mut ready = Vec::new();
+    for (credential, machines) in &jobs {
+        match credential.stage(password, machines, &snapshot) {
+            Ok(saved) => ready.push((*credential, machines, saved)),
+            Err(error) => {
+                failures.push(format!("{}/{}: {error}", credential.user, credential.name))
+            }
+        }
+    }
+    if let Err(error) =
+        snapshot.deploy(ws, progress, ready.iter().map(|(_, machines, _)| *machines))
+    {
+        failures.push(error.to_string());
+    } else {
+        for (credential, machines, saved) in ready {
             let mut report = Report {
                 action: "reconcile",
                 written_at: None,
                 next: None,
                 waiting_until: None,
             };
-            credential.finish(password, &mut report)?;
+            if let Err(error) =
+                credential.finish(password, &mut report, machines, &snapshot, saved.as_ref())
+            {
+                failures.push(format!("{}/{}: {error}", credential.user, credential.name));
+            }
         }
+    }
+    if !failures.is_empty() {
+        return Err(fail(failures.join("; ")));
     }
     Ok(())
 }
 
 /// Push only the checked-out branch to its configured upstream, vault first.
+///
+/// # Errors
+/// Refuses when no upstream exists or Git rejects the push.
 pub fn push(ws: &Workspace) -> Result<()> {
     let send = |repo: Repo<'_>| {
         let branch = repo.text(&["symbolic-ref", "--short", "HEAD"])?;
