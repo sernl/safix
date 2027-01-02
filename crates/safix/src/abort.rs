@@ -213,6 +213,7 @@ pub fn catch_signals() {
         // moment that subprocess is waited on. Whichever of the two reaches the
         // exit first, the status and the swept state are the same.
         safix_core::scratch::interrupt(status);
+        safix_core::add::cancel();
         safix_core::scratch::cleanup();
         std::process::exit(status);
     });

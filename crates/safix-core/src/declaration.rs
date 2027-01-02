@@ -129,6 +129,37 @@ pub fn add_private_entry(declaration: &str, name: &str) -> Edit {
     }
 }
 
+/// Insert sibling assignments in a module without rebuilding any existing line.
+pub(crate) fn add_assignments(text: &str, assignments: &[String]) -> Option<String> {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut offset: usize = 0;
+    for line in text.split_inclusive('\n') {
+        if matches!(line.trim(), "flake.safix = {" | "safix = {") {
+            let end = offset.checked_add(line.len())?;
+            let indent = indent_of(line);
+            let mut result = text.to_owned();
+            let mut inserted = String::new();
+            for field in assignments {
+                inserted.push_str(&format!("{indent}  {field}{newline}"));
+            }
+            result.insert_str(end, &inserted);
+            return Some(result);
+        }
+        if line.trim_start().starts_with("flake.safix.") {
+            let indent = indent_of(line);
+            let mut result = text.to_owned();
+            let mut inserted = String::new();
+            for field in assignments {
+                inserted.push_str(&format!("{indent}flake.safix.{field}{newline}"));
+            }
+            result.insert_str(offset, &inserted);
+            return Some(result);
+        }
+        offset = offset.checked_add(line.len())?;
+    }
+    None
+}
+
 /// Add one subject to a group's `members`.
 ///
 /// The list is the shape a group declaration has: a `members` list of subject

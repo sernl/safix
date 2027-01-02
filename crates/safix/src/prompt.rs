@@ -360,6 +360,11 @@ pub fn terminal_reachable() -> bool {
     terminal().is_some()
 }
 
+pub(crate) fn question(prompt: &str) -> Result<String> {
+    let mut source = Source::Terminal(terminal().ok_or(Error::NoValueRead)?);
+    plain_line(&mut source, prompt).ok_or(Error::NoValueRead)
+}
+
 /// Which answers mean yes, which is the shell runtime's own list.
 fn affirmative(answer: Option<&str>) -> bool {
     matches!(answer, Some("y" | "Y" | "yes" | "YES"))

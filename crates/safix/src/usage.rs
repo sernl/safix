@@ -5,6 +5,26 @@
 //! prose may evolve; stable refusal codes, not exact terminal wording, are the
 //! contract.
 
+/// `safix add -h`.
+pub const ADD: &str = "\
+safix add [--type <type>] [--option <key=value>]... [--public <name>]
+          [--description <text>] [--rotation <policy>] [--share-with <name>]...
+          [--machine <name>]... [--profile <name>] [--no-value] [[<user>] <name>]
+
+Declare a secret and store or generate its first value. Omit the name on a
+terminal for guided entry. Never put the secret in an argument: type it twice
+without echo or pipe it on standard input. Use set or rotate for existing names.
+
+--type chooses a generator. Give one --option per setting, with comma-separated
+lists. --public names the unencrypted public output of a key generator.
+--description describes the entry; --rotation names a declared policy.
+Repeat --share-with for readers and --machine for machines. --profile selects
+a declaration file profile. --no-value commits only the declaration and policy.
+
+  safix add alice api_token --share-with bob
+  safix add alice session_key --type hex --option bytes=32
+";
+
 /// `safix set -h`.
 pub const SET: &str = "\
 safix set [<user>] <name>
@@ -2230,6 +2250,7 @@ safix — store secrets encrypted in Git and choose who can read them.
 
 Everyday commands
   safix init         start a project in safix.toml
+  safix add          declare a secret and store or generate its first value
   safix fix          update encryption rules after changing who can read a secret
   safix set          store or replace a value without echoing it
   safix list         show the names you can use

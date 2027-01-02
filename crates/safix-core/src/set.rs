@@ -195,6 +195,7 @@ pub fn run_committing(
         refuse_recipient_drift(workspace, &relative, &candidate)?;
     }
 
+    let _publication = crate::add::publishing(workspace)?;
     std::fs::rename(&candidate, &absolute).map_err(|cause| Error::FileUnwritable {
         path: absolute.display().to_string(),
         cause,
@@ -216,7 +217,7 @@ pub fn run_committing(
 
     workspace.commit_documents(progress, workspace.vault_message(subject), &written)?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
-    if workspace.vault_root() != workspace.root() {
+    if workspace.addition.is_none() && workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
     }
     Ok(0)

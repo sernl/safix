@@ -57,7 +57,7 @@ fn quoted(value: &str, example: &str) -> String {
     format!("{quote}{value}{quote}")
 }
 
-fn insert(text: &str, path: &[&str], key: &str, value: &str) -> Result<String> {
+pub(crate) fn insert(text: &str, path: &[&str], key: &str, value: &str) -> Result<String> {
     let doc = parsed(text)?;
     let mut at = doc.as_table() as &dyn TableLike;
     let mut explicit = None;

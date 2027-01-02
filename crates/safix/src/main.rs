@@ -44,6 +44,7 @@
 
 mod abort;
 mod access_log;
+mod add;
 #[cfg(test)]
 mod compatibility;
 mod complete;
@@ -216,6 +217,11 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::INIT,
         help: usage::INIT,
         run: onboarding::init_command,
+    },
+    Verb {
+        grammar: &grammar::ADD,
+        help: usage::ADD,
+        run: add::command,
     },
     Verb {
         grammar: &grammar::SET,

@@ -41,6 +41,7 @@ pub struct Workspace {
     sops: Sops,
     pub(crate) signed: Option<crate::signing::Session>,
     pub(crate) rotation_guard: Option<crate::service_rotation::Guard>,
+    pub(crate) addition: Option<crate::add::Publication>,
     unmerged: OnceLock<crate::merge::Index>,
     placements: OnceLock<Placements>,
     audiences: OnceLock<Audiences>,
@@ -478,6 +479,7 @@ impl Workspace {
             sops,
             signed: None,
             rotation_guard: None,
+            addition: None,
             unmerged: OnceLock::new(),
             placements: OnceLock::new(),
             audiences: OnceLock::new(),
@@ -619,6 +621,9 @@ impl Workspace {
         message: &str,
         paths: &[String],
     ) -> Result<()> {
+        if let Some(addition) = &self.addition {
+            return addition.commit(self, progress, paths);
+        }
         let identity = self.git.author_identity(self.root())?;
         self.commit_vault_files(progress, message, paths, &identity)
     }

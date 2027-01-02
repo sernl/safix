@@ -64,6 +64,7 @@
 //! retirement.
 
 pub mod access;
+pub mod add;
 pub mod adduser;
 mod age_audience;
 pub mod age_dotenv;

@@ -19,7 +19,7 @@ pub(crate) use parts::Selection;
 pub(super) use review::difference;
 use serde_json::Value;
 
-pub(super) const PATH: &str = ".safix/declarations";
+pub(crate) const PATH: &str = ".safix/declarations";
 const NAMESPACE: &str = "safix-declarations@safix";
 const REMEDY: &str = "Restore the declarations or review them with safix sign --declarations.";
 

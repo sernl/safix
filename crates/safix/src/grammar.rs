@@ -396,6 +396,27 @@ pub(crate) const INIT: Grammar = Grammar {
     ],
 };
 
+pub(crate) const ADD_FLAGS: &[Flag] = &[
+    Flag::valued("--type", Kind::Free),
+    Flag::repeated("--option", Kind::Free),
+    Flag::valued("--public", Kind::Free),
+    Flag::valued("--description", Kind::Free),
+    Flag::valued("--rotation", Kind::Policy),
+    Flag::repeated("--share-with", Kind::Subject),
+    Flag::repeated("--machine", Kind::Machine),
+    PROFILE,
+    Flag::switch("--no-value"),
+];
+
+pub(crate) const ADD: Grammar = Grammar {
+    name: "add",
+    form: "add [--type <type>] [--option <key=value>]... [--public <name>] \
+           [--description <text>] [--rotation <policy>] [--share-with <name>]... \
+           [--machine <name>]... [--profile <name>] [--no-value] [[<user>] <name>]",
+    summary: "declare a secret and store or generate its first value",
+    forms: &[form(ADD_FLAGS, &[Kind::User, Kind::Free])],
+};
+
 /// `safix set`.
 pub(crate) const SET: Grammar = Grammar {
     name: "set",
@@ -1035,6 +1056,7 @@ pub(crate) const COMPLETIONS: Grammar = Grammar {
 /// Every verb, in the order the help lists them.
 pub(crate) const ALL: &[&Grammar] = &[
     &INIT,
+    &ADD,
     &SET,
     &IMPORT,
     &EDIT,

@@ -15,9 +15,9 @@ mod target;
 
 pub(crate) use change::Change;
 pub(crate) use splice::{
-    add_member, add_recipient, add_user, custody, recovery_key, remove_member, rotation,
+    add_member, add_recipient, add_user, custody, insert, recovery_key, remove_member, rotation,
 };
-pub(crate) use target::{Target, fresh};
+pub(crate) use target::{Target, atomic_write, fresh};
 
 use std::path::Path;
 

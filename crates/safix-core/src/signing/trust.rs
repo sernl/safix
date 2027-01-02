@@ -40,6 +40,10 @@ fn text(ws: &Workspace, root: &Path, args: &[&str]) -> Result<String> {
         .map(|s| s.trim_end_matches('\n').to_owned())
         .map_err(|_| fail("Git returned a non-UTF-8 branch or path. Rename it before signing."))
 }
+pub(crate) fn local_path(ws: &Workspace) -> Result<PathBuf> {
+    Ok(directory(ws)?.join(LOCAL))
+}
+
 fn directory(ws: &Workspace) -> Result<PathBuf> {
     let dir = ws.root().join(".git");
     if dir.is_dir() {

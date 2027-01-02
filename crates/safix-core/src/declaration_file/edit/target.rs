@@ -199,6 +199,28 @@ impl Target {
         project.creation(workspace, native, progress)
     }
 
+    pub(crate) fn addition(workspace: &Workspace, user: &str) -> Result<Self> {
+        if let Some(project) = Project::load(workspace)? {
+            let file = checked_path(workspace, &project.root)?;
+            let relative = file
+                .strip_prefix(workspace.root())
+                .map_err(|_| invalid("safix.toml", "not in this repository"))?;
+            return project.target(workspace, relative.display().to_string());
+        }
+        let module = crate::adduser::scaffold_path(user);
+        if workspace.absolute(&module)?.is_file() {
+            return Ok(Self::native(module));
+        }
+        let path = match workspace.declaration_source() {
+            DeclarationSource::NixEntry { path } => checked_path(workspace, path)?,
+            _ => workspace.root().join("flake.nix"),
+        };
+        let relative = path
+            .strip_prefix(workspace.root())
+            .map_err(|_| invalid("flake.nix", "not in this repository"))?;
+        Ok(Self::native(relative.display().to_string()))
+    }
+
     pub(crate) fn user(workspace: &Workspace, user: &str) -> Result<Self> {
         let native = crate::adduser::scaffold_path(user);
         let Some(project) = Project::load(workspace)? else {
@@ -348,7 +370,7 @@ impl Target {
     }
 }
 
-fn atomic_write(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
     let proposed = path.with_added_extension("proposed");
     let error = |cause| Error::FileUnwritable {
         path: proposed.display().to_string(),
