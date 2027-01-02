@@ -125,6 +125,7 @@ pub struct HostStatus {
     pub(super) interrupted: bool,
     pub(super) installation: Option<Installation>,
     pub(super) last_attempt: Option<Attempt>,
+    pub(super) fetch: Option<super::fetch::Freshness>,
 }
 
 /// Read the selected installation under the same lock as publication.

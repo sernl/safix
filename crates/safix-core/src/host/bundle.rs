@@ -557,6 +557,12 @@ impl Bundle {
         Ok(bundle)
     }
 
+    pub(super) fn download(read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
+        let mut bundle = Self::decode(false, read)?;
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
     fn decode(early: bool, mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
         let header_bytes = read(HEADER)?;
         let unsupported = |found| crate::Error::BundleVersionUnknown {

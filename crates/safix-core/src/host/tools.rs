@@ -77,7 +77,7 @@ pub(super) fn trusted(path: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn lookup(name: &str) -> Result<Option<PathBuf>> {
+pub(super) fn lookup(name: &str) -> Result<Option<PathBuf>> {
     let Some(search) = env::var_os("PATH") else {
         return Ok(None);
     };

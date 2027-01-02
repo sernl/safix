@@ -372,6 +372,7 @@ impl Host<'_> {
             interrupted,
             installation: if interrupted { None } else { index.installation },
             last_attempt: self.last_attempt()?,
+            fetch: config.fetch.as_ref().map(|fetch| self.freshness(fetch)).transpose()?,
         })
     }
 
@@ -393,6 +394,10 @@ impl Host<'_> {
                     config.subject, index.current, index.previous
                 ),
             );
+            if let Some(fetch) = &config.fetch {
+                log(self.progress, &format!("fetch: {}", serde_json::to_string(&self.freshness(fetch)?)
+                    .map_err(|_| fail("cannot encode fetch status"))?));
+            }
             if config.rotation.is_some() {
                 log(
                     self.progress,
@@ -427,6 +432,18 @@ impl Host<'_> {
             return Err(fail("--rollback-on-failure requires an installed generation"));
         }
         let incoming = match action {
+            Action::Fetch { .. } => {
+                let trust = index.trust.as_ref().ok_or_else(|| refuse("establish trust before fetching"))?;
+                let fetch = config.fetch.as_ref().ok_or_else(|| fail("no fetch source"))?;
+                let incoming = fetch.download(config.machine())?;
+                config.check_target(&incoming, self.user)?;
+                if let Some(current) = &live && current.fingerprint()? == incoming.fingerprint()?
+                    && index.installation.as_ref().is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded")) {
+                    trust.advance(&incoming)?;
+                    return Ok(());
+                }
+                incoming
+            }
             Action::Boot => {
                 runtime::prepare(self, config)?;
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
@@ -718,6 +735,8 @@ impl Host<'_> {
         }
         unlink(&self.root.join("attempt.tmp"))?;
         unlink(&self.root.join("attempt.json"))?;
+        unlink(&self.root.join("fetch.tmp"))?;
+        unlink(&self.root.join("fetch.json"))?;
         unlink(&self.root.join("journal.tmp"))?;
         unlink(&self.root.join("next.json"))?;
         unlink(&self.root.join("index.json"))?;

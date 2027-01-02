@@ -4,6 +4,8 @@ mod boot;
 mod bundle;
 mod checkout;
 pub mod deploy;
+mod fetch;
+pub use fetch::Fetch;
 mod publish;
 pub use publish::publish;
 mod proof;
@@ -260,6 +262,8 @@ pub struct Setup {
     pub rotation: Option<PathBuf>,
     /// Absolute notification executable and its literal arguments.
     pub notify: Option<Vec<String>>,
+    /// Scheduled HTTPS updates for a signed machine.
+    pub fetch: Option<Fetch>,
     /// Permit a scheduled generator to stage plaintext on disk.
     pub allow_disk_staging: bool,
     /// Explicitly choose a disk-backed user store on macOS.
@@ -306,6 +310,11 @@ pub enum Action {
     Receive,
     /// Receive with a required restoration point for service failure.
     ReceiveProtected,
+    /// Fetch the machine's signed directory.
+    Fetch {
+        /// Honor the persisted next attempt time.
+        scheduled: bool,
+    },
     /// Reinstall the selected generation at boot.
     Boot,
     /// Exchange the active and previous deployments.
@@ -329,6 +338,8 @@ struct Config {
     rotation: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notify: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch: Option<Fetch>,
     #[serde(default)]
     allow_disk_staging: bool,
     initrd: Option<boot::Image>,
@@ -649,6 +660,9 @@ impl Host<'_> {
             darwin::directory()?;
         }
         let trust = self.check_source(&options)?;
+        if let Some(fetch) = &options.fetch {
+            fetch.check(&options.subject, !self.user && trust.is_some())?;
+        }
         if options.generate_key {
             require("age-keygen")?;
         }
@@ -674,6 +688,9 @@ impl Host<'_> {
         }
         let mut files =
             manager.files(self.user, rotation.as_deref(), options.allow_disk_staging)?;
+        if options.fetch.is_some() {
+            manager.fetch_files(&mut files)?;
+        }
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
@@ -688,6 +705,7 @@ impl Host<'_> {
             programs,
             rotation,
             notify: options.notify,
+            fetch: options.fetch,
             allow_disk_staging: options.allow_disk_staging,
             initrd,
             generated: options.generate_key,
@@ -715,6 +733,9 @@ impl Host<'_> {
         runtime::prepare(self, &config)?;
         units::place(&files)?;
         manager.register(self.user, config.rotation.is_some())?;
+        if config.fetch.is_some() {
+            manager.start_fetch()?;
+        }
         Ok(())
     }
 
@@ -737,6 +758,9 @@ impl Host<'_> {
         log(self.progress, &preview);
         if !confirm("Remove safix from this host? [y/N] ")? {
             return Err(fail("removal cancelled"));
+        }
+        if config.fetch.is_some() {
+            config.manager.stop_fetch()?;
         }
         config
             .manager
@@ -859,6 +883,9 @@ pub fn execute(
     }
     if matches!(action, Action::Forget) {
         return host.forget();
+    }
+    if let Action::Fetch { scheduled } = action {
+        return host.fetch(&config, scheduled);
     }
     if matches!(action, Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback) {
         host.attempt("pending")?;

@@ -30,6 +30,7 @@ impl<'a> Args<'a> {
         while let Some(word) = words.next() {
             let value = match word {
                 "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate" | "--notify"
+                | "--fetch" | "--every" | "--max-age" | "--credential-file"
                 | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -41,6 +42,7 @@ impl<'a> Args<'a> {
                 | "--status"
                 | "--changed"
                 | "--rollback-on-failure"
+                | "--due"
                 | "--keep-going"
                 | "--dry-run"
                 | "--forget"
@@ -373,6 +375,10 @@ pub(super) fn host(input: &[String]) -> Outcome {
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(|_| safix_core::Error::InvalidNotification)?,
+                fetch: args.flags.remove("--fetch").map(|url| host::Fetch::parse(
+                    url, args.flags.remove("--every"), args.flags.remove("--max-age"),
+                    args.flags.remove("--credential-file").map(Into::into),
+                )).transpose()?,
                 allow_disk_staging: args.flag("--allow-disk-staging"),
                 allow_disk_store: args.flag("--allow-disk-store"),
             })
@@ -395,6 +401,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 Action::Receive
             }
         }
+        ["fetch"] if !user => Action::Fetch { scheduled: args.flag("--due") },
         ["image", tree] if !user => Action::Image((*tree).into()),
         ["boot"] => Action::Boot,
         ["remove"] => Action::Remove,

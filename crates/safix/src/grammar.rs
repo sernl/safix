@@ -947,6 +947,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--notify JSON] [--allow-disk-store] \
+           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] | host fetch [--due] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
@@ -967,6 +968,10 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 DISK_STORE,
                 ROTATE_REPO,
                 HOST_NOTIFY,
+                Flag::valued("--fetch", Kind::Free),
+                Flag::valued("--every", Kind::Free),
+                Flag::valued("--max-age", Kind::Free),
+                Flag::valued("--credential-file", Kind::Path),
                 ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
@@ -980,6 +985,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
             &[Kind::Words(&["trust"])],
         ),
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
+        form(&[DUE], &[Kind::Words(&["fetch"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
         form(&[USER_SCOPE], &[Kind::Words(&["rollback"])]),
         form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
