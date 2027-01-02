@@ -50,9 +50,15 @@ in
             initrd=$(age-keygen -y $out/initrd.txt)
             printf 'activation-token: activation-value\ncopied-token: copied-value\nuser-password: %s\nservice-token: service-value\n' \
               '$6$safix-vm$VHlET0mnTccqPLIVZZEB4kFdjuWnAqGqoeradXAWoDVEPJikXUJW43ob9lq3F/.yB.DHSn2eyt/dcWSY1Zsep.' > host.yaml
-            printf 'disk-key: initrd-value\n' > initrd.yaml
+            for generation in initrd rotated; do
+              { printf 'disk-key: '; head -c 32 /dev/urandom | base64; } > "$generation.yaml"
+              sops encrypt --age "$initrd" "$generation.yaml" > "$out/$generation.yaml"
+            done
             sops encrypt --age "$host" host.yaml > $out/host.yaml
-            sops encrypt --age "$initrd" initrd.yaml > $out/initrd.yaml
+            export SOPS_AGE_KEY_FILE=$out/initrd.txt
+            for generation in initrd rotated; do
+              sops decrypt --extract '["disk-key"]' "$out/$generation.yaml" | sha256sum | cut -d' ' -f1 > "$out/$generation.digest"
+            done
           '';
       entry = document: key: extra: {
         ${key} = {
@@ -72,12 +78,12 @@ in
         path = "/run/keys/copied-token";
         mode = "0440";
       };
-      diskKey = entry "initrd.yaml" "disk-key" { neededFor = "initrd"; };
+      diskKey = generation: entry "${generation}.yaml" "disk-key" { neededFor = "initrd"; };
 
       initrdProbe = pkgs.writeShellScript "safix-initrd-probe" ''
         export PATH=${pkgs.coreutils}/bin
         {
-          if [ "$(cat /run/safix-for-initrd/disk-key)" = initrd-value ]; then
+          if sha256sum /run/safix-for-initrd/disk-key | cut -d' ' -f1 >/run/disk-key.digest; then
             echo match
           else
             echo mismatch
@@ -132,6 +138,7 @@ in
               boot.loader.systemd-boot.enable = true;
               environment.systemPackages = [
                 self'.packages.safix
+                pkgs.zstd
                 pkgs.age
                 pkgs.cryptsetup
                 pkgs.sops
@@ -212,6 +219,8 @@ in
 
               with subtest("a host with nothing granted mints its identity and publishes its recipient"):
                   fresh.succeed("test -f /var/lib/safix/identity.txt")
+                  fresh.fail("${self'.packages.safix}/bin/safix host seal-initrd /var/lib/safix/absent.cred --generate")
+                  fresh.fail("test -e /var/lib/safix/absent.cred")
                   assert fresh.succeed("stat -c %a:%u /var/lib/safix/identity.txt").strip() == "600:0"
                   assert fresh.succeed("stat -c %a /var/lib/safix/identity.txt.pub").strip() == "444"
                   recipient = fresh.succeed("cat /var/lib/safix/identity.txt.pub").strip()
@@ -288,6 +297,12 @@ in
                       " && key | cryptsetup open --key-file - /dev/vdb safixroot"
                   )
                   machine.fail("cryptsetup open --test-passphrase --key-file /dev/urandom --keyfile-size 32 /dev/vdb")
+                  if ${if sealed then "True" else "False"}:
+                      machine.succeed(
+                          "export SOPS_AGE_KEY_FILE=${fixture}/initrd.txt;"
+                          " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/$1.yaml; };"
+                          " cryptsetup luksAddKey --pbkdf pbkdf2 --iter-time 50 --key-file <(key initrd) /dev/vdb <(key rotated)"
+                      )
                   machine.succeed(
                       "mkfs.ext4 -q /dev/mapper/safixroot && mount --mkdir /dev/mapper/safixroot /run/new-root"
                       " && cp -ax /. /run/new-root && umount /run/new-root && cryptsetup close safixroot"
@@ -305,6 +320,51 @@ in
                   machine.fail("test -e /etc/safix/initrd-identity")
                   machine.fail("findmnt /run/safix.d-for-initrd")
                   machine.fail("test -e /etc/safix-initrd/identity.cred")
+                  machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+              if ${if sealed then "True" else "False"}:
+                  old_kernel = machine.succeed("uname -r")
+
+                  def boot_generation(name, key):
+                      machine.succeed(f"${specialisations}/{name}/bin/switch-to-configuration boot && sync")
+                      machine.crash()
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("findmnt -n -o SOURCE / | grep -qx /dev/mapper/safixroot")
+                      machine.succeed(f"cmp -s /run/disk-key.digest ${fixture}/{key}.digest")
+                      machine.fail("test -e /run/safix-for-initrd || test -e /run/safix.d-for-initrd")
+
+                  with subtest("a new kernel and a rotated LUKS slot both boot; the previous generation still works"):
+                      boot_generation("upgrade", "initrd")
+                      assert machine.succeed("uname -r") != old_kernel
+                      boot_generation("rotated", "rotated")
+                      boot_generation("initrd", "initrd")
+                      assert machine.succeed("uname -r") == old_kernel
+
+                  with subtest("a missing or damaged credential leaves a bootable previous image"):
+                      path = "/var/lib/safix/early.cred"
+                      tree = "find /boot -type f -exec sha256sum {} + | sort"
+                      before = machine.succeed(tree)
+                      machine.succeed(f"mv {path} {path}.saved")
+                      for damage in (False, True):
+                          if damage:
+                              machine.succeed(f"head -c 32 {path}.saved > {path}")
+                          machine.fail("${specialisations}/rotated/bin/switch-to-configuration boot")
+                          assert machine.succeed(tree) == before
+                      machine.succeed(f"mv {path}.saved {path} && sync")
+                      machine.crash()
+                      machine.wait_for_unit("multi-user.target")
+                      machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
+
+                  with subtest("neither the boot volume nor its unpacked images contain an identity or LUKS key"):
+                      machine.succeed(
+                          "set -eu; mount -t ramfs -o mode=0700 ramfs /mnt; trap 'umount /mnt' EXIT;"
+                          " export SOPS_AGE_KEY_FILE=${fixture}/initrd.txt;"
+                          " grep '^AGE-SECRET-KEY-' $SOPS_AGE_KEY_FILE >/mnt/values;"
+                          " for name in initrd rotated; do sops decrypt --extract '[\"disk-key\"]' ${fixture}/$name.yaml >>/mnt/values; echo >>/mnt/values; done;"
+                          " rc=0; LC_ALL=C grep -aFf /mnt/values $(findmnt -n -o SOURCE /boot) >/dev/null || rc=$?; test $rc = 1;"
+                          " for file in /boot/EFI/nixos/*initrd*; do zstd -dcqf $file >/mnt/unpacked;"
+                          " rc=0; LC_ALL=C grep -aFf /mnt/values /mnt/unpacked >/dev/null || rc=$?; test $rc = 1; done"
+                      )
             '';
         };
     in
