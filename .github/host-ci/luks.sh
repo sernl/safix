@@ -130,17 +130,7 @@ prepare() {
     boot=$(findmnt -n -o SOURCE -T /boot)
     [[ $boot == /dev/vda* ]]
     if ! mountpoint -q /boot; then prefix=/boot; fi
-    cat >/lib/cryptsetup/scripts/safix-test <<'SH'
-#!/bin/sh
-if [ -r /run/safix-for-initrd/unlock ]; then
-    /usr/bin/sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest || exit 1
-    exec cat /run/safix-for-initrd/unlock
-fi
-echo 'safix: requesting the disk recovery passphrase' >/dev/console
-exec /lib/cryptsetup/askpass 'Unlock safixroot: ' 2>/dev/console
-SH
-    chmod 755 /lib/cryptsetup/scripts/safix-test
-    echo 'safixroot /dev/vdc none luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix-test' >/etc/crypttab
+    echo 'safixroot /dev/vdc none luks,initramfs' >/etc/crypttab
     : >/root/luks-args
     local builder=initramfs-tools
     if [[ ${1:-false} == dracut ]]; then
@@ -155,6 +145,14 @@ case ${1:-} in prereqs) exit 0;; esac
 copy_exec /usr/bin/sha256sum /usr/bin/sha256sum
 SH
         chmod 755 /etc/initramfs-tools/hooks/unlockprobe
+        cat >/etc/initramfs-tools/scripts/init-premount/unlockprobe <<'SH'
+#!/bin/sh
+case ${1:-} in prereqs) echo safix; exit 0;; esac
+if [ -s /run/safix-for-initrd/unlock ]; then
+    /usr/bin/sha256sum /run/safix-for-initrd/unlock >/run/unlock.digest
+fi
+SH
+        chmod 755 /etc/initramfs-tools/scripts/init-premount/unlockprobe
     fi
     if [[ ${1:-false} == true ]]; then
         safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
@@ -174,8 +172,19 @@ SH
         safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes 2>&1 | tee /run/preview
         grep -F "Boot builder: $builder. TPM 2.0: usable." /run/preview
     fi
+    if [[ $builder == initramfs-tools ]]; then
+        local line='safixroot /dev/vdc unlock luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix'
+        if [[ ${1:-false} != true ]]; then grep -Fx "$line" /run/preview; fi
+        test -x /lib/cryptsetup/scripts/safix
+        echo "$line" >/etc/crypttab
+    fi
     echo 'Building the first boot image'
     safix host update --from /root/bundle
+    if [[ $builder == initramfs-tools ]]; then
+        echo 'other /dev/vdd ../invalid luks,keyscript=/lib/cryptsetup/scripts/safix' >>/etc/crypttab
+        safix host status --json | python3 -c 'import json, sys; assert json.load(sys.stdin)["boot"]["brokenCrypttabLines"] == [2]'
+        echo "$line" >/etc/crypttab
+    fi
     if [[ ${1:-false} != true ]]; then
         image=/boot/initrd.img-$(uname -r)
         [[ $(stat -c %a "$image") == 600 ]]
@@ -290,7 +299,15 @@ rollback)
     ;;
 missing | damaged) failed_update "$1" ;;
 remove)
+    if [[ ${2:-} == detach ]]; then echo 'safixroot /dev/vdc none luks,initramfs' >/etc/crypttab; fi
     safix host remove --yes
+    if command -v update-initramfs >/dev/null; then
+        if [[ ${2:-} == detach ]]; then
+            test ! -e /lib/cryptsetup/scripts/safix
+        else
+            test -x /lib/cryptsetup/scripts/safix
+        fi
+    fi
     test ! -e /boot/.safix-previous
     test ! -e /var/lib/safix/setup.json
     for image in /boot/initrd.img-*; do

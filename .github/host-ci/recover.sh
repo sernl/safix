@@ -64,7 +64,7 @@ encrypted_root() {
     remote bash luks.sh reseal
     reboot_guest
     remote bash luks.sh verify rotated inspect
-    remote bash luks.sh remove
+    if [[ $dist == noble ]]; then remote bash luks.sh remove detach; else remote bash luks.sh remove; fi
     power_off
     recovery_prompt removed
 }
