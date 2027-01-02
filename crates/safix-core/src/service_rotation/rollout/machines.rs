@@ -38,13 +38,13 @@ impl Document {
 fn documents<'a>(
     secrets: &[ManifestSecret],
     templates: &[ManifestTemplate],
-    mut select: impl FnMut(usize, &ManifestSecret) -> Option<&'a str>,
+    mut select: impl FnMut(usize, &ManifestSecret) -> Result<Option<&'a str>>,
     mut digest: impl FnMut(&'a str, &ManifestSecret) -> Result<String>,
 ) -> Result<BTreeMap<&'a str, Document>> {
     let mut files = BTreeMap::<_, Document>::new();
     let mut inputs = BTreeMap::new();
     for (i, secret) in secrets.iter().enumerate() {
-        let Some(file) = select(i, secret) else {
+        let Some(file) = select(i, secret)? else {
             continue;
         };
         inputs.insert(secret.name.as_str(), file);
@@ -80,7 +80,10 @@ pub(crate) fn compare_values(
     let Ok(files) = documents(
         &manifest.secrets,
         &manifest.templates,
-        |i, _| sources[i].to_str(),
+        |i, _| {
+            let file = sources.get(i).and_then(|path| path.to_str());
+            file.map(Some).ok_or_else(super::invalid)
+        },
         |path, secret| {
             let hash = super::super::journal::committed_digest(ws, path)?
                 .filter(|hash| secret.sops_file.to_str() == Some(hash.as_str()))
@@ -198,8 +201,10 @@ impl<'a> Machines<'a> {
                     &install.secrets,
                     &install.templates,
                     |_, secret| {
-                        let (file, keys) = files.get_key_value(secret.sops_file.to_str()?)?;
-                        keys.contains(secret.key.as_str()).then_some(*file)
+                        let path = secret.sops_file.to_str().ok_or_else(super::invalid)?;
+                        Ok(files.get_key_value(path).and_then(|(file, keys)| {
+                            keys.contains(secret.key.as_str()).then_some(*file)
+                        }))
                     },
                     |file, _| {
                         if let Some(hash) = hashes.get(file) {
