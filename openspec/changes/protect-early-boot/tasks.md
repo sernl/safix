@@ -3,7 +3,7 @@
 ## 1. Establish the boot path
 
 - [x] 1.1 Compare `systemd-creds` with and without an emulated TPM, including host and empty keys, on NixOS, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; record versions, boot results and the policy decision in the design.
-- [ ] 1.2 Exercise the existing early installer against a LUKS root in each guest and verify that a wrong key does not open it.
+- [x] 1.2 Exercise the existing early installer against a LUKS root in each guest and verify that a wrong key does not open it.
 
 ## 2. Protect the identity on NixOS
 
@@ -14,7 +14,7 @@
 ## 3. Protect standalone Linux installations
 
 - [x] 3.1 Add sealed setup and resealing without changing existing plaintext consent; document and test refusal before writes without a usable TPM.
-- [ ] 3.2 Install the boot hooks and preserve working images on Unix filesystems and FAT; verify failure recovery and retain the plaintext refusal on FAT.
+- [x] 3.2 Install the boot hooks and preserve working images on Unix filesystems and FAT; verify failure recovery and retain the plaintext refusal on FAT.
 - [ ] 3.3 Run the encrypted-root and disk-copy cases from NixOS on Debian and both Ubuntu releases, covering initramfs-tools and dracut, and document recovery at the passphrase prompt.
 - [x] 3.4 Install the keyscript on initramfs-tools, report broken references and reboot after removal both with and without a remaining reference.
 
