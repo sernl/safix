@@ -18,14 +18,13 @@ BEGIN {
         require_cases("secret-service", "gnome/", "locked")
         if (!distribution) {
             require_store("secret-service", "keepassxc/")
-            require_cases("secret-service", "gnome/", "unlocked-session size-boundary uncertain-write")
+            require_cases("secret-service", "gnome/", "unlocked-session size-boundary")
             require_cases("secret-service", "keepassxc/", "size-boundary locked silent late-unlock")
         }
     } else {
         print "secret-service", "all", platform, "not applicable: Linux session service"
     }
     require_cases("keepassxc", "", "wrong-password")
-    if (!distribution) require_cases("pass", "", "uncertain-write")
     if (distribution != "debian") require_cases("openbao", "", "sealed tls/namespace")
     if (!distribution) require_cases("openbao", "", "tls/unknown-ca tls/wrong-name non-renewable denied-read expired-session")
 }
@@ -50,7 +49,7 @@ function require_store(target, prefix,    modes, names, i) {
     require_cases(target, prefix, "missing-client empty long non-ascii multiline trailing-lf field-like nul")
     if (distribution) return
     require_cases(target, prefix, "private-channels moved renamed")
-    require_cases(target, prefix "client/", "before during after lost readonly full")
+    require_cases(target, prefix "client/", "before during after lost readonly full silent")
     if (target ~ /^(keepassxc|secret-service|age-dotenv)$/) require_cases(target, prefix, "duplicate")
     else print target, "duplicate", platform, "not applicable: one resolved path or key, not a search"
     if (target != "openbao") print target, prefix "expired-session", platform, "not applicable: no bearer session"

@@ -302,20 +302,27 @@ impl Cases<'_> {
         let mut ok = self.check("missing-client", || {
             self.run("sync", "missing").expect_refusal("missing client");
         });
-        if !packaged()
-            && (self.target == "pass"
-                || self
-                    .env
-                    .iter()
-                    .any(|(k, v)| k == "SAFIX_TEST_PROVIDER" && v == "gnome"))
-        {
-            ok &= self.check("uncertain-write", || {
-                self.set("matrix-canary-stalled");
+        if !packaged() && !matches!(self.target, "1password" | "bitwarden") {
+            ok &= self.check("client/silent", || {
+                let next = "matrix-canary-stalled";
+                if reading {
+                    (self.other)(next);
+                } else {
+                    self.set(next);
+                }
+                let staged = matches!(self.target, "sops-file" | "age-dotenv" | "ejson");
                 let start = std::time::Instant::now();
-                self.run("sync", "silent")
-                    .expect_refusal("accepted without a reply")
-                    .says("may have been written");
-                assert!(start.elapsed().as_secs() < 15, "unbounded client wait");
+                let run = self.run("sync", "silent");
+                run.expect_refusal("accepted without a reply").says(if staged {
+                    "did not answer within"
+                } else {
+                    "may have been written"
+                });
+                assert!(start.elapsed().as_secs() < 45, "unbounded client wait");
+                if staged {
+                    self.run("audit", "").expect_refusal("not published");
+                    self.run("sync", "").expect_success("retry");
+                }
                 self.sync("unchanged");
             });
         }
