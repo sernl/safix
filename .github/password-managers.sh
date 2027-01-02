@@ -124,9 +124,11 @@ if [[ $client == bw ]]; then
   for area in organizations folders; do
     bw list "$area" | jq -e 'type == "array" and all(.[]; .id == null)' >/dev/null || fail "Expected no Bitwarden $area."
   done
-  for area in --trash --archived; do
-    bw list items "$area" | jq -e '. == []' >/dev/null || fail "Empty Bitwarden $area before testing."
-  done
+  bw list items --trash | jq -e '. == []' >/dev/null || fail 'Empty Bitwarden trash before testing.'
+  # On Free, bw ignores --archived and returns the active items again.
+  { bw list items && bw list items --archived; } |
+    jq -se 'length == 2 and all(.[]; type == "array") and (.[1] == [] or (.[0] | map(.id) | sort) == (.[1] | map(.id) | sort))' >/dev/null ||
+    fail 'Empty Bitwarden --archived before testing.'
 else
   if [[ -z $cleanup_run ]]; then usage before 570 30; fi
   SAFIX_TEST_VAULT=$(op vault list --format json | jq -er 'if length == 1 and .[0].name == "SafixTest" then .[0].id | select(type == "string" and length > 0) else empty end') || fail 'Grant access only to SafixTest.'
