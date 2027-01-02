@@ -121,6 +121,7 @@ impl Image {
         }
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;
+        }
         // Debian keeps mkinitramfs in initramfs-tools-core when dracut owns kernel updates.
         let builder = if install::available(Path::new("update-initramfs")) {
             require("mkinitramfs")?;
@@ -138,12 +139,14 @@ impl Image {
         } else {
             "Embed the separate age identity unencrypted in root-only boot images on disk."
         };
-        log(progress, &format!("Boot builder: {}. TPM 2.0: {tpm}. {detail}", builder.name()));
+        log(
+            progress,
+            &format!("Boot builder: {}. TPM 2.0: {tpm}. {detail}", builder.name()),
+        );
         if protected && !usable {
             return Err(crate::Error::BootIdentity {
                 reason: "Cannot seal and reopen a credential. Check the TPM 2.0 device and systemd-creds support.",
             });
-        }
         }
         let identity = if protected {
             require("systemd-creds")?;
