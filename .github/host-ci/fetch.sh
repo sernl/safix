@@ -69,6 +69,8 @@ else
     mount -t tmpfs -o size=8M,mode=0700 tmpfs /mnt
     cp -a "$state"/. /mnt/
     mount --bind /mnt "$state"
+    # Hold the receipt block after unlink so bookkeeping cannot reclaim it.
+    if [ -f "$state/installation.json" ]; then exec 3<"$state/installation.json"; fi
     dd if=/dev/zero of=/mnt/fill bs=4096 count=2048 status=none || :
 fi
 if echo x >"$state/probe"; then exit 1; fi

@@ -62,11 +62,11 @@ pkgs.testers.runNixOSTest {
     else
         truncate -s 32M /tmp/state.img
         mkfs.ext4 -qF -d $state /tmp/state.img
-        mount -o loop /tmp/state.img $state
+        mount -o loop,nodelalloc /tmp/state.img $state
         chmod 700 $state
         dd if=/dev/zero of=$state/fill bs=4096 count=8192 status=none || :
     fi
-    if echo x >$state/probe; then exit 1; fi
+    if dd if=/dev/zero of=$state/probe bs=4096 count=1 conv=fsync status=none; then exit 1; fi
     unlink /run/safix
     /etc/safix-test-install
     test -s /run/safix/token
