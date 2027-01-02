@@ -53,7 +53,8 @@ in
             system.activationScripts.safixVerifyPublic = lib.mkIf publicOnly (lib.stringAfter [ ] publicCheck);
           };
     }
-  ];
+  ]
+  ++ lib.optional (!systemManager) (import ./rotation.nix { manager = "nixos"; });
 
   options.safix =
     common.sharedOptions {

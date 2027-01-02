@@ -149,6 +149,7 @@ let
   '';
 in
 {
+  imports = [ (import ./rotation.nix { manager = "darwin"; }) ];
   options.safix =
     lib.recursiveUpdate
       (common.sharedOptions {

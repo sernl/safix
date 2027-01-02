@@ -21,20 +21,6 @@ let
     || cfg.identity.sshKeyCommand != null;
   hasSecrets = cfg.secrets != { };
   hasWork = hasSecrets || cfg.templates != { };
-  rotation = cfg.rotation;
-  diskFlag = lib.optional rotation.allowDiskStaging "--allow-disk-staging";
-  rotate = [
-    "${cfg.installer.package}/bin/safix"
-    "rotate"
-    "--due"
-    "--yes"
-  ]
-  ++ diskFlag
-  ++ lib.optionals (rotation.notify != [ ]) [
-    "--notify"
-    (builtins.toJSON rotation.notify)
-  ];
-  calendar = import ./launchd-calendar.nix lib rotation.onCalendar;
   manifest = common.makeManifest {
     inherit cfg pkgs;
     name = "safix-user-manifest.json";
@@ -83,6 +69,7 @@ let
   '';
 in
 {
+  imports = [ (import ./rotation.nix { manager = "home"; }) ];
   options.safix =
     lib.recursiveUpdate
       (common.sharedOptions {
@@ -153,93 +140,6 @@ in
             `SOPS_AGE_KEY_FILE` and `GNUPGHOME`, where a session sets them,
             still come first, as they do for every run.
           '';
-        };
-        rotation = {
-          enable = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-            description = ''
-              Install a systemd user timer or a launchd agent running `safix rotate --due --yes`
-              against `safix.rotation.repository`.
-
-              Off by default, and independent of `safix.enable`: installing
-              secrets and re-minting them are different acts on different
-              machines. This is the operator's workstation, where the
-              declarations and the git identity are; a machine that only
-              consumes secrets holds neither.
-
-              The identity it runs under must decrypt without a prompt and
-              without a card. A unit has no terminal and no pinentry, so a
-              rotation needing either fails the unit with the underlying
-              refusal rather than hanging, and the repository is left
-              uncommitted.
-
-              The timer commits locally and pushes nothing. Reviewing and
-              pushing are yours; machines receive the rotated values on their
-              next rebuild.
-              With service rotation the timer can change a password at the
-              service before deployment. Single-password clients cannot
-              reconnect until deployed. The timer never authorizes retirement.
-            '';
-          };
-
-          allowDiskStaging = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-            description = "Permit temporary plaintext on disk for scheduled generators when no memory-backed staging directory is available.";
-          };
-
-          repository = lib.mkOption {
-            type = lib.types.nullOr lib.types.str;
-            default = null;
-            example = "/home/alice/fleet";
-            description = ''
-              The absolute path of the declaring repository the verb runs in,
-              as the unit's `WorkingDirectory`.
-
-              A string rather than a path: a nix path would copy the
-              repository into the store at evaluation, and what is wanted is
-              the mutable working tree on this machine.
-
-              `safix generate` refuses a dirty tree, so a timer that fires over
-              uncommitted work fails visibly and rotates nothing.
-            '';
-          };
-
-          onCalendar = lib.mkOption {
-            type = lib.types.str;
-            default = "daily";
-            example = "Mon *-*-* 03:00:00";
-            description = ''
-              A systemd OnCalendar expression on Linux. On macOS use hourly,
-              daily, weekly, monthly, yearly or a time such as 03:00 or
-              Mon *-*-* 03:00:00. Times are local.
-            '';
-          };
-
-          notify = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-            description = ''
-              Absolute program path and public arguments. On failure or manual
-              work the program reads a JSON report on standard input.
-            '';
-          };
-
-          environment = lib.mkOption {
-            type = lib.types.attrsOf lib.types.str;
-            default = { };
-            example = lib.literalExpression ''{ SOPS_AGE_KEY_FILE = "/home/alice/.config/sops/age/keys.txt"; }'';
-            description = ''
-              Environment the rotation unit runs with: the identity the values
-              are decrypted and re-encrypted under, and anything a generator's
-              own script needs.
-
-              It names no secret value. A key file's path is not its contents,
-              and a value written here would be world-readable in the nix
-              store.
-            '';
-          };
         };
 
         installer = common.installerOptions { inherit cfg pkgs; } // {
@@ -315,65 +215,6 @@ in
           || common.wasSet options.safix.lib;
       };
     }
-    # A workstation that rotates values need not install any.
-    (lib.mkIf rotation.enable {
-      assertions = [
-        {
-          assertion = rotation.repository != null && lib.hasPrefix "/" rotation.repository;
-          message = "safix.rotation.repository must be an absolute path for scheduled rotation.";
-        }
-        {
-          assertion = !pkgs.stdenv.hostPlatform.isDarwin || builtins.deepSeq calendar true;
-          message = "safix.rotation.onCalendar is not a launchd schedule.";
-        }
-      ];
-      warnings = lib.optional rotation.allowDiskStaging "safix rotation: --allow-disk-staging permits temporary plaintext on disk.";
-
-      home.activation.safixCheckRotation = lib.hm.dag.entryBefore [ "writeBoundary" ] ''
-        (
-          cd -- ${lib.escapeShellArg rotation.repository}
-          run ${pkgs.coreutils}/bin/env ${
-            lib.escapeShellArgs (lib.mapAttrsToList (name: value: "${name}=${value}") rotation.environment)
-          } ${cfg.installer.package}/bin/safix host check-rotation ${lib.escapeShellArgs diskFlag}
-        ) || warnEcho "safix: scheduled rotation cannot run in "${lib.escapeShellArg rotation.repository}" yet, for the reason above."
-      '';
-
-      launchd.agents.safix-rotate = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-        enable = true;
-        config = {
-          ProgramArguments = rotate;
-          WorkingDirectory = rotation.repository;
-          EnvironmentVariables = rotation.environment;
-          StartCalendarInterval = calendar;
-        };
-      };
-    })
-    (lib.mkIf (rotation.enable && pkgs.stdenv.hostPlatform.isLinux) {
-
-      systemd.user.services.safix-rotate = {
-        Unit.Description = "Re-mint every safix value past its rotation deadline";
-        Service = {
-          Type = "oneshot";
-          WorkingDirectory = cfg.rotation.repository;
-          Environment = lib.mapAttrsToList (name: value: "${name}=${value}") cfg.rotation.environment;
-          # `--yes` answers the cascade confirmation, which is the one decision
-          # a unit answers on the operator's behalf: a rotation that stopped to
-          # ask would hang a timer rather than fail it.
-          ExecStart = lib.concatStringsSep " " (
-            map (arg: lib.replaceStrings [ "$" "%" ] [ "$$" "%%" ] (builtins.toJSON arg)) rotate
-          );
-        };
-      };
-
-      systemd.user.timers.safix-rotate = {
-        Unit.Description = "Schedule safix rotation";
-        Timer = {
-          OnCalendar = cfg.rotation.onCalendar;
-          Persistent = true;
-        };
-        Install.WantedBy = [ "timers.target" ];
-      };
-    })
     (lib.mkIf cfg.secretspecProvider.enable {
       home.packages = [ cfg.installer.package ];
       # A copy rather than a link into the store: secretspec refuses a claim
