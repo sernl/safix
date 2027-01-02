@@ -33,7 +33,7 @@ fault() {
     verify
     remote safix host status --json | jq -e --argjson channel "$updates" '
         .installation != null and .installation.channel == $channel and
-        any(.installation.actions[]; .unit == "client.service" and .result == "succeeded")'
+        any(.installation.evidence[].actions[]; .unit == "client.service" and .action == "restart" and .result == "succeeded")'
     if jq -e '.confirmation.since != null' "$record" >/dev/null; then
         refuse
         jq -e '.confirmation.since == null' "$record"
