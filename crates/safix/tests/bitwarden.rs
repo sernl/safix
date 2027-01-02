@@ -574,7 +574,7 @@ fn the_refresh_happens_once_before_the_first_read() {
     let refreshed = order.iter().position(|word| word == "sync").unwrap();
     let first_read = order
         .iter()
-        .position(|word| word == "get")
+        .position(|word| word == "list")
         .expect("no item was read at all, so the ordering claim is vacuous");
     assert!(
         refreshed < first_read,

@@ -327,6 +327,10 @@ impl Bitwarden {
         if let Some(known) = self.resolved.borrow().get(address) {
             return Ok(known.clone());
         }
+        Ok(self.search(address)?.map(|(id, _)| id))
+    }
+
+    fn search(&self, address: &str) -> Result<Option<(String, Value)>> {
         let Some(claim) = self.claims.get(address) else {
             // An address no declaration carries is one the caller invented,
             // which is a defect here rather than a state of the vault.
@@ -338,12 +342,11 @@ impl Bitwarden {
         };
         let folder = self.folder_id(claim.folder.as_deref())?;
         let printed = self.invoke(&search_arguments(&claim.item), None)?;
-        let found = array_of(&printed)?;
-        let matched: Vec<&Value> = found
-            .iter()
-            .filter(|item| text_at_value(item, "name").as_deref() == Some(claim.item.as_str()))
+        let mut matched = array_of(&printed)?
+            .into_iter()
+            .filter(|item| item.get("name").and_then(Value::as_str) == Some(claim.item.as_str()))
             .filter(|item| text_at_value(item, "folderId") == folder)
-            .collect();
+            .collect::<Vec<_>>();
 
         // Nothing picks between two items with one name: a vault legitimately
         // holds both, and a mirror that chose would converge a person's secret
@@ -355,14 +358,16 @@ impl Bitwarden {
                 matched: matched.len(),
             });
         }
-        let identifier = matched
-            .first()
-            .and_then(|item| text_at_value(item, "id"))
-            .clone();
+        let Some(item) = matched.pop() else {
+            self.resolved.borrow_mut().insert(address.to_owned(), None);
+            return Ok(None);
+        };
+        let identifier = text_at_value(&item, "id")
+            .ok_or_else(|| self.failed(address, "The listed item has no identifier.".into()))?;
         self.resolved
             .borrow_mut()
-            .insert(address.to_owned(), identifier.clone());
-        Ok(identifier)
+            .insert(address.to_owned(), Some(identifier.clone()));
+        Ok(Some((identifier, item)))
     }
 
     /// Which mapping declared one address, for a refusal that names it.
@@ -433,16 +438,14 @@ impl Bitwarden {
         // The item's identifier is new after a create, and stale after an edit
         // that moved it, so the memo is dropped rather than guessed at.
         self.resolved.borrow_mut().remove(address);
-        if let Some(written) = self.resolve(address)? {
-            let held = self.read_item(&written)?;
-            if value_of(&held).is_some_and(|actual| actual.as_bytes() == value.expose())
-                && fields.diff(&held_fields(&held, fields)?).is_empty()
-                && memory.is_none_or(|expected| {
-                    custom_field(&held, STATE_FIELD).as_deref() == Some(expected)
-                })
-            {
-                return Ok(());
-            }
+        if let Some((_, held)) = self.search(address)?
+            && value_of(&held).is_some_and(|actual| actual.as_bytes() == value.expose())
+            && fields.diff(&held_fields(&held, fields)?).is_empty()
+            && memory.is_none_or(|expected| {
+                custom_field(&held, STATE_FIELD).as_deref() == Some(expected)
+            })
+        {
+            return Ok(());
         }
         Err(self.failed(
             address,
@@ -607,10 +610,18 @@ impl Endpoint for Bitwarden {
     /// the client prints the whole item as JSON, so they arrive together and
     /// there is no second pipe for any of them to travel.
     fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
-        let Some(identifier) = self.resolve(id)? else {
-            return Ok(None);
+        let known = self.resolved.borrow().get(id).cloned();
+        let (identifier, item) = match known {
+            Some(Some(identifier)) => {
+                let item = self.read_item(&identifier)?;
+                (identifier, item)
+            }
+            Some(None) => return Ok(None),
+            None => match self.search(id)? {
+                Some(found) => found,
+                None => return Ok(None),
+            },
         };
-        let item = self.read_item(&identifier)?;
         if let Some(revision) = text_at_value(&item, "revisionDate") {
             self.revisions
                 .borrow_mut()

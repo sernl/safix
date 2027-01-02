@@ -188,6 +188,52 @@ other_session=$(other --raw unlock --passwordfile "$password_file")
 [[ $(credentials) == "$(jq -cS '.[0].counter = "1"' <<<"$original")" ]] || fail "lost the other client's edit"
 second logout >/dev/null
 
+# No timer should need two bw processes per unchanged Login.
+(
+  mkdir "$work/fifty"
+  cd "$work/fifty"
+  git init -q
+  git config user.email alice@example.org
+  git config user.name alice
+  {
+    printf '[project]\nname = "fifty"\nrevision = "1.0"\n[bitwarden]\nserver = "%s"\n' "$server"
+    printf '[users.alice]\nrecipient = "%s"\n[profiles.default]\n' "$recipient"
+    for n in {01..50}; do printf 'ENTRY%s = { held_by = "alice" }\n' "$n"; done
+    for n in {01..50}; do
+      cat <<TOML
+[bitwarden.mappings.entry$n]
+mode = "bitwarden-to-safix"
+safix = { user = "alice", name = "entry$n" }
+bitwarden = { item = "entry$n" }
+TOML
+    done
+  } > safix.toml
+  git add safix.toml
+  git commit -qm declare
+  safix fix --yes >/dev/null
+  {
+    echo 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp'
+    for n in {01..50}; do printf ',0,login,entry%s,,,0,,alice,fixture%s,\n' "$n" "$n"; done
+  } > "$work/import.csv"
+  bw --nointeraction import bitwardencsv "$work/import.csv" >/dev/null
+  safix sync bitwarden >/dev/null
+  git add -A
+  git commit -qm imported
+  cat > "$work/count" <<'SCRIPT'
+#!/usr/bin/env bash
+printf '%s\n' "$2" >> "$work/calls"
+exec bw "$@"
+SCRIPT
+  chmod 700 "$work/count"
+  start=$SECONDS
+  SAFIX_BW="$work/count" safix sync bitwarden >/dev/null
+  elapsed=$((SECONDS - start))
+  echo "50 unchanged: $elapsed seconds, $(wc -l < "$work/calls") bw calls"
+  [[ $(grep -cx list "$work/calls") == 50 ]] || fail 'expected one search per item'
+  if grep -Eq '^(get|edit|create)$' "$work/calls"; then fail 'extra read or write'; fi
+  [[ -z $(git status --porcelain) ]] || fail 'unexpected local write'
+)
+
 SAFIX_BW=$(command -v bw)
 export SAFIX_BW SAFIX_TEST_MANAGER_RUN=safix-vaultwarden
 bitwarden --ignored --exact live_store_contract --nocapture
