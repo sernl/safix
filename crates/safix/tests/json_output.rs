@@ -22,6 +22,8 @@
 )]
 
 mod harness;
+#[path = "harness/issuer.rs"]
+mod issuer;
 
 use std::process::{Command, Stdio};
 
@@ -821,6 +823,109 @@ fn sync_json_reports_each_mapping_and_its_outcome() {
     run.silent_about("safix-moved")
         .silent_about("the-database-moved-too")
         .silent_about("second");
+}
+
+fn service_project(api: &issuer::Api) -> Fixture {
+    let f = Fixture::new();
+    let path = f.repo.join("safix.toml");
+    let mut declaration = format!(
+        r#"[project]
+name = "delivery"
+revision = "1.0"
+[users.alice]
+recipient = "{}"
+"#,
+        f.alice
+    );
+    for machine in ["web", "db", "worker"] {
+        declaration.push_str(&format!(
+            "[machines.{machine}]\nrecipient = '{}'\ndeploy_to = 'root@{machine}'\n",
+            f.new_recipient()
+        ));
+    }
+    declaration.push_str(
+        "[profiles.default.TOKEN]\nheld_by = 'alice'\nshared_with = ['web', 'db', 'worker']\n",
+    );
+    std::fs::write(&path, &declaration).unwrap();
+    let commit = || {
+        f.git(&["add", "-A"]);
+        f.git(&["commit", "-qm", "fixture"]);
+    };
+    commit();
+    f.run(&["fix", "--yes"]).expect_success("policy");
+    commit();
+    f.run_env(&["set", "alice", "token"], Some("original"), &[])
+        .expect_success("initial token");
+    declaration.push_str(&issuer::http(
+        &api.socket.local_addr().unwrap().to_string(),
+        true,
+        true,
+    ));
+    std::fs::write(path, declaration).unwrap();
+    commit();
+    f
+}
+
+fn observed_hosts(f: &Fixture, machine: &str, hash: &str) {
+    let status = json!({
+        "schema":"host-status/1", "ok":true, "machine":machine, "user":false,
+        "interrupted":false, "installation":{
+            "generation":hash, "bundle":hash, "installed_at":1, "published":1,
+            "entries":{(hash):hash}, "evidence":{(hash):{"since":hash,"actions":[]}},
+            "actions":[]
+        }
+    });
+    std::fs::write(f.work.join(machine), status.to_string()).unwrap();
+}
+
+#[test]
+fn retirement_keeps_all_three_consumer_groups_even_when_the_service_refuses() {
+    use std::os::unix::fs::PermissionsExt;
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = issuer::Api::new(true);
+    let f = service_project(&api);
+    let file = f
+        .git(&["ls-files"])
+        .lines()
+        .find(|name| name.ends_with("/secrets.yaml"))
+        .unwrap()
+        .to_owned();
+    let hash = || digest(&std::fs::read_to_string(f.repo.join(&file)).unwrap());
+    observed_hosts(&f, "db", &hash());
+    api.serve(&f, f.command(issuer::ROTATE), None, true).unwrap();
+    observed_hosts(&f, "web", &hash());
+    let ssh = f.work.join("ssh");
+    std::fs::write(
+        &ssh,
+        r#"#!/bin/sh
+while [ "$#" -gt 2 ]; do shift; done
+case "$1" in
+    root@web|root@db) exec cat "$HOME/${1#root@}" ;;
+    *) exit 255 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", f.work.display(), std::env::var("PATH").unwrap());
+    for (success, outcome) in [(false, "refused"), (true, "retired")] {
+        api.refuse_retirement = !success;
+        let mut command = f.command(&["rotate", "--retire", "--yes", "--json", "alice", "token"]);
+        command.env("PATH", &path);
+        let run = api.serve(&f, command, None, success).unwrap();
+        let report = run.json();
+        assert_eq!(report["schema"], "rotate-retire/1");
+        assert_eq!(report["ok"], success);
+        let result = &report["result"];
+        assert_eq!(result["outcome"], outcome);
+        assert_eq!(result["current"], json!(["web"]));
+        assert_eq!(result["stale"], json!(["db"]));
+        assert_eq!(result["unchecked"], json!(["worker"]));
+        assert_eq!(result["refusal"].is_null(), success);
+        assert_eq!(api.retirements, usize::from(success));
+    }
 }
 
 // ── rotate --due --dry-run ─────────────────────────────────────────────────
