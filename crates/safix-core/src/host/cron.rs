@@ -1,4 +1,4 @@
-//! BusyBox owns the spool. Edit only the invoking user's marked daily line.
+//! `BusyBox` owns the spool. Edit only the invoking user's marked daily line.
 use super::{Result, fail, home, units};
 use std::io::Write;
 use std::path::{Path, PathBuf};

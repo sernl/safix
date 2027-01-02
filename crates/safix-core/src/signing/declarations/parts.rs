@@ -226,7 +226,13 @@ impl Selection {
                     }
                     let mut value = value.clone();
                     if let Some(date) = expiry {
-                        value["expires"] = date.clone();
+                        if value.is_null() {
+                            value = json!({});
+                        }
+                        value
+                            .as_object_mut()
+                            .ok_or_else(malformed)?
+                            .insert("expires".to_owned(), date.clone());
                     }
                     if field == "generator" {
                         value

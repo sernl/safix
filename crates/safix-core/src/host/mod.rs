@@ -613,7 +613,7 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn validate_setup(&self, options: &Setup) -> Result<()> {
         if options.subject.is_empty() || (!self.user && options.machine.is_some()) {
             return Err(fail(
                 "run safix host setup <machine> to record the local machine name",
@@ -630,6 +630,11 @@ impl Host<'_> {
         if let Some(argv) = &options.notify {
             crate::notify::validate(argv)?;
         }
+        Ok(())
+    }
+
+    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+        self.validate_setup(&options)?;
         if Path::new("/sys/fs/selinux/enforce").exists() {
             require("restorecon")?;
         }

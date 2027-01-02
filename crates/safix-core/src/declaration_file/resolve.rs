@@ -595,7 +595,8 @@ fn retirement_consumers(
         }
     }
     let entry = registry.own_entry(owner, name).expect("owned entry");
-    for (reference, granted) in &registry.users[owner].shared_with {
+    let person = registry.users.get(owner).expect("owned entry");
+    for (reference, granted) in &person.shared_with {
         if !granted.contains(name) {
             continue;
         }
@@ -621,7 +622,10 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
         if let Some(entry) = registry.own_entry(owner, name)
             && let Some(policy) = entry.retirement
         {
-            let installs = registry.users[owner]
+            let installs = registry
+                .users
+                .get(owner)
+                .expect("owned entry")
                 .shared_with
                 .iter()
                 .any(|(reference, granted)| {
@@ -1220,7 +1224,9 @@ impl Resolved<'_> {
         });
         let rotation = entry.rotation.as_ref().and_then(|policy| {
             let mut resolved = json!(registry.rotation.get(policy)?);
-            resolved["policy"] = json!(policy);
+            resolved
+                .as_object_mut()?
+                .insert("policy".to_owned(), json!(policy));
             Some(resolved)
         });
         let vault = registry.fleet.vault.is_some();
@@ -1252,10 +1258,12 @@ impl Resolved<'_> {
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
-        if let Some(policy) = entry.retirement {
-            placement["generator"]["automaticRetirement"] = json!(policy);
-        }
         if let Some(fields) = placement.as_object_mut() {
+            if let Some(policy) = entry.retirement
+                && let Some(Value::Object(generator)) = fields.get_mut("generator")
+            {
+                generator.insert("automaticRetirement".to_owned(), json!(policy));
+            }
             if let Some(date) = &entry.expires {
                 fields.insert("expires".to_owned(), json!(date));
             }

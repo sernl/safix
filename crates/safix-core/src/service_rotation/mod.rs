@@ -428,9 +428,17 @@ impl Rotation<'_> {
     fn publish(&self, mut files: Files, record: Option<&Record>, done: bool) -> Result<()> {
         let key = path(self.entry);
         files.insert(key.clone(), record.map(Record::encoded).transpose()?);
+        let message = record.filter(|record| record.phase == Phase::Retiring && record.confirmation.is_some())
+            .and_then(|_| self.entry.generator.as_ref()?.automatic_retirement)
+            .map(|policy| format!("chore(safix): authorize retirement after {}s (machine_stores_only={}, readers_reopen_file={})", policy.after_seconds, policy.machine_stores_only, policy.readers_reopen_file));
         let publish = |changes: &Files| {
-            self.guard
-                .publish(self.ws, self.progress, changes, done.then_some(key))
+            self.guard.publish(
+                self.ws,
+                self.progress,
+                changes,
+                done.then_some(key),
+                message.as_deref(),
+            )
         };
         if let Some(session) = &self.ws.signed {
             session.rotate(self.ws, &self.entry.file, &mut files, publish)
@@ -648,7 +656,9 @@ fn act(
     let service = generator.service.as_ref().ok_or_else(missing)?;
     let guard = ws.rotation_guard.as_ref().ok_or_else(invalid)?;
     let companion = path(entry);
-    if matches!(intent, Intent::Manual(None)) && guard.finished.as_ref() == Some(&companion) {
+    if guard.finished.as_ref() == Some(&companion)
+        && (matches!(intent, Intent::Manual(None)) || Record::load(ws, entry)?.is_none())
+    {
         return Ok(false);
     }
     let file = ws.stored_at(entry)?.ok_or_else(|| {

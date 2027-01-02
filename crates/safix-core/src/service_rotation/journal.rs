@@ -159,6 +159,7 @@ impl Guard {
         progress: &dyn Progress,
         files: &Files,
         finished: Option<String>,
+        message: Option<&str>,
     ) -> Result<()> {
         let repo = Repo::vault(ws);
         let mut changes = BTreeMap::new();
@@ -228,7 +229,7 @@ impl Guard {
             "commit",
             "-q",
             "-m",
-            "chore(safix): advance service rotation",
+            message.unwrap_or("chore(safix): advance service rotation"),
             "--",
         ];
         commit.extend(journal.changes.keys().map(String::as_str));
