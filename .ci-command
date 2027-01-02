@@ -1,0 +1,2 @@
+set -euo pipefail
+nix build -L --out-link host ".#checks.$SYSTEM.safix-store-host"; if [[ $(uname) == Darwin ]]; then host/bin/safix-store-host; fi

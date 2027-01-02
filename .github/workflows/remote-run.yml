@@ -1,0 +1,37 @@
+name: remote-run
+on: push
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+            keep-going = true
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+            download-attempts = 10
+            extra-substituters = https://sernl-safix.cachix.org
+            extra-trusted-public-keys = sernl-safix.cachix.org-1:1AR/W7vHqw4fOVvY9lr79O4N2JigaPTf2sJSUEVXoZQ=
+      - if: runner.os == 'Linux'
+        run: |
+          for knob in kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined; do
+            sysctl -n "$knob" >/dev/null 2>&1 && sudo sysctl -w "$knob=0"
+          done
+          true
+      - name: commands
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) s=x86_64-linux;; Linux-aarch64) s=aarch64-linux;; *) s=aarch64-darwin; export SAFIX_TEST_DISK_STAGING=1;;
+          esac
+          [ "$(uname -s)" = Linux ] && export SAFIX_TEST_REQUIRE_SANDBOX=1
+          export SYSTEM=$s CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
+          nix develop ".#checks.$s.safix-integration" --command bash .ci-command
