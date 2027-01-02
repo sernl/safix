@@ -1,0 +1,2 @@
+set -euo pipefail
+export SAFIX_HOST_CI=disposable; bash .github/host-ci/install.sh && bash .github/host-ci/rotation-builtins.sh nixos
