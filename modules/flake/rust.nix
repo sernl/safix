@@ -362,14 +362,12 @@
               pkgs.git
               pkgs.age
               pkgs.bubblewrap
-              pkgs.postgresql
-              pkgs.mariadb
               pkgs.openssl
             ];
           };
           testScript = ''
             machine.wait_for_unit("multi-user.target")
-            print(machine.succeed("su - alice -c 'bash ${./checks/service-rotation.sh} /dev/shm' 2>&1"))
+            print(machine.succeed("su - alice -c 'PATH=${pkgs.postgresql}/bin:${pkgs.mariadb}/bin:$PATH bash ${./checks/service-rotation.sh} /dev/shm' 2>&1"))
           '';
         };
         # Keep the database servers out of every other integration check.
