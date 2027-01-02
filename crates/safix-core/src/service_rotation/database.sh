@@ -6,7 +6,7 @@ fail() {
     exit 1
 }
 read_part() { IFS= read -r -d '' "$1"; }
-for field in client operation server port database account first second administrator; do
+for field in client operation server port database account first second administrator challenge; do
     read_part "$field"
 done
 password() {
@@ -55,12 +55,13 @@ fi
 # authentication denial counts, and only the fixed verdict leaves the shell.
 query() {
     if [[ $client == postgresql ]]; then
-        if reply=$(builtin printf '%s\n' "$3" | PGSERVICE=safix PGSERVICEFILE=/dev/fd/9 psql -X -w -qAt -v ON_ERROR_STOP=1 9< <(pg_settings "$1" "$2") 2>&1); then return 0; fi
+    if reply=$(builtin printf 'SET lock_timeout=3000; SET statement_timeout=8000;\n%s\n' "$3" | PGSERVICE=safix PGSERVICEFILE=/dev/fd/9 psql -X -w -qAt -v ON_ERROR_STOP=1 9< <(pg_settings "$1" "$2") 2>&1); then return 0; fi
     else
-        if reply=$(builtin printf '%s\n' "$3" | mariadb --defaults-file=/dev/fd/9 --batch --raw --skip-column-names --skip-reconnect 9< <(maria_settings "$1" "$2") 2>&1); then return 0; fi
+    if reply=$(builtin printf 'SET SESSION lock_wait_timeout=3, innodb_lock_wait_timeout=3, max_statement_time=8;\n%s\n' "$3" | mariadb --defaults-file=/dev/fd/9 --batch --raw --skip-column-names --skip-reconnect 9< <(maria_settings "$1" "$2") 2>&1); then return 0; fi
     fi
     case "$reply" in
         *'FATAL:  password authentication failed for user '* | *'ERROR 1045 (28000)'*) return 1 ;;
+  *'lock timeout'* | *'statement timeout'* | *'ERROR 1205 '* | *'ERROR 1969 '*) fail timeout ;;
         *'certificate'* | *'ERROR 2026 '*) fail tls ;;
         *'permission denied'* | *'ERROR 1227 '* | *'ERROR 1044 '* | *'ERROR 1142 '*) fail permission ;;
         *) fail unknown ;;
@@ -86,6 +87,10 @@ plugin() {
         [[ $reply == $'mysql_native_password\t0' ]] || fail plugin
     fi
 }
+# Require an explicit denial, including on recovery when preflight is skipped.
+if login "$first" "$challenge"; then fail unchecked; fi
+if [[ $first != "$second" ]] && login "$second" "$challenge"; then fail unchecked; fi
+if [[ $first != "$administrator" ]] && login "$administrator" "$challenge"; then fail unchecked; fi
 if [[ $operation == preflight ]]; then
     login "$first" "$current" || fail password
     if [[ $client == mariadb ]]; then

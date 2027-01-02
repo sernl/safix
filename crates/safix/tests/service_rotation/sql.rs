@@ -225,11 +225,6 @@ change = '''{}'''
 }
 
 fn configure_server(root: &Path, pg: bool, port: u16) {
-    let mut child = admin(root, pg, port)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
     let sql = if pg {
         r"DROP ROLE IF EXISTS blue, green, carol;
 CREATE ROLE carol LOGIN CREATEROLE PASSWORD 'authority';
@@ -246,28 +241,50 @@ GRANT SELECT ON mysql.global_priv TO 'carol'@'127.0.%';
 GRANT UPDATE ON mysql.* TO 'carol'@'127.0.%';
 "
     };
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(sql.as_bytes())
-        .unwrap();
-    assert!(child.wait().unwrap().success());
+    execute_sql(root, pg, port, sql);
 }
 
-fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
-    configure_server(root, pg, port);
+fn guide_config(pg: bool, pair: bool, port: u16) -> String {
+    let path = std::env::var_os("SAFIX_TEST_DATABASE_GUIDE").unwrap_or_else(|| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/guides/rotating-secrets.md"
+        )
+        .into()
+    });
+    let guide = std::fs::read_to_string(path).unwrap();
+    let section = guide
+        .split_once("### Rotate a database login without a script")
+        .unwrap()
+        .1;
+    let table = section
+        .split("```toml\n")
+        .nth(if pair { 2 } else { 1 })
+        .unwrap()
+        .split_once("```")
+        .unwrap()
+        .0;
+    let mut config = table.split_once("type = ").unwrap().1.to_owned();
+    config.insert_str(0, "type = ");
+    config = config
+        .replace("port = 5432", &format!("port = {port}"))
+        .replace("port = 3306", &format!("port = {port}"));
+    if pg && pair {
+        config = config
+            .replace("mariadb", "postgresql")
+            .replace("account = \"127.0.%\"\n", "");
+    } else if !pg && !pair {
+        config = config.replace("postgresql", "mariadb");
+        config.push_str("account = \"127.0.%\"\n");
+    }
+    config
+}
+
+fn database_project(pg: bool, port: u16, pair: bool) -> super::Fixture {
+    let mut config = guide_config(pg, pair, port);
     let f = project("", "initial", "");
     let path = f.repo.join("safix.toml");
     let base = std::fs::read_to_string(&path).unwrap();
-    let mut config = format!("{base}type = \"hex\"\n");
-    let client = if pg { "postgresql" } else { "mariadb" };
-    let mut database = format!(
-        "[profiles.default.TOKEN.generate.service.database]\nhost = \"127.0.0.1\"\nport = {port}\n"
-    );
-    if !pg {
-        database.push_str("account = \"127.0.%\"\n");
-    }
     if pair {
         let entries = "[profiles.default.LOGIN]\nheld_by = \"alice\"\n[profiles.default.ADMIN]\nheld_by = \"alice\"\n";
         std::fs::write(&path, format!("{base}{entries}")).unwrap();
@@ -277,19 +294,15 @@ fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
                 .expect_success("seed pair");
         }
         config.push_str(entries);
-        config.push_str("[profiles.default.TOKEN.generate.files.LOGIN]\noutput = \"login\"\n");
     }
-    config.push_str("[profiles.default.TOKEN.generate.service]\ntype = \"");
-    config.push_str(client);
-    config.push_str("\"\n");
-    if pair {
-        config.push_str("uses = [\"ADMIN\"]\n");
-        database.push_str("administrator = \"carol\"\nlogins = [\"blue\", \"green\"]\n");
-    } else {
-        database.push_str("logins = [\"blue\"]\n");
-    }
-    std::fs::write(path, config + &database).unwrap();
+    std::fs::write(path, base + &config).unwrap();
     super::commit(&f);
+    f
+}
+
+fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
+    configure_server(root, pg, port);
+    let f = database_project(pg, port, pair);
     let mut previous = token(&f, GET);
     for next in ["green", "blue"] {
         f.run(ROTATE)
@@ -319,6 +332,114 @@ fn builtin(root: &Path, pg: bool, port: u16, pair: bool) {
         }
         previous = installed;
     }
+}
+
+fn execute_sql(root: &Path, pg: bool, port: u16, sql: &str) {
+    let mut child = admin(root, pg, port)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(sql.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+fn authentication(root: &Path, port: u16, trust: bool) {
+    let method = if trust { "trust" } else { "scram-sha-256" };
+    std::fs::write(
+        root.join("db/pg_hba.conf"),
+        format!("local all all trust\nhost all all 127.0.0.1/32 {method}\n"),
+    )
+    .unwrap();
+    execute_sql(root, true, port, "SELECT pg_reload_conf();");
+    let clock = Instant::now();
+    loop {
+        let status = isolated(root, "psql")
+            .args([
+                "-X",
+                "-w",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &port.to_string(),
+                "-U",
+                "blue",
+                "-d",
+                "postgres",
+                "-c",
+                "SELECT 1",
+            ])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        if status.success() == trust {
+            return;
+        }
+        assert!(clock.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn refuse_trust(root: &Path, port: u16) {
+    configure_server(root, true, port);
+    let f = database_project(true, port, false);
+    let empty = project(&guide_config(true, false, port), "", "");
+    authentication(root, port, true);
+    empty
+        .run(ROTATE)
+        .expect_refusal("no stored password")
+        .says("\\password")
+        .says("safix set alice token")
+        .says("safix rotate alice token");
+    assert!(!empty.repo.join(super::RECORD).exists());
+    f.run(ROTATE)
+        .expect_refusal("trust before preparation")
+        .says("does not check passwords");
+    assert!(!f.repo.join(super::RECORD).exists());
+    authentication(root, port, false);
+    Api::new(false).execute(&f, ROTATE, Some(3), false, true);
+    let pending = token(&f, PENDING);
+    authentication(root, port, true);
+    f.run(ROTATE)
+        .expect_refusal("trust on resume")
+        .says("does not check passwords");
+    assert!(token(&f, GET).eq("initial") && token(&f, PENDING) == pending);
+    authentication(root, port, false);
+    f.run(ROTATE)
+        .expect_success("resume after restoring password authentication");
+    assert!(token(&f, GET).eq(&pending));
+}
+
+fn locked_role(root: &Path, port: u16) {
+    use std::io::{BufRead, BufReader};
+    configure_server(root, true, port);
+    let f = database_project(true, port, true);
+    let mut locker = admin(root, true, port)
+        .args(["-qAt"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = locker.stdin.take().unwrap();
+    writeln!(input,"SET idle_in_transaction_session_timeout=15000; BEGIN; UPDATE pg_authid SET rolname=rolname WHERE rolname='green'; SELECT 1;").unwrap();
+    let mut output = BufReader::new(locker.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "1");
+    let result = f.run(ROTATE);
+    drop(input);
+    assert!(locker.wait().unwrap().success());
+    result.expect_refusal("role lock").says("timeout");
+    let pending = token(&f, PENDING);
+    assert!(token(&f, GET).eq("initial"));
+    f.run(ROTATE).expect_success("retry unlocked");
+    assert!(token(&f, GET).eq(&pending));
+    f.run(RETIRE).expect_success("retire");
 }
 
 fn exercise(pg: bool) {
@@ -375,9 +496,13 @@ fn exercise(pg: bool) {
                 f.run(PREVIOUS).expect_refusal("old login revoked");
             }
         }
-        for pair in [false, true] {
-            builtin(&root, pg, port, pair);
-        }
+    }
+    for pair in [false, true] {
+        builtin(&root, pg, port, pair);
+    }
+    if pg {
+        refuse_trust(&root, port);
+        locked_role(&root, port);
     }
 }
 

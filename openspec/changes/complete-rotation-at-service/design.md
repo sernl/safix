@@ -47,7 +47,9 @@ Digest the type and options but not the shipped script, so that upgrading safix 
 For two logins the credential is a password and an output holding the user name in use.
 Both logins must exist already and have the same rights; safix never creates or drops a database user.
 The administrator, where one is used, may not be one of the two.
-Require a verified server certificate for any address other than loopback or a local socket.
+Require a verified server certificate for every host except `127.0.0.1` and `::1`, even for `localhost`.
+Require a rejected random password for each account before preparing a candidate and when checking the result.
+Limit statement and lock waits on the server, not just the connection attempt.
 No value may reach an argument vector, an environment variable or the server's statement log.
 Use anonymous pipe descriptors for a PostgreSQL service file and a MariaDB defaults file.
 PostgreSQL's `\password` computes a verifier in the client.

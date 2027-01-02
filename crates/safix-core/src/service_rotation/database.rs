@@ -140,14 +140,17 @@ impl Database {
                 "Restore the login pair used when preparing this credential.",
             ));
         }
+        let mut challenge = [0; 32];
+        crate::random::fill(&mut challenge)?;
         Ok(format!(
-            "{}\0{op}\0{}\0{}\0{}\0{}\0{first}\0{second}\0{}\0",
+            "{}\0{op}\0{}\0{}\0{}\0{}\0{first}\0{second}\0{}\0{}\0",
             client.name(),
             self.host,
             self.port,
             self.name.as_deref().unwrap_or("postgres"),
             self.account.as_deref().unwrap_or_default(),
-            self.administrator.as_deref().unwrap_or_default()
+            self.administrator.as_deref().unwrap_or_default(),
+            crate::base64::encode(&challenge)
         ))
     }
 }

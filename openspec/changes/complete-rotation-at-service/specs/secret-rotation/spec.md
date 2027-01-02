@@ -73,7 +73,18 @@ Only explicit retirement SHALL authorize revocation, and only verified new SHALL
 ### Requirement: Built-in services need no operator scripts
 
 Safix SHALL support existing PostgreSQL and MariaDB accounts singly or in alternating pairs, requiring certificate verification outside local connections.
+Both clients SHALL refuse accounts accepting a random wrong password before preparation and on recovery, and bound statements and lock waits in the database session.
 Experimental GitHub deploy key rotation SHALL use a token or App, compare the keys across every page and remove the old key only on retirement.
+
+#### Scenario: Passwords are not checked
+
+- **WHEN** the server accepts an unrelated password after preparation
+- **THEN** rotation refuses to promote the candidate and keeps both values
+
+#### Scenario: A role is locked
+
+- **WHEN** an administrator change waits on the role beyond the lock deadline
+- **THEN** the statement times out and rotation retains the pending credential for retry
 
 #### Scenario: The key list is unavailable
 

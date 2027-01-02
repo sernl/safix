@@ -288,6 +288,12 @@ impl<'a> Scripts<'a> {
             return Ok(word);
         }
         Err(fail(match word.expose() {
+            b"unchecked" => {
+                "This server does not check passwords for this connection. Require password authentication before retrying."
+            }
+            b"timeout" => {
+                "Database statement or lock timeout. Resolve the contention before retrying the rotation."
+            }
             b"plugin" => {
                 "MariaDB rotation requires only mysql_native_password on each login. For other or multiple methods, use service scripts."
             }
@@ -301,10 +307,10 @@ impl<'a> Scripts<'a> {
                 "The database refused the operation. Check the login's grants before retrying."
             }
             b"tls" => {
-                "Cannot verify the database server certificate. Check the server name and system CA bundle."
+                "Cannot verify the database server certificate. Check the server name and system CA bundle. Even localhost requires a certificate; only 127.0.0.1 and ::1 are exempt."
             }
             _ => {
-                "Cannot verify the database operation. Check connectivity, client tools, grants and certificate trust, then retry."
+                "Cannot verify the database operation. Check connectivity, client tools, grants and certificate trust (required even for localhost). PostgreSQL needs lc_messages = 'C' to identify rejected passwords."
             }
         }))
     }

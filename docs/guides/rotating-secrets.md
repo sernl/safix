@@ -192,11 +192,24 @@ There is no old credential to retain or fall back to.
 
 ### Rotate a database login without a script
 
-Use an existing login that connects directly with a password.
-For PostgreSQL use SCRAM and English authentication errors, not `trust` or a connection pool.
+Use an existing login or create one before declaring a generator.
+Choose a unique temporary password using letters and digits.
+In PostgreSQL use the password prompt in `psql`: `\password blue` for the role named `blue`.
+For MariaDB ask the administrator to set the initial password through a protected channel.
+SQL containing that password can appear in the server process list, logs, backups and client history.
+Treat it as exposed until the first rotation invalidates it; never reuse it.
+Store that same password with `safix set` as shown below, add the generator, then run `safix rotate`.
+
+Connect directly to the database.
+A connection pooler may cache logins, and neither clearing a PostgreSQL password with `PASSWORD NULL` nor changing a MariaDB password ends an existing session.
+For PostgreSQL require SCRAM, not `trust`.
+Set the server's `lc_messages` to `C`: the client reports a rejected login in the server language without a stable error code.
+Safix tests each account with a random wrong password and refuses a connection that accepts it.
+Allow for failed logins when configuring lockout policies and monitoring.
+Lock waits are limited to three seconds and statements to eight seconds in the client session.
 For MariaDB the only supported method is `mysql_native_password`; use a script for other methods or a combination of methods.
 Safix changes the password, not the authentication method.
-Outside `127.0.0.1` and `::1` the client must verify the server certificate and host name against the system CA bundle.
+Any host other than `127.0.0.1` or `::1`, including `localhost`, requires a server certificate that matches that name and chains to the system CA bundle.
 Only use loopback on a trusted machine.
 The examples use disposable servers.
 

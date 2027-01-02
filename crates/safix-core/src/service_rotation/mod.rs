@@ -669,6 +669,17 @@ pub(crate) fn rotate(
     journal::require_committed(ws, &companion)?;
     let current = credential::load(ws, user, name, generator)?;
     if current.is_empty() && service.create.is_none() {
+        if let Some(client) = service.client {
+            let prompt = match client {
+                crate::model::Client::Postgresql => r"Use the psql \password prompt.",
+                crate::model::Client::Mariadb => {
+                    "The temporary MariaDB password may appear in logs; never reuse it."
+                }
+            };
+            return Err(fail(format!(
+                "Create the database account or set its password once. {prompt} Before declaring the generator, store the same password with safix set {user} {name}. Add the generator, then run safix rotate {user} {name} to replace it."
+            )));
+        }
         return Err(fail(format!(
             "Seed the current service credential with safix set {user} {name} or declare generate.service.create."
         )));

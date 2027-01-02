@@ -368,6 +368,7 @@
             ]
             ++ integration.backends;
             env = integration.suiteEnv // {
+              SAFIX_TEST_DATABASE_GUIDE = "${../../docs/guides/rotating-secrets.md}";
               SAFIX_TEST_ROTATION_GUIDE = "${
                 ./checks/declaration-file/fixtures/guide-rotating-secrets/safix.toml
               }";
