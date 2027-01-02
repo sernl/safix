@@ -1377,10 +1377,14 @@ let
       option = "onepassword";
       side = "onepassword";
       optionSide = "onepassword";
-      address = spelled [
-        "vault"
-        "item"
-      ] // { replaces_passkey = "replacesPasskey"; };
+      address =
+        spelled [
+          "vault"
+          "item"
+        ]
+        // {
+          replaces_passkey = "replacesPasskey";
+        };
       scalars = spelled [ "account" ];
     };
   }

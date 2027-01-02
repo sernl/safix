@@ -416,8 +416,7 @@ impl<'a> OnePassword<'a> {
                 mapping: self
                     .declared
                     .get(id)
-                    .map(|(name, _)| name.clone())
-                    .unwrap_or_else(|| id.to_owned()),
+                    .map_or_else(|| id.to_owned(), |(name, _)| name.clone()),
                 vault: vault.to_owned(),
                 output: "Check vault access with op vault list.".into(),
             });
