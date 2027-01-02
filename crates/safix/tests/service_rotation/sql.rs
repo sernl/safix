@@ -440,16 +440,61 @@ fn interrupted(root: &Path, pg: bool, port: u16, pair: bool) {
     lost_replies(&f, &mut api);
 }
 
+#[cfg(target_os = "linux")]
+fn find(name: &str) -> std::path::PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+fn observed_rotation(f: &super::Fixture) -> Command {
+    // The outer process cannot read environ across a user namespace. Inspect
+    // exported values at each client call inside it, and original argv outside.
+    let probe = r#"set -eu
+args=("$@")
+if [[ ${args[-1]} == *'pg_settings()'* ]]; then
+    audit='inspect() {
+        local field value
+        for field in $(compgen -e); do
+            for value in "$authority" "$current" "${candidate:-}"; do
+                if [[ -n $value && ${!field} == *"$value"* ]]; then exit 99; fi
+            done
+        done
+        command "$@"
+    }
+    psql() { inspect psql "$@"; }
+    mariadb() { inspect mariadb "$@"; }
+    '
+    args[-1]="$audit${args[-1]}"
+fi
+exec "@bwrap@" "${args[@]}"
+"#;
+    let launcher = f.work.join("tmp").join("inspect-client");
+    std::fs::write(
+        &launcher,
+        format!(
+            "#!{}\n{}",
+            find("bash").display(),
+            probe.replace("@bwrap@", find("bwrap").to_str().unwrap())
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &launcher,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let mut cmd = f.command(ROTATE);
+    cmd.env("SAFIX_BWRAP", launcher);
+    cmd
+}
+
 // Hold the return from the real sandbox, after the database call finished.
 // Only the checkpoint acknowledgement travels over this separate connection.
 #[cfg(target_os = "linux")]
 fn lost_replies(f: &super::Fixture, api: &mut Api) {
-    let find = |name: &str| {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|dir| dir.join(name))
-            .find(|p| p.is_file())
-            .unwrap()
-    };
     let launcher = f.work.join("tmp").join("hold-reply");
     std::fs::write(&launcher, format!("#!{}\nset -eu\n'{}' \"$@\"\n'{}' -fsS --max-time 5 -d done http://{}/checkpoint >/dev/null\n",find("bash").display(),find("bwrap").display(),find("curl").display(),api.socket.local_addr().unwrap())).unwrap();
     std::fs::set_permissions(
@@ -546,19 +591,12 @@ fn check_processes(pid: u32, canaries: &[&str], client: &str) -> bool {
     let path = format!("/proc/{pid}");
     let name = std::fs::read_to_string(format!("{path}/comm")).unwrap();
     let mut found = name.trim() == client;
-    for field in ["cmdline", "environ"] {
-        // bubblewrap makes itself non-dumpable across namespace setup.
-        if field == "environ" && name.trim() == "bwrap" {
-            continue;
-        }
-        let bytes = std::fs::read(format!("{path}/{field}"))
-            .unwrap_or_else(|e| panic!("{} {field}: {e}", name.trim()));
-        for secret in canaries {
-            assert!(
-                !bytes.windows(secret.len()).any(|s| s == secret.as_bytes()),
-                "password in {field}"
-            );
-        }
+    let bytes = std::fs::read(format!("{path}/cmdline")).unwrap();
+    for secret in canaries {
+        assert!(
+            !bytes.windows(secret.len()).any(|s| s == secret.as_bytes()),
+            "password in arguments"
+        );
     }
     let children = std::fs::read_to_string(format!("{path}/task/{pid}/children")).unwrap();
     for child in children.split_whitespace() {
@@ -595,8 +633,11 @@ fn locked_role(root: &Path, pg: bool, port: u16) {
     let mut line = String::new();
     output.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "1");
-    let rotation = f
-        .command(ROTATE)
+    #[cfg(target_os = "linux")]
+    let mut command = observed_rotation(&f);
+    #[cfg(not(target_os = "linux"))]
+    let mut command = f.command(ROTATE);
+    let rotation = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
