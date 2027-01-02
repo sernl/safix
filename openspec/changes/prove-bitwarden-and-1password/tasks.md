@@ -9,6 +9,6 @@
 ## 2. Evidence
 
 - [x] 2.1 Use the shared store cases and test missing credentials, foreign items and failure cleanup offline.
-- [ ] 2.2 Confirm the complete Vaultwarden walk, including the concurrent FIDO edit.
+- [x] 2.2 Confirm the complete Vaultwarden walk, including the concurrent FIDO edit.
 - [x] 2.3 Document account setup and the owner approval gate.
 - [ ] 2.4 Record real service results, request count and manual desktop and Connect observations before promotion.
