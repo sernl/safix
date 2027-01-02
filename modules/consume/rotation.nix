@@ -166,9 +166,11 @@ in
         systemd.user = {
           services.safix-rotate = {
             inherit description;
-            environment = rotation.environment // lib.optionalAttrs (rotation.environment ? PATH) {
-              PATH = lib.mkForce rotation.environment.PATH;
-            };
+            environment =
+              rotation.environment
+              // lib.optionalAttrs (rotation.environment ? PATH) {
+                PATH = lib.mkForce rotation.environment.PATH;
+              };
             unitConfig.ConditionUser = rotation.account;
             serviceConfig = service;
           };

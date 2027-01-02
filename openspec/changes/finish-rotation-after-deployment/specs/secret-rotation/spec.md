@@ -75,7 +75,6 @@ Safix SHALL wait from the last confirmation and commit the machine names, contin
 - **THEN** safix names the machine and reason without calling the retirement script
 - **AND** a later repair requires fresh confirmation and a new waiting period
 
-
 #### Scenario: A machine rolls back
 
 - **WHEN** one machine returns to an earlier generation after confirming

@@ -34,6 +34,7 @@ standalone_schedule() {
 }
 
 if [[ $platform == debian || $platform == fedora ]]; then standalone_schedule; fi
+if [[ $platform == debian || $platform == alpine ]]; then source "$source_dir/rotation-faults.sh"; fi
 if [[ $platform == debian || $platform == nixos ]]; then
     cp "$record" "$work/pre-boot"
     reboot_guest

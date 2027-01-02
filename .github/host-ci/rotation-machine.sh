@@ -194,9 +194,7 @@ rotate
 verify
 case $platform in
     alpine | debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
-esac
-case $platform in
-    alpine | debian | macos) source "$source_dir/rotation-faults.sh" ;;
+    macos) source "$source_dir/rotation-faults.sh" ;;
 esac
 age_confirmation
 rotate

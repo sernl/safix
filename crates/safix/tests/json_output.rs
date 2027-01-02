@@ -222,6 +222,10 @@ const COMMITTED: [(&str, &[u8]); 14] = [
         "rotate-due",
         include_bytes!("../../../schema/rotate-due.schema.json"),
     ),
+    (
+        "rotate-retire",
+        include_bytes!("../../../schema/rotate-retire.schema.json"),
+    ),
     ("sync", include_bytes!("../../../schema/sync.schema.json")),
 ];
 
