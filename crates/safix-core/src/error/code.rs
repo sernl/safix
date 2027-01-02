@@ -160,6 +160,7 @@ refusal_codes! {
     AlreadyDeclared => "safix::already_declared",
     ScaffoldExists => "safix::scaffold_exists",
     HostWithoutHook => "safix::host_without_hook",
+    InvalidNotification => "safix::invalid_notification",
     Unparsable => "safix::unparsable",
     ScaffoldDeclined => "safix::scaffold_declined",
     PolicyEvalAfterScaffold => "safix::policy_eval_after_scaffold",

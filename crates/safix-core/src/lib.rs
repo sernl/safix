@@ -121,6 +121,7 @@ pub mod merge;
 pub mod migrate;
 pub mod model;
 pub mod nix;
+pub mod notify;
 pub mod offer;
 pub mod onepassword;
 mod openssh_key;

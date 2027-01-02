@@ -110,6 +110,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::service_rotation` | The service, its saved credentials or the checkout cannot safely advance | Follow the message and retry in the same checkout; never discard a pending rotation |
+| `safix::invalid_notification` | The notification command is not a valid argument vector | Give a JSON array of strings starting with an absolute executable path, without NUL bytes |
 | `safix::no_generator` | The entry has no generator, so there is nothing to run, or it was granted to this person and its owner's generator mints it | Declare one on the entry, or set the value by hand with `safix set <user> <name>`; for a granted entry, run the `safix generate <owner> <name>` the message names |
 | `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
