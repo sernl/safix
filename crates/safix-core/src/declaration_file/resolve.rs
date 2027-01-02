@@ -1150,8 +1150,9 @@ impl Resolved<'_> {
             }
         });
         let rotation = entry.rotation.as_ref().and_then(|policy| {
-            let every = registry.rotation.get(policy)?;
-            Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
+            let mut resolved = json!(registry.rotation.get(policy)?);
+            resolved["policy"] = json!(policy);
+            Some(resolved)
         });
         let vault = registry.fleet.vault.is_some();
         let file = entry_file(&registry.audience_file(&audience), entry, name);
@@ -1183,6 +1184,9 @@ impl Resolved<'_> {
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
         if let Some(fields) = placement.as_object_mut() {
+            if let Some(date) = &entry.expires {
+                fields.insert("expires".to_owned(), json!(date));
+            }
             if !entry.recoverable_by.is_empty() {
                 fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
             }
@@ -1315,18 +1319,7 @@ impl Resolved<'_> {
 
     /// `policy -> { everySeconds }`.
     pub(crate) fn rotation(&self) -> Value {
-        Value::Object(
-            self.registry
-                .rotation
-                .iter()
-                .map(|(policy, every)| {
-                    (
-                        policy.clone(),
-                        json!({ "everySeconds": interval_seconds(every) }),
-                    )
-                })
-                .collect(),
-        )
+        json!(self.registry.rotation)
     }
 }
 

@@ -7,6 +7,7 @@ recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 
 [rotation.quarterly]
 every = "90d"
+warn = "7d"
 
 [rotation.weekly]
 every = "1w"
@@ -17,4 +18,4 @@ every = "12h"
 [profiles.default]
 DB_PASSWORD = { rotation = "quarterly" }
 SESSION_KEY = { rotation = "weekly", format = "age" }
-STATIC = { }
+STATIC = { expires = "2028-02-29" }

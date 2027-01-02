@@ -64,6 +64,11 @@ let
   # of a policy and not the whole of one: a later axis lands here without every
   # entry that names the policy moving.
   rotationPolicy = lib.types.submodule {
+    options.warn = lib.mkOption {
+      type = lib.types.nullOr rotationInterval;
+      default = null;
+      description = "Warn this long before a rotation is due, for example `7d`.";
+    };
     options.every = lib.mkOption {
       type = rotationInterval;
       example = "90d";
@@ -689,6 +694,11 @@ let
           minted a fresh random string for a credential some server already knows
           would produce a value that opens nothing.
         '';
+      };
+      expires = lib.mkOption {
+        type = lib.types.nullOr (lib.types.addCheck lib.types.str (import ./resolve.nix { inherit lib; }).validDate);
+        default = null;
+        description = "Date an externally issued value expires, YYYY-MM-DD at midnight UTC.";
       };
       rotation = lib.mkOption {
         type = lib.types.nullOr lib.types.str;

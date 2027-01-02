@@ -178,6 +178,7 @@ pub(crate) struct Declaration {
     pub(crate) format: Option<String>,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
+    pub(crate) expires: Option<String>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -226,7 +227,7 @@ pub struct DeclarationFile {
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
-    pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) rotation: BTreeMap<String, crate::model::Interval>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
     pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, Profile>,
@@ -736,27 +737,31 @@ impl Reader<'_> {
         Ok(storage)
     }
 
-    fn rotation(&self, item: &Item) -> Result<BTreeMap<String, String>> {
+    fn rotation(&self, item: &Item) -> Result<BTreeMap<String, crate::model::Interval>> {
         let table = self.table(item, "[rotation]")?;
         let mut rotation = BTreeMap::new();
         for (policy, item) in table.iter() {
             let at = format!("[rotation.{policy}]");
             let fields = self.table(item, &at)?;
             let mut every = None;
+            let mut warn = None;
             for (key, item) in fields.iter() {
                 match key {
                     "every" => every = Some(self.string(item, &at, key)?),
+                    "warn" => warn = Some(self.string(item, &at, key)?),
                     other => return Err(self.unknown(&at, other)),
                 }
             }
             let every = every.ok_or_else(|| self.invalid(&at, "`every` is missing"))?;
-            if super::resolve::interval_seconds(&every).is_none() {
-                return Err(self.invalid(
-                    &at,
-                    "`every` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w",
-                ));
-            }
-            rotation.insert(policy.to_owned(), every);
+            let seconds = |key: &str, value: &str| {
+                super::resolve::interval_seconds(value)
+                    .and_then(|seconds| u64::try_from(seconds).ok())
+                    .ok_or_else(|| self.invalid(&at, format!("`{key}` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w")))
+            };
+            rotation.insert(policy.to_owned(), crate::model::Interval {
+                every_seconds: seconds("every", &every)?,
+                warn_seconds: warn.as_deref().map(|s| seconds("warn", s)).transpose()?,
+            });
         }
         Ok(rotation)
     }
@@ -979,6 +984,13 @@ impl Reader<'_> {
             "shared" => declaration.shared = Some(self.flag(item, at, key)?),
             "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
+            "expires" => {
+                let date = self.string(item, at, key)?;
+                if crate::stamps::expiration(&date).is_none() {
+                    return Err(self.invalid(at, "`expires` needs a calendar date: YYYY-MM-DD"));
+                }
+                declaration.expires = Some(date);
+            }
             "mode" => declaration.mode = Some(self.string(item, at, key)?),
             "path" => declaration.path = Some(self.string(item, at, key)?),
             "owner" => declaration.owner = Some(self.string(item, at, key)?),

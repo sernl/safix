@@ -2732,6 +2732,7 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
+            expires: None,
             needed_for: safix_core::install::Phase::Services,
             accept_unencrypted_boot: false,
             delivery: safix_core::install::Delivery::Link,

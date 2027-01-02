@@ -748,12 +748,17 @@ let
         inherit file;
         table = at;
         attrs = table file at value;
-        known = [ "every" ];
+        known = [
+          "every"
+          "warn"
+        ];
       };
       every = if r ? every then string file at "every" r.every else invalid file at "`every` is missing";
     in
-    if validInterval every then
-      every
+    if r ? warn && !validInterval r.warn then
+      invalid file at "`warn` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w"
+    else if validInterval every then
+      r
     else
       invalid file at
         "`every` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w";
@@ -1141,6 +1146,7 @@ let
     "format"
     "sops_key"
     "rotation"
+    "expires"
     "mode"
     "path"
     "owner"
@@ -1255,6 +1261,14 @@ let
         shared = bool "shared";
         sopsKey = str "sops_key";
         rotation = str "rotation";
+        expires =
+          let
+            date = str "expires";
+          in
+          if date == null || resolve.validDate date then
+            date
+          else
+            invalid file at "`expires` needs a calendar date: YYYY-MM-DD";
         mode = str "mode";
         path = str "path";
         owner = str "owner";
@@ -1722,6 +1736,7 @@ let
     "format"
     "sopsKey"
     "rotation"
+    "expires"
     "mode"
     "path"
     "owner"
@@ -2065,6 +2080,7 @@ let
                   inherit (d)
                     sopsKey
                     rotation
+                    expires
                     mode
                     path
                     owner
@@ -2281,6 +2297,7 @@ let
       inherit (storing)
         sopsKey
         rotation
+        expires
         mode
         owner
         group
@@ -2419,7 +2436,7 @@ let
         // lib.optionalAttrs (judged.storage ? generator_records) {
           generatorRecords = judged.storage.generator_records;
         };
-      rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
+      inherit (judged) rotation;
       contract = contractOf judged;
       inherit (judged.project) requireReason;
       inherit (judged) stores;

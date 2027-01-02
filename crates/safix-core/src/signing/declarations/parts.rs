@@ -215,13 +215,17 @@ impl Selection {
                 for field in ["rotation", "fallback", "generator"] {
                     let path = key(field, user, name);
                     let value = &entry[field];
+                    let expiry = (field == "rotation").then(|| entry.get("expires")).flatten();
                     if !self.includes(&path)
-                        || value.is_null()
+                        || (value.is_null() && expiry.is_none())
                         || value.as_array().is_some_and(Vec::is_empty)
                     {
                         continue;
                     }
                     let mut value = value.clone();
+                    if let Some(date) = expiry {
+                        value["expires"] = date.clone();
+                    }
                     if field == "generator" {
                         value
                             .as_object_mut()

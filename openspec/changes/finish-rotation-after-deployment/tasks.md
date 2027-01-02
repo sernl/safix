@@ -3,7 +3,7 @@
 ## 1. Establish the retirement rule
 
 - [x] 1.1 Extend the service model for late confirmations, unreachable machines, rollback and interrupted retirement, with faulty variants.
-- [ ] 1.2 Check safety and progress with TLC.
+- [x] 1.2 Check safety and progress with TLC.
 
 ## 2. Report deadlines and schedule work
 

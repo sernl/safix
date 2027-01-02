@@ -414,6 +414,9 @@ pub struct Rotation {
     /// That policy's interval, in seconds.
     #[serde(rename = "everySeconds")]
     pub every_seconds: u64,
+    /// Lead time for a non-failing warning.
+    #[serde(rename = "warnSeconds")]
+    pub warn_seconds: Option<u64>,
 }
 
 /// `policy -> its interval`, as `flake.safix.lib.rotation` projects it.
@@ -427,12 +430,15 @@ pub struct Rotation {
 pub struct RotationPolicies(pub BTreeMap<String, Interval>);
 
 /// One declared policy's interval, in the unit the runtime reads.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interval {
     /// How long a value this policy governs may live, in seconds.
     #[serde(rename = "everySeconds")]
     pub every_seconds: u64,
+    /// Lead time for a non-failing warning.
+    #[serde(rename = "warnSeconds", skip_serializing_if = "Option::is_none")]
+    pub warn_seconds: Option<u64>,
 }
 
 impl RotationPolicies {
@@ -608,6 +614,8 @@ pub struct Placement {
     /// the runtime derives nothing from them but the arithmetic in
     /// [`crate::stamps::Deadline::of`].
     pub rotation: Option<Rotation>,
+    /// An external issuer's last usable boundary, at midnight UTC.
+    pub expires: Option<String>,
 }
 
 impl Placement {

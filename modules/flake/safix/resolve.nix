@@ -262,6 +262,25 @@ let
   # The shape is the type's — `types.rotationInterval` admits exactly
   # `[1-9][0-9]*[hdw]` — so the match below cannot fail on a value that reached
   # here through the option system.
+  validDate =
+    date:
+    let
+      parts = builtins.match "([0-9]{4})-([0-9]{2})-([0-9]{2})" date;
+      number = i: lib.toIntBase10 (builtins.elemAt parts i);
+      year = number 0;
+      month = number 1;
+      day = number 2;
+      leap = lib.mod year 4 == 0 && (lib.mod year 100 != 0 || lib.mod year 400 == 0);
+      limit =
+        if month == 2 then
+          (if leap then 29 else 28)
+        else if builtins.elem month [ 4 6 9 11 ] then
+          30
+        else
+          31;
+    in
+    parts != null && year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= limit;
+
   rotationSeconds =
     every:
     let
@@ -273,6 +292,13 @@ let
       };
     in
     lib.toInt (builtins.elemAt parts 0) * scale.${builtins.elemAt parts 1};
+
+  intervalOf =
+    declared:
+    { everySeconds = rotationSeconds declared.every; }
+    // lib.optionalAttrs ((declared.warn or null) != null) {
+      warnSeconds = rotationSeconds declared.warn;
+    };
 
   # What one entry's placement carries about its deadline, or `null` when the
   # entry names no policy.
@@ -291,10 +317,7 @@ let
     if declared == null then
       null
     else
-      {
-        policy = named;
-        everySeconds = rotationSeconds declared.every;
-      };
+      intervalOf declared // { policy = named; };
 
   # Characters that end a YAML comment without ending the line policy.nix
   # marks, or that no YAML document may hold: the reader sops uses breaks a line
@@ -1276,6 +1299,7 @@ let
                 runtimeInputs = typed.runtimeInputsOf "x509_identity";
               };
         }
+        // lib.optionalAttrs ((entry.expires or null) != null) { inherit (entry) expires; }
         // lib.optionalAttrs ((entry.fallback or [ ]) != [ ]) {
           # The words as declared; `default.nix` replaces each with the
           # mapping it reads through, which no function here can see.
@@ -3729,6 +3753,8 @@ in
     recipientsOf
     recoveryAnchorOf
     rotationSeconds
+    validDate
+    intervalOf
     custodyOf
     selectFor
     materializeFor

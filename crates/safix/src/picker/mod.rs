@@ -1041,6 +1041,7 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
+            expires: None,
             needed_for: safix_core::install::Phase::Services,
             accept_unencrypted_boot: false,
             delivery: safix_core::install::Delivery::Link,
@@ -1115,6 +1116,7 @@ mod tests {
         governed.rotation = Some(Rotation {
             policy: "hourly".to_owned(),
             every_seconds: 3_600,
+            warn_seconds: None,
         });
         let stamps = Some(Stamps {
             created: 1_000,
