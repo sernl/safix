@@ -17,6 +17,16 @@ echo "${0##*/} ${1:-} ${2:-}" >> "$HOME/calls"
 case ${0##*/} in
   bitwarden|onepassword_path)
     printf 'STORE\t%s\tchange\tlinux\tpass\n' "$SERVICE"
+    if [[ ${TEST_STATUS:-0} == 1 ]]; then
+      printf 'safix::onepassword_command_failed
+STORE	%s	create	linux	FAIL
+' "$SERVICE"
+      printf 'safix::do-not-log
+STORE	%s	aborted	linux	FAIL
+' "$SERVICE"
+      printf 'STORE	%s	passkey	linux	FAIL	private-detail
+' "$SERVICE"
+    fi
     echo 'do-not-log'
     printf '[{"id":"mine","name":"%s-backup","title":"%s-backup"}]' "$SAFIX_TEST_MANAGER_RUN" "$SAFIX_TEST_MANAGER_RUN" > "$HOME/items"
     exit "${TEST_STATUS:-0}" ;;
@@ -71,6 +81,9 @@ for SERVICE in bitwarden 1password; do
   if grep -q 'do-not-log' "$root/result"; then exit 1; fi
   grep -Fxq '[]' "$root/items"
   if TEST_STATUS=1 run > "$root/result" 2>&1; then exit 1; fi
+  grep -Fxq 'create FAIL safix::onepassword_command_failed' "$root/result"
+  grep -Fxq 'aborted FAIL' "$root/result"
+  if grep -Eq 'do-not-log|private-detail' "$root/result"; then exit 1; fi
   grep -Fxq '[]' "$root/items"
 done
 SERVICE=bitwarden bash "$script" discard
