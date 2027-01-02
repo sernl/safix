@@ -125,7 +125,8 @@ EOF
 [profiles.default.BROKEN]
 held_by = "alice"
 rotation = "daily"
-generate.script = 'exit 42'
+generate.script = 'touch "$out/broken"; exit 42'
+generate.runtime_inputs = ["coreutils"]
 EOF
         git commit -qam 'Include an independent failing generator'
         if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
