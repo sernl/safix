@@ -904,7 +904,11 @@ pub fn execute(
     }
     if matches!(
         action,
-        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
+        Action::Boot
+            | Action::Update { .. }
+            | Action::Receive
+            | Action::ReceiveProtected
+            | Action::Rollback
     ) {
         host.attempt("pending")?;
         let result = host.apply(&config, action);

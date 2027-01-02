@@ -164,12 +164,16 @@ impl Config {
 
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
+        self.read_index(false)
+    }
+
+    fn read_index(&self, booting: bool) -> Result<Index> {
         let path = self.root.join("index.json");
         match fs::read(&path) {
             Ok(bytes) => {
                 let mut index = Index::decode(&bytes)?;
                 if index.current.is_some() {
-                    index.installation = self.receipt(&bytes);
+                    index.installation = self.receipt(&bytes, booting);
                 }
                 Ok(index)
             }
@@ -439,7 +443,12 @@ impl Host<'_> {
     }
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let mut index = self.index()?;
+        let booting = matches!(action, Action::Boot);
+        let mut index = self.read_index(booting)?;
+        if booting {
+            unlink(&self.root.join("installation.json"))?;
+            sync(&self.root)?;
+        }
         let live = index
             .current
             .map(|slot| Bundle::open(&self.slot(slot)))
@@ -477,6 +486,13 @@ impl Host<'_> {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
                     let mut record =
                         super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+                    for action in record
+                        .actions
+                        .iter_mut()
+                        .chain(record.evidence.values_mut().flat_map(|e| &mut e.actions))
+                    {
+                        action.result = "pending".into();
+                    }
                     record.mark_published(self.user);
                     self.save_receipt(&record)?;
                 }
