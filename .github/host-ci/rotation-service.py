@@ -12,6 +12,9 @@ class Issuer(http.server.BaseHTTPRequestHandler):
             active.add(new)
             events.write("change\n")
         if self.path == "/retire" and active == {old, new}:
+            if pathlib.Path("block-retirement").exists():
+                self.send_error(503)
+                return
             active.remove(old)
             events.write("retire\n")
         states = {(True, True): b"both", (True, False): b"old", (False, True): b"new"}

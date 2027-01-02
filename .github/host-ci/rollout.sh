@@ -22,6 +22,8 @@ recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [rotation.daily]
 every = "1d"
 warn = "1h"
+[profiles.default]
+SIBLING = { type = "hex", generate = true, held_by = "alice", shared_with = ["db", "web"], rotation = "daily" }
 [profiles.default.TOKEN]
 type = "hex"
 held_by = "alice"
@@ -55,6 +57,7 @@ safix fix --yes
 git add -A
 git commit -qm policy --allow-empty
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
+safix generate --yes alice sibling
 safix deploy --all
 safix get alice token | (cd "$work" && exec python3 "$source_dir/rotation-service.py") &
 issuer=$!
@@ -84,6 +87,7 @@ hooks >>safix.toml
 stamp=$(git ls-files ':(glob)**/token.stamps')
 record=${stamp%.stamps}.safix-rotation
 printf 'v1 created=1 updated=1\n' >"$stamp"
+git rm -- ':(glob)**/sibling.stamps'
 git commit -qam 'Make the credential due'
 git init --bare -q "$work/upstream"
 git remote add origin "$work/upstream"
@@ -138,6 +142,11 @@ jq -e '.confirmation.since == null' "$record"
 rotate
 verify
 age_confirmation
+# Fail after committing authorization and before revocation.
+touch "$work/block-retirement"
+refuse_step token
+jq -e '.phase == "retiring"' "$record"
+rm "$work/block-retirement"
 confirmed=$(jq -r .confirmation.since "$record")
 { printf 'Host db\n    Port 1\n'; cat "$work/base"; } >"$work/config"
 refuse_step db

@@ -33,8 +33,11 @@ cat > /home/alice/outcome
 exit 1
 EOF
 chmod 700 ../notify
+safix host setup alice --user --generate-key --yes --rotate "$PWD"
+safix host status --user
+safix host remove --user --yes
 echo '0 0 * * * true' | crontab -
-safix host setup alice --user --generate-key --yes --rotate "$PWD" --notify '["/home/alice/notify"]'
+safix host setup alice --user --yes --rotate "$PWD" --notify '["/home/alice/notify"]'
 safix host status --user
 crontab -l >../before
 grep -F '17 3 * * * ' ../before
