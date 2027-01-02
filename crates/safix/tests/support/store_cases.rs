@@ -97,7 +97,14 @@ impl Cases<'_> {
     }
 
     fn row(&self, case: &str, result: &str) {
-        println!("\nSTORE\t{}\t{case}\t{}-{}\t{result}", self.target, std::env::consts::ARCH, std::env::consts::OS);
+        let provider = self.env.iter().find(|(key, _)| key == "SAFIX_TEST_PROVIDER");
+        let prefix = provider.map_or_else(String::new, |(_, name)| format!("{name}/"));
+        println!(
+            "\nSTORE\t{}\t{prefix}{case}\t{}-{}\t{result}",
+            self.target,
+            std::env::consts::ARCH,
+            std::env::consts::OS,
+        );
     }
 
     fn check(&self, case: &str, test: impl FnOnce()) -> bool {
@@ -126,7 +133,8 @@ impl Cases<'_> {
         ok &= self.check(&format!("{mode}/unchanged"), || {
             let before = self.fixture.head();
             self.sync("unchanged");
-            assert!(self.fixture.head() == before && !self.fixture.scratch("boundary").exists() || self.target == "ejson" && self.fixture.head() == before);
+            assert!(self.fixture.head() == before);
+            assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
         });
         ok &= self.check(&format!("{mode}/change"), || {
             if pull { (self.other)(OTHER); } else { self.set(OTHER); }
@@ -183,7 +191,13 @@ impl Cases<'_> {
             for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
                 ok &= self.check(name, || {
                     let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
-                    let encrypted = pipe(harness::confined("sops").args(["encrypt", "--age", &self.fixture.alice, "--input-type", "yaml", "--output-type", "yaml"]), yaml.as_bytes());
+                    let encrypted = pipe(
+                        harness::confined("sops").args([
+                            "--config", "/dev/null", "encrypt", "--age", &self.fixture.alice,
+                            "--input-type", "yaml", "--output-type", "yaml", "/dev/stdin",
+                        ]),
+                        yaml.as_bytes(),
+                    );
                     assert!(encrypted.status.success());
                     fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
                     let run = self.run("sync", "");

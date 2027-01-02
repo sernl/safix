@@ -3,10 +3,12 @@
 # nor accounts are inputs of this derivation or of the exported closure.
 integration.overrideAttrs {
   doCheck = false;
-  buildPhaseCargoCommand = ''
-    cargoWithProfile test --locked -p safix --test bitwarden --test onepassword_path --no-run --message-format json >artifacts.json
+  buildPhase = ''
+    runHook preBuild
+    cargo test --locked -p safix --test bitwarden --test onepassword_path --no-run --message-format json >artifacts.json
+    runHook postBuild
   '';
-  installPhaseCommand = ''
+  installPhase = ''
     mkdir -p "$out/bin"
     jq -r 'select(.reason == "compiler-artifact" and .executable != null)
             | select(.target.name | IN("bitwarden", "onepassword_path", "safix", "safix-test-shim", "safix-nix-stub"))

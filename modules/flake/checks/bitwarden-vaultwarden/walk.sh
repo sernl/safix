@@ -1,7 +1,6 @@
 # Drives the real `bw` client against a Vaultwarden server through
 # `safix sync bitwarden`, from a repository that declares in safix.toml.
-# Every value is a fixture; the master password is a file only this account
-# reads, and it reaches `bw` through --passwordenv and safix through the pty.
+# The client home and the master's input file live only on guest tmpfs.
 set -euo pipefail
 
 server="$1"
@@ -9,7 +8,8 @@ server="$1"
 export NODE_EXTRA_CA_CERTS="$2"
 export SSL_CERT_FILE="$2"
 email=alice@example.org
-work="$(mktemp -d)"
+work="$(mktemp -d /dev/shm/safix-XXXXXXXX)"
+export BITWARDENCLI_APPDATA_DIR="$work/client"
 trap 'rm -rf "$work"' EXIT
 password_file="$work/master"
 printf 'correct horse battery staple vw\n' > "$password_file"
@@ -23,8 +23,7 @@ fail() {
 # ── the account, the client and the session ──
 register "$server" "$email" "$password_file"
 bw --nointeraction config server "$server" > /dev/null
-BW_PASSWORD="$(cat "$password_file")" bw --nointeraction --raw login "$email" --passwordenv BW_PASSWORD > "$work/session"
-BW_SESSION="$(cat "$work/session")"
+BW_SESSION="$(bw --nointeraction --raw login "$email" --passwordfile "$password_file")"
 export BW_SESSION
 
 # An item the pulling mapping reads, made by the client rather than by safix.
@@ -89,15 +88,14 @@ typed_when_asked() {
 }
 # By its path: the shell `script` starts may set a PATH of its own.
 typed_when_asked | script -qefc "$(command -v safix) sync bitwarden" /dev/null > "$work/first.out" 2>&1 \
-  || { cat "$work/first.out" >&2; fail "the first sync failed"; }
-cat "$work/first.out"
+  || fail "the first sync failed"
 if grep -q canary "$work/first.out"; then fail "a value reached the screen"; fi
 if grep -q 'correct horse' "$work/first.out"; then fail "the master password reached the screen"; fi
 [ "$(bw --nointeraction status | jq -r .status)" = locked ] || fail "the run left the client it unlocked unlocked"
 [ "$(safix get alice pulled)" = vw-pulled-canary ] || fail "the pull did not bring the item's password into safix"
 
 # ── what the server holds, read back through a session of the test's own ──
-BW_SESSION="$(BW_PASSWORD="$(cat "$password_file")" bw --nointeraction --raw unlock --passwordenv BW_PASSWORD)"
+BW_SESSION="$(bw --nointeraction --raw unlock --passwordfile "$password_file")"
 export BW_SESSION
 bw --nointeraction sync > /dev/null
 token_id="$(bw --nointeraction list items --search token | jq -r '[.[] | select(.name == "token")] | if length == 1 then .[0].id else error("not one item") end')"
@@ -123,4 +121,8 @@ after="$(bw --nointeraction get item "$token_id" | jq -r .revisionDate)"
 [ "$before" = "$after" ] || fail "a converged run rewrote the item"
 [ "$(bw --nointeraction list items --search token | jq '[.[] | select(.name == "token")] | length')" = 1 ] \
   || fail "a run created a second item"
+
+SAFIX_BW=$(command -v bw)
+export SAFIX_BW SAFIX_TEST_MANAGER_RUN=safix-vaultwarden
+bitwarden --ignored --exact live_store_contract --nocapture
 echo "vaultwarden walk: every claim held"
