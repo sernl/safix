@@ -1,6 +1,6 @@
 //! A 1Password command whose behaviour is asserted rather than assumed.
 //!
-//! # Why this one is stubbed, and why it can never be anything else
+//! # What an offline check can establish
 //!
 //! The reason `clan-stub.rs` gives applies here: the service is a boundary safix
 //! delegates across, so what is under test is the delegation — that the value and
@@ -9,20 +9,9 @@
 //! vault, that a refusal reaches the operator in the program's own words, and
 //! that an edit preserves the members of an item that no declaration names.
 //!
-//! And one more reason `clan-stub.rs` does not have: no check of this repository
-//! may drive a real `op`, permanently. `_1password-cli` at this flake's pin is
-//! unfree, so naming it from a check, a package or a devshell fails evaluation
-//! for every consumer who has not allowed unfree packages; there is no
-//! self-hostable 1Password server to point a sandboxed node at; and every
-//! authentication path needs the network, which no `nix build` and no hermetic VM
-//! node has. Each ground alone is sufficient and none of them expires — so this
-//! file is not a convenience standing in until a real check exists. It is the
-//! only `op` this suite will ever have.
-//!
-//! What a stub cannot establish is that the arguments and the payload mean to
-//! `op` what safix thinks they mean. `crates/safix-core/src/onepassword.rs`'s
-//! header records which facts are documented rather than measured, and names
-//! what a contributor holding a licensed program should re-measure.
+//! The client is unfree and authenticated operations require a network.
+//! Only a separately approved service job can check these payloads against
+//! the real API. See CONTRIBUTING.md for the account and vault constraints.
 //!
 //! # The contract this stands in for
 //!

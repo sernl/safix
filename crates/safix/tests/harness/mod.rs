@@ -169,11 +169,7 @@ pub fn pass_stub() -> &'static str {
     .as_str()
 }
 
-/// The 1Password command the onepassword tests delegate across.
-///
-/// The only `op` this suite will ever have: no check of this repository may run
-/// the real program, permanently, for the three grounds
-/// `tests/support/op-stub.rs`'s header states.
+/// The recording client for offline 1Password tests.
 pub fn op_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_OP_STUB", env!("CARGO_BIN_EXE_safix-op-stub")))

@@ -79,8 +79,7 @@ use crate::sync::Outcome;
 ///
 /// The seam [`crate::enroll::custody`] establishes for every program safix
 /// shells to, resolved through that module's own rule rather than a second copy
-/// of it. It is the only way a check reaches this transport at all, because the
-/// real program is one no check may run.
+/// of it. Offline checks point at the recording client.
 pub const OP_OVERRIDE: &str = "SAFIX_OP";
 
 /// The custom field a `two-way` mapping records its last agreement in.

@@ -16,6 +16,8 @@ It does not cover the Rust API.
 - Experimental 1Password sync now refuses edits to unmarked Logins unless the mapping accepts possible passkey loss.
   Earlier help incorrectly promised that a JSON edit preserved passkeys.
   Prefer a dedicated item without a passkey.
+- Both experimental targets now refuse a blank password before sending it to the client.
+  Restore a nonempty value on the authoritative side and audit before syncing again.
 - Bitwarden and 1Password check the client's revision before an edit and read back writes.
   If a write cannot be confirmed, audit the store before retrying.
 - 1Password looks up existing items by ID, reuses one listing per vault and stops sending requests when the service reports a limit.

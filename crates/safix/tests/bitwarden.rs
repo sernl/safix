@@ -1,17 +1,9 @@
-//! `safix sync bitwarden` and `safix audit bitwarden`, driven against a
-//! stand-in client and the real everything else.
+//! Ordinary tests use the recording client with real sops, age and git.
+//! The ignored service contract runs only on disposable test vaults.
 //!
-//! sops, age and git are real here as everywhere in this suite; the vault's
-//! client is the stand-in `tests/support/bw-stub.rs` models. No test here runs the
-//! real `bw`, which reaches a session only through a server. The check that does
-//! is `safix-bitwarden-vaultwarden`, against a Vaultwarden server on virtual
-//! machines; what it asks is in `modules/flake/checks/bitwarden-vaultwarden.nix`.
-//!
-//! `harness::refuse_a_real_vault` is the structural guard, and it is why every
-//! run below goes through [`Fixture::bitwarden_env`]: a run whose override does
-//! not name the stand-in, whose client data directory is outside the fixture's
-//! own scratch, or whose declaration names a server that could be somebody's
-//! vault, fails before a process is spawned. A machine that develops this suite
+//! For offline cases, `harness::refuse_a_real_vault` checks the override, client
+//! data directory and declared server before any process starts.
+//! A machine that develops this suite
 //! plausibly holds a `bw` an operator left unlocked, and there is no undo for a
 //! value written into a person's own vault.
 //!
