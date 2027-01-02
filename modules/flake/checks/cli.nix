@@ -2194,6 +2194,23 @@
         # Linux only: the Secret Service is a freedesktop.org session service.
         checks.safix-secret-service-cli = integration.runOneWith [
           pkgs.libsecret
+          (pkgs.runCommandCC "secret-service-seed" {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.libsecret ];
+          } ''
+            mkdir -p "$out/bin"
+            $CC -x c -o "$out/bin/seed-large-item" - $(pkg-config --cflags --libs libsecret-1) <<'EOF'
+            #include <libsecret/secret.h>
+            #include <stdio.h>
+            int main(void) {
+              char bytes[8194] = {0};
+              if (fread(bytes, 1, sizeof bytes, stdin) != sizeof bytes - 1) return 1;
+              GHashTable *attrs = g_hash_table_new(g_str_hash, g_str_equal);
+              g_hash_table_insert(attrs, "account", "boundary");
+              return !secret_password_storev_sync(NULL, attrs, NULL, "boundary", bytes, NULL, NULL);
+            }
+            EOF
+          '')
           pkgs.gnome-keyring
           integration.keepassxc
           pkgs.dbus

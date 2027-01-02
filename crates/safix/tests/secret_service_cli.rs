@@ -271,6 +271,23 @@ impl Keyring {
         child.wait_with_output().unwrap()
     }
 
+    fn size_boundary(&self) {
+        let attributes = ["account", "boundary"];
+        let fits = vec![b'a'; 8192];
+        self.store("boundary", &attributes, &fits);
+        assert!(self.lookup(&attributes) == fits);
+        let too_long = vec![b'b'; 8193];
+        self.store("boundary", &attributes, &too_long);
+        assert!(self.lookup(&attributes) == vec![b'b'; 8192]);
+        // Bypass secret-tool's input buffer, not the provider or the read path.
+        let out = cases::pipe(
+            harness::confined("seed-large-item").env("DBUS_SESSION_BUS_ADDRESS", self.address()),
+            &too_long,
+        );
+        assert!(out.status.success());
+        assert!(self.lookup(&attributes) == too_long);
+    }
+
     fn store(&self, label: &str, attributes: &[&str], value: &[u8]) {
         let mut arguments = vec!["store".to_owned(), format!("--label={label}")];
         arguments.extend(attributes.iter().map(|word| (*word).to_owned()));
@@ -585,6 +602,9 @@ fn provider_contract(keepassxc: bool) {
             keyring.keepassxc();
         }
         let mut env = keyring.env();
+        if mode == "safix-to-secret-service" {
+            keyring.size_boundary();
+        }
         let provider = if keepassxc { "keepassxc" } else { "gnome" };
         env.push(("SAFIX_TEST_PROVIDER".into(), provider.into()));
         cases::Cases {
