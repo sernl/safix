@@ -20,7 +20,7 @@ pub(super) type Receipt = BTreeMap<String, BTreeMap<String, Evidence>>;
 struct Document {
     digest: String,
     restart: BTreeSet<String>,
- early: bool,
+    early: bool,
     reload: BTreeSet<String>,
 }
 
@@ -115,7 +115,7 @@ impl<'a> Machines<'a> {
                 }
                 inputs.insert(secret.name.as_str(), *file);
                 let document = target.files.entry(*file).or_default();
- document.early |= secret.needed_for.root_only();
+                document.early |= secret.needed_for.root_only();
                 if document.digest.is_empty() {
                     if !hashes.contains_key(file) {
                         let bytes = std::fs::read(ws.vault_absolute(file)?)
@@ -153,9 +153,10 @@ impl<'a> Machines<'a> {
                 !target.pending
                     && snapshot.installation(name).is_ok_and(|status| {
                         !status.accepts_updates()
-                            && target.files.iter().any(|(&file, doc)| {
-                                status.entry(file, &doc.digest).is_none()
-                            })
+                            && target
+                                .files
+                                .iter()
+                                .any(|(&file, doc)| status.entry(file, &doc.digest).is_none())
                     })
             })
             .map(|(&name, _)| name.to_owned())
@@ -219,7 +220,9 @@ impl<'a> Machines<'a> {
         self.0
             .iter()
             .filter_map(|(&name, target)| {
-                if snapshot.installation(name).map_or(target.managed, |installed| !installed.accepts_updates())
+                if snapshot
+                    .installation(name)
+                    .map_or(target.managed, |installed| !installed.accepts_updates())
                     || target.pending
                     || matches!(snapshot.installation(name), Err("unreachable"))
                     || target.current(snapshot, name).is_ok()
@@ -231,19 +234,29 @@ impl<'a> Machines<'a> {
             .collect()
     }
 
-pub(super) fn advise(&self, groups: &mut Advisory, offline: bool) {
- let snapshot = if offline { Snapshot::default() } else { Snapshot::advisory(self) };
- for (&name,target) in &self.0 {
- let observed = snapshot.installation(name);
- if target.files.iter().any(|(path, doc)| doc.early || observed.is_ok_and(|status| !status.early_uses(path).is_empty())) {
- groups.unchecked.insert(format!("{name} (retained boot choices)"));
- } else if observed.is_err() {
- groups.unchecked.insert(name.to_owned());
- } else if target.current(&snapshot,name).is_err() {
- groups.stale.insert(name.to_owned());
- } else { groups.current.insert(name.to_owned()); }
- }
-}
+    pub(super) fn advise(&self, groups: &mut Advisory, offline: bool) {
+        let snapshot = if offline {
+            Snapshot::default()
+        } else {
+            Snapshot::advisory(self)
+        };
+        for (&name, target) in &self.0 {
+            let observed = snapshot.installation(name);
+            if target.files.iter().any(|(path, doc)| {
+                doc.early || observed.is_ok_and(|status| !status.early_uses(path).is_empty())
+            }) {
+                groups
+                    .unchecked
+                    .insert(format!("{name} (retained boot choices)"));
+            } else if observed.is_err() {
+                groups.unchecked.insert(name.to_owned());
+            } else if target.current(&snapshot, name).is_err() {
+                groups.stale.insert(name.to_owned());
+            } else {
+                groups.current.insert(name.to_owned());
+            }
+        }
+    }
 
     pub(super) fn changed(&self, snapshot: &Snapshot) -> bool {
         self.0.iter().any(|(name, target)| {
@@ -307,10 +320,10 @@ impl Document {
 /// Consumer state just before manual retirement. No group authorizes a change.
 #[derive(Default, Serialize)]
 pub struct Advisory {
- /// Machines holding this version with completed unit actions.
- pub current: BTreeSet<String>,
- /// Reachable machines with old ciphertext or an incomplete unit action.
- pub stale: BTreeSet<String>,
- /// Other users, stores, offline machines and retained boot choices.
- pub unchecked: BTreeSet<String>,
+    /// Machines holding this version with completed unit actions.
+    pub current: BTreeSet<String>,
+    /// Reachable machines with old ciphertext or an incomplete unit action.
+    pub stale: BTreeSet<String>,
+    /// Other users, stores, offline machines and retained boot choices.
+    pub unchecked: BTreeSet<String>,
 }

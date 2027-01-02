@@ -8,8 +8,8 @@ use crate::merge::Repo;
 use crate::progress::note;
 use crate::{Progress, Result, Workspace, definition, generate, rotate, stamps, sync};
 use fleet::Snapshot;
-use machines::{Inventory, Machines, Receipt};
 pub use machines::Advisory;
+use machines::{Inventory, Machines, Receipt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -139,8 +139,15 @@ impl<'a> Credential<'a> {
         let generator = entry.generator.as_ref().ok_or_else(super::missing)?;
         report.waiting_for_rebuild = machines.awaiting_rebuild(snapshot);
         if !report.waiting_for_rebuild.is_empty() {
-            let names = report.waiting_for_rebuild.iter().cloned().collect::<Vec<_>>().join(", ");
-            let next = format!("Waiting for a rebuild: {names}. Rebuild with your usual tool, then repeat this command.");
+            let names = report
+                .waiting_for_rebuild
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let next = format!(
+                "Waiting for a rebuild: {names}. Rebuild with your usual tool, then repeat this command."
+            );
             note(self.progress, &next);
             report.next = Some(next);
             machines.observe_except(snapshot, &report.waiting_for_rebuild)?;
@@ -462,31 +469,61 @@ pub fn push(ws: &Workspace) -> Result<()> {
 /// Inspect consumers before an explicit retirement without requiring network access.
 /// A policy that cannot be verified never supplies an SSH destination.
 #[must_use]
-pub fn advisory(ws: &Workspace, progress: &dyn Progress, user: &str, name: &str, offline: bool) -> Advisory {
- let mut groups = Advisory::default();
- if advise(ws,progress,user,name,offline,&mut groups).is_err() {
- groups.unchecked.insert("incomplete declarations or unverified deployment policy".to_owned());
- }
- groups
+pub fn advisory(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    user: &str,
+    name: &str,
+    offline: bool,
+) -> Advisory {
+    let mut groups = Advisory::default();
+    if advise(ws, progress, user, name, offline, &mut groups).is_err() {
+        groups
+            .unchecked
+            .insert("incomplete declarations or unverified deployment policy".to_owned());
+    }
+    groups
 }
 
-fn advise(ws: &Workspace, progress: &dyn Progress, user: &str, name: &str, offline: bool, groups: &mut Advisory) -> Result<()> {
- let credential = Credential::new(ws,progress,user,name,0)?;
- let placements = ws.placements()?;
- let outputs = credential.entries.iter().map(|pair| {
- let (who,key) = pair.split_once('/').ok_or_else(invalid)?;
- ws.resolve(who,key)
- }).collect::<Result<Vec<_>>>()?;
- for person in placements.holders() {
- if placements.held_by(person).is_some_and(|held| held.values().any(|entry| !entry.intermediary && outputs.iter().any(|output| output.file == entry.file && output.key == entry.key))) {
- groups.unchecked.insert(format!("personal:{person}"));
- }
- }
- groups.unchecked.extend(sync::copy_names(ws,&credential.entries)?);
- let inventory = Inventory::load(ws)?;
- let machines = Machines::for_entries(ws,&inventory,&credential.entries)?;
- let approved = offline || review(ws).is_ok();
- machines.advise(groups,offline || !approved);
- if !approved { return Err(invalid()); }
- Ok(())
+fn advise(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    user: &str,
+    name: &str,
+    offline: bool,
+    groups: &mut Advisory,
+) -> Result<()> {
+    let credential = Credential::new(ws, progress, user, name, 0)?;
+    let placements = ws.placements()?;
+    let outputs = credential
+        .entries
+        .iter()
+        .map(|pair| {
+            let (who, key) = pair.split_once('/').ok_or_else(invalid)?;
+            ws.resolve(who, key)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for person in placements.holders() {
+        if placements.held_by(person).is_some_and(|held| {
+            held.values().any(|entry| {
+                !entry.intermediary
+                    && outputs
+                        .iter()
+                        .any(|output| output.file == entry.file && output.key == entry.key)
+            })
+        }) {
+            groups.unchecked.insert(format!("personal:{person}"));
+        }
+    }
+    groups
+        .unchecked
+        .extend(sync::copy_names(ws, &credential.entries)?);
+    let inventory = Inventory::load(ws)?;
+    let machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
+    let approved = offline || review(ws).is_ok();
+    machines.advise(groups, offline || !approved);
+    if !approved {
+        return Err(invalid());
+    }
+    Ok(())
 }

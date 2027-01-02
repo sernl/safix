@@ -151,7 +151,9 @@ in
         systemd.user = lib.mkIf (!darwin) {
           services.safix-rotate = {
             Unit.Description = description;
-            Service = service // { Environment = environment; };
+            Service = service // {
+              Environment = environment;
+            };
           };
           timers.safix-rotate = {
             Unit.Description = "Schedule safix rotation";

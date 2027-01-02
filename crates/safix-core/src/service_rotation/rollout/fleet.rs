@@ -56,11 +56,7 @@ impl Snapshot {
         snapshot
     }
 
-    fn refresh(
-        &mut self,
-        addresses: BTreeMap<&str, &str>,
-        deadline: Option<std::time::Instant>,
-    ) {
+    fn refresh(&mut self, addresses: BTreeMap<&str, &str>, deadline: Option<std::time::Instant>) {
         let mut pending = addresses.into_iter();
         while pending.len() > 0 && deadline.is_none_or(|d| std::time::Instant::now() < d) {
             thread::scope(|scope| {
@@ -114,16 +110,11 @@ impl Snapshot {
             progress,
         )?;
         let excluded = &mut self.excluded;
-        deployment.run(
-            jobs,
-            false,
-            progress,
-            |result| {
-                if result.status != deploy::Status::Installed {
-                    excluded.insert(result.name);
-                }
-            },
-        );
+        deployment.run(jobs, false, progress, |result| {
+            if result.status != deploy::Status::Installed {
+                excluded.insert(result.name);
+            }
+        });
         self.refresh(stale, None);
         Ok(())
     }

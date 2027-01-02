@@ -8,6 +8,9 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
+if [[ $1 == alpine ]]; then
+    cp .github/host-ci/{openrc-rotation,rotation-pair}.sh "$work/"
+fi
 if [[ $1 != alpine ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
@@ -88,7 +91,11 @@ printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 case $1 in
-alpine) remote install safix sops /usr/local/bin/ ;;
+alpine)
+    remote install safix sops /usr/local/bin/
+    scp "${options[@]}" -P 2222 rotation-pair.sh tester@127.0.0.1:/tmp/
+    remote sh -s <openrc-rotation.sh
+    ;;
 fedora) remote dnf -y install age openssh-clients ;;
 debian)
     remote apt-get install -y curl ca-certificates

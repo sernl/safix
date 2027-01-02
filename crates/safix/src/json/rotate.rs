@@ -18,14 +18,16 @@ pub(crate) struct Deployment {
 }
 #[derive(Serialize)]
 pub(crate) struct Retirement {
- #[serde(flatten)] pub(crate) envelope: Envelope,
- pub(crate) result: Decision,
+    #[serde(flatten)]
+    pub(crate) envelope: Envelope,
+    pub(crate) result: Decision,
 }
 #[derive(Serialize)]
 pub(crate) struct Decision {
- #[serde(flatten)] pub(crate) groups: safix_core::service_rotation::rollout::Advisory,
- pub(crate) outcome: &'static str,
- pub(crate) refusal: Option<String>,
+    #[serde(flatten)]
+    pub(crate) groups: safix_core::service_rotation::rollout::Advisory,
+    pub(crate) outcome: &'static str,
+    pub(crate) refusal: Option<String>,
 }
 
 /// One entry past its deadline.

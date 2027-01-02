@@ -2387,7 +2387,10 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
 
     let retire = decision == Some(Decision::Retire);
-    if (offline && !retire) || decision.is_some() && (bulk || dry_run || (!retire && options.assume_yes) || options.allow_disk_staging) {
+    if (offline && !retire)
+        || decision.is_some()
+            && (bulk || dry_run || (!retire && options.assume_yes) || options.allow_disk_staging)
+    {
         return Err(Refusal::Usage { form: FORM });
     }
     // A listing takes none of a minting run's flags, and a minting run prints
@@ -2431,7 +2434,9 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
-    if retire { return retire_command(&workspace,&user,&name,offline,options.assume_yes); }
+    if retire {
+        return retire_command(&workspace, &user, &name, offline, options.assume_yes);
+    }
     if deploy {
         use safix_core::service_rotation::rollout;
         let report = rollout::named(
@@ -2467,34 +2472,70 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     )?;
     Ok(abort::exit_code(status))
 }
-fn retire_command(workspace:&Workspace,user:&str,name:&str,offline:bool,yes:bool)->Result<ExitCode, Refusal> {
- use safix_core::service_rotation::{self, Decision, rollout};
- use safix_core::generate::Interaction;
- let groups = rollout::advisory(workspace,&Terminal,user,name,offline);
- if !groups.stale.is_empty() { crate::output::errln!("Services using the old credential will lose access."); }
- for (label,items) in [("Current with completed actions",&groups.current),("Old value or unfinished restart",&groups.stale),("Not checked",&groups.unchecked)] {
- crate::output::err!("{label}:");
- if items.is_empty() {crate::output::err!(" none");}
- for item in items {crate::output::err!(" {}",crate::output::inline(item));}
- crate::output::errln!();
- }
- let agreed = yes || !std::io::stdin().is_terminal() || Interaction::confirm(&mut prompt::Prompted,"Retire the previous credential? [y/N] ")?;
- let mut refusal=None;
- let outcome = if agreed {
- match service_rotation::decide(workspace,&Terminal,user,name,Decision::Retire) {
- Ok(()) => "retired",
- Err(error) if json::requested() && safix_core::scratch::interrupted().is_none() => {
- let err = Refusal::from(error);
- reporter::report(&err);
- refusal=Some(json::RefusalDocument::of(&err).code);
- "refused"
- }
- Err(error)=>return Err(error.into()),
- }
- } else {"declined"};
- let ok=outcome=="retired";
- if json::requested(){json::emit(&json::rotate::Retirement {envelope:json::Envelope::new("rotate-retire/1",ok),result:json::rotate::Decision {groups,outcome,refusal}});}
- Ok(if ok {ExitCode::SUCCESS} else {ExitCode::FAILURE})
+fn retire_command(
+    workspace: &Workspace,
+    user: &str,
+    name: &str,
+    offline: bool,
+    yes: bool,
+) -> Result<ExitCode, Refusal> {
+    use safix_core::generate::Interaction;
+    use safix_core::service_rotation::{self, Decision, rollout};
+    let groups = rollout::advisory(workspace, &Terminal, user, name, offline);
+    if !groups.stale.is_empty() {
+        crate::output::errln!("Services using the old credential will lose access.");
+    }
+    for (label, items) in [
+        ("Current with completed actions", &groups.current),
+        ("Old value or unfinished restart", &groups.stale),
+        ("Not checked", &groups.unchecked),
+    ] {
+        crate::output::err!("{label}:");
+        if items.is_empty() {
+            crate::output::err!(" none");
+        }
+        for item in items {
+            crate::output::err!(" {}", crate::output::inline(item));
+        }
+        crate::output::errln!();
+    }
+    let agreed = yes
+        || !std::io::stdin().is_terminal()
+        || Interaction::confirm(
+            &mut prompt::Prompted,
+            "Retire the previous credential? [y/N] ",
+        )?;
+    let mut refusal = None;
+    let outcome = if agreed {
+        match service_rotation::decide(workspace, &Terminal, user, name, Decision::Retire) {
+            Ok(()) => "retired",
+            Err(error) if json::requested() && safix_core::scratch::interrupted().is_none() => {
+                let err = Refusal::from(error);
+                reporter::report(&err);
+                refusal = Some(json::RefusalDocument::of(&err).code);
+                "refused"
+            }
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        "declined"
+    };
+    let ok = outcome == "retired";
+    if json::requested() {
+        json::emit(&json::rotate::Retirement {
+            envelope: json::Envelope::new("rotate-retire/1", ok),
+            result: json::rotate::Decision {
+                groups,
+                outcome,
+                refusal,
+            },
+        });
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// Assign or remove the rotation policy one entry's declaration names.

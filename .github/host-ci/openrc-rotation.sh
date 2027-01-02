@@ -1,10 +1,9 @@
 #!/bin/sh
 set -eu
 [ "$SAFIX_HOST_CI" = disposable ]
-apk add --no-cache su-exec busybox-suid busybox-openrc bubblewrap bash coreutils
-mkdir -p /run/openrc
-touch /run/openrc/softlevel
-rc-service crond start
+apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
+    git su-exec busybox-suid busybox-openrc bubblewrap bash coreutils openssl
+rc-service crond status || rc-service crond start
 adduser -D alice
 mkdir -m 700 /dev/shm/alice
 chown alice /dev/shm/alice

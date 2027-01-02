@@ -89,7 +89,11 @@ fn read_status(
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::time::{Duration, Instant};
 
-    let remaining = || deadline.checked_duration_since(Instant::now()).ok_or(Unreachable);
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(Unreachable)
+    };
     let mut stdout = child.stdout.take().ok_or(Unknown)?;
     let mut bytes = Vec::new();
     let mut buffer = [0; 8192];

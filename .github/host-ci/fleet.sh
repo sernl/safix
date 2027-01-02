@@ -112,9 +112,7 @@ verify() {
 if [[ ${1:-} == rollout ]]; then
     sudo apt-get install -y pass bubblewrap postgresql libpq-dev python3-psycopg2
     export PATH=$work/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-    target worker sh -c 'cat >/tmp/rotation-pair.sh' <.github/host-ci/rotation-pair.sh
-    cron_status=0
-    target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh || cron_status=$?
+
     (
         mkdir "$work/noop"
         cd "$work/noop"
@@ -163,7 +161,7 @@ EOF
         [[ $(wc -l <"$work/calls") == 2 ]]
     )
     source .github/host-ci/rollout.sh
-    exit "$cron_status"
+    exit 0
 fi
 refused() {
     if safix deploy --json "$@" >"$work/report"; then exit 1; fi
