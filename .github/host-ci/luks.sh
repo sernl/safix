@@ -85,7 +85,8 @@ fat_boot() {
     image=/boot/initrd.img-$kernel
     mount -t vfat -o umask=0077 /dev/vdc /mnt
     cp "$image" "/boot/vmlinuz-$kernel" /mnt
-    mount --move /mnt /boot
+    umount /mnt
+    mount -t vfat -o umask=0077 /dev/vdc /boot
     if safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes >/run/refusal 2>&1; then exit 1; fi
     tr -s '[:space:]' ' ' </run/refusal | grep -F 'requires hard links and Unix modes'
     test ! -e /var/lib/safix/setup.json
@@ -292,8 +293,14 @@ verify)
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
     findmnt -n -o SOURCE /boot | grep -E '^/dev/vda'
+    echo "Booted $(uname -r); selected $(</root/selected-kernel)"
     [[ $(uname -r) == "$(</root/selected-kernel)" ]]
-    [[ $(cut -d' ' -f1 /run/unlock.digest) == "$(cat "/root/${2:-first}.digest")" ]]
+    test -s /run/unlock.digest || { echo 'Missing initrd key digest' >&2; exit 1; }
+    if [[ $(cut -d' ' -f1 /run/unlock.digest) != "$(cat "/root/${2:-first}.digest")" ]]; then
+        echo 'The early key did not match the selected slot' >&2
+        exit 1
+    fi
+    echo 'The expected key opened the root'
     if [[ ${2:-first} == rotated ]]; then [[ $(uname -r) != "$(</root/first-kernel)" ]]; fi
     if [[ ${3:-} == inspect ]]; then bash guest.sh verify; fi
     dmesg | grep -F 'safix: initrd installation succeeded'
