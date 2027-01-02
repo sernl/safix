@@ -6,6 +6,22 @@
 Authenticated 1Password operations have only run against an imitation; the real client has answered help and signed-out probes.
 Both are therefore marked experimental.
 
+## Evidence and open questions
+
+The [Bitwarden CLI guide](https://bitwarden.com/help/cli/) distinguishes login from unlock, documents the session variable and requires a sync for a fresh local copy.
+The client reads the [personal API key](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/auth/commands/login.command.ts) independently of the [password file](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/utils.ts) and returns a [base64 session key](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/key-management/commands/unlock.command.ts).
+Both [create](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/vault/create.command.ts) and [edit](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/commands/edit.command.ts) read encoded JSON from standard input without a positional payload.
+Check the [revision date](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/vault/models/cipher.response.ts) and every [FIDO field](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/libs/common/src/models/export/login.export.ts) across an edit, not just whether the password changed.
+The [archive filter](https://github.com/bitwarden/clients/blob/625c544e50d43e92ac57b0a162b49cd07e67bed5/apps/cli/src/commands/list.command.ts) can return the active list again on a Free account.
+Vaultwarden cannot settle Bitwarden's hosted login challenges, server limits or retention of passkey data.
+
+The [1Password item reference](https://www.1password.dev/cli/reference/management-commands/item/) warns that a JSON edit can replace a passkey.
+With no account, CLI 2.41.1 showed the vault, reveal, archive and piped JSON options in help, refused `whoami` and could not preview a create.
+Only a service run can confirm the actual item and vault IDs, field and version round trips, error text, delete permissions and [request charges](https://www.1password.dev/service-accounts/use-with-1password-cli/).
+The [rate limits](https://www.1password.dev/service-accounts/rate-limits/) apply to service accounts, not a measured desktop session.
+Check desktop approval, archived items, a real passkey and Connect separately with disposable data.
+The procedures are in [Contributing](../../../CONTRIBUTING.md#testing-bitwarden-and-1password-before-a-release).
+
 ## Decisions
 
 ### The same standard as the other supported stores
