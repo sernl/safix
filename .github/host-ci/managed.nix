@@ -4,10 +4,7 @@ let
   inherit (nixpkgs) lib;
   system = builtins.currentSystem;
   darwin = lib.hasSuffix "darwin" system;
-  root = builtins.path {
-    path = builtins.toPath (builtins.getEnv "SAFIX_REVIEW");
-    name = "review";
-  };
+  root = /. + builtins.getEnv "SAFIX_REVIEW";
   registry = (import (source + "/lib") { inherit lib; }).mkVault {
     inherit root;
     modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
