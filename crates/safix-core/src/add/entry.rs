@@ -31,7 +31,7 @@ fn option(key: &str, text: &str) -> Result<OptionValue> {
     }
 }
 
-fn name(key: &str) -> Result<String> {
+pub(super) fn name(key: &str) -> Result<String> {
     names::entry_of(key).ok_or_else(|| {
         invalid("use a declaration name such as API_TOKEN or api_token, never the value")
     })

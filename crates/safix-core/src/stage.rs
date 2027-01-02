@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use super::refuse;
+use crate::service_rotation::fail as refuse;
 use crate::merge::{Files, Repo};
 use crate::{DeclarationSource, Progress, Result, Workspace, service_rotation, signing};
 
-pub(super) struct Stage {
+pub(crate) struct Stage {
     pub workspace: Workspace,
     _directory: signing::Directory,
 }
@@ -16,16 +16,21 @@ fn path(path: &Path) -> Result<&str> {
         .ok_or_else(|| refuse("Use a UTF-8 repository path."))
 }
 
-fn snapshot(repo: &Repo<'_>, target: &Path) -> Result<()> {
+fn clean(repo: &Repo<'_>) -> Result<()> {
     if !repo
         .run(&["status", "--porcelain", "--untracked-files=no"])?
         .is_empty()
         || repo.git.operation_in_progress(repo.root)?.is_some()
     {
         return Err(refuse(
-            "Finish pending Git work and commit tracked changes before removing a person.",
+            "Finish pending Git work and commit tracked changes before editing declarations.",
         ));
     }
+    Ok(())
+}
+
+fn snapshot(repo: &Repo<'_>, target: &Path) -> Result<()> {
+    clean(repo)?;
     repo.run(&[
         "clone",
         "--quiet",
@@ -39,6 +44,7 @@ fn snapshot(repo: &Repo<'_>, target: &Path) -> Result<()> {
 }
 
 fn files(repo: &Repo<'_>, live: &Repo<'_>, skip: Option<&str>) -> Result<Files> {
+    clean(live)?;
     if repo.git.head_oid(repo.root)? != live.git.head_oid(live.root)? {
         return Err(refuse("The repository changed during review. Start again."));
     }
@@ -51,7 +57,7 @@ fn files(repo: &Repo<'_>, live: &Repo<'_>, skip: Option<&str>) -> Result<Files> 
         "--exclude-standard",
     ])?;
     for name in names.split_terminator('\0') {
-        if Some(name) == skip {
+        if Some(name.trim_end_matches('/')) == skip {
             continue;
         }
         let path = crate::workspace::beneath(repo.root, name, false)?;
@@ -102,8 +108,10 @@ impl Stage {
                 DeclarationSource::NixEntry { path }
             }
         };
-        let workspace = Workspace::at(root, vault, ws.git().clone(), nix, ws.sops().clone())
-            .with_source(source);
+        let mut workspace = Workspace::at(root, vault, ws.git().clone(), nix, ws.sops().clone())
+            .with_source(source)
+            .with_profile(ws.profile_selected().then(|| ws.profile().to_owned()));
+        workspace.staged = true;
         Ok(Self {
             workspace,
             _directory: directory,
@@ -115,6 +123,7 @@ impl Stage {
         ws: &Workspace,
         guard: &service_rotation::Guard,
         progress: &dyn Progress,
+        action: service_rotation::Edit,
     ) -> Result<()> {
         let next = &self.workspace;
         let vault = files(&Repo::vault(next), &Repo::vault(ws), None)?;
@@ -133,7 +142,7 @@ impl Stage {
                 ws.portable_vault(),
             )?
         };
-        guard.publish_removal(ws, progress, &vault, &outer)?;
+        guard.publish_edit(ws, progress, &vault, &outer, action)?;
         if ws.root() != ws.vault_root() && !ws.resolved_without_nix() {
             progress.write(&ws.disclose_lock_bump());
         }

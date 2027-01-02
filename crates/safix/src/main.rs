@@ -526,6 +526,7 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             subcommand: subcommand.clone(),
         });
     };
+    let _ = COMMAND.set(subcommand.clone());
     let _ = UNATTENDED.set(
         subcommand == "check"
             || (subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling)),
@@ -628,6 +629,7 @@ static NIX: OnceLock<Nix> = OnceLock::new();
 static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
 static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
+static COMMAND: OnceLock<String> = OnceLock::new();
 static UNATTENDED: OnceLock<bool> = OnceLock::new();
 static VERIFY: OnceLock<Scope> = OnceLock::new();
 
@@ -643,20 +645,20 @@ fn workspace() -> Result<Workspace, Refusal> {
 
 fn discover(rotating: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
-    let open = if rotating {
-        Workspace::discover_rotation
-    } else {
-        Workspace::discover_for
-    };
-    let workspace = open(
-        NIX.get().cloned().unwrap_or_default(),
+    let nix = NIX.get().cloned().unwrap_or_default();
+    let options =
         safix_core::signing::Options {
             allow_older: ALLOW_OLDER.get().is_some(),
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
             scope: VERIFY.get().copied().unwrap_or_default(),
-        },
-    )?
+        };
+    let workspace = match COMMAND.get().map(String::as_str) {
+        Some("add") => Workspace::discover_edit(nix, options, &Terminal),
+        Some("get" | "view" | "run" | "env" | "credential" | "log" | "audit" | "bundle" | "deploy" | "install" | "upload") => Workspace::discover_reading(nix, options, &Terminal),
+        _ if rotating => Workspace::discover_rotation(nix, options),
+        _ => Workspace::discover_for(nix, options),
+    }?
     .with_profile(PROFILE.get().cloned().flatten());
     if workspace.unpinned_vault()? {
         NOTICE.call_once(|| Terminal.write("safix: this nested clone has no gitlink; the declaration repository does not record the vault commit.\n"));
@@ -2166,12 +2168,13 @@ fn removeuser_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(usage());
     }
     let _held = hold_terminal();
-    let ws = safix_core::removeuser::open(
+    let ws = Workspace::discover_edit(
         NIX.get().cloned().unwrap_or_default(),
         safix_core::signing::Options {
             scope: Scope::All,
             ..Default::default()
         },
+        &Terminal,
     )?;
     safix_core::removeuser::run(&ws, &Terminal, &mut prompt::Prompted, &request)?;
     Ok(ExitCode::SUCCESS)

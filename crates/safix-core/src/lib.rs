@@ -155,6 +155,7 @@ pub mod setec;
 pub mod signing;
 pub mod sops;
 pub mod sops_file;
+mod stage;
 pub mod staging;
 pub mod stamps;
 pub mod store;

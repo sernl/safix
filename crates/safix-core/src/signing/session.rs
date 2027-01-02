@@ -1176,6 +1176,9 @@ impl Changes {
             doc.admitted = false;
         }
         changed.extend(others);
+        if ws.staged {
+            return Ok(());
+        }
         let identity = ws.git().author_identity(ws.root())?;
         crate::git::commit_written_files(
             ws.git(),

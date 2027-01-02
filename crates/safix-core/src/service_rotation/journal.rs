@@ -18,6 +18,7 @@ pub(crate) struct Guard {
     _lock: File,
     marker: PathBuf,
     pub(super) finished: Option<String>,
+    pub(crate) recovered: Option<(Edit, bool)>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -27,7 +28,7 @@ struct Journal {
     changes: BTreeMap<String, Change>,
     finished: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    removal: Option<Removal>,
+    edit: Option<Publication>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -38,9 +39,61 @@ struct Change {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Removal {
+struct Publication {
+    action: Edit,
+    vault_head: String,
     version: u8,
     declarations: BTreeMap<String, Change>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Add(String),
+    Remove,
+}
+
+impl Edit {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Remove => "chore(safix): remove access",
+            Self::Add(_) => "feat(safix): add secret",
+        }
+    }
+
+    pub(crate) fn outcome(&self, landed: bool) -> &'static str {
+        match (self, landed) {
+            (Self::Remove, true) => "Completed the interrupted removal.",
+            (Self::Remove, false) => "Took back the interrupted removal.",
+            (Self::Add(_), true) => "Completed the interrupted addition.",
+            (Self::Add(_), false) => "Took back the interrupted addition.",
+        }
+    }
+}
+
+pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
+    let dir = repo.root.join(".git");
+    let git = if dir.is_file() {
+        PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?)
+    } else {
+        dir
+    };
+    let Some(bytes) = optional(&git.join("safix-rotation.json"))? else { return Ok(None) };
+    let record: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
+    Ok(record.edit.map(|p| match p.action {
+        Edit::Add(_) => "Interrupted addition. Repeat safix add with the same arguments to recover.",
+        Edit::Remove => "Interrupted removal. Repeat safix removeuser with the same arguments to recover.",
+    }))
+}
+
+pub(crate) fn edit_notice(ws: &Workspace) -> Result<Option<&'static str>> {
+    notice(&Repo::vault(ws))
+}
+
+pub(crate) fn require_finished_edit(ws: &Workspace) -> Result<()> {
+    if let Some(reason) = edit_notice(ws)? {
+        return Err(fail(reason));
+    }
+    Ok(())
 }
 
 fn disk(_: io::Error) -> Error {
@@ -150,11 +203,14 @@ pub(crate) fn acquire(ws: &Workspace) -> Result<Guard> {
         _lock: lock,
         marker: git.join("safix-rotation.json"),
         finished: None,
+        recovered: None,
     };
     discard_temp(&guard.marker.with_extension("tmp"))?;
     if let Some(bytes) = optional(&guard.marker)? {
         let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
-        if guard.finish(ws, &journal, &Silent, true)? {
+        let landed = guard.finish(ws, &journal, &Silent, true)?;
+        guard.recovered = journal.edit.map(|p| (p.action, landed));
+        if landed {
             guard.finished = journal.finished;
         }
     }
@@ -172,18 +228,22 @@ impl Guard {
         self.publish_files(ws, progress, files, finished, None)
     }
 
-    pub(crate) fn publish_removal(
+    pub(crate) fn publish_edit(
         &self,
         ws: &Workspace,
         progress: &dyn Progress,
         files: &Files,
         declarations: &Files,
+        action: Edit,
     ) -> Result<()> {
-        let result = self.publish_files(ws, progress, files, None, Some(declarations));
+        let result = self.publish_files(ws, progress, files, None, Some((declarations, action)));
         if result.is_err()
             && let Some(bytes) = optional(&self.marker)?
         {
-            let journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
+            let journal: Journal = serde_json::from_slice(&bytes).map_err(|_| conflict())?;
+            if let Some(edit) = &journal.edit && !edit.declarations.is_empty() {
+                undo_vault_commit(ws, edit, &journal.changes)?;
+            }
             self.finish(ws, &journal, progress, true)?;
         }
         result
@@ -195,7 +255,7 @@ impl Guard {
         progress: &dyn Progress,
         files: &Files,
         finished: Option<String>,
-        declarations: Option<&Files>,
+        edit: Option<(&Files, Edit)>,
     ) -> Result<()> {
         let repo = Repo::vault(ws);
         let changes = changes(&repo, files)?;
@@ -203,15 +263,18 @@ impl Guard {
             git: ws.git(),
             root: ws.root(),
         };
-        let removal = declarations
-            .map(|files| {
-                Ok::<_, Error>(Removal {
+        let declarations = edit.as_ref().map(|(files, _)| *files);
+        let edit = edit
+            .map(|(files, action)| {
+                Ok::<_, Error>(Publication {
+                    action,
+                    vault_head: repo.git.head_oid(repo.root)?,
                     version: 1,
                     declarations: self::changes(&outer, files)?,
                 })
             })
             .transpose()?;
-        if (changes.is_empty() && removal.as_ref().is_none_or(|r| r.declarations.is_empty()))
+        if (changes.is_empty() && edit.as_ref().is_none_or(|r| r.declarations.is_empty()))
             || ws.changed_gitlink()?.is_some()
         {
             return Err(conflict());
@@ -224,7 +287,7 @@ impl Guard {
                 .flatten(),
             changes,
             finished,
-            removal,
+            edit,
         };
         let tmp = self.marker.with_extension("tmp");
         let encoded = serde_json::to_vec(&journal).map_err(|_| conflict())?;
@@ -234,7 +297,7 @@ impl Guard {
             &tmp,
             self.marker.parent().ok_or_else(conflict)?,
         )?;
-        if let (Some(edit), Some(files)) = (&journal.removal, declarations) {
+        if let (Some(edit), Some(files)) = (&journal.edit, declarations) {
             for path in edit.declarations.keys() {
                 let target = beneath(outer.root, path, false)?;
                 install(
@@ -254,8 +317,8 @@ impl Guard {
             )?;
         }
         if !journal.changes.is_empty() {
-            let message = if journal.removal.is_some() {
-                "chore(safix): remove access"
+            let message = if let Some(edit) = &journal.edit {
+                edit.action.message()
             } else {
                 "chore(safix): advance service rotation"
             };
@@ -297,12 +360,12 @@ impl Guard {
                 restore.insert(path.clone(), head);
             }
         }
-        let landed = landed.unwrap_or(!recovering);
-        if let Some(edit) = &journal.removal {
+        let mut landed = landed.unwrap_or(!recovering);
+        if let Some(edit) = &journal.edit {
             if edit.version != 1 {
                 return Err(conflict());
             }
-            self.finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
+            landed = self.finish_declarations(ws, edit, landed, journal.changes.is_empty())?;
         }
         if let Some(path) = ws.portable_vault() {
             let recorded = repo.git.gitlink(ws.root(), path)?;
@@ -316,6 +379,12 @@ impl Guard {
                     root: ws.root(),
                 };
                 let staged = outer.text(&["rev-parse", &format!(":{path}")])?;
+                if !landed && journal.edit.is_some() && staged != *before && staged != head {
+                    if outer.text(&["rev-parse", &format!("{staged}^")])? != *before {
+                        return Err(changed(path));
+                    }
+                    outer.run(&["reset", "-q", "HEAD", "--", path])?;
+                } else
                 if staged != *before && !(landed && staged == head) {
                     return Err(changed(path));
                 }
@@ -337,7 +406,7 @@ impl Guard {
                 )?;
             }
         }
-        if landed && ws.root() != repo.root && journal.removal.is_none() {
+        if landed && ws.root() != repo.root && journal.edit.is_none() {
             ws.record_vault_commit(progress)?;
         }
         fs::remove_file(&self.marker).map_err(disk)?;
@@ -348,12 +417,12 @@ impl Guard {
     fn finish_declarations(
         &self,
         ws: &Workspace,
-        edit: &Removal,
+        edit: &Publication,
         landed: bool,
         outer_only: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if edit.declarations.is_empty() {
-            return Ok(());
+            return Ok(landed);
         }
         let repo = Repo {
             git: ws.git(),
@@ -370,6 +439,7 @@ impl Guard {
                 return Err(changed(path));
             }
             let target = beneath(repo.root, path, false)?;
+            discard_temp(&target.with_added_extension("safix-new"))?;
             let file = optional(&target)?;
             for bytes in [&file, &repo.staged(path)?] {
                 let found = digest(bytes.as_deref());
@@ -393,7 +463,7 @@ impl Guard {
                 &repo,
                 &edit.declarations,
                 ws.changed_gitlink()?.as_deref(),
-                "chore(safix): remove access",
+                edit.action.message(),
             )?;
         } else {
             let mut reset = vec!["reset", "-q", "HEAD", "--"];
@@ -409,8 +479,38 @@ impl Guard {
                 )?;
             }
         }
-        Ok(())
+        Ok(landed || published == Some(true))
     }
+}
+
+// A rejected outer commit must not leave a new vault tip. Move the ref only
+// if it is still our one commit, then let the normal journal repair the files.
+fn undo_vault_commit(ws: &Workspace, edit: &Publication, changes: &BTreeMap<String, Change>) -> Result<()> {
+    let repo = Repo::vault(ws);
+    let head = repo.git.head_oid(repo.root)?;
+    if head == edit.vault_head || changes.is_empty() {
+        return Ok(());
+    }
+    let outer = Repo { git: ws.git(), root: ws.root() };
+    for (path, change) in &edit.declarations {
+        if digest(committed(&outer, path)?.as_deref()) != change.before {
+            return Err(changed(path));
+        }
+    }
+    if repo.text(&["rev-parse", "HEAD^"])? != edit.vault_head {
+        return Err(conflict());
+    }
+    let diff = repo.text(&["diff", "--name-only", "-z", "HEAD^", "HEAD"])?;
+    if !diff.split_terminator('\0').eq(changes.keys().map(String::as_str)) {
+        return Err(conflict());
+    }
+    for (path, change) in changes {
+        if digest(committed(&repo, path)?.as_deref()) != change.after {
+            return Err(changed(path));
+        }
+    }
+    repo.run(&["update-ref", "HEAD", &edit.vault_head, &head])?;
+    Ok(())
 }
 
 fn changes(repo: &Repo<'_>, files: &Files) -> Result<BTreeMap<String, Change>> {

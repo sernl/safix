@@ -41,7 +41,7 @@ pub struct Workspace {
     sops: Sops,
     pub(crate) signed: Option<crate::signing::Session>,
     pub(crate) rotation_guard: Option<crate::service_rotation::Guard>,
-    pub(crate) addition: Option<crate::add::Publication>,
+    pub(crate) staged: bool,
     unmerged: OnceLock<crate::merge::Index>,
     placements: OnceLock<Placements>,
     audiences: OnceLock<Audiences>,
@@ -123,10 +123,49 @@ impl Workspace {
     /// # Errors
     /// Refuses untrusted declarations, invalid signatures and unexpected rollbacks.
     pub fn discover_for(nix: Nix, options: crate::signing::Options) -> Result<Self> {
-        let mut ws = Self::discover_roots(nix)?;
-        ws.signed = crate::signing::Session::open(&ws, options)?;
+        let ws = Self::discover_roots(nix)?;
+        crate::service_rotation::require_finished_edit(&ws)?;
+        ws.authenticate(options)
+    }
+
+    /// Read verified files without completing a pending edit.
+    ///
+    /// # Errors
+    /// Refuses unverifiable files, after giving the recovery command.
+    pub fn discover_reading(nix: Nix, options: crate::signing::Options, progress: &dyn crate::Progress) -> Result<Self> {
+        let ws = Self::discover_roots(nix)?;
+        if let Some(notice) = crate::service_rotation::edit_notice(&ws)? {
+            crate::progress::note(progress, notice);
+        }
+        ws.authenticate(options)
+    }
+
+    /// Repair an interrupted edit before consulting the signed files.
+    ///
+    /// # Errors
+    /// Refuses concurrent changes or unverifiable declarations.
+    pub fn discover_edit(nix: Nix, options: crate::signing::Options, progress: &dyn crate::Progress) -> Result<Self> {
+        let ws = Self::discover_roots(nix.clone())?;
+        let guard = crate::service_rotation::acquire(&ws)?;
+        let mut fresh = if let Some((action, landed)) = &guard.recovered {
+            crate::progress::note(progress, action.outcome(*landed));
+            let recovered = Self::discover_roots(nix)?;
+            if recovered.vault_root() != ws.vault_root() {
+                return Err(crate::service_rotation::fail("Vault location changed during recovery."));
+            }
+            recovered
+        } else {
+            ws
+        };
+        fresh.rotation_guard = Some(guard);
+        fresh.authenticate(options)
+    }
+
+    fn authenticate(mut self, options: crate::signing::Options) -> Result<Self> {
+        let ws = &mut self;
+        ws.signed = crate::signing::Session::open(ws, options)?;
         ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
-        Ok(ws)
+        Ok(self)
     }
 
     /// Lock the writer and repair interrupted publication before verifying files.
@@ -135,6 +174,7 @@ impl Workspace {
     /// Refuses a busy checkout, an unrelated edit or unverified declarations.
     pub fn discover_rotation(nix: Nix, options: crate::signing::Options) -> Result<Self> {
         let mut ws = Self::discover_roots(nix)?;
+        crate::service_rotation::require_finished_edit(&ws)?;
         if ws
             .placements()?
             .0
@@ -403,10 +443,6 @@ impl Workspace {
         self.resolve(user, &placement)
     }
 
-    pub(crate) fn use_projection(&mut self, projection: Projection) {
-        self.projection = OnceLock::from(projection);
-    }
-
     /// The projection of the declaration file, resolved once.
     pub(crate) fn projection(&self) -> Result<&Projection> {
         cached(&self.projection, || {
@@ -509,7 +545,7 @@ impl Workspace {
             sops,
             signed: None,
             rotation_guard: None,
-            addition: None,
+            staged: false,
             unmerged: OnceLock::new(),
             placements: OnceLock::new(),
             audiences: OnceLock::new(),
@@ -651,8 +687,11 @@ impl Workspace {
         message: &str,
         paths: &[String],
     ) -> Result<()> {
-        if let Some(addition) = &self.addition {
-            return addition.commit(self, progress, paths);
+        if self.staged {
+            if let Some(session) = &self.signed {
+                session.commit(self, progress, message, paths)?;
+            }
+            return Ok(());
         }
         let identity = self.git.author_identity(self.root())?;
         self.commit_vault_files(progress, message, paths, &identity)

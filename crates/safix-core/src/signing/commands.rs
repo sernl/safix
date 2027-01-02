@@ -707,6 +707,9 @@ pub fn manage(
     prompt: &mut dyn Interaction,
 ) -> Result<()> {
     let ws = Workspace::discover_roots(nix)?;
+    if !matches!(action, Action::Show) {
+        crate::service_rotation::require_finished_edit(&ws)?;
+    }
     let _lock = trust::lock(&ws)?;
     let local = Trust::load(&ws)?;
     if matches!(action, Action::Forget | Action::Show) {

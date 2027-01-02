@@ -1615,7 +1615,6 @@ fn write(
 
     let staged_records = stage_records(workspace, records)?;
 
-    let _publication = crate::add::publishing(workspace)?;
     let exposures = crate::exposure::Record::load(workspace)?;
     let replacements = records
         .stamps
@@ -1650,7 +1649,7 @@ fn write(
 
     workspace.commit_documents(progress, workspace.vault_message(message), &committed)?;
     crate::pending::disclose(workspace, progress, distinct)?;
-    if workspace.addition.is_none() && workspace.vault_root() != workspace.root() {
+    if !workspace.staged && workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
     }
     Ok(Outcome::Ran)

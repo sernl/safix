@@ -135,28 +135,15 @@ pub fn add_private_entry(declaration: &str, name: &str) -> Edit {
 pub(crate) fn add_assignments(text: &str, assignments: &[String]) -> Option<String> {
     use std::fmt::Write;
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut offset: usize = 0;
-    for line in text.split_inclusive('\n') {
-        let end = offset.checked_add(line.len())?;
-        let (at, prefix) = match line.trim() {
-            "flake.safix = {" | "safix = {" => (end, "  "),
-            field if field.starts_with("flake.safix.") => (offset, "flake.safix."),
-            _ => {
-                offset = end;
-                continue;
-            }
-        };
-        let indent = indent_of(line);
-        let (before, after) = text.split_at_checked(at)?;
-        let mut result = String::with_capacity(text.len());
-        result.push_str(before);
-        for field in assignments {
-            write!(result, "{indent}{prefix}{field}{newline}").ok()?;
-        }
-        result.push_str(after);
-        return Some(result);
+    let (offset, indent, prefix) = bindings::insertion(text)?;
+    let (before, after) = text.split_at_checked(offset)?;
+    let mut result = String::with_capacity(text.len());
+    result.push_str(before);
+    for field in assignments {
+        write!(result, "{indent}{prefix}{field}{newline}").ok()?;
     }
-    None
+    result.push_str(after);
+    Some(result)
 }
 
 /// Add one subject to a group's `members`.

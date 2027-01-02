@@ -195,7 +195,6 @@ pub fn run_committing(
         refuse_recipient_drift(workspace, &relative, &candidate)?;
     }
 
-    let _publication = crate::add::publishing(workspace)?;
     let exposures = crate::exposure::Record::load(workspace)?;
     let replacement = exposures.replacement(workspace, placement, &value, progress)?;
     std::fs::rename(&candidate, &absolute).map_err(|cause| Error::FileUnwritable {
@@ -204,7 +203,9 @@ pub fn run_committing(
     })?;
     scratch::keep_dirs();
 
-    let changed = if let Some(session) = &workspace.signed {
+    let changed = if workspace.staged {
+        true
+    } else if let Some(session) = &workspace.signed {
         session.changed(&relative)?
     } else {
         value_changed(workspace, std::slice::from_ref(&relative))?
@@ -219,7 +220,7 @@ pub fn run_committing(
 
     workspace.commit_documents(progress, workspace.vault_message(subject), &written)?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
-    if workspace.addition.is_none() && workspace.vault_root() != workspace.root() {
+    if !workspace.staged && workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
     }
     Ok(0)

@@ -9,7 +9,7 @@ use crate::progress::note;
 use crate::signing::{Directory, declarations::Selection};
 use crate::{Error, Progress, Result, Secret, Workspace};
 use crate::{age_audience, base64, definition, set, stamps};
-pub(crate) use journal::{Guard, acquire};
+pub(crate) use journal::{Edit, Guard, acquire, edit_notice, require_finished_edit};
 use scripts::{Accepted, Scripts};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -114,6 +114,9 @@ pub(crate) fn refuse_records(files: &[u8]) -> Result<()> {
 pub(crate) fn refuse_interrupted(repo: &crate::merge::Repo<'_>) -> Result<()> {
     if !repo.root.join(".git").exists() {
         return Ok(());
+    }
+    if let Some(notice) = journal::notice(repo)? {
+        return Err(fail(notice));
     }
     let git = std::path::PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?);
     if git

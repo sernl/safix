@@ -316,7 +316,7 @@ impl Session {
         }
         confirm(&diff)?;
         let next = Record::seal(parts, &self.roster, self.author(ws)?, &[&current])?;
-        next.replace(ws, Some(&current))?;
+        next.replace(fresh, Some(&current))?;
         *current = next;
         paths.push(PATH.to_owned());
         Ok(())

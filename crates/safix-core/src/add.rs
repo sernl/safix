@@ -1,17 +1,11 @@
 //! Add a declaration and its first value in the same commit.
 mod entry;
-mod transaction;
 
 use crate::declaration_file::edit;
 use crate::model::TypedKind;
 use crate::progress::{Progress, note};
-use crate::{Error, Result, Workspace, declaration, generate, set, signing};
+use crate::{Error, Result, Workspace, declaration, generate, service_rotation, set, signing, stage::Stage};
 use entry::Entry;
-use std::fs;
-use std::io::Write;
-use std::path::Path;
-pub use transaction::cancel;
-pub(crate) use transaction::{Publication, publishing};
 
 /// Public declaration metadata. A supplied value travels only through `ValueSource`.
 #[derive(Default)]
@@ -38,6 +32,16 @@ pub struct Request {
     pub no_value: bool,
     /// Accept disk-backed staging for generators that need temporary files.
     pub allow_disk_staging: bool,
+}
+
+// Only the digest of the public arguments enters the local recovery record.
+fn fingerprint(ws: &Workspace, r: &Request) -> Result<String> {
+    let bytes = serde_json::to_vec(&(
+        ws.profile(), &r.user, &r.key, &r.description, &r.rotation, &r.readers,
+        &r.machines, r.kind.map(TypedKind::as_str), &r.options, &r.public,
+        r.no_value, r.allow_disk_staging,
+    )).map_err(|_| invalid("cannot encode declaration arguments"))?;
+    Ok(crate::digest::sha256_hex(&bytes))
 }
 
 impl Request {
@@ -133,7 +137,13 @@ pub fn run(
     interaction: &mut dyn generate::Interaction,
     request: &Request,
 ) -> Result<i32> {
-    crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(ws))?;
+    let guard = ws.rotation_guard.as_ref().ok_or_else(|| invalid("open an editing session first"))?;
+    let action = service_rotation::Edit::Add(fingerprint(ws, request)?);
+    if let Some((completed, true)) = &guard.recovered && completed == &action {
+        note(progress, "already added, completed just now");
+        next(ws, progress, request, &entry::name(&request.key)?);
+        return Ok(0);
+    }
     let entry = Entry::new(ws, request)?;
     request.check_staging()?;
     let target = edit::Target::addition(ws, &request.user)?;
@@ -148,91 +158,61 @@ pub fn run(
     if let Some(session) = &ws.signed {
         session.check_rules(ws)?;
     }
-    let mut paths = vec![file.clone(), ".sops.yaml".to_owned()];
-    if ws.signed.is_some() {
-        paths.push(signing::declarations::PATH.to_owned());
+    let mut stage = Stage::new(ws)?;
+    let fresh = &mut stage.workspace;
+    let path = fresh.absolute(file)?;
+    if fresh.read_relative(file)?.as_deref() != Some(&original) {
+        return Err(invalid("the declaration changed while preparing the edit; retry"));
     }
-    let mut fresh = target.preview(ws, &edited)?;
-    require_tools(&fresh, request, &entry.name)?;
-    transaction::begin(ws, &paths)?;
-    let result = (|| {
-        let install = || {
-            transaction::changing(|| {
-                if ws.read_relative(file)?.as_deref() != Some(&original) {
-                    return Err(invalid(
-                        "the declaration changed while preparing the edit; retry",
-                    ));
-                }
-                edit::atomic_write(&ws.absolute(file)?, &edited)
-            })
-        };
-        if !ws.resolved_without_nix() {
-            install()?;
+    edit::atomic_write(&path, &edited)?;
+    let explain = |_: &Error| {
+        if !target.toml() {
+            note(progress, &instructions(file, &entry.nix()));
         }
-        let explain = |_: &Error| {
-            if !target.toml() {
-                note(progress, &instructions(file, &entry.nix()));
-            }
-        };
-        let policy = fresh.policy_text().inspect_err(explain)?;
-        let placed = fresh.placement_name(&entry.name)?;
-        let placement = fresh.resolve(&request.user, &placed).inspect_err(explain)?;
-        if placement.owner != request.user
-            || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
-            || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()
-        {
-            return Err(invalid(
-                "the edited declaration does not resolve to the requested entry",
-            ));
-        }
-        if let Some(session) = &ws.signed {
-            paths.pop();
-            session.sign_edit(ws, &fresh, &mut paths)?;
-            fresh.signed = signing::Session::open(&fresh, session.options)?;
-        }
-        let message = format!("feat(safix): add {} for {}", entry.name, request.user);
-        let mut publication = Publication::new(paths, message);
-        prepare(&fresh, request, &entry, &mut publication)?;
-        if ws.resolved_without_nix() {
-            install()?;
-        }
-        transaction::changing(|| write_policy(&ws.absolute(".sops.yaml")?, &policy))?;
-        fresh.addition = Some(publication);
-        if request.no_value {
-            let _guard = publishing(&fresh)?;
-            fresh.commit_documents(progress, "", &[])?;
-            Ok(0)
-        } else if request.kind.is_some() {
-            generate::run(
-                &fresh,
-                progress,
-                interaction,
-                &request.user,
-                generate::Select::Name(&placed),
-                generate::Options {
-                    allow_disk_staging: request.allow_disk_staging,
-                    ..generate::Options::default()
-                },
-            )
-        } else {
-            set::run(&fresh, progress, source, &request.user, &entry.name)
-        }
-    })();
-    if matches!(result, Ok(0)) {
-        next(ws, progress, request, &entry.name);
+    };
+    let policy = fresh.absolute(".sops.yaml")?;
+    fresh.write_policy_to(&policy).inspect_err(explain)?;
+    let placed = fresh.placement_name(&entry.name)?;
+    let placement = fresh.resolve(&request.user, &placed).inspect_err(explain)?;
+    if placement.owner != request.user
+        || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
+        || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()
+    {
+        return Err(invalid("the edited declaration does not resolve to the requested entry"));
+    }
+    require_tools(fresh, request, &entry.name)?;
+    if let Some(session) = &ws.signed {
+        session.sign_edit(ws, fresh, &mut Vec::new())?;
+        std::fs::copy(signing::local_path(ws)?, signing::local_path(fresh)?)
+            .map_err(|_| invalid("cannot stage the verified trust record"))?;
+        fresh.signed = signing::Session::open(fresh, session.options)?;
+    }
+    prepare(fresh, request, &entry)?;
+    let status = if request.no_value {
+        0
+    } else if request.kind.is_some() {
+        generate::run(
+            fresh,
+            progress,
+            interaction,
+            &request.user,
+            generate::Select::Name(&placed),
+            generate::Options {
+                allow_disk_staging: request.allow_disk_staging,
+                ..generate::Options::default()
+            },
+        )?
     } else {
-        transaction::rollback()?;
+        set::run(fresh, progress, source, &request.user, &entry.name)?
+    };
+    if status == 0 {
+        stage.publish(ws, guard, progress, action)?;
+        next(ws, progress, request, &entry.name);
     }
-    result
+    Ok(status)
 }
 
-fn prepare(
-    ws: &Workspace,
-    r: &Request,
-    entry: &Entry<'_>,
-    publication: &mut Publication,
-) -> Result<()> {
-    let docs = &mut publication.documents;
+fn prepare(ws: &Workspace, r: &Request, entry: &Entry<'_>) -> Result<()> {
     for name in entry.names() {
         let p = ws.resolve_in_profile(&r.user, name)?;
         let exists = if let Some(path) = &p.public {
@@ -250,35 +230,8 @@ fn prepare(
                 "a stored value already exists; review it before adding this entry",
             ));
         }
-        if !r.no_value {
-            docs.insert(p.public.as_ref().unwrap_or(&p.file).clone());
-            docs.insert(p.stamp_record.clone());
-            if r.kind.is_some() {
-                docs.insert(p.definition_record.clone());
-            }
-            if ws.signed.is_some() {
-                let statement = signing::statement_path(&p.file);
-                if let Some(bytes) = signing::plans::optional(ws.vault_root(), &statement)? {
-                    docs.insert(signing::plans::ancestor(&crate::digest::sha256_hex(&bytes)));
-                }
-                docs.insert(statement);
-            }
-        }
     }
-    let touches: Vec<_> = docs.iter().map(|p| (ws.vault_root(), p.as_str())).collect();
-    set::refuse_bad_repository_state(ws, &touches)
-}
-
-fn write_policy(path: &Path, text: &str) -> Result<()> {
-    if path.exists() {
-        return edit::atomic_write(path, text);
-    }
-    fs::File::create_new(path)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
-        .map_err(|cause| Error::FileUnwritable {
-            path: path.display().to_string(),
-            cause,
-        })
+    Ok(())
 }
 
 fn next(ws: &Workspace, progress: &dyn Progress, request: &Request, name: &str) {

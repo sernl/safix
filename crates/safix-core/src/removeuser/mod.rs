@@ -3,11 +3,10 @@
 mod documents;
 mod native;
 mod projection;
-mod stage;
 
 use std::path::Path;
 
-use crate::{Error, Progress, Result, Workspace, delegation, exposure, service_rotation};
+use crate::{Error, Progress, Result, Workspace, delegation, exposure, service_rotation, stage};
 
 /// Choices made when removing a reader.
 #[derive(Default)]
@@ -190,21 +189,6 @@ fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
     Ok(places)
 }
 
-/// Recover an interrupted publication before taking the signed snapshot.
-///
-/// # Errors
-/// Refuses concurrent edits or an unverifiable project.
-pub fn open(nix: crate::nix::Nix, options: crate::signing::Options) -> Result<Workspace> {
-    let ws = Workspace::discover_roots(nix.clone())?;
-    let guard = service_rotation::acquire(&ws)?;
-    let mut fresh = Workspace::discover_for(nix, options)?;
-    if fresh.vault_root() != ws.vault_root() {
-        return Err(refuse("Vault location changed during recovery."));
-    }
-    fresh.rotation_guard = Some(guard);
-    Ok(fresh)
-}
-
 /// Remove one reader from the project and record the values to replace.
 ///
 /// # Errors
@@ -252,7 +236,7 @@ pub fn run(
     if let Some(session) = &ws.signed {
         session.sign_removal(ws, next)?;
     }
-    stage.publish(ws, guard, progress)?;
+    stage.publish(ws, guard, progress, service_rotation::Edit::Remove)?;
     progress.write(&reminder);
     Ok(())
 }
