@@ -321,6 +321,38 @@ fn an_address_that_reads_two_ways_is_refused() {
     );
 }
 
+#[test]
+fn disabling_tls_verification_is_rejected_before_token_lookup() {
+    for (target, variable, ca) in [
+        ("openbao", "BAO_SKIP_VERIFY", "BAO_CACERT"),
+        ("openbao", "VAULT_SKIP_VERIFY", "VAULT_CACERT"),
+        ("hashicorp-vault", "VAULT_SKIP_VERIFY", "VAULT_CACERT"),
+    ] {
+        let f = declared(target, &format!("safix-to-{target}"), "bao-fixture-canary");
+        let env = if target == "openbao" {
+            f.openbao_env()
+        } else {
+            f.hashicorp_vault_env()
+        };
+        let mut env = harness::borrowed(&env);
+        for truth in ["1", "true", "T", "True", "TRUE", "t"] {
+            env.push((variable, truth));
+            f.run_sync(&["sync", target], NOTHING_TO_FEED, &env)
+                .expect_refusal("verification disabled")
+                .says(variable)
+                .says(ca);
+            env.pop();
+        }
+        assert_eq!(f.bao_recorded("argv").len(), 0);
+        for falsehood in ["0", "false", "F", "False", "FALSE", "f", ""] {
+            env.push((variable, falsehood));
+            f.run_sync(&["sync", target], NOTHING_TO_FEED, &env)
+                .expect_success("verification enabled");
+            env.pop();
+        }
+    }
+}
+
 /// `HashiCorp` Vault takes the same vectors through its own client variable.
 #[test]
 fn hashicorp_vault_is_written_through_its_own_client() {

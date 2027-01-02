@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/deploy-status.schema.json",
+  "title": "safix deployment comparison",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "machines"],
+  "properties": {
+    "schema": { "const": "deploy-status/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "machines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "type": "string" },
+          "reason": { "enum": ["not installed since startup", "last attempt failed", "last attempt interrupted"] },
+          "status": { "enum": ["current", "behind", "ahead", "unknown", "unhealthy", "unreachable"] }
+        }
+      }
+    }
+  }
+}

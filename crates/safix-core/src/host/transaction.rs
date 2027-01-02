@@ -27,6 +27,8 @@ struct Index {
     accepted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retained: Option<String>,
+    #[serde(skip)]
+    installation: Option<super::Installation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checksum: Option<String>,
 }
@@ -97,6 +99,7 @@ impl Index {
                 .map(|_| bundle.fingerprint())
                 .transpose()?,
             retained: self.accepted.clone(),
+            installation: None,
             checksum: None,
         })
     }
@@ -161,9 +164,19 @@ impl Config {
 
 impl Host<'_> {
     fn index(&self) -> Result<Index> {
+        self.read_index(false)
+    }
+
+    fn read_index(&self, booting: bool) -> Result<Index> {
         let path = self.root.join("index.json");
         match fs::read(&path) {
-            Ok(bytes) => Index::decode(&bytes),
+            Ok(bytes) => {
+                let mut index = Index::decode(&bytes)?;
+                if index.current.is_some() {
+                    index.installation = self.receipt(&bytes, booting);
+                }
+                Ok(index)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Index::default()),
             Err(error) => Err(io(&path)(error)),
         }
@@ -342,61 +355,139 @@ impl Host<'_> {
         Ok(bundle)
     }
 
-    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let index = self.index()?;
-        let live = self
-            .current()?
-            .map(|path| Bundle::open(&path))
+    pub(super) fn report(&self, config: &Config) -> Result<super::HostStatus> {
+        let mut index = self.index()?;
+        let pending = self.root.join("next.json");
+        let interrupted = pending.try_exists().map_err(io(&pending))?;
+        if let Some(slot) = index.current {
+            let bundle = Bundle::open(&self.slot(slot))?;
+            config.check_target(&bundle, self.user)?;
+            index.selected(&bundle, false)?;
+            if let Some(record) = &index.installation
+                && record.bundle.as_deref() != Some(&bundle.fingerprint()?)
+            {
+                return Err(fail("installed bundle differs from the publication record"));
+            }
+        }
+        if let Some(record) = &mut index.installation {
+            record.confirm_starts(self.user);
+        }
+        Ok(super::HostStatus {
+            updates: None,
+            machine: Some(config.machine().into()),
+            user: self.user,
+            interrupted,
+            installation: if interrupted {
+                None
+            } else {
+                index.installation
+            },
+            last_attempt: self.last_attempt()?,
+            rejected: self.rejected()?,
+            fetch: config
+                .fetch
+                .as_ref()
+                .map(|fetch| self.freshness(fetch))
+                .transpose()?,
+        })
+    }
+
+    fn show_status(&self, config: &Config, index: &Index) -> Result<()> {
+        log(
+            self.progress,
+            &format!(
+                "configured for {}; current: {:?}; previous: {:?}",
+                config.subject, index.current, index.previous
+            ),
+        );
+        if index.installation.is_none() && index.current.is_some() {
+            let attempt = self.last_attempt()?;
+            log(
+                self.progress,
+                match attempt.as_ref().map(|a| a.result.as_str()) {
+                    Some("failed") => "last attempt failed",
+                    Some("pending") => "last attempt interrupted",
+                    _ => "not installed since startup",
+                },
+            );
+        }
+        if let Some(fetch) = &config.fetch {
+            log(
+                self.progress,
+                &format!(
+                    "fetch: {}",
+                    serde_json::to_string(&self.freshness(fetch)?)
+                        .map_err(|_| fail("cannot encode fetch status"))?
+                ),
+            );
+        }
+        if config.rotation.is_some() {
+            log(
+                self.progress,
+                super::rotation_policy(config.allow_disk_staging),
+            );
+        }
+        if self.root.join("next.json").exists() {
+            log(
+                self.progress,
+                "Interrupted deployment; run host boot to restore the selected bundle.",
+            );
+        }
+        Ok(())
+    }
+
+    fn recover(&self, config: &Config, index: &Index, live: Option<&Bundle>) -> Result<bool> {
+        let pending = self.root.join("next.json");
+        if !pending.try_exists().map_err(io(&pending))? {
+            return Ok(false);
+        }
+        let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
+        let slot = journal
+            .current
+            .ok_or_else(|| fail("missing interrupted deployment"))?;
+        let candidate = Bundle::open(&self.slot(slot))?;
+        config.check_target(&candidate, self.user)?;
+        journal.selected(&candidate, false)?;
+        self.restore(config, index, live, &candidate)?;
+        unlink(&pending)?;
+        Ok(true)
+    }
+
+    fn open_live(&self, config: &Config, index: &Index) -> Result<Option<Bundle>> {
+        let live = index
+            .current
+            .map(|slot| Bundle::open(&self.slot(slot)))
             .transpose()?;
         if let Some(bundle) = &live {
             config.check_target(bundle, self.user)?;
             index.selected(bundle, false)?;
         }
+        Ok(live)
+    }
+
+    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
+        let mut index = self.index()?;
+        let live = self.open_live(config, &index)?;
         if matches!(action, Action::Status) {
-            log(
-                self.progress,
-                &format!(
-                    "configured for {}; current: {:?}; previous: {:?}",
-                    config.subject, index.current, index.previous
-                ),
-            );
-            if config.rotation.is_some() {
-                log(
-                    self.progress,
-                    super::rotation_policy(config.allow_disk_staging),
-                );
-            }
-            if self.root.join("next.json").exists() {
-                log(
-                    self.progress,
-                    "Interrupted deployment; run host boot to restore the selected bundle.",
-                );
-            }
-            return Ok(());
+            return self.show_status(config, &index);
         }
-        let pending = self.root.join("next.json");
-        if pending.try_exists().map_err(io(&pending))? {
-            let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
-            let slot = journal
-                .current
-                .ok_or_else(|| fail("missing interrupted deployment"))?;
-            let candidate = Bundle::open(&self.slot(slot))?;
-            config.check_target(&candidate, self.user)?;
-            journal.selected(&candidate, false)?;
-            self.restore(config, &index, live.as_ref(), &candidate)?;
-            unlink(&pending)?;
-            if matches!(action, Action::Boot) {
-                return Ok(());
-            }
+        self.recover(config, &index, live.as_ref())?;
+        if let Some(record) = &mut index.installation {
+            record.confirm_starts(self.user);
+        }
+        let protected = matches!(action, Action::ReceiveProtected);
+        if protected && index.current.is_none() {
+            return Err(fail(
+                "--rollback-on-failure requires an installed generation",
+            ));
         }
         let incoming = match action {
-            Action::Boot => {
-                runtime::prepare(self, config)?;
-                if let (Some(slot), Some(mut bundle)) = (index.current, live) {
-                    self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
-                }
-                unlink(&self.root.join("next.json"))?;
-                return Ok(());
+            Action::Fetch { scheduled } => {
+                let Some(incoming) = self.candidate(config, &index, live.as_ref(), scheduled)?
+                else {
+                    return Ok(());
+                };
+                incoming
             }
             Action::Rollback => {
                 let slot = index
@@ -404,7 +495,7 @@ impl Host<'_> {
                     .ok_or_else(|| fail("no previous deployment"))?;
                 return self.commit(config, &index, slot, live.as_ref());
             }
-            Action::Receive => Bundle::receive(std::io::stdin().lock())?,
+            Action::Receive | Action::ReceiveProtected => Bundle::receive(std::io::stdin().lock())?,
             Action::Update {
                 from,
                 subject,
@@ -421,7 +512,64 @@ impl Host<'_> {
             }
             _ => return Err(fail("invalid host operation")),
         };
-        self.stage(config, &index, live.as_ref(), &incoming)
+        let result = self.stage(config, &index, live.as_ref(), &incoming);
+        if protected && let Err(error) = &result {
+            let installed = self.index()?;
+            if installed.current != index.current
+                && let Some(previous) = index.current
+            {
+                if config.fetch.is_some() {
+                    self.reject(&incoming.fingerprint()?)?;
+                }
+                self.commit(config, &installed, previous, Some(&incoming))
+                    .map_err(|restore| {
+                        fail(format!(
+                            "{error}; rollback also failed: {restore}; check safix host status"
+                        ))
+                    })?;
+                return Err(fail(format!("{error}; restored previous installation")));
+            }
+        }
+        if result.is_ok() && config.fetch.is_some() {
+            unlink(&self.root.join("rejected.json"))?;
+        }
+        result
+    }
+
+    fn candidate(
+        &self,
+        config: &Config,
+        index: &Index,
+        live: Option<&Bundle>,
+        scheduled: bool,
+    ) -> Result<Option<Bundle>> {
+        let trust = index
+            .trust
+            .as_ref()
+            .ok_or_else(|| refuse("establish trust before fetching"))?;
+        let fetch = config
+            .fetch
+            .as_ref()
+            .ok_or_else(|| fail("no fetch source"))?;
+        let incoming = fetch.download(config.machine(), live.map(|bundle| &bundle.documents))?;
+        config.check_target(&incoming, self.user)?;
+        let fingerprint = incoming.fingerprint()?;
+        if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
+            return Err(super::fetch::refused(
+                "this bundle failed a protected deployment; publish a newer bundle or run host fetch to retry",
+            ));
+        }
+        if let Some(current) = live
+            && current.fingerprint()? == fingerprint
+            && index
+                .installation
+                .as_ref()
+                .is_some_and(|record| record.actions.iter().all(|a| a.result == "succeeded"))
+        {
+            trust.advance(&incoming)?;
+            return Ok(None);
+        }
+        Ok(Some(incoming))
     }
 
     fn stage(
@@ -459,6 +607,7 @@ impl Host<'_> {
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
         let mut proposed = index.next(slot, &bundle)?;
+        let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
         let snapshot = bundle.snapshot()?;
         let manifests = self.prepare_bundle(
             config,
@@ -480,27 +629,53 @@ impl Host<'_> {
                 if let Some(old) = live {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
+                record.pending(&hooks.restart, &hooks.reload);
+                record.mark_published(self.user);
                 fs::rename(&next, &current).map_err(io(&next))?;
-                Ok(hooks)
+                Ok(())
             });
-        let mut hooks = match install {
-            Ok(hooks) => hooks,
-            Err(error) => {
-                self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
+        if let Err(error) = install {
+            self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
                     "{error}; restoring the previous deployment also failed: {recovery}; run safix host boot after repair"
                 )))?;
-                unlink(&next)?;
-                return Err(error);
-            }
-        };
+            unlink(&next)?;
+            return Err(error);
+        }
         sync(&self.root)?;
+        self.save_receipt(&record)?;
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
         }
-        hooks.reload.retain(|unit| !hooks.restart.contains(unit));
-        config
-            .manager
-            .hooks(&hooks.restart, &hooks.reload, self.user)
+        self.finish_hooks(config, &mut record)
+    }
+
+    fn finish_hooks(&self, config: &Config, record: &mut super::Installation) -> Result<()> {
+        let mut failed = Vec::new();
+        if record.actions.iter().all(|a| a.result == "succeeded") {
+            return Ok(());
+        }
+        for action in record
+            .actions
+            .iter_mut()
+            .filter(|a| a.result != "succeeded")
+        {
+            if config.manager.perform(action, self.user).is_ok() {
+                action.result = "succeeded".into();
+            } else {
+                action.result = "failed".into();
+                failed.push(format!("{} {:?}", action.action, action.unit));
+            }
+        }
+        record.sync_actions();
+        self.save_receipt(record)?;
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(fail(format!(
+                "published but these service actions failed: {}",
+                failed.join(", ")
+            )))
+        }
     }
 
     fn restore(
@@ -637,6 +812,9 @@ impl Host<'_> {
                 clean_bundle(&bundle, &runtime::directory(self, config)?)?;
             }
         }
+        self.clear_reports()?;
+        unlink(&self.root.join("fetch.tmp"))?;
+        unlink(&self.root.join("fetch.json"))?;
         unlink(&self.root.join("journal.tmp"))?;
         unlink(&self.root.join("next.json"))?;
         unlink(&self.root.join("index.json"))?;
@@ -715,4 +893,68 @@ fn retire(old: &Bundle, new: &Bundle, runtime: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl Host<'_> {
+    pub(super) fn startup(&self) -> Result<()> {
+        // A receipt can bridge boots but never proves installation without
+        // a matching live marker. Persistent bookkeeping may be read-only.
+        let config = self.checked_config(true);
+        let index = self.read_index(config.as_ref().is_ok_and(|c| c.manager.starting(self.user)));
+        let begin = || {
+            crate::install::invalidate_live(self.user)?;
+            unlink(&self.root.join("installation.json"))?;
+            sync(&self.root)?;
+            self.attempt("pending")
+        };
+        let tracking = begin();
+        let result = config.and_then(|c| self.boot(&c, &index?));
+        let finish = || {
+            self.attempt(if result.is_ok() {
+                "succeeded"
+            } else {
+                "failed"
+            })?;
+            if let Ok(Some(record)) = &result {
+                self.save_receipt(record)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = tracking.and_then(|()| finish()) {
+            log(
+                self.progress,
+                &format!("safix: cannot record boot evidence: {error}; check state storage"),
+            );
+        }
+        result?;
+        Ok(())
+    }
+
+    fn boot(&self, config: &Config, index: &Index) -> Result<Option<super::Installation>> {
+        if let Err(error) = super::units::check(&config.files, false) {
+            log(
+                self.progress,
+                &format!("safix: warning: {error}; continuing at boot"),
+            );
+        }
+        super::tools::verify(&config.programs, self.user)?;
+        let live = self.open_live(config, index)?;
+        self.recover(config, index, live.as_ref())?;
+        runtime::prepare(self, config)?;
+        if let (Some(slot), Some(mut bundle)) = (index.current, live) {
+            let hooks = self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
+            let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+            record.pending(&hooks.restart, &hooks.reload);
+            for action in record
+                .actions
+                .iter_mut()
+                .chain(record.evidence.values_mut().flat_map(|e| &mut e.actions))
+            {
+                action.result = "pending".into();
+            }
+            record.mark_published(self.user);
+            return Ok(Some(record));
+        }
+        Ok(None)
+    }
 }

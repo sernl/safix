@@ -354,6 +354,9 @@ EOF
     commit_all .
     mint "$old" token
     "$old" bundle web --output "$dir/first"
+    "$repo/standalone/bin/safix" bundle web --output "$dir/current-wire"
+    machine update --from "$dir/current-wire"
+    value "$old" token | sudo cmp -s - "$store/token"
     machine update --from "$dir/first"
     value "$old" token | sudo cmp -s - "$store/token"
     first=$(digest "$old" token)
@@ -366,6 +369,7 @@ EOF
     value "$current" token | sudo cmp -s - "$store/token"
     machine rollback
     [[ $(sudo cat "$store/token" | shasum -a 256) == "$first" ]]
+    since=$(machine status --json | jq -er '.installation.evidence[] | .since')
     sudo install -m 755 "$old" "$current"
     machine boot
     machine update --from "$dir/second"
@@ -383,6 +387,7 @@ EOF
     esac
     value "$old" token | sudo cmp -s - "$store/token"
     sudo install -m 755 "$repo/standalone/bin/safix" "$current"
+    machine status --json | jq -e --arg old "$since" '.installation == null or all(.installation.evidence[]; .since != $old)'
     jq '.version = 99 | .future = true' "$dir/second/bundle.json" >"$dir/future/bundle.json"
     if machine update --from "$dir/future" >"$dir/refusal" 2>&1; then exit 1; fi
     grep -q 'safix::bundle_version_unknown' "$dir/refusal"

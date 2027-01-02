@@ -43,6 +43,9 @@ pub struct Target {
 /// A whole `sync` report, assembled target by target as the command runs.
 #[derive(Debug, Default, Serialize)]
 pub struct Document {
+    /// Only present for a plan; ordinary sync/1 documents stay unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
     /// One section per target the run converged, keyed by the target's word.
     pub targets: BTreeMap<&'static str, Target>,
 }

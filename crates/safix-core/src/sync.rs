@@ -731,6 +731,81 @@ static UNDECLARED: StoreDeclared = StoreDeclared {
     mappings: Vec::new(),
 };
 
+fn affected(
+    entries: &[String],
+    separator: char,
+    side: &crate::model::SafixSide,
+    fields: &crate::model::Fields,
+) -> bool {
+    let selected = |name: &str| {
+        entries.iter().any(|entry| {
+            entry
+                .strip_prefix(&side.user)
+                .and_then(|rest| rest.strip_prefix(separator))
+                == Some(name)
+        })
+    };
+    selected(&side.name)
+        || fields.named().into_iter().any(|(_, field)| {
+            matches!(field, crate::model::FieldValue::Entry { entry } if selected(entry))
+        })
+}
+
+impl Selection<'_> {
+    fn restrict_to(&mut self, entries: &[String]) {
+        if let Some((_, chosen)) = &mut self.keepassxc {
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.kdbx.fields));
+        }
+        if let Some((_, chosen)) = &mut self.pass {
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.pass.fields));
+        }
+        if let Some((_, chosen)) = &mut self.bitwarden {
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.bitwarden.fields));
+        }
+        if let Some((_, chosen)) = &mut self.onepassword {
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.onepassword.fields));
+        }
+        for (_, _, chosen) in &mut self.stores {
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.fields));
+        }
+    }
+}
+
+/// Publish rotated `user/name` entries and their field references, then reopen
+/// the selected stores and verify agreement. `verify_only` skips publication.
+/// No decision can import a value into safix.
+///
+/// # Errors
+///
+/// Returns the store's refusal or `SyncCopyUnconfirmed` for a conflict, an
+/// inbound change, or a copy that still differs on the fresh read.
+pub fn after_rotation(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    password: &mut dyn DatabasePassword,
+    entries: &[String],
+    verify_only: bool,
+) -> Result<()> {
+    scratch::set_floor(workspace.vault_root());
+    let _guard = scratch::Guard;
+    let mut selection = Selection::of(workspace, None, &[])?;
+    selection.restrict_to(entries);
+    if let Some((_, chosen)) = &selection.onepassword {
+        onepassword::admit_under_connect(chosen.iter().copied())?;
+    }
+    let mut visit = |check| {
+        let mut opened = Opened::open(&selection, progress, password)?;
+        let (mut endpoints, links) = opened.links(&selection);
+        let result = converge::outbound(workspace, progress, &mut endpoints, &links, check);
+        opened.close();
+        result
+    };
+    if !verify_only {
+        visit(false)?;
+    }
+    visit(true)
+}
+
 /// Converge every selected mapping of every store target, as one run.
 ///
 /// # Errors
@@ -746,6 +821,7 @@ pub fn run(
     password: &mut dyn DatabasePassword,
     target: Option<Target>,
     only: &[String],
+    preview: Option<&[String]>,
 ) -> Result<Runs> {
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
@@ -760,7 +836,23 @@ pub fn run(
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);
-        converge::converge(workspace, progress, &mut endpoints, &links)
+        let mut outcomes = converge::converge(
+            workspace,
+            progress,
+            &mut endpoints,
+            &links,
+            preview.is_some(),
+        );
+        if let Some(imports) = preview.filter(|imports| !imports.is_empty()) {
+            for (link, outcome) in links.iter().zip(&mut outcomes) {
+                if affected(imports, '.', link.safix, link.fields) {
+                    *outcome = Outcome::NotJudged(Error::SyncPreviewDependsOnClan {
+                        mapping: link.id.to_owned(),
+                    });
+                }
+            }
+        }
+        outcomes
     };
     let runs = reports(&selection, &opened, outcomes);
     opened.close();
@@ -944,6 +1036,22 @@ pub(crate) fn selected<'a>(mirror: &'a Keepassxc, only: &[String]) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_matches_field_sources_but_not_literals_or_another_owner() {
+        let mapping = mirror("safix-to-keepassxc");
+        let side = &mapping.mappings.first().expect("one mapping").safix;
+        let fields = serde_json::from_str(
+            r#"{"username":{"entry":"login"},"notes":"token","tags":[{"entry":"tag"}]}"#,
+        )
+        .expect("fixture fields");
+        let matches = |name: &str| affected(&[name.to_owned()], '/', side, &fields);
+        assert!(matches("alice/grafana-password"));
+        assert!(matches("alice/login"));
+        assert!(matches("alice/tag"));
+        assert!(!matches("alice/token"));
+        assert!(!matches("bob/login"));
+    }
 
     fn mirror(mode: &str) -> Keepassxc {
         let document = format!(

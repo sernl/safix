@@ -571,15 +571,25 @@ let
       sources // convertedEntries { inherit cfg sources; };
 
   signed = cfg: cfg.lib != null && cfg.lib ? signing;
+  updatesEnabled = cfg: scope == "system" && (cfg.updates.enable or false);
   signingErrors =
     cfg:
     lib.optional (signed cfg && !cfg.installer.validate)
-      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file.";
+      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file."
+    ++ lib.optional (
+      updatesEnabled cfg && (!(signed cfg) || cfg.machine == null || isPending cfg)
+    ) "safix: updates require a signed project, an enrolled machine and its approved plan."
+    ++ lib.optional (
+      updatesEnabled cfg
+      && cfg.updates.credentialFile != null
+      && !(privatePath cfg.updates.credentialFile)
+    ) "safix: updates.credentialFile must be an absolute path outside the Nix store.";
   verifier =
     { cfg, pkgs }:
     import ./verify.nix {
       inherit lib pkgs;
       registry = cfg.lib;
+      retainRoot = updatesEnabled cfg;
       validator = cfg.installer.validationPackage;
     };
   publicDependency =
@@ -895,6 +905,10 @@ let
           pkgs.coreutils
         ]
         ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.systemd
+        ++ lib.optionals (updatesEnabled cfg) [
+          pkgs.openssh
+          pkgs.curl
+        ]
       );
       SAFIX_SOPS = "${pkgs.sops}/bin/sops";
       SAFIX_SSH_TO_AGE = "${pkgs.ssh-to-age}/bin/ssh-to-age";
@@ -963,6 +977,33 @@ let
       # written yet, so its manifest names them as text and is held to its schema.
       validate = cfg.installer.validate && !pending;
       files = lib.unique (map (e: e.sopsFile) entries);
+      documentRoot =
+        if cfg.lib == null then null else cfg.lib.documentRoot or (cfg.lib.signingRoots.documents or null);
+      bindings = lib.listToAttrs (
+        lib.concatMap (
+          entry:
+          let
+            prefix = builtins.unsafeDiscardStringContext (toString documentRoot) + "/";
+            source = builtins.unsafeDiscardStringContext (toString entry.sopsFile);
+          in
+          lib.optional (documentRoot != null && lib.hasPrefix prefix source) (
+            lib.nameValuePair entry.name (lib.removePrefix prefix source)
+          )
+        ) entries
+      );
+      # Interpolating a path to an individual ciphertext copies only that file
+      # to the store, losing the repository path covered by the signature.
+      reviewedEntry =
+        e:
+        let
+          root = cfg.lib.signingRoots.documents;
+          prefix = builtins.unsafeDiscardStringContext (toString root) + "/";
+          source = builtins.unsafeDiscardStringContext (toString e.sopsFile);
+        in
+        entryManifest e
+        // lib.optionalAttrs (updatesEnabled cfg && lib.hasPrefix prefix source) {
+          sopsFile = "${root}/${lib.removePrefix prefix source}";
+        };
       fileErrors = lib.concatMap (
         e:
         lib.optional (!builtins.pathExists e.sopsFile) (sopsFileMissingMessage {
@@ -989,7 +1030,7 @@ let
           {
             version = 1;
             secrets = map (
-              e: entryManifest e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
+              e: reviewedEntry e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
             ) entries;
             inherit templates;
             secretsMountPoint = "${cfg.installer.secretsMountPoint}${suffix}";
@@ -1009,6 +1050,33 @@ let
                 builtins.hashString "sha256" (lib.concatMapStrings (file: builtins.hashFile "sha256" file) files)
               else
                 null;
+          }
+          // lib.optionalAttrs (phase != "initrd" && phase != "bootloader") {
+            report = {
+              machine = if cfg.machine != null then cfg.machine else cfg.hostname;
+              root = documentRoot;
+              inherit bindings;
+            }
+            // lib.optionalAttrs (phase == "services" && updatesEnabled cfg) {
+              root = cfg.lib.signingRoots.documents;
+              updates = {
+                version = 1;
+                inherit (cfg.lib.signingRoots) declarations;
+                inherit (cfg.lib.signing) signers;
+                inherit (cfg.updates)
+                  url
+                  every
+                  maxAge
+                  credentialFile
+                  notify
+                  ;
+                recipient = (cfg.lib.installation { inherit (cfg) machine; }).recipient;
+                early = map reviewedEntry (
+                  lib.filter (e: e.neededFor != "services") (builtins.attrValues cfg.secrets)
+                );
+                environment = toolEnvironment { inherit cfg pkgs; };
+              };
+            };
           }
           // lib.optionalAttrs ((identity.gnupgHome or null) != null) {
             gnupgHome = toString identity.gnupgHome;

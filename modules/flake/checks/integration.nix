@@ -255,6 +255,16 @@ let
       {
         nativeBuildInputs = backends ++ extra;
         env = programsOf suite // suiteEnv;
+        SAFIX_TEST_STORE_MATRIX = builtins.elem target [
+          "store_cli"
+          "pass_cli"
+          "pass_tree_cli"
+          "secret_service_cli"
+          "openbao_cli"
+          "sops_file"
+          "age_dotenv"
+          "ejson_cli"
+        ];
         # Which test the check runs, for a caller that has to know without
         # reading the script: the workflow uses it to find the checks whose one
         # test a runner without the envelope would skip.
@@ -263,14 +273,33 @@ let
       ''
         export HOME="$PWD"
 
-        set +e
-        output="$(${suite}/bin/${target} ${
-          if filter == "" || byPrefix then filter else "${filter} --exact"
-        } --nocapture --test-threads 1 2>&1)"
-        status=$?
-        set -e
-
-        printf '%s\n' "$output"
+        ${
+          if target == "secret_service_cli" then
+            ''
+              # Do not let a provider prompt hide the current step behind captured output.
+              binary=${suite}/bin/${target}
+              "$binary" --list --format terse | cut -d: -f1 | while read -r test; do
+                echo "starting $test"
+                command=("$binary" "$test" --exact --nocapture --test-threads 1)
+                if [ "$test" = an_unanswered_prompt_and_a_silent_service_are_bounded ]; then
+                  command=(xvfb-run -a env SAFIX_TEST_PRIVATE_DISPLAY=1 "''${command[@]}")
+                fi
+                timeout -k 5s 180s "''${command[@]}" 2>&1 || exit $?
+              done | tee results
+              output=$(<results)
+              status=0
+            ''
+          else
+            ''
+              set +e
+              output="$(${suite}/bin/${target} ${
+                if filter == "" || byPrefix then filter else "${filter} --exact"
+              } --nocapture --test-threads 1 2>&1)"
+              status=$?
+              set -e
+              printf '%s\n' "$output"
+            ''
+        }
         if [ "$status" != 0 ]; then
           echo "the suite refused ${target} ${filter}" >&2
           exit "$status"
@@ -298,6 +327,9 @@ let
         skipped="$(printf '%s\n' "$output" | grep -c 'skipped for want of the envelope:' || true)"
         echo "${target} ${filter}: $skipped test(s) skipped for want of the envelope"
 
+        if [ -n "$SAFIX_TEST_STORE_MATRIX" ]; then
+          printf '%s\n' "$output" | grep '^STORE' > "$out"
+        fi
         touch "$out"
       '';
 

@@ -100,6 +100,7 @@ struct Place {
 
 /// The declared files, for the length of one run.
 pub struct AgeDotenv {
+    budget: crate::store_process::Budget,
     identities: Identities,
     sides: BTreeMap<String, Side>,
     places: BTreeMap<String, Place>,
@@ -160,6 +161,7 @@ impl AgeDotenv {
         }
         Ok(Self {
             identities: Identities::from_environment()?,
+            budget: crate::store_process::Budget::new(TARGET),
             sides,
             places,
             addresses,
@@ -185,8 +187,11 @@ impl AgeDotenv {
             format: Format::Age,
             key: String::new(),
         };
-        let value =
-            ciphertext::read(&source, &self.identities).map_err(|cause| Error::StoreUnusable {
+        ciphertext::store_age(&source, &self.identities, &self.budget).map_err(|cause| {
+            if matches!(cause, Error::StoreUnusable { .. }) {
+                return cause;
+            }
+            Error::StoreUnusable {
                 target: TARGET,
                 place: name.to_owned(),
                 reason: format!("age did not decrypt it: {cause}"),
@@ -194,12 +199,8 @@ impl AgeDotenv {
                     "safix reads it with your own identities; ask the file's owner to add you \
                      if none of them is a recipient.",
                 ),
-            })?;
-        let mut text = Zeroizing::new(Vec::with_capacity(value.len()));
-        value
-            .write_to(&mut *text)
-            .map_err(|cause| Error::SecretRead { cause })?;
-        Ok(text)
+            }
+        })
     }
 
     /// The encrypted bytes of a declared file, refused where age would ask a
@@ -246,7 +247,20 @@ impl AgeDotenv {
     ) -> Result<()> {
         let (side, place) = self.declared(address)?;
         let seen = Self::ciphertext(&side.file, place)?;
-        let text = edit(&self.decrypt(&side.file, place.path.clone())?)?;
+        let current = self.decrypt(&side.file, place.path.clone())?;
+        if self
+            .texts
+            .borrow()
+            .get(&side.file)
+            .is_some_and(|before| **before != *current)
+        {
+            return Err(Error::StoreMoved {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("the file changed after safix read it"),
+            });
+        }
+        let text = edit(&current)?;
         let armored = seen.trim_ascii_start().starts_with(b"-----BEGIN");
         let refused = |reason: String, remedy: &str| Error::StoreWriteRefused {
             target: TARGET,
@@ -254,8 +268,12 @@ impl AgeDotenv {
             reason,
             remedy: remedy.to_owned(),
         };
-        let encrypted = ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored)
-            .map_err(|cause| {
+        let encrypted =
+            ciphertext::encrypt_age(&place.path, &text, &place.recipients, armored, &self.budget)
+                .map_err(|cause| {
+                if matches!(cause, Error::StoreUnusable { .. }) {
+                    return cause;
+                }
                 refused(
                     format!("age did not encrypt it: {cause}"),
                     "Correct allRecipientsAfterWrite; the file is unchanged.",
@@ -264,7 +282,10 @@ impl AgeDotenv {
         let candidate = Candidate::beside(&place.path, seen, &encrypted)?;
         let held = self
             .decrypt(&side.file, candidate.path().to_path_buf())
-            .map_err(|_| {
+            .map_err(|cause| {
+                if self.budget.timed_out() {
+                    return cause;
+                }
                 refused(
                     String::from(
                         "none of allRecipientsAfterWrite is an identity safix reads with, so \
@@ -318,6 +339,27 @@ impl AgeDotenv {
         Ok(first)
     }
 
+    fn encode(address: &str, value: &Secret) -> Result<Zeroizing<Vec<u8>>> {
+        if value.is_empty() {
+            return Err(Error::StoreWriteRefused {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("an empty assignment would read back as absent"),
+                remedy: String::from("Use a non-empty value or a different store."),
+            });
+        }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
+        value
+            .write_to(&mut *bytes)
+            .map_err(|cause| Error::SecretRead { cause })?;
+        dotenv::encode(&bytes).map_err(|reason| Error::StoreWriteRefused {
+            target: TARGET,
+            address: address.to_owned(),
+            reason: reason.to_owned(),
+            remedy: String::from("Store an encoding of it, such as base64, as the entry."),
+        })
+    }
+
     /// `text` with `value` assigned to `key`.
     fn assigned(
         address: &str,
@@ -325,16 +367,7 @@ impl AgeDotenv {
         value: &Secret,
         text: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
-        value
-            .write_to(&mut *bytes)
-            .map_err(|cause| Error::SecretRead { cause })?;
-        let encoded = dotenv::encode(&bytes).map_err(|reason| Error::StoreWriteRefused {
-            target: TARGET,
-            address: address.to_owned(),
-            reason: reason.to_owned(),
-            remedy: String::from("Store an encoding of it, such as base64, as the entry."),
-        })?;
+        let encoded = Self::encode(address, value)?;
         Ok(match Self::find(address, key, text)? {
             Some(held) => dotenv::replace_value(text, &held.value_span, &encoded),
             None => dotenv::append(text, key, &encoded),
@@ -425,6 +458,11 @@ impl Endpoint for AgeDotenv {
             Secret::read_from(&mut remembered).ok()
         })
         .ok()?
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        Self::encode(address, value).map(drop)
     }
 
     fn write(

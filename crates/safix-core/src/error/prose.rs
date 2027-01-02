@@ -1913,6 +1913,21 @@ pub(super) fn sync_group_incomplete(mapping: &str, unjudged: &[String]) -> Strin
     )
 }
 
+/// The real run reads the imported entry before deciding about this store.
+pub(super) fn sync_preview_depends_on_clan(mapping: &str) -> String {
+    format!(
+        "the plan for '{mapping}' depends on a proposed clan import. Review and run the clan sync first, then preview this mapping again."
+    )
+}
+
+/// An unattended rotation cannot resolve a conflicting or missing copy.
+pub(super) fn sync_copy_unconfirmed(mapping: &str) -> String {
+    format!(
+        "the store copy for '{mapping}' is not confirmed. Rotation never pulls from a store. \
+         Run safix audit, resolve the disagreement and retry before retiring the old credential."
+    )
+}
+
 /// A mapping of a group left unwritten because safix refused the group's pull.
 pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String {
     format!(

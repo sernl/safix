@@ -51,9 +51,8 @@
 //!   such a value rather than writing part of it; see [`Database::write`].
 
 use std::collections::BTreeSet;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::endpoint::{
     Capabilities, Channel, Endpoint, Existing, Field, FieldName, Reading, Record, ResolvedFields,
@@ -100,6 +99,7 @@ pub fn is_companion(entry: &str) -> bool {
 /// No `Debug`: the password is held here, and deriving one would print it
 /// through the field.
 pub struct Database {
+    budget: crate::store_process::Budget,
     program: PathBuf,
     path: PathBuf,
     key: Secret,
@@ -159,6 +159,7 @@ impl Database {
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         let listing = database.listing()?;
         for line in listing.lines() {
@@ -210,9 +211,8 @@ impl Database {
     /// # Errors
     ///
     /// [`Error::StoreUnavailable`] when the command cannot be run,
-    /// [`Error::StorePipeMissing`] when it was started with a pipe that was not
-    /// there, and [`Error::StoreCommandFailed`] carrying its own message when it
-    /// refuses over an entry the listing says is there.
+    /// [`Error::StoreUnusable`] on timeout and [`Error::StoreCommandFailed`]
+    /// when the database refuses an entry the listing says is there.
     pub fn read(&self, entry: &str) -> Result<Option<Secret>> {
         if !self.holds(entry) {
             return Ok(None);
@@ -223,32 +223,7 @@ impl Database {
             self.yubikey.as_ref(),
             self.key_file.as_deref(),
         );
-        let mut child = self.spawn(&arguments)?;
-
-        // The password first and the pipe closed with it, then the value on the
-        // way back. The command reads one line before it prints anything, and the
-        // password is short, so writing it before draining cannot fill a buffer
-        // either side is waiting on.
-        {
-            let mut stdin = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            self.key
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.write_all(b"\n"))
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-
-        let printed = {
-            let mut stdout = child.stdout.take().ok_or(Error::StorePipeMissing)?;
-            Secret::read_from(&mut stdout)?
-        };
-
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::StoreUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             return Err(Error::StoreCommandFailed {
                 entry: entry.to_owned(),
@@ -256,6 +231,7 @@ impl Database {
                 output: trimmed(&String::from_utf8_lossy(&finished.stderr)),
             });
         }
+        let printed = Secret::read_from(&mut finished.stdout.as_slice())?;
         Ok(Some(printed.without_one_trailing_newline()))
     }
 
@@ -277,8 +253,7 @@ impl Database {
     /// # Errors
     ///
     /// [`Error::StoreUnavailable`] when the command cannot be run,
-    /// [`Error::StorePipeMissing`] when it was started with a pipe that was not
-    /// there, [`Error::SecretRead`] when its answer cannot be read, and
+    /// [`Error::StoreUnusable`] on timeout, [`Error::SecretRead`] on invalid text, and
     /// [`Error::StoreCommandFailed`] carrying its own message when it refuses.
     pub fn read_fields(&self, entry: &str, declared: &ResolvedFields) -> Result<ResolvedFields> {
         let wanted = declared.wanted();
@@ -292,37 +267,7 @@ impl Database {
             self.yubikey.as_ref(),
             self.key_file.as_deref(),
         );
-        let mut child = self.spawn(&arguments)?;
-
-        {
-            let mut stdin = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            self.key
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.write_all(b"\n"))
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-
-        // Read as text rather than as a `Secret`, because the answer is several
-        // fields and a `Secret` is one opaque run of bytes with nothing to split
-        // it on. That is sound here and nowhere else on this transport: the
-        // invocation asks for neither `Password` nor `--show-protected`, so no
-        // value can be among what arrives — see [`fields_arguments`].
-        let printed = {
-            let mut stdout = child.stdout.take().ok_or(Error::StorePipeMissing)?;
-            let mut text = String::new();
-            stdout
-                .read_to_string(&mut text)
-                .map_err(|cause| Error::SecretRead { cause })?;
-            text
-        };
-
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::StoreUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             return Err(Error::StoreCommandFailed {
                 entry: entry.to_owned(),
@@ -331,6 +276,9 @@ impl Database {
             });
         }
 
+        let printed = std::str::from_utf8(&finished.stdout).map_err(|error| Error::SecretRead {
+            cause: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+        })?;
         let mut held = ResolvedFields::default();
         let mut answers = printed.lines();
         for field in wanted {
@@ -361,12 +309,28 @@ impl Database {
     ///
     /// [`Error::ValueSpansLines`] when the value carries a newline this
     /// transport's value channel cannot carry, [`Error::StoreUnavailable`] when
-    /// the command cannot be run, [`Error::StorePipeMissing`] when its standard
-    /// input was not there to write, and [`Error::StoreCommandFailed`] carrying
-    /// its own message when it refuses.
+    /// the command cannot be run, [`Error::StoreUnusable`] on timeout and
+    /// [`Error::StoreCommandFailed`] when it refuses.
     pub fn write(&mut self, entry: &str, value: &Secret, fields: &ResolvedFields) -> Result<()> {
         let existing = self.holds(entry);
-        self.write_knowing(entry, value, fields, existing)
+        self.write_knowing(entry, value, fields, existing)?;
+        self.confirm(entry, value, fields)
+    }
+
+    fn check_password(&self, entry: &str, value: &Secret) -> Result<()> {
+        if !value.is_utf8() || value.contains_nul() || value.is_empty() {
+            return Err(Error::DocumentOperation {
+                operation: "write KeePassXC value",
+                path: entry.to_owned(),
+                cause: "destination requires non-empty UTF-8 text without NUL".into(),
+            });
+        }
+        if !self.capabilities().multiline && value.spans_lines() {
+            return Err(Error::ValueSpansLines {
+                entry: entry.to_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// The one write path, told whether the entry is there rather than asking.
@@ -382,18 +346,8 @@ impl Database {
         fields: &ResolvedFields,
         existing: bool,
     ) -> Result<()> {
-        if !value.is_utf8() {
-            return Err(Error::DocumentOperation {
-                operation: "write KeePassXC value",
-                path: entry.to_owned(),
-                cause: "destination requires UTF-8 text".into(),
-            });
-        }
-        if !self.capabilities().multiline && value.spans_lines() {
-            return Err(Error::ValueSpansLines {
-                entry: entry.to_owned(),
-            });
-        }
+        self.check_password(entry, value)?;
+        self.vouch(entry, existing)?;
         if !existing {
             self.create_groups(entry)?;
         }
@@ -407,6 +361,18 @@ impl Database {
         );
         self.feed(entry, &arguments, value)?;
         self.entries.insert(entry.to_owned());
+        Ok(())
+    }
+
+    fn confirm(&self, entry: &str, value: &Secret, fields: &ResolvedFields) -> Result<()> {
+        if !self.read(entry)?.is_some_and(|held| held.equals(value))
+            || !fields.diff(&self.read_fields(entry, fields)?).is_empty()
+        {
+            return Err(Error::StoreWriteNotHeld {
+                target: self.target(),
+                address: entry.to_owned(),
+            });
+        }
         Ok(())
     }
 
@@ -465,21 +431,7 @@ impl Database {
     fn listing(&self) -> Result<String> {
         let arguments =
             listing_arguments(&self.path, self.yubikey.as_ref(), self.key_file.as_deref());
-        let mut child = self.spawn(&arguments)?;
-        {
-            let mut stdin = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            self.key
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.write_all(b"\n"))
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::StoreUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             return Err(Error::DatabaseUnreadable {
                 database: self.path.display().to_string(),
@@ -498,26 +450,7 @@ impl Database {
     /// tool. A command taking no value gets the password alone, which is what an
     /// empty value means here: `mkdir` reads one line and stops.
     fn feed(&self, subject: &str, arguments: &[String], value: &Secret) -> Result<()> {
-        let mut child = self.spawn(arguments)?;
-        {
-            let mut stdin = child.stdin.take().ok_or(Error::StorePipeMissing)?;
-            self.key
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.write_all(b"\n"))
-                .map_err(|cause| Error::SecretRead { cause })?;
-            if !value.is_empty() {
-                value
-                    .write_to(&mut stdin)
-                    .map_err(|cause| Error::SecretRead { cause })?;
-            }
-            stdin.flush().map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::StoreUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let finished = self.run(arguments, Some(value))?;
         if finished.status.success() {
             return Ok(());
         }
@@ -534,16 +467,24 @@ impl Database {
     /// writes its password prompt there and a refusal's own words are carried
     /// into [`Error::StoreCommandFailed`]; standard output is captured because
     /// for `show` it is the value.
-    fn spawn(&self, arguments: &[String]) -> Result<std::process::Child> {
-        Command::new(&self.program)
-            .args(arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::StoreUnavailable {
-                program: self.program.display().to_string(),
-                cause,
+    fn run(
+        &self,
+        arguments: &[String],
+        value: Option<&Secret>,
+    ) -> Result<crate::store_process::Reply> {
+        let input = [
+            self.key.expose(),
+            b"\n",
+            value.map_or(&[][..], Secret::expose),
+        ];
+        self.budget
+            .run(Command::new(&self.program).args(arguments), &input)
+            .map_err(|cause| {
+                self.budget
+                    .failure(cause, value.is_some(), |cause| Error::StoreUnavailable {
+                        program: self.program.display().to_string(),
+                        cause,
+                    })
             })
     }
 }
@@ -565,6 +506,7 @@ impl Endpoint for Database {
     /// it issued before fields existed. An entry that is not there carries no
     /// field, so the second is never asked about one.
     fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
+        self.vouch(id, self.holds(id))?;
         let Some(value) = Database::read(self, id)? else {
             return Ok(None);
         };
@@ -576,6 +518,33 @@ impl Endpoint for Database {
             },
             memory: None,
         }))
+    }
+
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
+        let count = self
+            .listing()?
+            .lines()
+            .filter(|line| *line == address)
+            .count();
+        if count != usize::from(existing == Existing::Present) {
+            return Err(Error::StoreMoved {
+                target: self.target(),
+                address: address.to_owned(),
+                reason: String::from("the number of entries at that path changed"),
+            });
+        }
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.check_password(address, value)
     }
 
     /// `keepassxc-cli show` answers with the first of several entries sharing
@@ -619,10 +588,55 @@ impl Endpoint for Database {
             &record.fields,
             matches!(existing, Existing::Present),
         )?;
+        self.confirm(id, value, &record.fields)?;
         match memory {
             Some(memory) => self.remember(id, memory, ResolvedFields::default()),
             None => Ok(()),
         }
+    }
+
+    fn together<'a>(&self, _address: &'a str) -> Option<&'a str> {
+        Some("database")
+    }
+
+    fn write_together(&mut self, writes: &[crate::endpoint::Write<'_>]) -> Vec<Result<()>> {
+        // Keep saves consecutive. All rechecks precede this burst, and all
+        // readbacks follow it, including those for companion records.
+        let mut results: Vec<_> = writes
+            .iter()
+            .map(|write| {
+                let value = write.record.value.as_ref().ok_or(Error::NoValueRead)?;
+                self.write_knowing(
+                    write.address,
+                    value,
+                    &write.record.fields,
+                    write.existing == Existing::Present,
+                )?;
+                if let Some(memory) = write.memory {
+                    let companion = companion_of(write.address);
+                    self.write_knowing(
+                        &companion,
+                        memory,
+                        &ResolvedFields::default(),
+                        self.holds(&companion),
+                    )?;
+                }
+                Ok(())
+            })
+            .collect();
+        for (write, result) in writes.iter().zip(&mut results) {
+            if let (Ok(()), Some(value)) = (&*result, &write.record.value) {
+                *result = self.confirm(write.address, value, &write.record.fields);
+                if let (Ok(()), Some(memory)) = (&*result, write.memory) {
+                    *result = self.confirm(
+                        &companion_of(write.address),
+                        memory,
+                        &ResolvedFields::default(),
+                    );
+                }
+            }
+        }
+        results
     }
 
     /// The memory, in the companion entry beside the mapped one.
@@ -1122,6 +1136,7 @@ mod tests {
             entries: BTreeSet::from(["safix/alice/grafana".to_owned()]),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         let held = database
             .read_fields("safix/alice/grafana", &ResolvedFields::default())
@@ -1192,6 +1207,7 @@ mod tests {
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         // No process is spawned, which is what makes this assertion about the
         // listing rather than about the command: the program named does not exist.
@@ -1216,6 +1232,7 @@ mod tests {
             entries: BTreeSet::from([shared.clone()]),
             groups: BTreeSet::new(),
             repeated: BTreeSet::from([shared.clone()]),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         assert!(matches!(
             database.vouch(&shared, true),
@@ -1236,6 +1253,7 @@ mod tests {
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         let value = Secret::read_from(&mut b"two\nlines".as_slice()).expect("a fixture value");
         let refusal = database.write("safix/alice/grafana", &value, &ResolvedFields::default());
@@ -1258,6 +1276,7 @@ mod tests {
             ]),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         assert_eq!(
             database.under("safix").collect::<Vec<_>>(),
@@ -1280,6 +1299,7 @@ mod tests {
             entries: BTreeSet::from(["safix/alice/grafana".to_owned()]),
             groups: BTreeSet::new(),
             repeated: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("keepassxc"),
         };
         let refusal = database.read("safix/alice/grafana");
         assert!(matches!(refusal, Err(Error::StoreUnavailable { .. })));

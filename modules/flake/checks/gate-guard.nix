@@ -41,7 +41,7 @@
       # `safix-portability-user-manifest`, which builds a home-scope manifest
       # and needs no NixOS evaluation at all.
       linuxOnlyChecks = [
-        # Declared linux-only in secret-stores.nix, as `safix-openbao-cli` is.
+        # Declared linux-only in secret-stores.nix.
         "safix-aws-cli"
         # A NixOS VM running a Vaultwarden server.
         "safix-bitwarden-vaultwarden"
@@ -85,9 +85,6 @@
         "safix-lastpass"
         "safix-lastpass-mock"
         "safix-memory-backing"
-        "safix-openbao-cli"
-        "safix-pass-cli"
-        "safix-pass-tree-cli"
         # Declared linux-only in passbolt.nix.
         "safix-passbolt-client"
         # Declared linux-only in pending-machine.nix: one evaluates a NixOS

@@ -329,7 +329,7 @@ Each mapping names `pass.path` and its `pass.fields`.
 
 All four fields, including a field sourced from another entry, because the whole record crosses on one pipe as a value followed by a trailing block of fields.
 
-A multi-line value crosses whole, because this store's read is byte-exact and imposes no one-line rule.
+Multi-line passwords are allowed, including a final newline.
 
 #### How it unlocks
 
@@ -340,7 +340,8 @@ The preflight is that the store exists, and a locked or refusing agent is report
 
 #### What it refuses
 
-Nothing beyond the shared four.
+Safix refuses an empty password or a record that would read back with different fields or password bytes.
+For example, without a field separator a final `login: alice` line reads as a username, not part of the password.
 Nothing here initialises a store or manages its recipients, because a store's own recipient file is its audience declaration.
 
 ### Installing the password manager clients

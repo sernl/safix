@@ -11,8 +11,18 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+### Added
+
+- Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
+- Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
+  Inspect installation and update evidence with `safix host status --json`.
+- Enable `safix.updates` on NixOS, System Manager or nix-darwin to receive signed service values over SSH or HTTPS without a rebuild.
+- `safix sync --dry-run` previews changes without updating either side or recording agreement.
+
 ### Changed
 
+- Sync refuses detected intervening edits and values that would read back differently, including passwords that look like pass fields and Secret Service writes over 8192 bytes.
+- OpenBao and HashiCorp Vault refuse `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` when it would disable certificate checks.
 - Bitwarden audit and sync no longer list every item to find unmapped ones.
   This avoids asking the client for every password.
   The JSON reports keep the empty `lingering` array and mark it `lingering_checked: false`.
@@ -25,6 +35,15 @@ It does not cover the Rust API.
   If a write cannot be confirmed, audit the store before retrying.
 - 1Password looks up existing items by ID, reuses one listing per vault and stops sending requests when the service reports a limit.
   Wait for the reset shown by `op service-account ratelimit` before retrying.
+
+### Fixed
+
+- In 0.10.1 `pass` could read a password's last lines as fields, and `pass`, `age-dotenv`, `sops-file` and `secret-service` could read an empty value as absent after a successful sync.
+  `gopass` and `passage` could report the problem after writing, and a failed Secret Service write could leave only the first 8192 bytes.
+  Run `safix audit` before syncing again and [check the affected mappings](docs/guides/upgrading-to-0-11.md#check-values-synced-by-010).
+- A silent store program or an unanswered prompt could leave sync waiting indefinitely.
+  Safix now bounds each call to the nine supported stores, Bitwarden and 1Password, stops contacting a store after a timeout and warns when a write may have gone through.
+  See [wait times and recovery](docs/reference/cli/password-managers.md#what-support-covers).
 
 ## [0.10.1] — 2027-01-02
 
