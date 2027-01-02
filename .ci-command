@@ -1,0 +1,2 @@
+set -euo pipefail
+set -eo pipefail; checks=$(nix eval --json .#checks.x86_64-linux --apply builtins.attrNames | jq -r '.[]|select(startswith("safix-json-")) | ".#checks.x86_64-linux." + .'); test -n "$checks"; nix build --no-link -L --keep-going .#checks.x86_64-linux.{safix-integration,safix-rs-test,safix-rs-clippy,safix-rs-fmt,treefmt,safix-compatibility,safix-declaration-file-agreement,safix-declaration-file-refusals,safix-service-rotation,safix-service-rotation-vm} $checks
