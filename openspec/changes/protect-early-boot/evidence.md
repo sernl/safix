@@ -8,21 +8,21 @@ A completed subtest counts only up to the first failed assertion.
 | --- | --- | --- | --- | --- | --- | --- |
 | TPM-only credential decrypted in the initrd | 53256675102 / `b3109971` | 53257247718 / `fc7e341a` | 53257247718 / `fc7e341a` | 53258777622 / `d014ddd6` | 53259180470 / `d014ddd6` | — |
 | Unencrypted baseline opens LUKS; wrong key fails | 53269639359 / `64a0c026` | 53269463300 / `e126468b` | — | — | — | — |
-| Sealed first boot opens the encrypted root | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Boot files retired before switching roots | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| New kernel boots with the first slot | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Rotation boots with the second slot | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Rollback boots the previous kernel and slot | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Missing credential leaves a bootable image | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Damaged credential leaves a bootable image | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Raw boot scan finds marker but neither identity nor key | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Unpacked boot image contains no key | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Snapshot without TPM asks for passphrase | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Snapshot with fresh TPM asks for passphrase | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Original TPM still boots after both snapshots | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| TPM clear invalidates credential; re-enrolment boots | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Removal returns to passphrase prompt | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
-| Null credential refused | 53270008332 / `94c2e8ac` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Sealed first boot opens the encrypted root | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Boot files retired before switching roots | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| New kernel boots with the first slot | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Rotation boots with the second slot | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Rollback boots the previous kernel and slot | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Missing credential leaves a bootable image | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Damaged credential leaves a bootable image | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Raw boot scan finds marker but neither identity nor key | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Unpacked boot image contains no key | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Snapshot without TPM asks for passphrase | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Snapshot with fresh TPM asks for passphrase | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Original TPM still boots after both snapshots | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| TPM clear invalidates credential; re-enrolment boots | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Removal returns to passphrase prompt | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Null credential refused | 53271591074 / `0729b713` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
 | Setup reports builder and usable TPM | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
 | Mismatched recipient refused before setup writes | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
 | Status detects missing and stale kernel images | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
@@ -45,3 +45,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53270713732 / `c63e6d60` passed the full Debian initramfs-tools lifecycle with the managed keyscript. The final boot asked for a passphrase while the disk mapping still referenced it.
 - 53270092432 / `0a84da68` passed Debian dracut using a systemd crypttab mapping with `x-initrd.attach` and a key file, without a keyscript.
 - 53271899291 / `de1ac929` rejected a null credential without a TPM but did not print the builder or TPM availability.
+- 53271591074 / `0729b713` passed both snapshot prompts, re-enrolment and removal on NixOS. The final null-key injection used a second loader entry that never appeared on the kernel command line; the original image booted.
