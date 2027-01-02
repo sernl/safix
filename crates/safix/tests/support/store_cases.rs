@@ -9,6 +9,10 @@ pub fn enabled() -> bool {
     std::env::var_os("SAFIX_TEST_STORE_MATRIX").is_some()
 }
 
+pub fn packaged() -> bool {
+    std::env::var_os("SAFIX_TEST_PACKAGED_STORES").is_some()
+}
+
 pub fn pipe(command: &mut Command, input: &[u8]) -> Output {
     let mut child = command
         .stdin(Stdio::piped())
@@ -205,6 +209,9 @@ impl Cases<'_> {
 
     pub fn at_address(&self, mode: &str, relocate: impl Fn(bool), duplicate: Option<&dyn Fn()>) {
         self.mode(mode);
+        if packaged() {
+            return;
+        }
         if !mode.ends_with("-to-safix") {
             return;
         }
@@ -295,10 +302,11 @@ impl Cases<'_> {
         let mut ok = self.check("missing-client", || {
             self.run("sync", "missing").expect_refusal("missing client");
         });
-        if self
-            .env
-            .iter()
-            .any(|(k, v)| k == "SAFIX_TEST_PROVIDER" && v == "gnome")
+        if !packaged()
+            && self
+                .env
+                .iter()
+                .any(|(k, v)| k == "SAFIX_TEST_PROVIDER" && v == "gnome")
         {
             ok &= self.check("uncertain-write", || {
                 self.set("matrix-canary-stalled");
@@ -351,6 +359,9 @@ impl Cases<'_> {
             for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
                 ok &= self.observe(name, || self.byte_value(body));
             }
+        }
+        if packaged() {
+            return ok;
         }
         for fault in ["before", "during", "after", "readonly", "full", "lost"] {
             ok &= self.check(&format!("client/{fault}"), || {

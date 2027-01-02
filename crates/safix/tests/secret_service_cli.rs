@@ -298,7 +298,17 @@ impl Keyring {
         let mut arguments = vec!["store".to_owned(), format!("--label={label}")];
         arguments.extend(attributes.iter().map(|word| (*word).to_owned()));
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let stored = self.tool(&words, Some(value));
+        let mut stored = self.tool(&words, Some(value));
+        // The same libsecret session failure handled by the adapter can
+        // occur when the fixture itself seeds an item.
+        for _ in 0..5 {
+            if !String::from_utf8_lossy(&stored.stderr)
+                .contains("The secret was transferred or encrypted in an invalid way")
+            {
+                break;
+            }
+            stored = self.tool(&words, Some(value));
+        }
         assert!(
             stored.status.success(),
             "{}\nthe keyring said:\n{}",
@@ -672,8 +682,12 @@ fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
     rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
     refuse("keepassxc/silent");
     rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
-    let lock = keyring.tool(&["lock", "--collection=default"], None);
-    assert!(lock.status.success(), "locking the private database failed");
+    let lock = keyring.tool(&["lock"], None);
+    assert!(
+        lock.status.success(),
+        "locking the private database failed: {}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
     refuse("keepassxc/locked");
 }
 
@@ -714,7 +728,7 @@ fn provider_contract(keepassxc: bool) {
         }
         let mut env = keyring.env();
         let provider = if keepassxc { "keepassxc" } else { "gnome" };
-        if mode == "safix-to-secret-service" {
+        if mode == "safix-to-secret-service" && !cases::packaged() {
             keyring.size_boundary();
             cases::result(
                 "secret-service",
