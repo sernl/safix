@@ -15,6 +15,25 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/client"
 cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
+if test -e "$work/stop-promoted"; then
+    touch "$work/hit"
+    while test -e "$work/stop-promoted"; do sleep .05; done
+    exit 1
+fi
+case "\$*" in
+    *'host receive'*)
+        if test -e "$work/stop-copied"; then
+            touch "$work/hit"
+            while test -e "$work/stop-copied"; do sleep .05; done
+            exit 1
+        fi
+        if test -e "$work/stop-installed"; then
+            /usr/bin/ssh -F "$work/config" "\$@" || exit 1
+            touch "$work/hit"
+            while test -e "$work/stop-installed"; do sleep .05; done
+            exit 1
+        fi ;;
+esac
 if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
 if test -e "$work/foreground"; then
     test "\$(ps -o pgid= -p \$\$)" = "\$(ps -o pgid= -p \$PPID)" || exit 1
@@ -91,9 +110,11 @@ verify() {
     for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
 }
 if [[ ${1:-} == rollout ]]; then
-    sudo apt-get install -y pass bubblewrap
+    sudo apt-get install -y pass bubblewrap postgresql libpq-dev python3-psycopg2
+    export PATH=$work/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
     target worker sh -c 'cat >/tmp/rotation-pair.sh' <.github/host-ci/rotation-pair.sh
-    target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh
+    cron_status=0
+    target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh || cron_status=$?
     (
         mkdir "$work/noop"
         cd "$work/noop"
@@ -131,6 +152,7 @@ generate.runtime_inputs = ["coreutils"]
 EOF
         git commit -qam 'Include an independent failing generator'
         if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
+        cat "$work/fault" >&2
         grep -F broken "$work/fault"
         safix get alice three | target db cmp -s - "$store/three"
         mv "$work/working" safix.toml
@@ -141,7 +163,7 @@ EOF
         [[ $(wc -l <"$work/calls") == 2 ]]
     )
     source .github/host-ci/rollout.sh
-    exit 0
+    exit "$cron_status"
 fi
 refused() {
     if safix deploy --json "$@" >"$work/report"; then exit 1; fi

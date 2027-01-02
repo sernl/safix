@@ -59,9 +59,14 @@ git commit -qm policy --allow-empty
 openssl rand -hex 32 | tr -d '\n' | safix set alice token
 safix generate --yes alice sibling
 safix deploy --all
-safix get alice token | (cd "$work" && exec python3 "$source_dir/rotation-service.py") &
+pgbin=$(/usr/bin/pg_config --bindir)
+pgdata=$(mktemp -d /dev/shm/rotation.XXXXXX)
+pgport=55432
+"$pgbin/initdb" -U postgres --auth-local=trust --auth-host=scram-sha-256 --no-sync -D "$pgdata" >/dev/null
+"$pgbin/pg_ctl" -D "$pgdata" -l /dev/null -o "-k $work -p $pgport -h 127.0.0.1 -c shared_buffers=8MB" -w start
+safix get alice token | (cd "$work" && exec /usr/bin/python3 "$source_dir/rotation-service.py" "$pgport") &
 issuer=$!
-trap 'kill "$issuer"; cleanup' EXIT
+trap 'kill "$issuer"; "$pgbin/pg_ctl" -D "$pgdata" -m immediate stop; cleanup' EXIT
 timeout 10 bash -c 'until [[ -s $1/port ]]; do sleep .1; done' bash "$work"
 port=$(cat "$work/port")
 hooks() {
@@ -94,18 +99,54 @@ git remote add origin "$work/upstream"
 git push -qu origin HEAD
 initial=$(git rev-parse HEAD)
 rotate() { safix rotate --due --yes --deploy --push; }
+database() {
+    local state other=previous expected=yes
+    local -a current=(alice token)
+    if [[ -f $record && $(jq -r .phase "$record") == pending ]]; then
+        current=(--pending alice token)
+        other=pending
+    fi
+    state=$(safix get "${current[@]}" | curl -fsS --data-binary @- "http://127.0.0.1:$port/compare")
+    echo "PostgreSQL accepts: $state (expected $1)"
+    [[ $state == "$1" ]]
+    if [[ -f $record ]]; then
+        if [[ $other == pending ]]; then safix get alice token | curl -fsS --data-binary @- "http://127.0.0.1:$port/login" | grep -q yes; fi
+        if [[ $1 == new || $1 == old ]]; then expected=no; fi
+        [[ $(safix get --"$other" alice token | curl -fsS --data-binary @- "http://127.0.0.1:$port/login") == "$expected" ]]
+    fi
+}
+crash() {
+    local pid status=0
+    printf 'Interrupt at %s\n' "$1"
+    touch "$work/stop-$1"
+    safix rotate --due --yes --deploy --push &
+    pid=$!
+    timeout 45 bash -c 'until [[ -e $1/hit ]]; do sleep .05; done' bash "$work"
+    kill -KILL "$pid"
+    wait "$pid" || status=$?
+    [[ $status == 137 ]]
+    rm "$work/hit" "$work/stop-$1"
+    database "$2"
+}
 refuse_step() {
     if rotate 2>"$work/refusal"; then exit 1; fi
     cat "$work/refusal" >&2
     grep -F "$1" "$work/refusal"
     [[ $(cat "$work/events") == change ]]
+    database both
 }
 # Stop after promotion, before the outbound copy. No machine may advance.
+crash verify old
+crash changed both
+crash promoted both
 mv "$PASSWORD_STORE_DIR/.gpg-id" "$work/recipient"
 refuse_step pass
 [[ $(git rev-parse '@{u}') == "$initial" ]]
 for name in "${names[@]}"; do safix get --previous alice token | target "$name" cmp -s - "$store/token"; done
 mv "$work/recipient" "$PASSWORD_STORE_DIR/.gpg-id"
+crash copied both
+safix get alice token | cmp -s - <(pass show alice/api | tr -d '\n')
+crash installed both
 target worker touch /run/block-client
 for name in db web; do
     {
@@ -125,6 +166,7 @@ target worker rm /run/block-client
 # The next deployment retries the same bundle, including the failed action.
 rotate
 verify
+database both
 [[ $(git rev-parse '@{u}') == "$(git rev-parse HEAD)" ]]
 jq -e '.version == 2 and .confirmation.since > 0 and (.confirmation.machines | keys == ["db","web","worker"])' "$record"
 safix rotate --yes --deploy --json alice token | jq -e '.result.action == "resume" and .result.waitingUntil != null'
@@ -145,9 +187,11 @@ age_confirmation
 target web safix host rollback
 refuse_step web
 jq -e '.confirmation.since == null' "$record"
+safix get --previous alice token | target web cmp -s - "$store/token"
 rotate
 verify
 age_confirmation
+crash verify both
 # Fail after committing authorization and before revocation.
 touch "$work/block-retirement"
 refuse_step token
@@ -163,8 +207,10 @@ git remote set-url origin "$work/not-an-upstream"
 if rotate 2>"$work/push-refused"; then exit 1; fi
 grep -F 'Push failed' "$work/push-refused"
 git remote set-url origin "$work/upstream"
+crash retired new
 rotate
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
+database new
 rotate
 verify
 [[ $(cat "$work/events") == $'change\nretire' ]]
