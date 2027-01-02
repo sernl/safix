@@ -26,7 +26,8 @@ prepare() {
     mount -t ramfs -o mode=0700 ramfs /root
     touch /root/safix-ci-guest
     plaintext=${1:-false} bash guest.sh prepare
-    apt-get install -y --no-install-recommends cryptsetup-initramfs
+    apt-get install -y --no-install-recommends cryptsetup-initramfs libtss2-tcti-device0t64 \
+        libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
     unlock | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdc
     if head -c 32 /dev/urandom | cryptsetup open --test-passphrase --key-file - /dev/vdc; then exit 1; fi
     unlock | cryptsetup open --key-file - /dev/vdc safixroot
@@ -49,7 +50,7 @@ SH
         recipient=$(age-keygen -y /root/early.txt)
         [[ $(safix host seal-initrd /etc/safix/early.cred </root/early.txt) == "$recipient" ]]
         rm /root/early.txt
-        safix host setup web --sealed-initrd-identity /etc/safix/early.cred --yes
+        safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes
     fi
     safix host update --from /root/bundle
     if [[ ${1:-false} != true ]]; then
