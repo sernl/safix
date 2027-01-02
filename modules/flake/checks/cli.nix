@@ -2220,6 +2220,27 @@
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
       })
       {
+        checks.safix-supported-stores =
+          let
+            reports =
+              with config.checks;
+              [
+                safix-store-cli
+                safix-pass-cli
+                safix-pass-tree-cli
+                safix-openbao-cli
+                safix-sops-file
+                safix-age-dotenv
+                safix-ejson-cli
+              ]
+              ++ lib.optional pkgs.stdenv.hostPlatform.isLinux safix-secret-service-cli;
+            platform = lib.replaceStrings [ "-darwin" ] [ "-macos" ] pkgs.stdenv.hostPlatform.system;
+          in
+          pkgs.runCommand "safix-supported-stores" { } ''
+            awk -v platform=${platform} -f ${./store-results.awk} ${lib.escapeShellArgs reports} > "$out"
+            cat "$out"
+          '';
+
         checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
 
         # gopass over gpg and passage over age, each the real tool with a store

@@ -39,10 +39,10 @@ Please report problems without including tokens, keys or secret values.
 | --- | --- | --- | --- | --- | --- | --- |
 | `clan` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `clan`; no version recorded | `clan-to-safix`, `safix-to-clan`, `two-way` | Standard input of `clan vars set`, standard output of `clan vars get` | The safix entry `<entry>-safix-bridge-sync-state` | Current tests imitate `clan`; the real check was removed in 0.3.0 |
 | `keepassxc` | [Real store](../../guides/syncing-password-managers.md) | `keepassxc-cli` 2.7.12, checked with 2.8.0 | All four | One line on standard input; declared fields in the argument vector, as literals only | The entry `<path>.safix-sync-state` | Real tool (`safix-store-cli`) |
-| `pass` | [Real store](../../guides/syncing-password-managers.md) | `pass` 1.7.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-cli`) |
+| `pass` | [Real store](../../guides/syncing-password-managers.md) | `pass` 1.7.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool (`safix-pass-cli`) |
 | `bitwarden` | [Experimental: real client](../../guides/syncing-password-managers.md) | `bw` 2026.8.0, checked with 2026.10.1 | All four | The item as base64 JSON on standard input; the session key in the client's environment | A hidden custom field of the item, `safix-sync-state` | Real client against a Vaultwarden 1.37.4 server in a virtual machine (`safix-bitwarden-vaultwarden`); Bitwarden's service was not |
 | `1password` | [Experimental: imitation](../../guides/syncing-password-managers.md) | `op`, from its published reference; no version recorded | All four; with a Connect server, `1password-to-safix` | The item as JSON on standard input | A concealed field of the item, `safix-sync-state` | Stand-in |
-| `secret-service` | [Real store](../../guides/secret-service.md) | `secret-tool` 0.21.7 | All four | Standard input of `secret-tool store` | An item whose one attribute is `safix-sync-state`, valued the address | Real tool with GNOME Keyring 50.0 (`safix-secret-service-cli`); KeePassXC's and oo7's keyrings were not |
+| `secret-service` | [Real store](../../guides/secret-service.md) | `secret-tool` 0.21.7 | All four | Standard input of `secret-tool store` | An item whose one attribute is `safix-sync-state`, valued the address | Linux: GNOME Keyring 50.0 and KeePassXC 2.8.0 (`safix-secret-service-cli`) |
 | `lastpass` | [Experimental: real client](../../guides/lastpass.md) | `lpass` 1.6.2 | All four | Standard input of one `lpass edit` per field | The account `<name>.safix-sync-state` | Real client built with the mock server of its own test suite (`safix-lastpass-mock`) |
 | `protonpass` | [Experimental: imitation](../../guides/proton-pass.md) | `pass-cli` 2.5.1, with the reference for 2.8.2 | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; never changes an existing item | A template on the standard input of `item create login` | None | Stand-in; the real client's help and signed-out answers were read by hand |
 | `dashlane` | [Experimental: imitation](../../guides/dashlane.md) | `dcli` 6.2652.0 | `dashlane-to-safix` | Standard output of `dcli password` | None | Stand-in |
@@ -51,13 +51,13 @@ Please report problems without including tokens, keys or secret values.
 | `keeper` | [Experimental: imitation](../../guides/keeper.md) | Keeper Commander 18.2.1 | `keeper-to-safix` | Standard output of `keeper get` | None | Stand-in; the real command's signed-out answer and its JSON over records put in its cache were seen once by hand |
 | `sops-file` | [Real store](../../guides/sops-files.md) | `sops` 3.13.3 | All four | Standard input of `sops set --value-stdin` | In the same file, encrypted, under `safix-sync-state` or a key beside the mapped one | Real tool, with age recipients (`safix-sops-file`) |
 | `age-dotenv` | [Real store](../../guides/age-dotenv.md) | `age` 1.3.2 | All four; writing needs the file's full recipient list | The whole file on standard input and output of `age` | A comment line in the same file | Real tool (`safix-age-dotenv`) |
-| `gopass` | [Real store](../../guides/gopass-and-passage.md) | `gopass` 1.17.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool over GnuPG, on Linux (`safix-pass-tree-cli`) |
-| `passage` | [Real store](../../guides/gopass-and-passage.md) | `passage` 1.7.4a2 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool, on Linux (`safix-pass-tree-cli`) |
+| `gopass` | [Real store](../../guides/gopass-and-passage.md) | `gopass` 1.17.4 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool over GnuPG (`safix-pass-tree-cli`) |
+| `passage` | [Real store](../../guides/gopass-and-passage.md) | `passage` 1.7.4a2 | All four | The whole entry on standard input | The entry `<path>.safix-sync-state` | Real tool (`safix-pass-tree-cli`) |
 | `ejson` | [Real store](../../guides/ejson.md) | `ejson` 1.6.0 | `ejson-to-safix` | Standard output of `ejson decrypt`, which holds every value of the file | None | Real tool (`safix-ejson-cli`) |
 | `kubernetes` | [Experimental: real client](../../guides/kubernetes.md) | `kubectl` 1.37 | All four | A manifest or merge patch on standard input | The Secret `<secret>.safix-sync-state`, under the same key | Real client, double: the test answers as the API server (`safix-kubernetes-cli`); no cluster was run |
 | `macos-keychain` | [Experimental: imitation](../../guides/macos-keychain.md) | `/usr/bin/security`, from Apple's Security-61901.120.67 source | All four | A command on the standard input of `security -i`, the value in hexadecimal | The item whose service is `<service>.safix-sync-state` | Stand-in; never run on a Mac |
 | `setec` | [Experimental: imitation](../../guides/setec.md) | `setec`, from its source at commit bc168fdb2362 | All four | Standard input of `setec put` | The secret `<name>.safix-sync-state` | Stand-in; never run against a server |
-| `openbao` | [Real store](../../guides/secret-servers.md) | `bao` 2.7.2 | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Real tool: the client and a development server (`safix-openbao-cli`) |
+| `openbao` | [Real store](../../guides/secret-servers.md) | `bao` 2.7.2 | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Client and development server with a private CA and namespace (`safix-openbao-cli`) |
 | `hashicorp-vault` | [Experimental: imitation](../../guides/secret-servers.md) | `vault`, from its documentation for 2.x | All four | Standard input, as `<key>=-` | The secret `<name>.safix-sync-state`, under the same key | Stand-in |
 | `aws-secrets-manager` | [Experimental: real client](../../guides/secret-servers.md) | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The secret `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
 | `aws-parameter-store` | [Experimental: real client](../../guides/secret-servers.md) | `aws` 2.36.31 | All four | Standard input, read by the client as `file:///dev/stdin` | The parameter `<name>.safix-sync-state` | Real client, double: moto 5.2.3 (`safix-aws-cli`) |
@@ -75,6 +75,26 @@ Please report problems without including tokens, keys or secret values.
 
 A read crosses on the command's standard output on every target that reads a value, except `macos-keychain`, where `security` prints it on standard error.
 Which fields each target carries is in [Declaration options](../declarations.md#the-other-store-targets), and the `safix.toml` table of each is in [Declaration file](../declaration-file.md#target-and-targetmappingsid).
+
+### What support covers
+
+For the nine targets labelled **Real store**, the checks use the named client and an isolated store.
+A supported mapping uses the declared address, not an item's label or a remembered location.
+Moving an item leaves its old address absent: an import cannot follow it, and a push may create a new item there.
+Where a search finds multiple items, sync refuses to choose one.
+A supported write must preserve the bytes; a known lossy conversion is refused before changing the destination.
+Sync checks what the store accepted before reporting success.
+A refusal after a write does not roll it back.
+After a lost reply, check both copies with `safix audit` before retrying.
+See [Concurrent edits](#concurrent-edits) for the limits of that check.
+
+Build `checks.<system>.safix-supported-stores` to get a tab-separated table of target, case, platform and result.
+It covers absent, create, unchanged, change and conflicting edits in each supported mode.
+For byte cases, `exact` means an independent read agreed and `refused before write` means the store's write command was not called.
+The client boundary tests interrupt the real client or simulate read-only, disk-full and lost replies there; they do not fill a disk or simulate a power failure.
+The checks watch client arguments, environment, command output and leftover scratch files for the test value.
+Linux stages the test credentials on tmpfs; macOS uses a private disk-backed test directory removed at teardown.
+
 
 ## audit
 

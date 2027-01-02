@@ -32,6 +32,24 @@ Reading stays the only mode for `ejson`, because its tool encrypts a whole file 
 
 Define in the reference what a supported target guarantees, and which client versions were used.
 
+## Evidence boundaries
+
+The shared suite interrupts the real client at its process boundary and injects read-only, disk-full and false-success responses there.
+A client interrupted after accepting a write may have changed the store even when safix reports failure.
+Only OpenBao compares the observed version atomically as part of the write.
+Other writable targets check for intervening edits but cannot exclude a writer between the final check and the write.
+For `secret-tool` 0.21.7 the input buffer stops at 8192 bytes; test the read path separately by seeding a larger item through libsecret.
+The macOS fixture uses the suite's private disk-backed staging, not Linux's tmpfs.
+The `safix-supported-stores` check combines the observations and rejects missing or repeated cases.
+
+## Baseline
+
+The first Linux and macOS runs (53256980897 and 53257190197) caught pass and passage reinterpreting a password line as a field, and pass and KeePassXC reporting a write even when the client returned success without saving.
+GNOME Keyring with `secret-tool` also lost the tail of a long value on Linux.
+The encrypted byte envelope and EJSON setup failed in the fixture, not in the adapters.
+Passage's failure stopped the first combined test before its gopass cases, so the tools now have independent tests.
+These are initial failures, not the final platform results.
+
 ## Evidence required
 
 One table generated from the test run: target, case, platform and result, with no unexplained gap.
