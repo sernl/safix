@@ -3385,10 +3385,10 @@ impl Fixture {
         let mut child = command.spawn().expect("could not spawn the command");
         drop(command);
         if matches!(session, Session::Review) {
-            if drawn.wait_for_review() {
+            if drawn.wait_for_review(&mut child, 0) {
                 let from = drawn.len();
                 terminal.write_all(feed.as_bytes()).unwrap();
-                if drawn.wait_for("[y/N] ", from) {
+                if drawn.wait_for_review(&mut child, from) {
                     terminal.write_all(b"no\n").unwrap();
                 }
             }
@@ -5937,13 +5937,24 @@ impl Drawn {
         self.seen.lock().unwrap().len()
     }
 
-    /// Block until `text` has been drawn after the first `from` bytes, the
-    /// run closes the terminal, or the deadline passes.
-    // A review can evaluate a real flake before it reaches the first prompt.
-    fn wait_for_review(&self) -> bool {
-        self.wait_until("[y/N] ", 0, std::time::Duration::from_secs(180))
+    // A review evaluates a real flake before the prompt. Never block reading
+    // stdout from a child that is still waiting for a reply after the deadline.
+    fn wait_for_review(&self, child: &mut Child, from: usize) -> bool {
+        let started = std::time::Instant::now();
+        if self.wait_until("[y/N] ", from, std::time::Duration::from_secs(180)) {
+            eprintln!("review prompt after {:?}", started.elapsed());
+            return true;
+        }
+        if !self.ended() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("review timed out waiting for a prompt or exit");
+        }
+        false
     }
 
+    /// Block until `text` has been drawn after the first `from` bytes, the
+    /// run closes the terminal, or the deadline passes.
     fn wait_for(&self, text: &str, from: usize) -> bool {
         self.wait_until(text, from, PICKER_DRAW_DEADLINE)
     }

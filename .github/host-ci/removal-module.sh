@@ -52,8 +52,8 @@ cat >flake.nix <<EOF
           machine = "web";
           identity.keyFile = "$keys/host/web";
           identity.deriveHostKeys = false;
-          symlinkPath = "$keys/live";
-          secretsMountPoint = "$keys/generations";
+          installer.symlinkPath = "/private/var/run/safix";
+          installer.secretsMountPoint = "/private/var/run/safix.d";
         };
       } ];
     };
@@ -106,8 +106,8 @@ if SOPS_AGE_KEY_FILE=$keys/bob sops decrypt "$file" >/dev/null 2>&1; then exit 1
 if [[ $(uname) == Darwin ]]; then
     installer=$(nix build -L --no-link --print-out-paths .#darwinConfigurations.web.config.system.build.safix-installer)
     sudo "$installer"
-    sudo test -f "$keys/live/token"
-    [[ $(sudo wc -c "$keys/live/token" | awk '{print $1}') == 48 ]]
+    sudo test -f /private/var/run/safix/token
+    [[ $(sudo wc -c /private/var/run/safix/token | awk '{print $1}') == 48 ]]
 else
     sudo setfacl -m "u:$(id -u):rw" /dev/kvm
     driver=$(nix build -L --no-link --print-out-paths .#checks.x86_64-linux.removal.driver)
