@@ -568,7 +568,7 @@ fn holds_member(lines: &[&str], opening: usize, closing: usize, quoted: &str) ->
 
 /// Whether a quoted string is already in the file.
 fn quoted_present(declaration: &str, value: &str) -> bool {
-    declaration.contains(&format!("\"{value}\""))
+    bindings::quoted_present(declaration, value)
 }
 
 /// Whether an attribute of this name is already declared anywhere in the file.

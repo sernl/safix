@@ -48,6 +48,10 @@ impl Token<'_> {
     }
 }
 
+pub(super) fn quoted_present(text: &str, value: &str) -> bool {
+    tokens(text).is_some_and(|items| items.iter().any(|token| quoted(token.text) == Some(value)))
+}
+
 fn tokens(text: &str) -> Option<Vec<Token<'_>>> {
     let pattern = regex_lite::Regex::new(
         r#"(?s)\s+|#[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|''.*?''|[a-zA-Z_][\w'-]*|."#,
