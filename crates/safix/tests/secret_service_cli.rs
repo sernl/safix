@@ -291,6 +291,59 @@ fn declared(mode: &str, name: &str, attributes: &serde_json::Value) -> Fixture {
     fixture
 }
 
+#[test]
+fn a_scheduled_retry_publishes_without_rotating_again_after_a_timeout() {
+    if !present("scheduled rotation") || !harness::envelope_or_skip() {
+        return;
+    }
+    let mut fixture = declared(
+        "safix-to-secret-service",
+        "api-token",
+        &json!({"account": "alice"}),
+    );
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "api-token",
+        ALICE_FILE,
+        &[],
+        &json!({
+            "script": "openssl rand -hex 8 > \"$out/api-token\"",
+            "network": false, "runtimeInputs": ["openssl"],
+            "prompts": {}, "dependencies": [], "files": {},
+            "share": false, "validation": null, "description": null,
+        }),
+    );
+    fixture.declare_rotation("hourly", 3600);
+    fixture.govern("alice", "api-token", "hourly", 3600);
+    fixture.stamp("alice", "api-token", 1);
+    let spool = fixture.secret_service_spool();
+    std::fs::create_dir_all(&spool).unwrap();
+    std::fs::write(spool.join("no-service"), []).unwrap();
+    let tick = |env: &[(String, String)]| {
+        fixture.run_sync(
+            &["rotate", "--due", "--deploy", "--yes"],
+            NOTHING_TO_FEED,
+            &borrowed(env),
+        )
+    };
+    let before = fixture.head();
+    tick(&fixture.secret_service_env())
+        .expect_refusal("a timeout must fail the scheduled run")
+        .says("no Secret Service answered within");
+    let rotated = fixture.head();
+    assert_ne!(before, rotated, "the failed publication undid the rotation");
+    let token = fixture
+        .run(&["get", "alice", "api-token"])
+        .expect_success("read the rotated token");
+    let keyring = Keyring::start(&fixture, true);
+    tick(&keyring.env()).expect_success("retry with the real keyring available");
+    assert_eq!(fixture.head(), rotated, "the retry minted a second value");
+    assert!(
+        keyring.lookup(&["account", "alice"]) == token.stdout,
+        "the retry did not publish the committed token"
+    );
+}
+
 /// A push stores the value through standard input, a newline included, and a
 /// second push with a new value updates the one item in place.
 #[test]
