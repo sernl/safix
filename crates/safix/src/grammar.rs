@@ -640,7 +640,7 @@ pub(crate) const FIX: Grammar = Grammar {
     name: "fix",
     form: "fix [--yes] [--vault-rollback | --record-key-loss]",
     summary: "update encryption rules after changing who can read a secret",
-    forms: &[form(&[YES, VAULT_ROLLBACK, RECORD_KEY_LOSS], &[])],
+    forms: &[form(&[YES, VAULT_ROLLBACK], &[]), form(&[YES, RECORD_KEY_LOSS], &[])],
 };
 
 pub(crate) const OURS: Flag = Flag::repeated("--ours", Kind::Entry);

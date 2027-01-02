@@ -121,7 +121,8 @@ pub fn remove_written(text: &str, name: &str, other: &str, extra: &str) {
     f.git(&["commit", "-qm", "lock"]);
     f.run_env(
         &["removeuser", name, "--successor", other, "--yes"],
-        None,
+        // Migrated SSH recipients require a separate lockout confirmation.
+        Some("yes\n"),
         &[("SAFIX_NIX", "nix"), ("USER", other)],
     )
     .expect_success("remove from generated declaration");

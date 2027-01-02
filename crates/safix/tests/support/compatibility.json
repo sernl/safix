@@ -621,7 +621,6 @@
   ],
   "fix": [
     [
-      "--record-key-loss",
       "--vault-rollback",
       "--yes",
       "flags_first:false",
