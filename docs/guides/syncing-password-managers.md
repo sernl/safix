@@ -442,6 +442,22 @@ The client checks a returned version before editing but cannot lock out a later 
 safix runs no sign-in of its own and passes no session token in an argument vector.
 A signed-out run is refused before any mapping's safix side has been decrypted.
 
+#### Budgeting a service account
+
+The [daily allowance](https://developer.1password.com/docs/service-accounts/rate-limits/) covers **all service accounts** on the same 1Password account.
+Individual and Families share 1,000 requests a day, Teams 5,000 and Business 50,000.
+The smallest hourly allowance per token is 1,000 reads and 100 writes.
+Check `op service-account ratelimit` before setting up a timer.
+
+For N unchanged items in one vault, the imitation checks for one `whoami`, one `item list` and N `item get` calls by item and vault ID.
+Using 1Password's [published command costs](https://developer.1password.com/docs/service-accounts/use-with-1password-cli/), budget N + 3 reads with a vault name, or N + 2 with a vault ID, plus the session check whose cost is not listed.
+An edit of a versioned item adds six reads and one write: check the revision, edit by ID and read back.
+A new item needs title lookups instead, including one after creation.
+Allow extra for these, for retries after a failure and for other service accounts.
+With a named vault the theoretical ceiling is 997 unchanged mappings a day **before** session checks, not a safe schedule.
+Even with no changes, 50 mappings every hour cost at least 1,248 requests a day with a vault ID.
+Start with one run a day, measure the change in usage and leave room for edits.
+
 With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, safix treats 1Password Connect as read-only.
 There `safix sync 1password` serves `1password-to-safix` alone and refuses every other chosen mapping with `safix::manager_mode_refused` before it runs `op`; `safix audit 1password` compares every mode, and neither reports items no mapping declares.
 This was tested against a stand-in and not observed against a Connect server.

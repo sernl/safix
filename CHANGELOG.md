@@ -18,6 +18,8 @@ It does not cover the Rust API.
   Prefer a dedicated item without a passkey.
 - Bitwarden and 1Password check the client's revision before an edit and read back writes.
   If a write cannot be confirmed, audit the store before retrying.
+- 1Password looks up existing items by ID, reuses one listing per vault and stops sending requests when the service reports a limit.
+  Wait for the reset shown by `op service-account ratelimit` before retrying.
 
 ## [0.10.1] — 2027-01-02
 

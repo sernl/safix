@@ -24,3 +24,26 @@ A separate, manually approved service job SHALL use the pinned client with a ser
 
 - **WHEN** the visible vaults are not exactly SafixTest
 - **THEN** the service job stops before writing
+
+## ADDED Requirements
+
+### Requirement: Bound service account requests and make cleanup repeatable
+
+Outside Connect, a run SHALL check the session once, list each accessible vault once and read uniquely listed items by ID.
+It SHALL still check an existing version immediately before an edit and read back a successful write.
+The first request limit SHALL stop further client calls and point to the reset time.
+
+#### Scenario: An edit reaches the limit
+
+- **WHEN** the service refuses the first edit because the allowance ran out
+- **THEN** safix issues no further requests and a new run after reset converges
+
+#### Scenario: Insufficient allowance for the protected run
+
+- **WHEN** any of daily account requests, hourly token reads or hourly token writes is missing or insufficient
+- **THEN** the workflow refuses before creating or deleting an item
+
+#### Scenario: Cleaning up after a quota reset
+
+- **WHEN** the owner approves cleanup for run 123 and the test vault holds items from runs 123 and 1234
+- **THEN** the workflow deletes only run 123 by item ID, checks again for leftovers and reports run 1234

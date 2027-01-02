@@ -348,13 +348,26 @@ Do not paste them into a command, message, issue, file or build log.
 5. Check the result for each service and inspect both test vaults for leftovers.
    Re-run failed jobs within one day or start a new run after the build artifact expires.
    A retry reports items from an earlier attempt of the same run and cleans only its own unique prefix.
-   Inspect and remove leftovers manually before starting a different run.
+   For Bitwarden, inspect and remove leftovers by hand before starting another run.
+   For 1Password, use the cleanup procedure below.
    Revoke the service account and rotate the personal API key when retiring the tests.
 
-The first real run must establish the request count: use the reported daily account delta with no other service accounts active and no quota reset during the run.
-The [Individual limits](https://developer.1password.com/docs/service-accounts/rate-limits/) are 1,000 total requests per day, 1,000 reads per hour and 100 writes per hour.
-Do not infer requests from command counts.
-If limited, wait for the reset shown by `op service-account ratelimit` and inspect leftovers before retrying.
+Allow one full 1Password run a day on Individual or Families.
+The workflow reserves an estimated 600 requests (570 reads and 30 writes), including checking inventory and removing test items.
+The [service account limits](https://developer.1password.com/docs/service-accounts/rate-limits/) are shared across the account for the day and apply separately to each token for the hour.
+The job checks the three remaining allowances reported by `op service-account ratelimit` and stops if any is short or unreadable.
+To measure actual cost, subtract the daily usage printed before the run from the count afterwards, with no other service accounts active and no reset during the run.
+
+If the run stops partway through, wait for the reported reset and open the same workflow on the reviewed branch.
+Select **1password** and enter the old run's numeric ID from the Actions URL in **cleanup_run_id**.
+Leave that field empty for a normal test.
+If the form does not show it, run `gh workflow run password-managers.yml --ref release-password-managers -f service=1password -f cleanup_run_id=123`, substituting the reviewed branch and the actual ID.
+Check both the commit and the old run ID before approving.
+Cleanup does not build or run safix.
+It checks the vault and all titles and reserves ten reads plus four reads and one write per matching item.
+It deletes only items of that run from `SafixTest` by ID and lists the remaining run IDs.
+Repeat it safely if interrupted.
+Deleted test items can remain in **Recently Deleted**.
 
 The cloud Bitwarden test does not cover organization items or collections.
 Running Bitwarden's [self-hosted distribution](https://bitwarden.com/help/install-on-premise-linux/) would require an owner-issued installation ID and key from [bitwarden.com/host](https://bitwarden.com/host/), plus a disposable server.

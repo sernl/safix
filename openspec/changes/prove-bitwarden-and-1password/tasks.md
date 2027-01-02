@@ -3,6 +3,8 @@
 - [x] 1.1 Compare client commands with primary references and exercise signed-out op.
 - [x] 1.2 Check revisions and read back writes.
 - [x] 1.3 Add per-mapping passkey consent, refusal, both resolvers and the parity fixture.
+- [x] 1.4 Use IDs for listed items, reserve hourly and daily requests and test recovery after a limit.
+
 
 ## 2. Evidence
 
