@@ -386,6 +386,8 @@ in
                   machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
 
               if ${if sealed then "True" else "False"}:
+                  # The test ESP is 256 MiB. Retain the running and next generations.
+                  machine.succeed("rm -f /nix/var/nix/profiles/system-1-link")
                   old_kernel = machine.succeed("uname -r")
 
                   def boot_generation(name, key):
@@ -400,7 +402,9 @@ in
                   with subtest("a new kernel and a rotated LUKS slot both boot; the previous generation still works"):
                       boot_generation("upgrade", "initrd")
                       assert machine.succeed("uname -r") != old_kernel
+                      machine.succeed("rm /nix/var/nix/profiles/system-2-link")
                       boot_generation("rotated", "rotated")
+                      machine.succeed("rm /nix/var/nix/profiles/system-3-link")
                       boot_generation("initrd", "initrd")
                       assert machine.succeed("uname -r") == old_kernel
 

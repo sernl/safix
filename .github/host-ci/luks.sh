@@ -291,8 +291,11 @@ verify)
     if [[ ${2:-first} == rotated ]]; then [[ $(uname -r) != "$(</root/first-kernel)" ]]; fi
     if [[ ${3:-} == inspect ]]; then bash guest.sh verify; fi
     dmesg | grep -F 'safix: initrd installation succeeded'
-    test ! -e /run/safix-for-initrd
-    test ! -e /run/safix.d-for-initrd
+    if [[ -e /run/safix-for-initrd || -e /run/safix.d-for-initrd ]]; then
+        stat -c '%n %F' /run/safix{,.d}-for-initrd || true
+        findmnt --mountpoint /run/safix.d-for-initrd || true
+        exit 1
+    fi
     test -s /run/safix/session
     echo "LUKS root opened: $(uname -r) slot ${2:-first}"
     ;;
