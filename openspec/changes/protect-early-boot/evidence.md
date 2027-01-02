@@ -8,16 +8,16 @@ A completed subtest counts only up to the first failed assertion.
 | --- | --- | --- | --- | --- | --- | --- |
 | TPM-only credential decrypted in the initrd | 53256675102 / `b3109971` | 53257247718 / `fc7e341a` | 53257247718 / `fc7e341a` | 53258777622 / `d014ddd6` | 53259180470 / `d014ddd6` | — |
 | Unencrypted baseline opens LUKS; wrong key fails | 53269639359 / `64a0c026` | 53269463300 / `e126468b` | — | 53274113897 / `ea49eebd` | — | — |
-| Sealed first boot opens the encrypted root | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275116465 / `a9495d95` | — |
-| Boot files retired before switching roots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275116465 / `a9495d95` | — |
-| New kernel boots with the first slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Rotation boots with the second slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Rollback boots the previous kernel and slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Missing credential leaves a bootable image | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Damaged credential leaves a bootable image | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Raw boot scan finds marker but neither identity nor key | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275116465 / `a9495d95` | — |
-| Unpacked boot image contains no key | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275116465 / `a9495d95` | — |
-| Snapshot without TPM asks for passphrase | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
+| Sealed first boot opens the encrypted root | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Boot files retired before switching roots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| New kernel boots with the first slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Rotation boots with the second slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Rollback boots the previous kernel and slot | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Missing credential leaves a bootable image | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Damaged credential leaves a bootable image | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Raw boot scan finds marker but neither identity nor key | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Unpacked boot image contains no key | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
+| Snapshot without TPM asks for passphrase | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53275926277 / `daed6cf5` | — |
 | Snapshot with fresh TPM asks for passphrase | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
 | Original TPM still boots after both snapshots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
 | TPM clear invalidates credential; re-enrolment boots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
@@ -55,3 +55,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53275272267 and 53275272440 / `a9495d95` exposed Ubuntu 26.04 dracut’s `update-initramfs` wrapper and Ubuntu 24.04’s lack of a separate `systemd-cryptsetup` package.
 - 53275116373 / `a9495d95` reached the Ubuntu 24.04 resealed boot after both snapshots. Removal ran, but the harness did not confirm the native passphrase prompt.
 - 53274113897 / `ea49eebd` passed the Ubuntu 24.04 plaintext baseline but timed out copying the Ubuntu 26.04 root.
+- 53275926277 / `daed6cf5` passed the Ubuntu 26.04 initramfs-tools kernel upgrade, rotation, rollback and both failed rebuilds through the absent TPM prompt. The next snapshot did not establish the required evidence.
