@@ -2,7 +2,7 @@
 set -eu
 [ "$SAFIX_HOST_CI" = disposable ]
 apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
-    git su-exec busybox-suid busybox-openrc bubblewrap bash coreutils openssl
+    git su-exec busybox-suid busybox-openrc bubblewrap bash coreutils openssl jq
 rc-service crond status || rc-service crond start
 adduser -D alice
 mkdir -m 700 /dev/shm/alice
@@ -52,6 +52,7 @@ grep -F '"name":"broken"' ../outcome
 grep -F '"name":"good"' ../outcome
 test "$(git rev-parse HEAD)" != "$before"
 git ls-files --error-unmatch ':(glob)**/good.stamps'
+safix rotate --due --dry-run --json | jq -e '[.upcoming[].name] == ["good"] and [.due[].name] == ["broken"]'
 if git ls-files --error-unmatch ':(glob)**/broken.stamps' 2>/dev/null; then exit 1; fi
 safix get alice good | grep -qE '^[[:xdigit:]]+$'
 crontab ../before

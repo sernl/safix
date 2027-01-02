@@ -32,7 +32,8 @@ let
       pkgs.sops
       pkgs.openssl
       pkgs.jq
-    ];
+    ]
+    ++ lib.optional (!mac) pkgs.bubblewrap;
     safix = lib.mkIf (!initial) {
       machine = "web";
       lib = vault // {
@@ -49,6 +50,7 @@ let
           SAFIX_AGE_KEY_FILE = "${directory}/../identity";
         };
         notify = [
+          "/bin/sh"
           "${directory}/../notify"
           "${directory}/../outcome"
         ];

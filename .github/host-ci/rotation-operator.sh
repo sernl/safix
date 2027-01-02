@@ -45,3 +45,4 @@ done
 jq -e '.state == "failed" and ([.entries[].name] | sort) == ["broken", "good"]' ../outcome
 git ls-files --error-unmatch ':(glob)**/good.stamps'
 safix get alice good | grep -qE '^[[:xdigit:]]+$'
+safix rotate --due --dry-run --json | jq -e '[.upcoming[].name] == ["good"] and [.due[].name] == ["broken"]'

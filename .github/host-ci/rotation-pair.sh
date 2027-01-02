@@ -6,6 +6,7 @@ ln -s "$SAFIX_AGE_KEY_FILE" "$HOME/.config/sops/age/keys.txt"
 cat >>safix.toml <<'TOML'
 [rotation.daily]
 every = "1d"
+warn = "1d"
 [profiles.default.BROKEN]
 held_by = "alice"
 rotation = "daily"

@@ -71,6 +71,7 @@ jq -e '([.entries[].name] | sort) == ["broken", "good"]' "$work/outcome"
 git ls-files --error-unmatch ':(glob)**/good.stamps'
 if git ls-files --error-unmatch ':(glob)**/broken.stamps' 2>/dev/null; then exit 1; fi
 safix get alice good | grep -qE '^[[:xdigit:]]+$'
+safix rotate --due --dry-run --json | jq -e '[.upcoming[].name] == ["good"] and [.due[].name] == ["broken"]'
 cd "$work/repo"
 for attempt in first second; do
     openssl rand -hex 32 | tr -d '\n' | safix set alice token

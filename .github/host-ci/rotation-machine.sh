@@ -54,9 +54,11 @@ Host *
 EOF
         source "$source_dir/mac-receiver.sh"
         mac_receiver "$work" "$work/config"
-        printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >"$work/ssh"
-        chmod 700 "$work/ssh"
-        export PATH=$work:$pgbin:$PATH
+        # The private tmpfs deliberately disallows execution.
+        wrappers=$(mktemp -d)
+        printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >"$wrappers/ssh"
+        chmod 700 "$wrappers/ssh"
+        export PATH=$wrappers:$pgbin:$PATH
         cleanup() { sudo kill "$(sudo cat "$work/pid")"; }
         plist=/Library/LaunchDaemons/$unit.plist
         block() { remote launchctl bootout "system/$unit"; }
