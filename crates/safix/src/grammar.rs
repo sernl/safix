@@ -406,13 +406,15 @@ pub(crate) const ADD_FLAGS: &[Flag] = &[
     Flag::repeated("--machine", Kind::Machine),
     PROFILE,
     Flag::switch("--no-value"),
+    ALLOW_DISK_STAGING,
 ];
 
 pub(crate) const ADD: Grammar = Grammar {
     name: "add",
     form: "add [--type <type>] [--option <key=value>]... [--public <name>] \
            [--description <text>] [--rotation <policy>] [--share-with <name>]... \
-           [--machine <name>]... [--profile <name>] [--no-value] [[<user>] <name>]",
+           [--machine <name>]... [--profile <name>] [--no-value] [--allow-disk-staging] \
+           [[<user>] <name>]",
     summary: "declare a secret and store or generate its first value",
     forms: &[form(ADD_FLAGS, &[Kind::User, Kind::Free])],
 };

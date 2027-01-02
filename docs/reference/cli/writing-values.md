@@ -65,6 +65,7 @@ Where an identity is minted, it is appended to `SAFIX_AGE_KEY_FILE`, or to `$XDG
 safix add [<user>] <name> [--description <text>] [--share-with <reader>]...
           [--machine <name>]... [--rotation <policy>] [--profile <name>]
           [--type <type> [--option <key>=<setting>]... [--public <name>]] [--no-value]
+          [--allow-disk-staging]
 ```
 
 Run `safix add` on a terminal to answer questions and review the declaration before confirming.
@@ -83,6 +84,10 @@ The holder, any other readers or machines, and the rotation policy must already 
 For a [typed generator](../declarations.md#options-defaults-and-bounds), repeat `--option` for each setting and separate list items with commas.
 `--public` names the unencrypted companion, such as the recipient of an age identity or the certificate of an X.509 identity.
 `--no-value` commits only the declaration and policy; use `set` or `generate` later.
+Generators that need temporary plaintext files require a memory-backed filesystem by default.
+On macOS, [mount a private tmpfs](../../guides/macs-without-nix.md#install-for-one-account).
+As with `generate`, `--allow-disk-staging` explicitly accepts disk-backed temporary files, whose bytes may remain after deletion.
+It has no effect when the generator does not need files or you supply the value.
 
 The command checks the declaration before asking for a value.
 It commits the declaration, policy, encrypted file and associated records together and prints the next command.

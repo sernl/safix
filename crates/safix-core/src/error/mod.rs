@@ -819,7 +819,9 @@ pub enum Error {
         \n\
         Re-run with --allow-disk-staging to accept that plaintext will be\n\
         written to a disk-backed filesystem, where an unlink leaves the bytes\n\
-        in free blocks. Set SAFIX_STAGING_DIR to name a tmpfs mount instead.",
+        in free blocks. Set SAFIX_STAGING_DIR to name a tmpfs mount instead.\n\
+        On macOS, mount a private tmpfs as described in\n\
+        https://github.com/sernl/safix/blob/main/docs/guides/macs-without-nix.md#install-for-one-account",
         bulleted(.candidates),
         bulleted(.disk_backed)
     )]

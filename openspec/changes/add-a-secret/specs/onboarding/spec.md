@@ -27,3 +27,9 @@ It SHALL resolve the new declaration before asking for the value, preserve unrel
 
 - **WHEN** safix cannot locate an unambiguous insertion point
 - **THEN** it gives the operator the Nix lines and where to insert them without changing the module
+
+#### Scenario: A generator needs temporary plaintext files
+
+- **WHEN** a generator needs files but no memory-backed staging directory is available
+- **THEN** safix refuses before changing the project unless the operator explicitly supplies `--allow-disk-staging`
+- **AND** safix removes its staging directory on success or interruption

@@ -65,7 +65,11 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             return Err(usage());
         }
         if flag.value.is_none() {
-            request.no_value = true;
+            match word.as_str() {
+                "--no-value" => request.no_value = true,
+                safix_core::staging::ACKNOWLEDGEMENT => request.allow_disk_staging = true,
+                _ => return Err(usage()),
+            }
             continue;
         }
         let value = args
@@ -87,6 +91,7 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut ws = workspace()?.with_profile(profile);
     match names.as_slice() {
         [] if stream::stdin_is_a_terminal() && prompt::terminal_reachable() => {
+            request.check_staging()?;
             if !guided(&mut ws, &mut request)? {
                 return Ok(ExitCode::FAILURE);
             }
@@ -130,6 +135,7 @@ fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
         && let Some(answer) = optional("Generator type, e.g. password (blank to supply a value): ")?
     {
         r.kind = Some(kind(&answer)?);
+        r.check_staging()?;
     }
     if r.kind.is_some() {
         while let Some(option) = optional("Generator setting KEY=VALUE (blank to finish): ")? {

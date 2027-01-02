@@ -14,6 +14,7 @@ A single secret, a generated one, or any secret in a Nix project starts with edi
 - `--description`, `--rotation POLICY`, `--share-with NAME`, `--machine NAME` and `--profile NAME` fill in the declaration.
 - Open: add `--expires DATE` after both resolvers support the entry field and validate dates.
 - `--no-value` declares the entry only.
+- Only an explicit `--allow-disk-staging` accepts a disk-backed temporary directory for a generator that needs files, as for `generate`.
 - On a terminal, `safix add` without a name asks for these in plain words, shows the result and confirms.
 
 Use the existing editors for both formats rather than a second writer, and the existing paths of `set` and `generate` for the value.

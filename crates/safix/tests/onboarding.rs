@@ -178,6 +178,9 @@ fn add_supports_each_generator_and_its_public_output() {
         let ty = kind.as_str();
         let name = format!("demo_{ty}");
         let mut args = vec!["add", "alice", &name, "--type", ty];
+        if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some() {
+            args.push(safix_core::staging::ACKNOWLEDGEMENT);
+        }
         let public = format!("{name}_pub");
         match ty {
             "command" => args.extend([
@@ -231,6 +234,58 @@ fn add_supports_each_generator_and_its_public_output() {
         }
         assert_eq!(f.status(), "");
     }
+}
+
+#[test]
+fn add_ssh_cleans_up_after_interruption_and_success() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = empty_project();
+    let head = f.head();
+    let mut args = vec![
+        "add",
+        "alice",
+        "login",
+        "--type",
+        "ssh_private_key",
+        "--public",
+        "login_pub",
+    ];
+    if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some() {
+        f.run_env(&args, None, &[NO_NIX])
+            .expect_refusal("no tmpfs")
+            .says("--allow-disk-staging")
+            .says("macs-without-nix.md");
+        assert_eq!(f.head(), head);
+        assert_eq!(f.status(), "");
+        assert!(f.staging_roots().is_empty());
+        args.push(safix_core::staging::ACKNOWLEDGEMENT);
+    }
+    let tool = f.scratch("pause-keygen");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\nssh-keygen \"$@\" || exit 1\nexec sleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let interrupted = f.interrupt_when(
+        &|_| f.holds_staged("OPENSSH PRIVATE KEY"),
+        rustix::process::Signal::INT,
+        harness::Addressee::Group,
+        &args,
+        "",
+        &[NO_NIX, ("SAFIX_SSH_KEYGEN", tool.to_str().unwrap())],
+    );
+    assert_eq!(interrupted.code, Some(130), "{}", interrupted.stderr);
+    assert_eq!(f.head(), head);
+    assert_eq!(f.status(), "");
+    assert!(f.staging_roots().is_empty());
+    f.run_env(&args, None, &[NO_NIX])
+        .expect_success("create SSH key");
+    assert!(f.staging_roots().is_empty());
+    assert_eq!(f.status(), "");
+    let public = f.run_env(&["get", "alice", "login_pub"], None, &[NO_NIX]);
+    assert!(public.succeeded() && public.stdout.starts_with(b"ssh-ed25519 "));
 }
 
 #[test]

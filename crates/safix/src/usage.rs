@@ -9,7 +9,8 @@
 pub const ADD: &str = "\
 safix add [--type <type>] [--option <key=value>]... [--public <name>]
           [--description <text>] [--rotation <policy>] [--share-with <name>]...
-          [--machine <name>]... [--profile <name>] [--no-value] [[<user>] <name>]
+          [--machine <name>]... [--profile <name>] [--no-value]
+          [--allow-disk-staging] [[<user>] <name>]
 
 Declare a secret and store or generate its first value. Omit the name on a
 terminal for guided entry. Never put the secret in an argument: type it twice
@@ -20,6 +21,8 @@ lists. --public names the unencrypted public output of a key generator.
 --description describes the entry; --rotation names a declared policy.
 Repeat --share-with for readers and --machine for machines. --profile selects
 a declaration file profile. --no-value commits only the declaration and policy.
+Where no memory-backed filesystem is available for temporary plaintext the
+run refuses, and --allow-disk-staging accepts a disk-backed one.
 
   safix add alice api_token --share-with bob
   safix add alice session_key --type hex --option bytes=32

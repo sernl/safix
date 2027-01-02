@@ -36,6 +36,33 @@ pub struct Request {
     pub public: Option<String>,
     /// Stop after committing the declaration and policy.
     pub no_value: bool,
+    /// Accept disk-backed staging for generators that need temporary files.
+    pub allow_disk_staging: bool,
+}
+
+impl Request {
+    /// Check temporary storage before interactive input or editing the project.
+    ///
+    /// # Errors
+    /// Returns the same staging refusal as `generate`.
+    pub fn check_staging(&self) -> Result<()> {
+        if !self.no_value
+            && self.kind.is_some_and(|kind| {
+                kind.needs_envelope()
+                    || kind.converts()
+                    || matches!(
+                        kind,
+                        TypedKind::SshPrivateKey
+                            | TypedKind::RsaPrivateKey
+                            | TypedKind::JwkPrivateKey
+                            | TypedKind::OpenpgpPrivateKey
+                    )
+            })
+        {
+            crate::staging::Staging::establish(self.allow_disk_staging)?;
+        }
+        Ok(())
+    }
 }
 
 fn invalid(rule: impl Into<String>) -> Error {
@@ -78,6 +105,7 @@ pub fn run(
 ) -> Result<i32> {
     crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(ws))?;
     let entry = Entry::new(ws, request)?;
+    request.check_staging()?;
     let target = edit::Target::addition(ws, &request.user)?;
     let file = &target.relative;
     let original = ws.read_relative(file)?.unwrap_or_default();
@@ -145,7 +173,10 @@ pub fn run(
                 interaction,
                 &request.user,
                 generate::Select::Name(&placed),
-                generate::Options::default(),
+                generate::Options {
+                    allow_disk_staging: request.allow_disk_staging,
+                    ..generate::Options::default()
+                },
             )
         } else {
             set::run(&fresh, progress, source, &request.user, &entry.name)
