@@ -461,7 +461,7 @@ The identity it runs under must decrypt without a prompt and without a card, sin
 The timer commits locally and pushes nothing; machines receive the rotated values on their next rebuild.
 With [service rotation](../guides/rotating-secrets.md#change-a-password-at-the-service) the timer can change a password at the service before deployment.
 Clients with only one password cannot reconnect until deployed.
-The timer can resume retirement but cannot authorize it.
+The timer can finish a manual retirement decision but cannot authorize retirement.
 
 #### `safix.rotation.repository`
 
@@ -487,6 +487,15 @@ Evaluation refuses a schedule the agent cannot express.
 Permit temporary plaintext on disk if rotation needs staging and no suitable memory filesystem is available.
 On macOS prefer the [private tmpfs for this account](../guides/macs-without-nix.md#install-for-one-account).
 This option does not change the store where installed secrets live.
+
+#### `safix.rotation.notify`
+
+*Type:* list of strings. *Default:* `[ ]`. **Home only.**
+
+For example, `notify = [ "/home/alice/bin/report-rotation" "daily" ];` runs the named program on failure or when work remains for a person.
+The first string must be an absolute path.
+All arguments are public and the program receives a [JSON report](cli/generating-and-rotating.md#rotate) on standard input.
+Leave the list empty to disable notifications.
 
 #### `safix.rotation.environment`
 

@@ -126,6 +126,13 @@ An entry opts in by naming one in its own `rotation` field, and an entry naming 
 How long a value this policy governs may live after its last write.
 One declaration decides the deadline of every entry naming the policy, so shortening an interval moves all of them at the next evaluation and no entry is edited.
 
+#### `flake.safix.rotation.<name>.warn`
+
+*Type:* null or a positive interval in the units of `every`. *Default:* `null`.
+
+With `warn = "7d";`, `check` and `list` warn during the last week before rotation.
+The deadline does not move.
+
 #### `flake.safix.extraGovernedFiles`
 
 *Type:* list of strings. *Default:* `[ ]`.
@@ -454,6 +461,22 @@ How `safix generate` mints this secret's value, or `null` when the value comes f
 
 The [`flake.safix.rotation`](#flakesafixrotation) policy deciding how long this value may live, or `null` for a value with no deadline.
 The deadline is the entry's last recorded write plus the policy's interval, and an entry with a policy and no timestamp record is due at once.
+
+#### `flake.safix.catalogue.<name>.expires`
+
+*Type:* null or a date string, `YYYY-MM-DD`. *Default:* `null`.
+
+The value expires at midnight UTC as that date begins.
+Writing a new value does not move a date set by an external issuer.
+Update the date when renewing the value.
+
+#### `flake.safix.catalogue.<name>.automaticRetirement`
+
+*Type:* null or a set with `after`, a positive interval in the units of `every`. *Default:* `null`.
+
+`automaticRetirement.after = "24h";` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment).
+The generator must have `service.retire` and at least one machine must install the entry.
+Safix cannot confirm readers using `get` or `run`.
 
 #### `flake.safix.catalogue.<name>.recoverableBy`
 

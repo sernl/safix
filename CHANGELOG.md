@@ -11,6 +11,14 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+### Added
+
+- `safix rotate --deploy` updates outgoing copies and standalone machines, checks installations and can retire a previous credential after a declared delay.
+  Add `--push` to push the branch to its upstream after a successful run.
+- Rotation policies can warn before a deadline and entries can name an external expiry date.
+  Scheduled runs can notify a local program of failures or manual work.
+  On Alpine with OpenRC, `host setup --user --rotate DIR` registers a daily cron job.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

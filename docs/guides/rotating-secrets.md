@@ -257,12 +257,44 @@ Restart or reload every client, including scheduled jobs, and confirm fresh conn
 Only then run `safix rotate --retire alice db_login`.
 Safix records that decision before running `retire` and removes the previous value from the live tree only after verifying `new`.
 Git history and backups still hold encrypted copies.
-Neither deployment nor a timer authorizes retirement.
+Without explicit authorization, neither deployment nor a timer retires the previous credential.
 
 If the server issues tokens itself, give the `command` generator its own `network = true`, omit `change` and declare `retire`.
 Issuing a token must leave the old one valid.
 Name each issuance so you can list tokens at the service by project and creation time.
 An interruption between issue and commit can leave an unused token: compare the list with the active and saved token identifiers before revoking unused ones.
+
+### Finish deployment
+
+For standalone machines configured for SSH deployment, run:
+
+```sh
+safix rotate --due --deploy --yes
+```
+
+Safix updates outgoing store mappings and reopens the stores to check the copies.
+It deploys to one machine first, checks that installation, then continues through the other machines.
+It checks the installed ciphertext and the results of required restarts and reloads.
+Safix cannot observe people who read the value with `get` or `run`, or clients that keep it in memory.
+If you must check those clients yourself, keep retirement manual.
+
+To permit automatic retirement, add `automatic_retirement = { after = "24h" }` to the entry in `safix.toml` before rotating, or `automaticRetirement.after = "24h";` to its Nix declaration.
+This requires `service.retire` and at least one installing machine.
+Safix commits the confirmed machine names, installation generations and ciphertext digests and reports when to retry.
+Run the same command after that time.
+Safix checks the machines and copies again before authorizing retirement.
+An unreachable machine or a rollback blocks retirement and interrupts the waiting period.
+Fix the reported problem and run the command again to confirm a new interval.
+Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
+
+Use `safix rotate --deploy alice db_login` for a named rotation.
+An open service change takes priority.
+If delivery is incomplete, safix offers to deliver the existing value instead of making another.
+Once everything agrees, repeating the named command starts another rotation, even if you missed the previous success message.
+Use `--due --deploy` in retry loops.
+Add `--push` only if you want to push local commits to the branch's upstream, including a confirmation awaiting retirement.
+If the push fails, reconcile the branch and retry `git push` without force.
+
 
 ### Recover after an interruption
 
@@ -326,8 +358,8 @@ Linux takes a systemd `OnCalendar` expression and catches up on missed runs.
 On a Mac use the paths under `/Users/alice` instead of `/home/alice` and a [schedule launchd can express](../reference/profile-options.md#safixrotationoncalendar).
 Activation checks the scheduled generators, including their tools and staging requirements, before enabling the job.
 
-Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac or a Linux machine with a systemd user manager.
-On OpenRC, arrange for your own scheduler to run `safix rotate --due --yes` in the checkout.
+Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac, Linux with a systemd user manager, or Alpine with OpenRC and `crond`.
+Configure `safix.rotation.notify` in home-manager or pass `--notify '["/home/alice/bin/report-rotation"]'` at setup to receive a [public JSON report](../reference/cli/generating-and-rotating.md#rotate) when the run fails or needs a person.
 
 The identity in `environment` must decrypt without a prompt and without a card.
 A unit has no terminal and no pinentry, so a rotation needing either fails the unit with the underlying refusal rather than hanging, and leaves the repository uncommitted.

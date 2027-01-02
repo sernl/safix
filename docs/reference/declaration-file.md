@@ -197,6 +197,8 @@ Each is a repository-relative directory, and no two may overlap.
 #### `[rotation.<policy>]`
 
 `every` (string, required) is how long a value governed by the policy may live: a positive whole number of hours, days or weeks, written `<n>h`, `<n>d` or `<n>w`.
+`warn` (string, optional) uses the same units, for example `warn = "7d"`.
+It opens a warning window that long before the deadline without moving the deadline.
 
 #### `[profiles.<profile>]`
 
@@ -234,6 +236,8 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `format` | string | On a stored declaration, the ciphertext format: `yaml` (default), `json`, `dotenv`, `ini`, `binary` or `age`. Beside a conversion `type`, the encoding delivered: `pem` (default) or `der`. |
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
+| `expires` | string | An issuer's expiry date, `YYYY-MM-DD` at midnight UTC, independent of the last write. |
+| `automatic_retirement` | table | `{ after = "24h" }` permits [retirement after confirmed deployment](../guides/rotating-secrets.md#finish-deployment) for a generator with `service.retire` and at least one installing machine. Readers using `get` or `run` cannot be confirmed. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
 | `path` | string | Where to install the value instead of its name under the store’s current generation. |
 | `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation`, `initrd` or `bootloader`. |

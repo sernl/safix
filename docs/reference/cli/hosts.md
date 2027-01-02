@@ -163,6 +163,9 @@ If interrupted, run the same removal command again.
   `--machine` on a pull selects overrides as for `bundle`.
 - `--rotate DIR` schedules daily `safix rotate --due --yes` in a user's clone.
   Setup checks generator tools, interactive prompts and staging before scheduling.
+  With OpenRC, setup needs a running `crond` and permission to edit the user's crontab.
+  The job runs daily at 03:17 local time.
+  `host status --user` checks the registered line and `host remove --user` removes it without replacing unrelated jobs.
 - `--allow-disk-staging` permits temporary plaintext on disk for the scheduled job, independently of the installed store.
   Setup and status report this choice.
 - `--user-store NAME` on macOS administers only the named local user's tmpfs.
