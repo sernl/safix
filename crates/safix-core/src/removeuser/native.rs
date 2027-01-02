@@ -43,7 +43,7 @@ impl Changes {
                     self.replace(file, binding.span.clone(), String::new());
                 }
                 match rest {
-                    ["private" | "carries", entry] | ["sharedWith", _, entry] => {
+                    ["private" | "carries", _] | ["sharedWith", _, _] => {
                         if !request.discard {
                             let next = request.owner()?;
                             if !matches!(rest, ["sharedWith", reader, _] if *reader == next) {
@@ -53,7 +53,6 @@ impl Changes {
                                 ));
                             }
                         }
-                        let _ = entry;
                     }
                     ["private" | "carries" | "sharedWith"] | ["sharedWith", _] | []
                         if binding.close.is_none() =>
@@ -125,6 +124,11 @@ impl Changes {
             )));
         }
         for (path, value) in std::mem::take(&mut self.transfers) {
+            if path.first().is_some_and(|kind| kind == "carries")
+                && self.locations.contains_key(&path)
+            {
+                continue;
+            }
             let (prefix, (file, position)) = self
                 .locations
                 .iter()

@@ -20,7 +20,7 @@ fn quoted(token: &str) -> Option<&str> {
 
 impl Binding<'_> {
     pub fn value_span(&self) -> Range<usize> {
-        self.start..self.start + self.value.len()
+        self.start..self.start.saturating_add(self.value.len())
     }
 
     pub fn literal(&self) -> bool {
@@ -44,7 +44,7 @@ struct Token<'a> {
 
 impl Token<'_> {
     fn end(&self) -> usize {
-        self.start + self.text.len()
+        self.start.saturating_add(self.text.len())
     }
 }
 
@@ -74,7 +74,7 @@ fn binding_end(tokens: &[Token<'_>], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (i, t) in tokens.iter().enumerate().skip(start) {
         match t.text {
-            "{" | "[" | "(" => depth += 1,
+            "{" | "[" | "(" => depth = depth.checked_add(1)?,
             "}" | "]" | ")" => depth = depth.checked_sub(1)?,
             ";" if depth == 0 => return Some(i),
             "let" if depth == 0 => return None,
@@ -109,20 +109,20 @@ impl<'a> Reader<'a> {
             if path.len() > 48 {
                 return None;
             }
-            cursor += 1;
+            cursor = cursor.checked_add(1)?;
             match self.token(cursor)? {
                 "=" => break,
-                "." => cursor += 1,
+                "." => cursor = cursor.checked_add(1)?,
                 _ => return None,
             }
         }
-        let first = cursor + 1;
+        let first = cursor.checked_add(1)?;
         let end = binding_end(&self.tokens, first)?;
         let last = end.checked_sub(1)?;
         let value_start = self.tokens.get(first)?.start;
         let value = self.text.get(value_start..self.tokens.get(last)?.end())?;
         let close = if self.token(first)? == "{" && self.token(last)? == "}" {
-            let mut child = first + 1;
+            let mut child = first.checked_add(1)?;
             while child < last {
                 child = self.binding(child, &path)?;
             }
@@ -144,7 +144,7 @@ impl<'a> Reader<'a> {
             start: value_start,
             close,
         });
-        Some(end + 1)
+        end.checked_add(1)
     }
 }
 
@@ -157,12 +157,12 @@ pub(super) fn parse(text: &str) -> Option<Vec<Binding<'_>>> {
     let mut pos = 0;
     while pos < reader.tokens.len() {
         if reader.token(pos) == Some("flake")
-            && reader.token(pos + 1) == Some(".")
-            && reader.token(pos + 2) == Some("safix")
+            && reader.token(pos.checked_add(1)?) == Some(".")
+            && reader.token(pos.checked_add(2)?) == Some("safix")
         {
             pos = reader.binding(pos, &[])?;
         } else {
-            pos += 1;
+            pos = pos.checked_add(1)?;
         }
     }
     Some(reader.bindings)

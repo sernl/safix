@@ -120,6 +120,43 @@ fn vault_head(f: &Fixture) -> String {
     f.git(&["-C", "vault", "rev-parse", "HEAD"])
 }
 
+#[test]
+fn removal_publishes_the_vault_pointer_and_keeps_names_opaque() -> std::io::Result<()> {
+    let f = configured(true);
+    let path = f.repo.join("safix.toml");
+    let text = fs::read_to_string(&path)?
+        .replace(
+            "[vault]",
+            &format!("[users.bob]\nrecipient='{}'\n[vault]", f.bob),
+        )
+        .replace(
+            "HIDDEN_LABEL = {}",
+            "HIDDEN_LABEL = { held_by='alice', shared_with=['bob'] }",
+        )
+        .replace("MINTED_LABEL = {", "MINTED_LABEL = { held_by='alice',");
+    fs::write(path, text)?;
+    f.git(&["commit", "-qam", "share label"]);
+    run(&f, &["fix", "--yes"], None).expect_success("policy");
+    f.git(&["add", ".sops.yaml"]);
+    f.git(&["commit", "-qm", "policy"]);
+    run(&f, &["set", "alice", "hidden_label"], Some("before")).expect_success("set");
+    let head = f.head();
+    let vault = vault_head(&f);
+    run(&f, &["removeuser", "bob", "--yes"], None).expect_success("remove");
+    assert_eq!(f.git(&["rev-parse", "HEAD^"]), head);
+    assert_eq!(f.git(&["-C", "vault", "rev-parse", "HEAD^"]), vault);
+    assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), vault_head(&f));
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    let record = f.git(&["show", "HEAD:.safix/exposures.json"]);
+    assert!(!record.contains("hidden_label"));
+    run(&f, &["check"], None)
+        .expect_refusal("exposed")
+        .says("hidden_label");
+    run(&f, &["set", "alice", "hidden_label"], Some("after")).expect_success("replace");
+    run(&f, &["check"], None).expect_success("replaced");
+    Ok(())
+}
+
 fn exercise(submodule: bool) {
     let f = configured(submodule);
     run(&f, &["fix", "--yes"], None).expect_success("create policy");
