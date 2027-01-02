@@ -98,7 +98,8 @@
         "builder": { "enum": ["initramfs-tools", "dracut"] },
         "protection": { "enum": ["tpm2", "unencrypted"] },
         "identityReady": { "type": "boolean" },
-        "imagesCurrent": { "type": "boolean" }
+        "imagesCurrent": { "type": "boolean" },
+        "staleKernels": { "type": "array", "items": { "type": "string" } }
       }
     }
   },

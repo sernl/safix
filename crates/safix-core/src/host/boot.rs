@@ -1,5 +1,8 @@
 //! A kernel package and a host update must use the same private build filesystem.
 
+mod status;
+pub(super) use status::Status;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -140,10 +143,7 @@ impl Image {
     }
 
     pub(super) fn preview(&self) -> String {
-        let builder = match self.builder {
-            Builder::Initramfs => "initramfs-tools",
-            Builder::Dracut => "dracut",
-        };
+        let builder = self.builder.name();
         let tpm = if self.protected() || sealed::usable() { "usable" } else { "unavailable" };
         let detail = if self.protected() {
             "Embed only a sealed credential. A disk copy cannot open it. Keep a recovery passphrase."
@@ -358,7 +358,7 @@ install() {{
                 command.env("SAFIX_IMAGE_SOURCE", dir);
             }
             let result = run(&mut command).and_then(|()| {
-                let has_identity = contains_identity(self.builder, &next)?;
+                let has_identity = inspect(self.builder, &next, None)?;
                 if has_identity != bundle.is_some() {
                     return Err(fail(
                         "boot image does not match the requested identity installation",
@@ -410,7 +410,7 @@ fn publish(next: &Path, path: &Path) -> Result<()> {
     sync(Path::new("/boot"))
 }
 
-fn contains_identity(builder: Builder, path: &Path) -> Result<bool> {
+fn inspect(builder: Builder, path: &Path, marker: Option<&str>) -> Result<bool> {
     let program = match builder {
         Builder::Initramfs => "lsinitramfs",
         Builder::Dracut => "lsinitrd",
@@ -422,9 +422,13 @@ fn contains_identity(builder: Builder, path: &Path) -> Result<bool> {
             path.display()
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .any(|line| line.ends_with(&IDENTITY[1..]) || line.ends_with(&sealed::CREDENTIAL[1..])))
+    let mut identity = false;
+    let mut current = marker.is_none();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        identity |= line.ends_with(&IDENTITY[1..]) || line.ends_with(&sealed::CREDENTIAL[1..]);
+        current |= marker.is_some_and(|name| line.ends_with(name));
+    }
+    Ok(identity && current)
 }
 
 fn kernels(builder: Builder, removing: bool) -> Result<Vec<(String, PathBuf)>> {
@@ -447,7 +451,7 @@ fn kernels(builder: Builder, removing: bool) -> Result<Vec<(String, PathBuf)>> {
             images.push((kernel.to_owned(), path));
         } else {
             let note = if removing {
-                match contains_identity(builder, &path) {
+                match inspect(builder, &path, None) {
                     Ok(true) => "still contains the safix identity; secure or remove this image",
                     Ok(false) => "does not contain the safix identity",
                     Err(_) => "could not inspect; check for the safix identity manually",
@@ -533,6 +537,8 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
     }
     let file = if image.protected() { "identity.cred" } else { "identity.txt" };
     write_new(&directory.join(file), key.expose(), 0o600)?;
+    let marker = status::marker(&bundle.fingerprint()?, &key);
+    write_new(&directory.join(marker), b"", 0o600)?;
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(io(&directory))?;
     log(
         host.progress,

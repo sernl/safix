@@ -355,12 +355,14 @@ impl Host<'_> {
         let mut index = self.index()?;
         let pending = self.root.join("next.json");
         let interrupted = pending.try_exists().map_err(io(&pending))?;
+        let mut fingerprint = None;
         if let Some(slot) = index.current {
             let bundle = Bundle::open(&self.slot(slot))?;
             config.check_target(&bundle, self.user)?;
             index.selected(&bundle, false)?;
+            fingerprint = Some(bundle.fingerprint()?);
             if let Some(record) = &index.installation
-                && record.bundle.as_deref() != Some(&bundle.fingerprint()?)
+                && record.bundle != fingerprint
             {
                 return Err(fail("installed bundle differs from the publication record"));
             }
@@ -372,6 +374,11 @@ impl Host<'_> {
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,
+            boot: config
+                .initrd
+                .as_ref()
+                .map(|image| image.status(fingerprint.as_deref().filter(|_| !interrupted)))
+                .transpose()?,
             installation: if interrupted {
                 None
             } else {
@@ -395,6 +402,9 @@ impl Host<'_> {
                 config.subject, index.current, index.previous
             ),
         );
+        if let Some(boot) = self.report(config)?.boot {
+            log(self.progress, &boot.summary());
+        }
         if let Some(fetch) = &config.fetch {
             log(
                 self.progress,

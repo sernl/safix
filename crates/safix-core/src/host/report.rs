@@ -223,6 +223,8 @@ pub struct HostStatus {
     pub(super) last_attempt: Option<Attempt>,
     pub(super) fetch: Option<super::fetch::Freshness>,
     pub(super) rejected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) boot: Option<super::boot::Status>,
 }
 
 /// Read the selected installation under the same lock as publication.

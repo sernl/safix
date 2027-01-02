@@ -8,6 +8,17 @@ export SAFIX_AGE_KEY_FILE=/root/operator.txt
 
 unlock() (cd /root/repo && safix get alice unlock)
 
+check_status() {
+    safix host status --json | python3 -c '
+import json, sys
+boot = json.load(sys.stdin)["boot"]
+assert boot["protection"] == "tpm2" and boot["identityReady"]
+assert boot["imagesCurrent"] == (sys.argv[1] == "current"), boot
+if sys.argv[1] != "current":
+    assert sys.argv[1] in boot["staleKernels"], boot
+' "$1"
+}
+
 prepare() {
     [[ -c /dev/tpmrm0 && -b /dev/vdc ]]
     [[ $(blockdev --getsize64 /dev/vdc) == 10737418240 && -z $(wipefs --noheadings /dev/vdc) ]]
@@ -46,6 +57,13 @@ SH
         [[ $(stat -c %a "$image") == 600 ]]
         lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.cred'
         if lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.txt'; then exit 1; fi
+        check_status current
+        ln -s "vmlinuz-$(uname -r)" /boot/vmlinuz-ci-old
+        check_status ci-old
+        cp "/boot/.safix-previous/${image##*/}" /boot/initrd.img-ci-old
+        check_status ci-old
+        rm /boot/{initrd.img,vmlinuz}-ci-old
+        check_status current
     fi
     cat >/boot/grub/grub.cfg <<GRUB
 serial --unit=0 --speed=115200
