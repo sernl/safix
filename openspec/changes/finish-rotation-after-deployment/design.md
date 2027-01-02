@@ -33,7 +33,10 @@ Use `--due --deploy` for retries in scripts: it reconciles governed entries even
 
 ### Only evidence allows automatic retirement
 
-Retirement stays a person's decision unless the entry declares `automatic_retirement = { after = "24h" }`.
+Retirement stays a person's decision unless the entry declares `automatic_retirement = { after = "24h", machine_stores_only = true }`.
+That assertion excludes personal stores and manual readers.
+Refuse it for known personal installations.
+Where no restart or reload is requested, require `readers_reopen_file = true` instead of guessing what clients do.
 Then safix may retire only when all of these hold:
 
 - every machine that installs the entry reports the current ciphertext;
@@ -50,7 +53,9 @@ The archived rotation model reaches `retained` with two working credentials.
 `Rollout.tla` starts there, with one copy, two machines and one checkout lock.
 Either machine can answer late, remain unreachable or roll back.
 The checkout records a confirmation only after the last required action succeeds.
-A new generation invalidates it, even if it holds the same digest.
+Only a break in continuous installation of the document or its unit results invalidates the wait.
+An outage blocks retirement without discarding the last confirmation; reboots and unrelated updates preserve it.
+The model represents continuity by a current or stale observation and tests two additional faults: ignoring personal stores and comparing digests alone.
 After waiting, read the stores and machines again, including on a retry after committing authorization.
 A crash drops observations but not the confirmation or service state.
 If only the new credential works after authorization, finish the existing transaction instead of revoking again.
