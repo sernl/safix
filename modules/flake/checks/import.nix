@@ -115,7 +115,7 @@
             "three_commands_from_a_dotenv_to_a_running_process";
         safix-add = from "onboarding" "safix-add" {
           prefix = "add_";
-          minimum = 11;
+          minimum = 13;
         };
         safix-add-signed =
           from "signing" "safix-add-signed"

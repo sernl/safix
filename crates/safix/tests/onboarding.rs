@@ -50,8 +50,12 @@ fn add_stores_once_and_refuses_a_second_value() {
 
 #[test]
 fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
+    use std::os::unix::fs::PermissionsExt;
+
     let f = empty_project();
     let before = f.git(&["rev-parse", "HEAD"]);
+    let file = f.repo.join("safix.toml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
     let args = ["add", "alice", "api_token"];
     f.run_env(&args, Some(""), &[NO_NIX])
         .expect_refusal("empty pipe");
@@ -67,6 +71,50 @@ fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
         .says("commit");
     assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
     assert_eq!(f.status(), "");
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+}
+
+#[test]
+fn add_never_commits_a_declaration_without_an_ignored_value() {
+    let f = empty_project();
+    f.write(".gitignore", "*.yaml\n");
+    f.git(&["add", ".gitignore"]);
+    f.git(&["commit", "-qm", "ignore new YAML files"]);
+    let before = f.head();
+    f.run_env(&["add", "alice", "token", "--type", "hex"], None, &[NO_NIX])
+        .expect_refusal("ignored ciphertext");
+    assert_eq!(f.head(), before);
+    assert_eq!(f.git(&["status", "--porcelain", "--ignored"]), "");
+}
+
+#[test]
+fn add_preserves_an_edit_made_during_encryption() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = empty_project();
+    let before = f.head();
+    let original = f.read("safix.toml");
+    let sops = f.scratch("editing-sops");
+    std::fs::write(
+        &sops,
+        format!(
+            "#!/bin/sh\nset -e\necho '# concurrent edit' >> '{}'\nexec '{}' \"$@\"\n",
+            f.repo.join("safix.toml").display(),
+            harness::real_sops()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&sops, std::fs::Permissions::from_mode(0o700)).unwrap();
+    f.run_env(
+        &["add", "alice", "token", "--type", "hex"],
+        None,
+        &[NO_NIX, ("SAFIX_SOPS", sops.to_str().unwrap())],
+    )
+    .expect_refusal("concurrent edit")
+    .says("commit tracked changes");
+    assert_eq!(f.read("safix.toml"), format!("{original}# concurrent edit\n"));
+    assert_eq!(f.head(), before);
+    assert_eq!(f.status().trim(), "M safix.toml");
 }
 
 #[test]
