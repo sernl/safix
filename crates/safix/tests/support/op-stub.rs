@@ -198,6 +198,7 @@ fn vault_list(rest: &[&str]) -> ! {
 
 /// One item, printed as the documented JSON.
 fn item_get(rest: &[&str], title: &str) -> ! {
+    let title = title.strip_prefix("item-id-").unwrap_or(title);
     let vault = vault_of(rest);
     if let Some(unknown) = named(UNKNOWN_VAULT) {
         record("exit", "unknown-vault");
@@ -248,6 +249,7 @@ fn item_edit(rest: &[&str], title: &str) -> ! {
         refuse("edit reads JSON directly; '-' is not an assignment");
     }
     let vault = vault_of(rest);
+    let title = title.strip_prefix("item-id-").unwrap_or(title);
     write_item(&vault, title, "item-edit")
 }
 
@@ -259,6 +261,9 @@ fn write_item(vault: &str, title: &str, path: &str) -> ! {
     // — that the value crossed here and nowhere else — is about the runs that
     // refused too.
     record("stdin", payload.trim_end_matches('\n'));
+    if named("SAFIX_OP_STUB_WRITE_LIMIT").is_some() {
+        refuse("HTTP 429 too many requests: rejected-payload");
+    }
 
     if let Some(unknown) = named(UNKNOWN_VAULT) {
         record("exit", "unknown-vault");
@@ -314,16 +319,16 @@ fn item_list(rest: &[&str]) -> ! {
     }
     titles.sort();
     record("exit", "item-list");
-    println!(
-        "[{}]",
-        titles
-            .iter()
-            .map(|title| format!(
-                "{{\"id\":\"{title}\",\"title\":\"{title}\",\"category\":\"LOGIN\"}}"
-            ))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
+    let rows: Vec<_> = titles
+        .iter()
+        .map(|title| {
+            serde_json::json!({
+                "id": format!("item-id-{title}"), "title": title,
+                "vault": {"id": format!("vault-id-{vault}")}, "category": "LOGIN"
+            })
+        })
+        .collect();
+    println!("{}", serde_json::Value::Array(rows));
     std::process::exit(0);
 }
 
@@ -334,13 +339,14 @@ fn item_list(rest: &[&str]) -> ! {
 /// whatever vault the session happened to reach, which for an operator running
 /// this by hand is their own personal one.
 fn vault_of(rest: &[&str]) -> String {
-    flag_of(rest, "--vault").unwrap_or_else(|| {
+    let vault = flag_of(rest, "--vault").unwrap_or_else(|| {
         record("exit", "no-vault");
         refuse(
             "[ERROR] 2026/09/16 12:00:00 this command needs --vault: a service account \
              cannot resolve an item without one",
         )
-    })
+    });
+    vault.strip_prefix("vault-id-").unwrap_or(&vault).to_owned()
 }
 
 /// One flag's value, where the vector carries it.

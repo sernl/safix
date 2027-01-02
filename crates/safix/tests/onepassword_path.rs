@@ -388,6 +388,82 @@ fn unmanaged_login_requires_permission_only_for_an_edit() {
 }
 
 #[test]
+fn one_vault_list_serves_multiple_mappings_and_a_limit_stops_further_writes() {
+    let mut fixture = Fixture::new();
+    for name in ["first", "second"] {
+        fixture.seed_output(name, ALICE_FILE);
+        fixture.seed_onepassword_mapping(
+            name,
+            "safix-to-1password",
+            ("alice", name),
+            VAULT,
+            name,
+            json!({}),
+        );
+        fixture.accept_passkey_replacement(name);
+        fixture
+            .run_with(&["set", "alice", name], "changed")
+            .expect_success("seed");
+        let mut login = item(name, "original");
+        login["version"] = json!(1);
+        fixture.onepassword_seed_item(VAULT, name, &login);
+    }
+    let env = fixture.onepassword_env();
+    let mut limited = borrowed(&env);
+    limited.push(("SAFIX_OP_STUB_WRITE_LIMIT", "yes"));
+    let args = ["sync", "1password"];
+    let result = fixture
+        .run_env(&args, None, &limited)
+        .expect_refusal("quota");
+    result.says("reported reset");
+    result.silent_about("rejected-payload");
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 1);
+    for name in ["first", "second"] {
+        assert_eq!(
+            stored_field(&fixture, VAULT, name, "password").as_deref(),
+            Some("original")
+        );
+    }
+    let before = fixture.onepassword_recorded("argv").len();
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("retry after reset");
+    let edited = fixture.onepassword_recorded("argv");
+    let calls = &edited[before..];
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("item edit item-id-"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("item get item-id-"))
+            .count(),
+        6
+    );
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("agreed")
+        .says("2 unchanged");
+    let all = fixture.onepassword_recorded("argv");
+    let calls = &all[edited.len()..];
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.iter().filter(|c| c.starts_with("whoami")).count(), 1);
+    assert_eq!(
+        calls.iter().filter(|c| c.starts_with("item list")).count(),
+        1
+    );
+    for name in ["first", "second"] {
+        assert!(calls.iter().any(|c| c.starts_with(&format!(
+            "item get item-id-{name} --vault vault-id-{VAULT} "
+        ))));
+    }
+}
+
+#[test]
 fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
     let mut fixture = declared();
     fixture.accept_passkey_replacement("push");
@@ -508,7 +584,10 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
     // what makes the round trip the mechanism rather than a coincidence of the
     // stand-in's tolerance.
     let argv = fixture.onepassword_recorded("argv").join("\n");
-    assert!(argv.contains("item edit rich"), "the write was not an edit");
+    assert!(
+        argv.contains("item edit item-id-rich"),
+        "the write was not an edit"
+    );
     assert!(
         !argv.contains("item create"),
         "an existing item was created rather than edited:\n{argv}"
@@ -949,11 +1028,11 @@ fn an_item_no_mapping_declares_is_reported_and_never_removed() {
     run.silent_about("fixture-vault/pushed is in a declared vault");
 
     // The read is scoped to the mapped item rather than to the vault: every
-    // `item get` names the title the declaration named.
+    // `item get` names the ID of the mapped item.
     let argv = fixture.onepassword_recorded("argv");
     for line in argv.iter().filter(|line| line.contains("item get")) {
         assert!(
-            line.contains("item get pushed"),
+            line.contains("item get item-id-pushed"),
             "a read asked for something other than the mapped item: {line}"
         );
     }
