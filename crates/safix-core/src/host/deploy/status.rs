@@ -13,6 +13,8 @@ pub enum State {
     Behind,
     /// The machine installed a signed descendant.
     Ahead,
+    /// The selected installation has unfinished or failed service actions.
+    Unhealthy,
     /// SSH failed.
     Unreachable,
     /// Evidence is missing, inconsistent or from a different branch.
@@ -50,7 +52,7 @@ pub(super) fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
         Err(ObservationError::Unreachable) => return Ok(State::Unreachable),
     };
     if installed.actions.iter().any(|a| a.result != "succeeded") {
-        return Ok(State::Unknown);
+        return Ok(State::Unhealthy);
     }
     if report.needs_approval {
         return Ok(State::Behind);
@@ -59,7 +61,7 @@ pub(super) fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
         return Ok(State::Unknown);
     };
     if fingerprint == bundle.fingerprint()? {
-        return Ok(if Some(installed.entries) == bundle.entries()? {
+        return Ok(if installed.entries == bundle.entries()? {
             State::Current
         } else {
             State::Unknown

@@ -116,7 +116,7 @@ digest=$(jq -er '.secrets[0].sopsFile' "$work/first/manifest.json")
 jq -e --arg digest "$digest" '
     .schema == "host-status/1" and .machine == "web" and .ok and
     .installation.installed_at > 0 and .installation.actions == [] and
-    (.installation.entries | to_entries | any(.value == $digest and (.key | endswith(".yaml"))))
+    .installation.entries[$digest] == $digest and (.installation.evidence[$digest].since | length == 64)
 ' <<<"$report"
 original=$(sudo readlink "$store")
 touch "$work/first/untracked"

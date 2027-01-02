@@ -216,6 +216,7 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
                 deploy::State::Behind => "behind",
                 deploy::State::Ahead => "ahead",
                 deploy::State::Unreachable => "unreachable",
+                deploy::State::Unhealthy => "unhealthy",
                 deploy::State::Unknown => "unknown",
             };
             output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));

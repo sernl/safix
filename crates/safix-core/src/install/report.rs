@@ -54,13 +54,9 @@ fn save(path: &Path, evidence: &Evidence) -> Result<()> {
         .map_err(|e| unwritable(path, e))
 }
 
-pub(super) fn record(
-    manifest: &Manifest,
-    restart: &BTreeSet<String>,
-    reload: &BTreeSet<String>,
-) -> Result<()> {
+pub(super) fn prepare(manifest: &Manifest) -> Result<Option<Installation>> {
     let Some(target) = &manifest.report else {
-        return Ok(());
+        return Ok(None);
     };
     let root = directory(manifest.user_mode)?;
     if !root.try_exists().map_err(|e| unwritable(&root, e))? {
@@ -71,22 +67,42 @@ pub(super) fn record(
     }
     check_directory(&root)?;
     let mut entries = BTreeMap::new();
-    for entry in &manifest.secrets {
-        let file = &entry.sops_file;
+    let stored = |i: usize| {
+        let file = &manifest.secrets[i].sops_file;
         let stored = target
             .root
             .as_ref()
             .and_then(|root| file.strip_prefix(root).ok())
             .unwrap_or(file);
-        let name = stored
-            .to_str()
-            .ok_or_else(|| layout_error("invalid stored path"))?;
+        stored.to_str().ok_or_else(|| layout_error("invalid stored path"))
+    };
+    for (i, entry) in manifest.secrets.iter().enumerate() {
+        let name = stored(i)?;
         if !entries.contains_key(name) {
+            let file = &entry.sops_file;
             let bytes = fs::read(file).map_err(|e| unwritable(file, e))?;
             entries.insert(name.to_owned(), sha256_hex(&bytes));
         }
     }
     let mut installation = Installation::new(entries, None)?;
+    let mut previous = load(&path(manifest)?).ok().filter(|old| old.machine == target.machine);
+    if let Some(old) = &mut previous {
+        old.installation.confirm_starts(manifest.user_mode);
+    }
+    installation.track(manifest, previous.as_ref().map(|e| &e.installation), stored)?;
+    Ok(Some(installation))
+}
+
+pub(super) fn record(
+    manifest: &Manifest,
+    installation: Option<Installation>,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+) -> Result<()> {
+    let (Some(target), Some(mut installation)) = (&manifest.report, installation) else {
+        return Ok(());
+    };
+    installation.mark_published();
     installation.pending(restart, reload);
     let link = PathBuf::from(&manifest.symlink_path);
     save(
@@ -130,6 +146,9 @@ pub(super) fn finish(
     let mut evidence = load(&path)?;
     let mut failures = Vec::new();
     for action in &mut evidence.installation.actions {
+        if action.result == "succeeded" {
+            continue;
+        }
         let one = BTreeSet::from([action.unit.clone()]);
         let empty = BTreeSet::new();
         let (restart, reload) = if action.action == "restart" {
@@ -147,6 +166,7 @@ pub(super) fn finish(
             Ok(()) => {}
         }
     }
+    evidence.installation.sync_actions();
     save(&path, &evidence)?;
     if failures.is_empty() {
         Ok(())
@@ -168,7 +188,11 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
             stores.insert(path);
         }
     }
-    let mut reports = stores.iter().map(|path| load(path));
+    let mut reports = stores.iter().map(|path| {
+        let mut report = load(path)?;
+        report.installation.confirm_starts(user);
+        Ok::<_, crate::Error>(report)
+    });
     let Some(first) = reports.next() else {
         return Ok(None);
     };
@@ -188,6 +212,15 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
                 return Err(layout_error("installation phases disagree on a ciphertext"));
             }
             installation.entries.insert(key, value);
+        }
+        for (key, evidence) in other.evidence {
+            if let Some(first) = installation.evidence.get_mut(&key) {
+                first.since.push_str(&evidence.since);
+                first.since = sha256_hex(first.since.as_bytes());
+                first.actions.extend(evidence.actions);
+            } else {
+                installation.evidence.insert(key, evidence);
+            }
         }
         installation.actions.extend(other.actions);
         installation.installed_at = installation.installed_at.max(other.installed_at);

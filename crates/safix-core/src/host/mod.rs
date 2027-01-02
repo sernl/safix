@@ -4,6 +4,8 @@ mod boot;
 mod bundle;
 mod checkout;
 pub mod deploy;
+mod evidence;
+pub use evidence::EntryEvidence;
 mod fetch;
 pub use fetch::Fetch;
 mod publish;

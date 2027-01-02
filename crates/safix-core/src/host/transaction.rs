@@ -359,7 +359,7 @@ impl Host<'_> {
     }
 
     pub(super) fn report(&self, config: &Config) -> Result<super::HostStatus> {
-        let index = self.index()?;
+        let mut index = self.index()?;
         let pending = self.root.join("next.json");
         let interrupted = pending.try_exists().map_err(io(&pending))?;
         if let Some(slot) = index.current {
@@ -371,6 +371,9 @@ impl Host<'_> {
             {
                 return Err(fail("installed bundle differs from the publication record"));
             }
+        }
+        if let Some(record) = &mut index.installation {
+            record.confirm_starts(self.user);
         }
         Ok(super::HostStatus {
             machine: Some(config.machine().into()),
@@ -441,7 +444,7 @@ impl Host<'_> {
     }
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let index = self.index()?;
+        let mut index = self.index()?;
         let live = self
             .current()?
             .map(|path| Bundle::open(&path))
@@ -453,8 +456,9 @@ impl Host<'_> {
         if matches!(action, Action::Status) {
             return self.show_status(config, &index);
         }
-        if self.recover(config, &index, live.as_ref())? && matches!(action, Action::Boot) {
-            return Ok(());
+        self.recover(config, &index, live.as_ref())?;
+        if !matches!(action, Action::Boot) && let Some(record) = &mut index.installation {
+            record.confirm_starts(self.user);
         }
         let protected = matches!(action, Action::ReceiveProtected);
         if protected && index.current.is_none() {
@@ -490,7 +494,9 @@ impl Host<'_> {
                 if let (Some(slot), Some(mut bundle)) = (index.current, live) {
                     self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
                     let mut installed = index;
-                    installed.installation = super::Installation::for_bundle(&bundle)?;
+                    let mut record = super::Installation::for_bundle(&bundle, installed.installation.as_ref())?;
+                    record.mark_published();
+                    installed.installation = Some(record);
                     self.save_index(installed)?;
                 }
                 unlink(&self.root.join("next.json"))?;
@@ -572,7 +578,7 @@ impl Host<'_> {
         let mut bundle = Bundle::open(&self.slot(slot))?;
         config.check_target(&bundle, self.user)?;
         let mut proposed = index.next(slot, &bundle)?;
-        proposed.installation = super::Installation::for_bundle(&bundle)?;
+        proposed.installation = Some(super::Installation::for_bundle(&bundle, index.installation.as_ref())?);
         let snapshot = bundle.snapshot()?;
         let manifests = self.prepare_bundle(
             config,
@@ -595,8 +601,9 @@ impl Host<'_> {
                     retire(old, &bundle, &runtime::directory(self, config)?)?;
                 }
                 if let Some(record) = &mut proposed.installation
-                    && !(hooks.restart.is_empty() && hooks.reload.is_empty())
+                    && (!record.evidence.is_empty() || !hooks.restart.is_empty() || !hooks.reload.is_empty())
                 {
+                    record.mark_published();
                     record.pending(&hooks.restart, &hooks.reload);
                     write_new(&temporary, &proposed.encode()?, 0o600)?;
                     fs::rename(&temporary, &next).map_err(io(&next))?;
@@ -604,8 +611,8 @@ impl Host<'_> {
                 fs::rename(&next, &current).map_err(io(&next))?;
                 Ok(hooks)
             });
-        let hooks = match install {
-            Ok(hooks) => hooks,
+        match install {
+            Ok(_) => (),
             Err(error) => {
                 self.restore(config, index, live, &bundle).map_err(|recovery| fail(format!(
                     "{error}; restoring the previous deployment also failed: {recovery}; run safix host boot after repair"
@@ -618,20 +625,18 @@ impl Host<'_> {
         if let Some(previous) = index.previous.filter(|&old| old != slot) {
             clear_slot(&self.slot(previous))?;
         }
-        if hooks.restart.is_empty() && hooks.reload.is_empty() {
-            return Ok(());
-        }
-        self.finish_hooks(config, proposed, &hooks)
+        self.finish_hooks(config, proposed)
     }
 
-    fn finish_hooks(&self, config: &Config, mut proposed: Index, hooks: &Hooks) -> Result<()> {
+    fn finish_hooks(&self, config: &Config, mut proposed: Index) -> Result<()> {
         let Some(record) = &mut proposed.installation else {
-            return config
-                .manager
-                .hooks(&hooks.restart, &hooks.reload, self.user);
+            return Err(fail("missing publication record"));
         };
         let mut failed = Vec::new();
-        for action in &mut record.actions {
+        if record.actions.iter().all(|a| a.result == "succeeded") {
+            return Ok(());
+        }
+        for action in record.actions.iter_mut().filter(|a| a.result != "succeeded") {
             if config.manager.perform(action, self.user).is_ok() {
                 action.result = "succeeded".into();
             } else {
@@ -639,6 +644,7 @@ impl Host<'_> {
                 failed.push(format!("{} {:?}", action.action, action.unit));
             }
         }
+        record.sync_actions();
         self.save_index(proposed)?;
         if failed.is_empty() {
             Ok(())
