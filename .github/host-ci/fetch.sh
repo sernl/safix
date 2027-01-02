@@ -25,7 +25,8 @@ touch /run/cut-on-publication
 sync
 EOF
     printf next >mode
-    remote safix host fetch &
+    # A hard reset leaves the old TCP connection half open in QEMU's forwarder.
+    (options+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=2); remote safix host fetch) &
     transfer=$!
     ready test -e /run/publishing
     printf denied >mode
