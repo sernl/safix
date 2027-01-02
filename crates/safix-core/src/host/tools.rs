@@ -28,7 +28,6 @@ const PROGRAMS: &[&str] = &[
     "umount",
     "restorecon",
     "update-grub",
-    "systemd-creds",
     "dracut",
     "mkinitramfs",
     "update-initramfs",

@@ -14,7 +14,7 @@ prepare() {
     swapoff -a
     mount -t ramfs -o mode=0700 ramfs /root
     touch /root/safix-ci-guest
-    bash guest.sh prepare
+    plaintext=${1:-false} bash guest.sh prepare
     apt-get install -y --no-install-recommends cryptsetup-initramfs
     unlock | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdc
     if head -c 32 /dev/urandom | cryptsetup open --test-passphrase --key-file - /dev/vdc; then exit 1; fi
@@ -31,8 +31,22 @@ exec /lib/cryptsetup/askpass 'Unlock safixroot: '
 SH
     chmod 755 /lib/cryptsetup/scripts/safix-test
     echo 'safixroot /dev/vdc none luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix-test' >/etc/crypttab
-    safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
+    if [[ ${1:-false} == true ]]; then
+        safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
+    else
+        install -d -m 0700 /etc/safix
+        recipient=$(age-keygen -y /root/early.txt)
+        [[ $(safix host seal-initrd /etc/safix/early.cred </root/early.txt) == "$recipient" ]]
+        rm /root/early.txt
+        safix host setup web --sealed-initrd-identity /etc/safix/early.cred --yes
+    fi
     safix host update --from /root/bundle
+    if [[ ${1:-false} != true ]]; then
+        image=/boot/initrd.img-$(uname -r)
+        [[ $(stat -c %a "$image") == 600 ]]
+        lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.cred'
+        if lsinitramfs "$image" | grep -Fx 'etc/safix-initrd/identity.txt'; then exit 1; fi
+    fi
     cat >/boot/grub/grub.cfg <<GRUB
 serial --unit=0 --speed=115200
 terminal_output serial
@@ -60,7 +74,7 @@ GRUB
 }
 
 case $1 in
-prepare) prepare ;;
+prepare) prepare "${2:-false}" ;;
 verify)
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc

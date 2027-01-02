@@ -17,7 +17,18 @@ inspect() (
     done
     grep -v '^$' /run/inspection/patterns >/run/inspection/values
     [[ $(wc -l </run/inspection/values) == 4 ]]
+    if [[ -f /etc/safix/early.cred ]]; then
+        systemd-creds decrypt --name=safix-initrd /etc/safix/early.cred - |
+            grep '^AGE-SECRET-KEY-' >>/run/inspection/values
+        [[ $(wc -l </run/inspection/values) == 5 ]]
+        device=$(findmnt -n -o SOURCE /boot)
+        rc=0
+        LC_ALL=C grep -aqF -f /run/inspection/values -- "${device%%\[*}" || rc=$?
+        [[ $rc == 1 ]]
+        echo 'Identity and installed values absent from the raw boot disk partition.'
+    fi
     image=/boot/initrd.img-$(uname -r)
+    stat -c 'Boot image mode: %a, owner: %u, group: %g' "$image"
     if command -v unmkinitramfs; then
         TMPDIR=/run/inspection unmkinitramfs "$image" /run/inspection/files
     else
@@ -53,7 +64,7 @@ recipient = "$(age-keygen -y /root/early.txt)"
 [machines.web]
 recipient = "$(age-keygen -y /root/web.txt)"
 identity.key_file = "/root/web.txt"
-installer.accept_unencrypted_identity = true
+installer.accept_unencrypted_identity = ${plaintext:-true}
 [profiles.default]
 SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
 UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }
