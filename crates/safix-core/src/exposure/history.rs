@@ -88,14 +88,14 @@ pub(super) fn report(
     progress.write("Unsigned .safix/exposures.json. Git authors are claims, not proof.\n");
     let previous = changes(repo, record, progress, accepted)?;
     let mut seen = BTreeSet::new();
-    let mut open = 0;
+    let mut open = 0usize;
     for entries in ws.placements()?.0.values() {
         for (name, entry) in entries {
             if !seen.insert(&entry.stamp_record) {
                 continue;
             }
             if record.open(ws, entry)? {
-                open += 1;
+                open = open.saturating_add(1);
             } else if !record.entries.contains_key(&entry.stamp_record)
                 && let Some(old) = &previous
                 && old.open(ws, entry)?
