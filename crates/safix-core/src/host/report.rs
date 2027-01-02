@@ -153,6 +153,8 @@ pub fn status(user: bool) -> Result<HostStatus> {
             ..HostStatus::default()
         });
     }
+    // Only the standalone report can run external verification tools.
+    super::secure_cli(user, &super::Action::Status)?;
     private(&host.root)?;
     let _lock = host.lock(false, LOCK_PATIENCE)?;
     let config = host.config()?;

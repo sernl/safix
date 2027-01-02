@@ -194,7 +194,7 @@ struct Report {
     summary: Summary,
 }
 
-fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
+fn comparisons(machines: Vec<deploy::Comparison>) -> ExitCode {
     let ok = machines
         .iter()
         .all(|machine| machine.status == deploy::State::Current);
@@ -221,11 +221,11 @@ fn comparisons(machines: Vec<deploy::Comparison>) -> Outcome {
             output::outln!("{}: {status}", safix_core::terminal::inline(&machine.name));
         }
     }
-    Ok(if ok {
+    if ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
-    })
+    }
 }
 
 pub(super) fn deploy(input: &[String]) -> Outcome {
@@ -275,7 +275,7 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     };
     let deployment = deploy::prepare(&workspace()?, targets, mode, progress)?;
     if status {
-        return comparisons(deployment.comparisons());
+        return Ok(comparisons(deployment.comparisons()));
     }
     let mut summary = Summary::default();
     let mut machines = Vec::new();
@@ -324,27 +324,30 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
     })
 }
 
+fn status(args: &Args<'_>, user: bool) -> Outcome {
+    #[derive(Serialize)]
+    struct StatusReport {
+        #[serde(flatten)]
+        envelope: json::Envelope,
+        #[serde(flatten)]
+        state: host::HostStatus,
+    }
+    if args.words != ["status"] {
+        return Err(args.usage());
+    }
+    args.finish()?;
+    json::emit(&StatusReport {
+        envelope: json::Envelope::new("host-status/1", true),
+        state: host::status(user)?,
+    });
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(super) fn host(input: &[String]) -> Outcome {
     let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
     if json::requested() {
-        if args.words != ["status"] {
-            return Err(args.usage());
-        }
-        args.finish()?;
-        host::secure_cli(user, &Action::Status)?;
-        #[derive(Serialize)]
-        struct StatusReport {
-            #[serde(flatten)]
-            envelope: json::Envelope,
-            #[serde(flatten)]
-            state: host::HostStatus,
-        }
-        json::emit(&StatusReport {
-            envelope: json::Envelope::new("host-status/1", true),
-            state: host::status(user)?,
-        });
-        return Ok(ExitCode::SUCCESS);
+        return status(&args, user);
     }
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
     let forget = args.words == ["trust"] && args.flag("--forget");
