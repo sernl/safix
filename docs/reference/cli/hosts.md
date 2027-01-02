@@ -175,6 +175,8 @@ On a module-managed machine a reboot restarts this waiting period, because the r
 Service starts after publication can confirm a pending action; queuing a restart alone does not.
 An unsigned version 1 bundle carries no stored paths, so its entries use ciphertext digests as keys.
 `installation` is null without evidence of a completed publication in this boot session.
+If the state directory fills or becomes read-only, boot still installs the selected bundle and warns when it cannot record evidence.
+Restore write access and run `sudo safix host boot` before relying on the report.
 `lastAttempt` is null before the first recorded attempt this boot; `pending` after the writer exits means the operation was interrupted.
 On machines with [signed service updates](../profile-options.md#safixupdatesenable), `updates` lists early uses, changes that require a rebuild, withheld entries and changes of access.
 `fetch.record` gives the last attempt, success, result, consecutive failures and next scheduled time.

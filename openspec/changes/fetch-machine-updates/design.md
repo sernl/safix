@@ -123,9 +123,14 @@ Bind updates to the activated baseline so a timer from the outgoing generation c
 
 Persist a private versioned selection and trust together, independent of the mutable incoming files and of the Nix store.
 Keep the installed ciphertext and signed statements outside the store, including those selected from a closure.
+Keep a document and its proof while an older system omits it, until a newer approved plan removes it.
+Report only the subset installed for the running configuration.
 Stage an inactive slot and switch the index atomically at publication; reuse only an inactive slot.
 Do not clean the trust record on Nix garbage collection, rollback, disable or transient failure.
 Keep service evidence in runtime storage and require fresh confirmation after boot.
+Reinstall the recorded selection without writing the persistent index when nothing changed.
+Standalone boot attempts to invalidate its receipt before installation, but never withholds the selected bundle for lack of writable report storage.
+Require both a matching boot session and a live runtime marker before reporting standalone evidence.
 A failed protected deployment can restore the last good selection without lowering trust or letting the timer retry the rejected bundle.
 A system rollback by itself never authorizes replay.
 
@@ -146,3 +151,5 @@ If this is not feasible, prefer a rebuild with controlled boot generations.
 - On real machines: a tampered bundle, an older bundle, another machine’s bundle, an incomplete upload, a fork of signer history, an endless response, a full disk, a wrong certificate, a clock in the past, loss of power during publication, and two updates at once.
 - Fetch on Debian, Fedora, Alpine and macOS, with fetch and deploy used together.
 - Activate a newer policy signed against an older password, then reboot and verify both the rotated password and the independent service.
+- Switch to a system that omits a rotated entry, advance another document and switch back offline.
+- Boot from full and read-only state on Debian and on NixOS with and without the channel.
