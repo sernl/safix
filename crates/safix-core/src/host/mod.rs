@@ -584,6 +584,9 @@ impl Host<'_> {
                 self.progress,
                 "No declarations checked; pass --from DIR to check a bundle or repository.",
             );
+            if let Some(image) = image {
+                log(self.progress, &image.disk_preview(None)?);
+            }
             return Ok(None);
         };
         let machine = options.machine.as_deref().unwrap_or(&options.subject);
@@ -599,6 +602,9 @@ impl Host<'_> {
         if let Some(expected) = bundle.initrd_recipient() {
             image.ok_or_else(|| fail("select the declared initrd identity at setup"))?
                 .check_recipient(expected)?;
+        }
+        if let Some(image) = image {
+            log(self.progress, &image.disk_preview(Some(&bundle))?);
         }
         if !options.generate_key || self.key().exists() {
             runtime::identity(self, options.generate_key, &bundle)?;
@@ -775,7 +781,15 @@ impl Host<'_> {
                 "\nRebuild kernel images. Deleted disk blocks can still contain the identity.",
             );
         }
+        let script = Path::new(boot::crypttab::SCRIPT);
+        let retain = config.files.contains_key(script) && boot::crypttab::referenced()?;
+        if retain {
+            preview.push_str("\nKeep /lib/cryptsetup/scripts/safix because /etc/crypttab uses it. It will ask for the passphrase.");
+        }
         for path in config.files.keys() {
+            if retain && path == script {
+                continue;
+            }
             let _ = write!(preview, "\n  {}", path.display());
         }
         log(self.progress, &preview);
@@ -789,7 +803,9 @@ impl Host<'_> {
             .manager
             .unregister(self.user, config.rotation.is_some())?;
         for path in config.files.keys() {
-            unlink(path)?;
+            if !retain || path != script {
+                unlink(path)?;
+            }
             unlink(&units::pending(path))?;
         }
         if let Some(image) = &config.initrd {

@@ -15,6 +15,7 @@ pub(in crate::host) struct Status {
     identity_ready: bool,
     images_current: bool,
     stale_kernels: Vec<String>,
+    broken_crypttab_lines: Vec<usize>,
 }
 
 impl Status {
@@ -28,6 +29,10 @@ impl Status {
         if !self.stale_kernels.is_empty() {
             message.push_str(": ");
             message.push_str(&self.stale_kernels.join(", "));
+        }
+        for line in &self.broken_crypttab_lines {
+            use std::fmt::Write as _;
+            let _ = write!(message, "\n/etc/crypttab line {line}: no matching initrd entry for the safix keyscript");
         }
         message
     }
@@ -69,8 +74,8 @@ impl Image {
         Ok(bytes)
     }
 
-    pub(in crate::host) fn status(&self, bundle: Option<&str>, recipient: Option<&str>) -> Result<Status> {
-        let identity = self.checked_identity(recipient).ok();
+    pub(in crate::host) fn status(&self, bundle: Option<&str>, current: Option<&super::Bundle>) -> Result<Status> {
+        let identity = self.checked_identity(current.and_then(super::Bundle::initrd_recipient)).ok();
         let expected = bundle.zip(identity.as_ref()).map(|(id, key)| marker(id, key));
         let boot = Path::new("/boot");
         let mut found = false;
@@ -103,6 +108,7 @@ impl Image {
             identity_ready: identity.is_some(),
             images_current: found && stale_kernels.is_empty(),
             stale_kernels,
+            broken_crypttab_lines: self.broken_lines(current)?,
         })
     }
 }

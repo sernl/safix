@@ -1,5 +1,6 @@
 //! A kernel package and a host update must use the same private build filesystem.
 
+pub(super) mod crypttab;
 mod status;
 pub(super) use status::Status;
 
@@ -187,6 +188,7 @@ fi
 "#;
         match self.builder {
             Builder::Initramfs => {
+                files.insert(crypttab::SCRIPT.into(), crypttab::CONTENTS.to_owned());
                 files.insert(
                     "/etc/initramfs-tools/conf.d/safix".into(),
                     format!("export TMPDIR={BUILD}\nUMASK=0077\numask 077\n"),

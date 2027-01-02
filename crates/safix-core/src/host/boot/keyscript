@@ -1,0 +1,11 @@
+#!/bin/sh
+case ${1:-} in
+    ''|[-.]*|*[!a-zA-Z0-9_.-]*) ;;
+    *)
+        key=/run/safix-for-initrd/$1
+        if [ -f "$key" ] && [ -r "$key" ] && [ -s "$key" ]; then
+            exec cat "$key"
+        fi
+        ;;
+esac
+exec /lib/cryptsetup/askpass 'Please enter passphrase for disk: ' 2>/dev/console
