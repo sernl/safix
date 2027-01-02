@@ -17,6 +17,21 @@ It does not cover the Rust API.
 - Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
   Inspect installation and update evidence with `safix host status --json`.
 - Enable `safix.updates` on NixOS, System Manager or nix-darwin to receive signed service values over SSH or HTTPS without a rebuild.
+- `safix sync --dry-run` previews changes without updating either side or recording agreement.
+
+### Changed
+
+- Sync refuses detected intervening edits and values that would read back differently, including passwords that look like pass fields and Secret Service writes over 8192 bytes.
+- OpenBao and HashiCorp Vault refuse `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` when it would disable certificate checks.
+
+### Fixed
+
+- In 0.10.1 `pass` could read a password's last lines as fields, and `pass`, `age-dotenv`, `sops-file` and `secret-service` could read an empty value as absent after a successful sync.
+  `gopass` and `passage` could report the problem after writing, and a failed Secret Service write could leave only the first 8192 bytes.
+  Run `safix audit` before syncing again and [check the affected mappings](docs/guides/upgrading-to-0-11.md#check-values-synced-by-010).
+- A silent store program or an unanswered prompt could leave sync waiting indefinitely.
+  Safix now bounds each call to the nine supported stores, stops contacting a store after a timeout and warns when a write may have gone through.
+  See [wait times and recovery](docs/reference/cli/password-managers.md#what-support-covers).
 
 ## [0.10.1] — 2027-01-02
 

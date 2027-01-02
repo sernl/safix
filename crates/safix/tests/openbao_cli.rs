@@ -429,3 +429,9 @@ fn a_sealed_server_is_refused_naming_the_unseal() {
         format!("bao operator unseal -address={}", server.address)
     );
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[path = "support/bao_tls.rs"]
+mod tls;

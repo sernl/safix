@@ -671,27 +671,30 @@ pub(crate) const PRUNE: Grammar = Grammar {
 };
 
 /// The dispatch grammar `audit` and `sync` share.
-const DISPATCH: &[Form] = &[Form {
+const DISPATCH: Form = Form {
     flags: &[DIRECTION, JSON],
     slots: &[Kind::Target, Kind::Mapping],
     repeats_last: true,
     flags_first: false,
-}];
+};
 
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
     form: "audit [<target>] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
-    forms: DISPATCH,
+    forms: &[DISPATCH],
 };
 
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [<target>] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]",
     summary: "converge declared relationships",
-    forms: DISPATCH,
+    forms: &[Form {
+        flags: &[DIRECTION, DRY_RUN, JSON],
+        ..DISPATCH
+    }],
 };
 
 /// `safix keygen`.

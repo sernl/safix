@@ -64,30 +64,31 @@
 //! A session bus with no Secret Service on it is reported by `secret-tool` and
 //! it exits, as `crates/safix/tests/secret_service_cli.rs` observes; one
 //! earlier probe saw it report and not exit. So every run opens with one
-//! question that names no item, bounded by [`PREFLIGHT_DEADLINE`], and a
+//! question that names no item. Each call has its own deadline. A
 //! failure or a service that has not answered by then refuses the run before
 //! any mapping is read.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
-use zeroize::Zeroizing;
 
 use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 // The same variable identity custody reads: one `secret-tool` per machine.
 use crate::enroll::custody::{SECRET_TOOL_OVERRIDE, named};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
+use crate::store_process as process;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
 
 /// The attribute a companion item carries, valued the address it remembers.
 ///
 /// `modules/flake/safix/secret-service.nix` refuses a declaration naming it.
 pub const STATE_ATTRIBUTE: &str = "safix-sync-state";
+
+const LATE_UNLOCK: &str = "KeePassXC may leave an unlock window open. Answering it now cannot release a value to this run.";
 
 /// What secret-tool says of an item whose collection is locked.
 const LOCKED: &str = "Cannot get secret of a locked object";
@@ -104,6 +105,10 @@ const LOCKED_COLLECTION: &str = "Cannot create an item in a locked collection";
 /// run is the remedy.
 const TRANSFER_FAILED: &str = "The secret was transferred or encrypted in an invalid way";
 
+// libsecret's secret-tool.c, read_password_stdin: a fixed buffer, then
+// a zero-length read. The provider receives only the prefix, even on success.
+const STORE_LIMIT: usize = 8192;
+
 /// How many times a value is stored before a refusal of the kind
 /// [`TRANSFER_FAILED`] names, or a value that does not read back, is reported.
 const STORES: usize = 4;
@@ -111,11 +116,8 @@ const STORES: usize = 4;
 /// How many times an item is read for two readings to agree.
 const LOOKUPS: usize = 6;
 
-/// How long the opening question may wait for a Secret Service to answer.
-///
-/// A running keyring answers in milliseconds and one D-Bus starts on demand in
-/// well under a second; this is the bound on a bus where nothing ever will.
-pub const PREFLIGHT_DEADLINE: Duration = Duration::from_secs(10);
+/// Maximum wait for one unattended keyring call, including preflight.
+pub const PREFLIGHT_DEADLINE: Duration = process::BACKGROUND;
 
 /// One mapping's store half, as `flake.safix.secretService.mappings.<id>`
 /// declares it.
@@ -153,6 +155,7 @@ struct Found {
 /// The operator's Secret Service, for the length of one run.
 pub struct SecretService {
     program: PathBuf,
+    budget: process::Budget,
     /// Each mapping's store half, by mapping id.
     sides: BTreeMap<String, Side>,
     /// Each declared address's attributes, by address.
@@ -181,6 +184,7 @@ impl SecretService {
         }
         let service = Self {
             program: named(SECRET_TOOL_OVERRIDE, "secret-tool"),
+            budget: process::Budget::new("secret-service"),
             sides,
             addresses,
             found: std::cell::RefCell::new(BTreeMap::new()),
@@ -189,61 +193,61 @@ impl SecretService {
         Ok(service)
     }
 
-    /// Ask the service a question that names no item, so a bus with no
-    /// Secret Service on it refuses the run before any mapping is read.
-    ///
-    /// Bounded by [`PREFLIGHT_DEADLINE`], because a `secret-tool` that waits on
-    /// D-Bus to start a service that never comes would hold the run forever.
-    /// The question carries no value either way, so its standard output is
-    /// discarded unread.
-    fn preflight(&self) -> Result<()> {
-        let arguments = vec![
-            String::from("search"),
-            String::from("--all"),
-            String::from(STATE_ATTRIBUTE),
-            String::from("safix-preflight"),
-        ];
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        let reader = child.stderr.take().map(|mut stderr| {
-            std::thread::spawn(move || {
-                let mut said = Vec::new();
-                let _ = std::io::Read::read_to_end(&mut stderr, &mut said);
-                said
-            })
-        });
-        let started = Instant::now();
-        loop {
-            if let Some(status) = child.try_wait().map_err(|cause| self.unavailable(cause))? {
-                if status.success() {
-                    return Ok(());
-                }
-                let said = reader
-                    .and_then(|reader| reader.join().ok())
-                    .unwrap_or_default();
-                return Err(Error::SecretServiceUnreachable {
-                    output: trimmed(&String::from_utf8_lossy(&said)),
-                });
+    // Ask about the default collection without requesting access to any item.
+    // gdbus is optional and not all providers publish the default alias.
+    fn check_lock(&self, attributes: &BTreeMap<String, String>) -> Result<()> {
+        let mut probe = Command::new("gdbus");
+        probe.args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.secrets",
+            "--object-path",
+            "/org/freedesktop/secrets/aliases/default",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "org.freedesktop.Secret.Collection",
+            "Locked",
+        ]);
+        match self.budget.run(&mut probe, &[]) {
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(cause) => Err(self.open_failure(cause)),
+            Ok(reply) if reply.status.success() && reply.stdout.trim_ascii() == b"(<true>,)" => {
+                Err(Error::SecretServiceLocked {
+                    address: "default collection".to_owned(),
+                    unlock: unlock_command(attributes),
+                    output: "The default collection reports Locked=true.".to_owned(),
+                })
             }
-            if started.elapsed() >= PREFLIGHT_DEADLINE {
-                // The reader is left behind rather than joined: a service
-                // D-Bus is still starting may hold the pipe open.
-                child.kill().map_err(|cause| self.unavailable(cause))?;
-                child.wait().map_err(|cause| self.unavailable(cause))?;
-                return Err(Error::SecretServiceUnreachable {
-                    output: format!(
-                        "(nothing: no Secret Service answered within {} seconds, and safix \
-                         stopped waiting for D-Bus to start one)",
-                        PREFLIGHT_DEADLINE.as_secs()
-                    ),
-                });
-            }
-            std::thread::sleep(Duration::from_millis(10));
+            Ok(_) => Ok(()),
         }
+    }
+
+    fn preflight(&self) -> Result<()> {
+        let mut command = Command::new(&self.program);
+        command.args(["search", "--all", STATE_ATTRIBUTE, "safix-preflight"]);
+        let reply = self
+            .budget
+            .run(&mut command, &[])
+            .map_err(|cause| self.open_failure(cause))?;
+        if !reply.status.success() {
+            return Err(Error::SecretServiceUnreachable {
+                output: trimmed(&String::from_utf8_lossy(&reply.stderr)),
+            });
+        }
+        Ok(())
+    }
+
+    fn open_failure(&self, cause: std::io::Error) -> Error {
+        if cause.kind() == std::io::ErrorKind::TimedOut {
+            return Error::SecretServiceUnreachable {
+                output: format!(
+                    "no Secret Service answered within {} seconds. Check for a locked keyring or an unanswered prompt. {LATE_UNLOCK}",
+                    self.budget.limit.as_secs()
+                ),
+            };
+        }
+        self.unavailable(cause)
     }
 
     /// Every item carrying the attributes, counted, with the one item's own
@@ -251,10 +255,8 @@ impl SecretService {
     fn search(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Found> {
         let mut arguments = vec![String::from("search"), String::from("--all")];
         arguments.extend(pairs(attributes));
-        let finished = self.run(&arguments)?;
-        // The value of every matching unlocked item is in here, so the buffer
-        // goes away zeroed; only the block openers are read out of it.
-        let listing = Zeroizing::new(finished.stdout);
+        let finished = self.run(address, &arguments, None)?;
+        let listing = finished.stdout;
         let said = String::from_utf8_lossy(&finished.stderr).into_owned();
         if !finished.status.success() {
             return Err(Error::SecretServiceCommandFailed {
@@ -274,6 +276,7 @@ impl SecretService {
                     held.insert(name.to_owned(), value.to_owned());
                 }
             }
+            omit_generated_fields(&listing, attributes, &mut held);
         }
         Ok(Found {
             items,
@@ -326,18 +329,7 @@ impl SecretService {
     fn lookup_once(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Secret> {
         let mut arguments = vec![String::from("lookup")];
         arguments.extend(pairs(attributes));
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::null())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        let value = match child.stdout.take() {
-            Some(mut stdout) => Secret::read_from(&mut stdout)?,
-            None => Secret::empty(),
-        };
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| self.unavailable(cause))?;
+        let finished = self.run(address, &arguments, None)?;
         if !finished.status.success() {
             return Err(Error::SecretServiceCommandFailed {
                 address: address.to_owned(),
@@ -345,7 +337,47 @@ impl SecretService {
                 output: trimmed(&String::from_utf8_lossy(&finished.stderr)),
             });
         }
-        Ok(value)
+        Secret::read_from(&mut finished.stdout.as_slice())
+    }
+
+    fn check_attributes(&self, address: &str) -> Result<()> {
+        let side = self.declared(address)?;
+        let held = self
+            .found
+            .borrow()
+            .get(address)
+            .cloned()
+            .unwrap_or_default();
+        let extra: Vec<String> = held
+            .keys()
+            .filter(|name| !side.attributes.contains_key(*name))
+            .cloned()
+            .collect();
+        if !extra.is_empty() {
+            return Err(Error::SecretServiceNotExact {
+                address: address.to_owned(),
+                extra,
+            });
+        }
+        Ok(())
+    }
+
+    fn check_secret(&self, address: &str, value: &Secret) -> Result<()> {
+        if value.len() > STORE_LIMIT || value.is_empty() || !value.is_utf8() || value.contains_nul()
+        {
+            return Err(Error::StoreWriteRefused {
+                target: self.target(),
+                address: address.to_owned(),
+                reason: format!(
+                    "secret-tool needs non-empty UTF-8 without NUL, at most {STORE_LIMIT} bytes; the input is {} bytes",
+                    value.len(),
+                ),
+                remedy: String::from(
+                    "Use a shorter text value or choose a store that carries these bytes.",
+                ),
+            });
+        }
+        Ok(())
     }
 
     /// Store one value under the attributes and read it back, again where the
@@ -360,6 +392,10 @@ impl SecretService {
         attributes: &BTreeMap<String, String>,
         value: &Secret,
     ) -> Result<()> {
+        self.check_secret(address, value)?;
+        if !self.budget.interactive {
+            self.check_lock(attributes)?;
+        }
         for _ in 1..STORES {
             match self.store_once(address, label, attributes, value) {
                 Err(Error::SecretServiceCommandFailed { output, .. })
@@ -381,29 +417,7 @@ impl SecretService {
     ) -> Result<()> {
         let mut arguments = vec![String::from("store"), format!("--label={label}")];
         arguments.extend(pairs(attributes));
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|cause| self.unavailable(cause))?;
-        {
-            let Some(mut stdin) = child.stdin.take() else {
-                return Err(Error::SecretServiceCommandFailed {
-                    address: address.to_owned(),
-                    arguments: arguments.join(" "),
-                    output: String::from(
-                        "secret-tool was started without the pipe its value travels",
-                    ),
-                });
-            };
-            value
-                .write_to(&mut stdin)
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| self.unavailable(cause))?;
+        let finished = self.run(address, &arguments, Some(value))?;
         if !finished.status.success() {
             let said = trimmed(&String::from_utf8_lossy(&finished.stderr));
             if said.contains(LOCKED_COLLECTION) {
@@ -428,22 +442,35 @@ impl SecretService {
         Ok(())
     }
 
-    fn run(&self, arguments: &[String]) -> Result<std::process::Output> {
-        self.command(arguments)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|cause| self.unavailable(cause))
-    }
-
-    /// One invocation. Nothing is added to the environment: the session bus
-    /// `secret-tool` reaches is the one the operator's own session names.
-    fn command(&self, arguments: &[String]) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .args(arguments)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
+    fn run(
+        &self,
+        address: &str,
+        arguments: &[String],
+        input: Option<&Secret>,
+    ) -> Result<process::Reply> {
+        self.budget
+            .run(
+                Command::new(&self.program).args(arguments),
+                input.map(Secret::expose).as_slice(),
+            )
+            .map_err(|cause| {
+                if cause.kind() != std::io::ErrorKind::TimedOut {
+                    return self.unavailable(cause);
+                }
+                let consequence = if input.is_some() {
+                    "The value may have been written. Run safix audit before retrying."
+                } else {
+                    "Check for a locked keyring or an unanswered prompt."
+                };
+                Error::SecretServiceCommandFailed {
+                    address: address.to_owned(),
+                    arguments: arguments.join(" "),
+                    output: format!(
+                        "The keyring did not answer within {} seconds. {consequence} {LATE_UNLOCK}",
+                        self.budget.limit.as_secs()
+                    ),
+                }
+            })
     }
 
     fn unavailable(&self, cause: std::io::Error) -> Error {
@@ -484,6 +511,28 @@ fn unlock_command(attributes: &BTreeMap<String, String>) -> String {
 /// The attributes of the companion item remembering one address's agreement.
 fn companion(address: &str) -> BTreeMap<String, String> {
     BTreeMap::from([(String::from(STATE_ATTRIBUTE), address.to_owned())])
+}
+
+// KeePassXC publishes database fields alongside the attributes it matches
+// for replacement. Its item path ends in the read-only entry UUID. GNOME
+// uses numeric paths and requires the full set, even for these names.
+fn omit_generated_fields(
+    listing: &[u8],
+    declared: &BTreeMap<String, String>,
+    held: &mut BTreeMap<String, String>,
+) {
+    let Some(uuid) = held.get("Uuid") else { return };
+    if uuid.len() == 32
+        && uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && held.contains_key("Path")
+        && listing.starts_with(format!("[/{uuid}]\n").as_bytes())
+    {
+        for name in ["Uuid", "Path", "Notes", "Title", "URL", "UserName"] {
+            if !declared.contains_key(name) {
+                held.remove(name);
+            }
+        }
+    }
 }
 
 /// How many item blocks a `search` listing opens.
@@ -561,6 +610,22 @@ impl Endpoint for SecretService {
         }
     }
 
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.check_attributes(address)?;
+        self.check_secret(address, value)
+    }
+
     fn recall(&self, address: &str) -> Option<Secret> {
         let attributes = companion(address);
         let found = self.search(address, &attributes).ok()?;
@@ -589,23 +654,7 @@ impl Endpoint for SecretService {
         };
         let side = self.declared(address)?.clone();
         if existing == Existing::Present {
-            let held = self
-                .found
-                .borrow()
-                .get(address)
-                .cloned()
-                .unwrap_or_default();
-            let extra: Vec<String> = held
-                .keys()
-                .filter(|name| !side.attributes.contains_key(*name))
-                .cloned()
-                .collect();
-            if !extra.is_empty() {
-                return Err(Error::SecretServiceNotExact {
-                    address: address.to_owned(),
-                    extra,
-                });
-            }
+            self.check_attributes(address)?;
         }
         let label = side.label.clone().unwrap_or_else(|| address.to_owned());
         self.store(address, &label, &side.attributes, value)?;

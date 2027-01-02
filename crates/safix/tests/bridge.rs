@@ -83,6 +83,20 @@ fn with_both_directions() -> Fixture {
 
 // ── clan to safix ──────────────────────────────────────────────────────────
 
+#[test]
+fn preview_plans_a_clan_import_without_a_commit() {
+    let fixture = with_mapping("clan-to-safix");
+    fixture.clan_seed(MACHINE, VAR, "CANARY-incoming");
+    let before = fixture.head();
+    let status = fixture.git(&["status", "--porcelain"]);
+    bridge(&fixture, &["sync", "clan", "--dry-run"], &[])
+        .expect_success("preview the clan import")
+        .says("pulled ntfy-token");
+    assert_eq!(fixture.head(), before);
+    assert_eq!(fixture.clan_writes(), 0);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), status);
+}
+
 /// A value clan holds reaches safix, lands in the declared file, and commits.
 ///
 /// The end-to-end claim for the clan-to-safix direction, asserted against
