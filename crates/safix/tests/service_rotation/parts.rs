@@ -69,8 +69,8 @@ retire = "exit 1"
     configure("echo both");
     f.run(ROTATE).expect_success("promote");
     assert!(token(&f, public) == next && token(&f, GET) == pending);
-    assert!(token(&f, PREVIOUS) == original);
-    assert!(token(&f, &["get", "--previous", "alice", "peer"]) == peer);
+    assert!(token(&f, PREVIOUS).eq(&original));
+    assert!(token(&f, &["get", "--previous", "alice", "peer"]).eq(&peer));
     f.run(RETIRE).expect_refusal("unconfirmed retirement");
     configure("echo new");
     f.run(RETIRE).expect_success("retired");
