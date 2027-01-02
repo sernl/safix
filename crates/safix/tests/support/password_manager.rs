@@ -190,7 +190,7 @@ fn passkey(prefix: &str) {
     set("matrix-canary-changed");
     assert!(sync().output().unwrap().status.success());
     let after = read();
-    assert!(after["login"]["password"] == "matrix-canary-changed");
+    assert!(after["login"]["password"].eq("matrix-canary-changed"));
     assert!(after["login"]["fido2Credentials"].eq(&credentials));
     set("matrix-canary-stale");
     let raced = sync()
@@ -203,7 +203,7 @@ fn passkey(prefix: &str) {
     assert!(!raced.status.success());
     let final_item = read();
     credentials[0]["counter"] = json!("1");
-    assert!(final_item["login"]["password"] == "matrix-canary-changed");
+    assert!(final_item["login"]["password"].eq("matrix-canary-changed"));
     assert!(final_item["login"]["fido2Credentials"].eq(&credentials));
 }
 
@@ -281,7 +281,8 @@ pub fn matrix(target: &'static str, live: bool) {
                         .iter()
                         .filter(|call| call.starts_with("item get item-id-"))
                         .count();
-                    println!("OP_CALLS item get by title: {}", count - by_id);
+                    let by_title = count.checked_sub(by_id).unwrap();
+                    println!("OP_CALLS item get by title: {by_title}");
                 }
                 println!("OP_CALLS {verb}: {count}");
             }
