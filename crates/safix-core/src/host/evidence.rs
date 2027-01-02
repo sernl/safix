@@ -43,10 +43,29 @@ impl EntryEvidence {
 }
 
 impl Installation {
+    /// Whether this installation accepts a deployment without a system rebuild.
+    #[must_use]
+    pub fn accepts_updates(&self) -> bool {
+        self.channel || self.bundle.is_some()
+    }
+
+    /// Entries read before updates are available, including kept boot choices.
+    #[must_use]
+    pub fn early_uses(&self, path: &str) -> &[String] {
+        self.early.get(path).map_or(&[], Vec::as_slice)
+    }
+
     /// Return evidence only for this exact ciphertext. Unsigned v1 bundles have
     /// no stored paths, so their content address alone identifies the document.
     #[must_use]
     pub fn entry(&self, path: &str, hash: &str) -> Option<&EntryEvidence> {
+        if !self.early_uses(path).is_empty() {
+            return None;
+        }
+        self.matching(path, hash)
+    }
+
+    fn matching(&self, path: &str, hash: &str) -> Option<&EntryEvidence> {
         if path.is_empty() || !digest(hash) {
             return None;
         }
@@ -67,7 +86,7 @@ impl Installation {
             && self
                 .entries
                 .iter()
-                .all(|(key, hash)| self.entry(key, hash).is_some())
+                .all(|(key, hash)| self.matching(key, hash).is_some())
     }
 
     pub(crate) fn track<'a>(
@@ -77,7 +96,7 @@ impl Installation {
         key: impl Fn(usize) -> Result<&'a str>,
     ) -> Result<()> {
         for (path, hash) in &self.entries {
-            let old = previous.and_then(|p| p.entry(path, hash));
+            let old = previous.and_then(|p| p.matching(path, hash));
             self.evidence.insert(
                 path.clone(),
                 EntryEvidence {
@@ -89,6 +108,13 @@ impl Installation {
         let mut names = BTreeMap::new();
         for (i, secret) in manifest.secrets.iter().enumerate() {
             let path = key(i)?;
+            if secret.needed_for.root_only() {
+                let phase = format!("{:?}", secret.needed_for).to_lowercase();
+                self.early
+                    .entry(path.to_owned())
+                    .or_default()
+                    .push(format!("{} ({phase})", secret.name));
+            }
             if let Some(entry) = self.evidence.get_mut(path) {
                 entry.watch(&secret.restart_units, &secret.reload_units);
                 names.insert(secret.name.as_str(), path);
@@ -110,7 +136,7 @@ impl Installation {
                 if let Some(old) = self
                     .entries
                     .get(path)
-                    .and_then(|hash| previous.entry(path, hash))
+                    .and_then(|hash| previous.matching(path, hash))
                 {
                     for action in &mut entry.actions {
                         if let Some(prior) = old.actions.iter().find(|a| {

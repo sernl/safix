@@ -33,6 +33,10 @@ pub struct Installation {
     pub(crate) published: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) processes: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) early: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub(crate) channel: bool,
     /// One result per service operation.
     pub actions: Vec<UnitAction>,
     /// Complete standalone bundle identity, including the plan.
@@ -58,6 +62,8 @@ impl Installation {
             evidence: BTreeMap::new(),
             published: 0,
             processes: BTreeMap::new(),
+            early: BTreeMap::new(),
+            channel: false,
             actions: Vec::new(),
             bundle,
             lineage: None,
