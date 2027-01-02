@@ -311,7 +311,9 @@ A clock that jumps forward between runs can shorten the delay.
 An unreachable machine blocks retirement but does not erase the confirmation.
 A rollback invalidates the wait, even if the same bytes are later installed again.
 An unrelated deployment preserves the wait if the machine can still prove continuous installation.
-A machine that loses this evidence at reboot must confirm again.
+On NixOS, nix-darwin and System Manager a reboot can select a different generation, so the machine must confirm again and the waiting period starts over.
+A standalone machine keeps its confirmation across a reboot if it successfully installs the same deployment from its persistent index.
+A failed installation or a replaced index cannot establish continuity.
 Correct the problem on the named machine and retry.
 Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
 

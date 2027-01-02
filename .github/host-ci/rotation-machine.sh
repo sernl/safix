@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Debian guest test sources this with a pinned SSH client and a running VM.
+# The cloud guest tests supply a pinned SSH client and a running VM.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 umask 077
@@ -10,7 +10,7 @@ store=/run/safix
 state=/var/lib/safix
 managed=false
 case $platform in
-    debian)
+    debian | fedora)
         cleanup() { kill "$pid"; }
         remote bash -eu <<'SH'
 cat >/etc/systemd/system/client.service <<'UNIT'
@@ -18,8 +18,11 @@ cat >/etc/systemd/system/client.service <<'UNIT'
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/sh -c 'test ! -e /run/block-client && test -s /run/safix/token'
+[Install]
+WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
+systemctl enable client.service
 SH
         block() { remote touch /run/block-client; }
         unblock() { remote rm /run/block-client; remote systemctl reset-failed; }
@@ -146,10 +149,6 @@ if $managed; then
     refuse
     unblock
     activate after
-else
-    block
-    refuse
-    unblock
 fi
 named | jq -e '.result.action == "resume" and .result.waitingUntil != null'
 verify
@@ -159,11 +158,23 @@ if $managed; then activate before; else remote safix host rollback; fi
 safix get --previous alice token | remote cmp -s - "$store/token"
 refuse
 jq -e '.confirmation.since == null' "$record"
-if $managed; then activate after; fi
+if $managed; then
+    activate after
+else
+    # Exercise the failed restart after rollback. Retrying a failed deployment
+    # earlier would replace the rollback slot with the same new ciphertext.
+    block
+    refuse
+    unblock
+fi
 rotate
 verify
+case $platform in
+    debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
+esac
 age_confirmation
 rotate
 database new
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
+if [[ $platform == debian ]]; then failed_boot; fi
 if $managed; then check_schedule; fi

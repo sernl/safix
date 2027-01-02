@@ -35,6 +35,10 @@ if [[ $(uname) == Darwin ]]; then
     launchctl kickstart "$job"
 else
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
+    if [[ ${2:-} == standalone ]]; then
+        safix host setup alice --user --generate-key --rotate "$PWD" --yes \
+            --notify "[\"/bin/sh\",\"$PWD/../notify\",\"$PWD/../outcome\"]"
+    fi
     systemctl --user is-active safix-rotate.timer
     if systemctl --user start safix-rotate.service; then exit 1; fi
 fi

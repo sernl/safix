@@ -120,7 +120,7 @@ let
 in
 if mac then
   darwin.system
-else if initial then
+else if initial || builtins.getEnv "BOOT_VM" == "1" then
   linux.config.system.build.vm
 else
   linux.config.system.build.toplevel

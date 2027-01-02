@@ -4,7 +4,7 @@ export SCHEDULE_DIR=$work/scheduled
 if [[ $platform == darwin ]]; then
     export MACHINE_IDENTITY=$runtime/machine.txt
 else
-    export MACHINE_IDENTITY=/run/machine.txt
+    export MACHINE_IDENTITY=/root/machine.txt
 fi
 remote age-keygen -o "$MACHINE_IDENTITY" 2>/dev/null
 remote age-keygen -y "$MACHINE_IDENTITY" >"$work/web.pub"

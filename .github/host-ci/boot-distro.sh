@@ -91,13 +91,18 @@ fi
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
-if [[ $1 == debian && ${2:-} == rotation ]]; then
+if [[ ( $1 == debian || $1 == fedora ) && ${2:-} == rotation ]]; then
     sudo apt-get install -y bubblewrap postgresql python3-psycopg2
-    remote apt-get update -q
-    remote apt-get install -y age
+    if [[ $1 == debian ]]; then
+        remote apt-get update -q
+        remote apt-get install -y age git jq bubblewrap dbus-user-session
+    else
+        remote dnf -y install age git jq bubblewrap openssh-clients
+        remote getenforce | grep -x Enforcing
+    fi
     remote install safix sops /usr/local/bin/
     export PATH=$work:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-    source "$source_dir/rotation-machine.sh" debian
+    source "$source_dir/rotation-machine.sh" "$1"
     exit 0
 fi
 case $1 in
