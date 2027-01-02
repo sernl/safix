@@ -1708,6 +1708,7 @@
 
               normalize() {
                 jq -S '
+                  .report.root |= sub("^/nix/store/[^/]+$"; "/nix/store/source") |
                   .secrets |= map(.sopsFile |= sub("^/nix/store/[^/]+/"; "")) | .secrets |= sort_by(.name)
                 ' "$1"
               }
