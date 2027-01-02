@@ -37,7 +37,9 @@ recovery_prompt() {
     if [[ $mode == removed ]]; then
         if grep -aq 'safix: initrd installation failed' serial.log; then exit 1; fi
     else
-        grep -aF 'safix: check the boot identity, TPM and entries' serial.log
+        # Kernel log messages can interrupt a console write on the serial port.
+        grep -aoF 'safix: check the boot identity' serial.log
+        grep -aoF 'use the disk recovery passphrase.' serial.log
     fi
     kill "$pid"
     wait "$pid"
