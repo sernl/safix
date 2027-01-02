@@ -41,6 +41,12 @@ pub struct Request {
 }
 
 impl Request {
+    /// The public half available alongside this generator's secret.
+    #[must_use]
+    pub fn public_role(&self) -> Option<&'static str> {
+        crate::typed::options::roles(self.kind?).first().copied()
+    }
+
     /// Check temporary storage before interactive input or editing the project.
     ///
     /// # Errors
@@ -73,6 +79,11 @@ fn invalid(rule: impl Into<String>) -> Error {
     }
 }
 
+fn instructions(file: &str, lines: &[String]) -> String {
+    let lines = lines.join("\n  flake.safix.");
+    format!("in {file}, inside the module's attribute set, add:\n  flake.safix.{lines}")
+}
+
 fn proposed(
     entry: &Entry<'_>,
     target: &edit::Target,
@@ -83,13 +94,8 @@ fn proposed(
         return entry.toml(original, profile);
     }
     let lines = entry.nix();
-    declaration::add_assignments(original, &lines).ok_or_else(|| {
-        let lines = lines.join("\n  flake.safix.");
-        invalid(format!(
-            "in {}, inside the module's attribute set, add:\n  flake.safix.{lines}",
-            target.relative
-        ))
-    })
+    declaration::add_assignments(original, &lines)
+        .ok_or_else(|| invalid(instructions(&target.relative, &lines)))
 }
 
 /// Declare and store one entry. Validate the result before reading the value.
@@ -138,9 +144,14 @@ pub fn run(
         if !ws.resolved_without_nix() {
             install()?;
         }
-        let policy = fresh.policy_text()?;
+        let explain = |_: &Error| {
+            if !target.toml() {
+                note(progress, &instructions(file, &entry.nix()));
+            }
+        };
+        let policy = fresh.policy_text().inspect_err(explain)?;
         let placed = fresh.placement_name(&entry.name)?;
-        let placement = fresh.resolve(&request.user, &placed)?;
+        let placement = fresh.resolve(&request.user, &placed).inspect_err(explain)?;
         if placement.owner != request.user
             || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
             || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()

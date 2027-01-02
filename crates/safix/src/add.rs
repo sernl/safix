@@ -122,7 +122,85 @@ fn optional(prompt: &str) -> Result<Option<String>, Refusal> {
     Ok((!line.is_empty()).then_some(line))
 }
 
+fn source(r: &mut Request) -> Result<(), Refusal> {
+    if r.kind.is_some() || r.no_value {
+        return Ok(());
+    }
+    loop {
+        match prompt::question("Type in a value you already have (1), have safix make one (2), or just reserve the name (3)? ")?.trim() {
+            "1" => return Ok(()),
+            "2" => break,
+            "3" => { r.no_value = true; return Ok(()); }
+            _ => crate::output::errln!("Enter 1, 2 or 3."),
+        }
+    }
+    crate::output::errln!(
+        "1. Password\n2. Passphrase (random words)\n3. SSH key for signing in\n4. WireGuard key for a VPN\n5. age key for encrypting files\n6. Other type"
+    );
+    r.kind = Some(loop {
+        match prompt::question("Which one? [1] ")?.trim() {
+            "" | "1" => break TypedKind::Password,
+            "2" => break TypedKind::Passphrase,
+            "3" => break TypedKind::SshPrivateKey,
+            "4" => break TypedKind::WireguardPrivateKey,
+            "5" => break TypedKind::AgeIdentity,
+            "6" => break kind(&prompt::question("Which type, for example hex or uuid? ")?)?,
+            _ => crate::output::errln!("Enter a number from 1 to 6."),
+        }
+    });
+    r.check_staging()?;
+    Ok(())
+}
+
+fn choices<'a>(label: &str, names: impl Iterator<Item = &'a str>) -> bool {
+    let mut names = names.peekable();
+    if names.peek().is_none() {
+        return false;
+    }
+    crate::output::err!("{label}:");
+    for name in names {
+        crate::output::err!(" {}", crate::output::inline(name));
+    }
+    crate::output::errln!();
+    true
+}
+
+fn summary(ws: &Workspace, r: &Request) {
+    use crate::output::inline;
+    crate::output::errln!(
+        "Add {} for {} in the {} profile.",
+        inline(&r.key),
+        inline(&r.user),
+        inline(ws.profile())
+    );
+    if let Some(description) = &r.description {
+        crate::output::errln!("Purpose: {}.", inline(description));
+    }
+    if let Some(ty) = r.kind {
+        crate::output::errln!("Use the {} generator.", ty.as_str());
+        for option in &r.options {
+            crate::output::errln!("Use {}.", inline(option));
+        }
+    }
+    if r.no_value {
+        crate::output::errln!("Leave the value unset.");
+    } else if r.kind.is_none() {
+        crate::output::errln!("You will enter the value twice without showing it.");
+    }
+    if let Some(name) = &r.public {
+        crate::output::errln!("Save the public half as {}.", inline(name));
+    }
+    if let Some(policy) = &r.rotation {
+        crate::output::errln!("Follow the {} rotation policy.", inline(policy));
+    }
+    for reader in r.readers.iter().chain(&r.machines) {
+        crate::output::errln!("Share it with {}.", inline(reader));
+    }
+}
+
 fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
+    source(r)?;
+    choices("People", ws.placements()?.users());
     r.user = match optional("Who holds the secret? (blank for the default user) ")? {
         Some(user) => user,
         None => first_user(ws)?,
@@ -131,57 +209,62 @@ fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
     if r.description.is_none() {
         r.description = optional("What is it for? (optional) ")?;
     }
-    if r.kind.is_none()
-        && let Some(answer) = optional("Generator type, e.g. password (blank to supply a value): ")?
+    if r.public.is_none() && r.public_role().is_some() {
+        let suffix = if r.key.starts_with(|c: char| c.is_ascii_uppercase()) {
+            "PUBLIC"
+        } else {
+            "public"
+        };
+        let name = format!("{}_{suffix}", r.key);
+        r.public = Some(
+            optional(&format!(
+                "Name the public half [{}]: ",
+                crate::output::inline(&name)
+            ))?
+            .unwrap_or(name),
+        );
+    }
+    if r.rotation.is_none()
+        && choices(
+            "Rotation policies",
+            ws.rotation_policies()?.0.keys().map(String::as_str),
+        )
     {
-        r.kind = Some(kind(&answer)?);
-        r.check_staging()?;
+        r.rotation = optional("Which rotation policy? (blank for none) ")?;
     }
-    if r.kind.is_some() {
-        while let Some(option) = optional("Generator setting KEY=VALUE (blank to finish): ")? {
-            r.options.push(option);
-        }
-        if r.public.is_none() {
-            r.public = optional("Public output name for a key (optional): ")?;
-        }
-    }
-    if r.rotation.is_none() {
-        r.rotation = optional("Which rotation policy? (optional) ")?;
-    }
-    for (question, names) in [
-        (
-            "Other readers, separated by spaces (optional): ",
-            &mut r.readers,
+    let subjects = ws.subjects()?;
+    let people = ws.placements()?.users().filter(|name| *name != r.user);
+    if choices(
+        "Other readers",
+        people.chain(
+            subjects
+                .groups
+                .keys()
+                .chain(subjects.services.keys())
+                .map(String::as_str),
         ),
-        (
-            "Machines, separated by spaces (optional): ",
-            &mut r.machines,
-        ),
-    ] {
-        let line = prompt::question(question)?;
-        names.extend(line.split_whitespace().map(str::to_owned));
+    ) {
+        let line = prompt::question(
+            "Who else can read it? (names separated by spaces, blank for nobody) ",
+        )?;
+        r.readers.extend(line.split_whitespace().map(str::to_owned));
+    }
+    if choices("Machines", subjects.machines.keys().map(String::as_str)) {
+        let line = prompt::question(
+            "Which machines need it? (names separated by spaces, blank for none) ",
+        )?;
+        r.machines
+            .extend(line.split_whitespace().map(str::to_owned));
     }
     if !ws.profile_selected()
+        && choices(
+            "Other profiles",
+            ws.contract()?.profiles().filter(|p| *p != ws.profile()),
+        )
         && let Some(profile) = optional("Profile (blank for default): ")?
     {
         *ws = workspace()?.with_profile(Some(profile));
     }
-    if !r.no_value {
-        r.no_value = prompt::Prompted.confirm("Declare only, without a value? [y/N] ")?;
-    }
-    let source = r.kind.map_or("supplied", TypedKind::as_str);
-    crate::output::errln!(
-        "Add {} for {} in {}: {source}, options {:?}, public {:?}, description {:?}, rotation {:?}, readers {:?}, machines {:?}, declare only: {}",
-        r.key,
-        r.user,
-        ws.profile(),
-        r.options,
-        r.public,
-        r.description,
-        r.rotation,
-        r.readers,
-        r.machines,
-        r.no_value
-    );
+    summary(ws, r);
     Ok(prompt::Prompted.confirm("Add this secret? [y/N] ")?)
 }

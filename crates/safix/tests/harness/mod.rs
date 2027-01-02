@@ -3282,6 +3282,32 @@ impl Fixture {
         self.on_terminal(arguments, "", extra, Session::Dialogue(answers))
     }
 
+    /// Losing the master end of a controlling terminal, as when an SSH client disconnects.
+    pub fn disconnect_at_value_prompt(&self, arguments: &[&str], extra: &[(&str, &str)]) {
+        let terminal = Pty::open();
+        let mut command = claiming_the_terminal();
+        command.arg(safix()).args(arguments);
+        self.environment(&mut command, Reporter::Plain);
+        for (name, value) in extra {
+            command.env(name, value);
+        }
+        let mut child = command
+            .stdin(Stdio::from(terminal.slave))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(command);
+        let (drawn, reader) = Drawn::read_from(child.stderr.take().unwrap().into());
+        let asked = drawn.wait_for("  value: ", 0);
+        drop(terminal.master);
+        let status = child.wait().unwrap();
+        reader.join().unwrap();
+        assert!(
+            asked && !status.success(),
+            "the connection must break at the prompt"
+        );
+    }
+
     fn on_terminal(
         &self,
         arguments: &[&str],

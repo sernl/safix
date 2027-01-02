@@ -65,8 +65,7 @@ impl<'a> Entry<'a> {
             None => None,
             Some(kind) => {
                 options::spec(kind, &declared).map_err(invalid)?;
-                let role = options::roles(kind).first().copied();
-                match (role, &r.public) {
+                match (r.public_role(), &r.public) {
                     (Some(role), Some(key)) => Some((name(key)?, role)),
                     (None, Some(_)) => return Err(invalid("this type has no public output")),
                     _ => None,

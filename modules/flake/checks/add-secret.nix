@@ -63,5 +63,62 @@ pkgs.runCommand "safix-add-nix"
     safix get alice identity | age-keygen -y | grep -q '^age1'
     if safix add alice missing --machine unknown --no-value; then exit 1; fi
     test -z "$(git status --porcelain)"
+
+    bob=$(age-keygen 2>/dev/null | age-keygen -y)
+    shape() {
+      local name=$1
+      cat > people.nix
+      git commit -qam "$name"
+      local head=$(git rev-parse HEAD)
+      safix add alice "1$name" --type hex --option bytes=12
+      test "$(safix get alice "1$name" | wc -c)" = 24
+      git show "$head":people.nix | diff - <(grep -vF 'users."alice".private."1'"$name"'"' people.nix)
+      git diff --exit-code "$head" -- entry.nix machines.nix
+      test -z "$(git status --porcelain)"
+    }
+    shape merge <<EOF
+    { lib, ... }: {
+      config = lib.mkMerge [
+        {
+          flake.safix = {
+            users.alice.recipient = "$recipient";
+          };
+        }
+        { flake.safix.users.bob.recipient = "$bob"; }
+      ];
+    }
+    EOF
+    shape let <<EOF
+    let key = "$recipient"; in {
+      flake.safix.users.bob.recipient = "$bob";
+      flake.safix.users.alice.recipient = key;
+    }
+    EOF
+    shape with <<EOF
+    with builtins; {
+      flake = {
+        safix = {
+          users.alice.recipient = toString "$recipient";
+        };
+      };
+    }
+    EOF
+
+    for trap in comment string nested compact; do
+      case "$trap" in
+        comment) printf '/*\nsafix = {\n*/\n' ;;
+        string) printf 'let text = "\nsafix = {\n"; in\n' ;;
+        nested) printf 'let unrelated = {\n  safix = {\n  };\n}; in\n' ;;
+        compact) : ;;
+      esac > people.nix
+      echo "{ flake.safix.users.alice.recipient = \"$recipient\"; }" >> people.nix
+      git commit -qam "$trap"
+      before=$(git rev-parse HEAD)
+      if safix add alice 1token --no-value 2> ../reason; then exit 1; fi
+      grep -F 'people.nix' ../reason
+      grep -F 'flake.safix.users."alice".private."1token" = { };' ../reason
+      test -z "$(git status --porcelain)"
+      test "$before" = "$(git rev-parse HEAD)"
+    done
     touch "$out"
   ''

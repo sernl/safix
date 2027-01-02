@@ -138,7 +138,7 @@ fn add_combines_generation_grants_rotation_and_profile() {
     };
     let value = read("alice");
     assert_eq!(value.len(), 26);
-    assert!(read("bob") == value);
+    assert!(read("bob").eq(&value));
     f.run_env(&["get", "alice", "secret"], None, &[NO_NIX])
         .expect_refusal("not in default");
 }
@@ -183,33 +183,27 @@ fn add_supports_each_generator_and_its_public_output() {
         }
         let public = format!("{name}_pub");
         match ty {
-            "command" => args.extend([
-                "--option",
-                "command=head -c 24 /dev/urandom | base64",
-                "--no-value",
-            ]),
+            "command" => args.extend(["--option", "command=head -c 24 /dev/urandom | base64"]),
             "rsa_private_key" => args.extend(["--option", "bits=2048", "--public", &public]),
             "openpgp_private_key" => {
-                args.extend(["--option", "user_id=alice", "--public", &public])
+                args.extend(["--option", "user_id=alice", "--public", &public]);
             }
             "ssh_private_key" | "wireguard_private_key" | "jwk_private_key" | "age_identity" => {
-                args.extend(["--public", &public])
+                args.extend(["--public", &public]);
             }
             "x509_identity" => args.extend([
                 "--option",
                 "san=dns:web.example.invalid,ip:127.0.0.1",
                 "--public",
                 &public,
-                "--no-value",
             ]),
             "pkcs12_keystore" => args.extend([
                 "--option",
                 "key=demo_rsa_private_key",
                 "--option",
-                "certificate=demo_x509_identity_pub",
+                "certificate=demo_cert",
                 "--option",
                 "empty_password=true",
-                "--no-value",
             ]),
             "reencoded_private_key" => args.extend([
                 "--option",
@@ -219,12 +213,27 @@ fn add_supports_each_generator_and_its_public_output() {
             ]),
             _ => {}
         }
+        if ty == "pkcs12_keystore" {
+            f.run_program("bash", &["-eo", "pipefail", "-c", r#""$1" get alice demo_rsa_private_key | openssl req -new -x509 -key /dev/stdin -subj /CN=alice | "$1" add alice demo_cert"#, "bash", harness::safix()], None, &[NO_NIX]).expect_success("make a certificate for the generated key");
+        }
+        if (kind.needs_envelope() || kind.converts()) && !harness::envelope_or_skip() {
+            args.push("--no-value");
+        }
         f.run_env(&args, None, &[NO_NIX]).expect_success(ty);
         if !args.contains(&"--no-value") {
             let value = f.run_env(&["get", "alice", &name], None, &[NO_NIX]);
             assert!(value.succeeded() && !value.stdout.is_empty(), "{ty}");
+            if ty == "pkcs12_keystore" {
+                f.run_program("bash", &["-eo", "pipefail", "-c", r#""$1" get alice demo_pkcs12_keystore | base64 -d | openssl pkcs12 -passin pass: -noout"#, "bash", harness::safix()], None, &[NO_NIX]).expect_success("open the stored archive");
+            }
+            if ty == "command" {
+                assert_eq!(value.stdout.trim_ascii().len(), 32);
+            }
             if args.contains(&"--public") {
                 let companion = f.run_env(&["get", "alice", &public], None, &[NO_NIX]);
+                if ty == "x509_identity" {
+                    assert!(companion.stdout.starts_with(b"-----BEGIN CERTIFICATE-----"));
+                }
                 assert!(
                     companion.succeeded() && !companion.stdout.is_empty(),
                     "{ty}"
@@ -258,7 +267,7 @@ fn add_ssh_cleans_up_after_interruption_and_success() {
             .says("macs-without-nix.md");
         assert_eq!(f.head(), head);
         assert_eq!(f.status(), "");
-        assert!(f.staging_roots().is_empty());
+        assert_eq!(f.staging_roots(), Vec::<std::path::PathBuf>::new());
         args.push(safix_core::staging::ACKNOWLEDGEMENT);
     }
     let tool = f.scratch("pause-keygen");
@@ -279,10 +288,10 @@ fn add_ssh_cleans_up_after_interruption_and_success() {
     assert_eq!(interrupted.code, Some(130), "{}", interrupted.stderr);
     assert_eq!(f.head(), head);
     assert_eq!(f.status(), "");
-    assert!(f.staging_roots().is_empty());
+    assert_eq!(f.staging_roots(), Vec::<std::path::PathBuf>::new());
     f.run_env(&args, None, &[NO_NIX])
         .expect_success("create SSH key");
-    assert!(f.staging_roots().is_empty());
+    assert_eq!(f.staging_roots(), Vec::<std::path::PathBuf>::new());
     assert_eq!(f.status(), "");
     let public = f.run_env(&["get", "alice", "login_pub"], None, &[NO_NIX]);
     assert!(public.succeeded() && public.stdout.starts_with(b"ssh-ed25519 "));
@@ -318,37 +327,48 @@ fn add_rolls_back_a_hangup_while_reading() {
 }
 
 #[test]
+fn add_restores_the_project_when_the_controlling_terminal_disappears() {
+    let f = empty_project();
+    let head = f.head();
+    let index = f.git(&["write-tree"]);
+    f.disconnect_at_value_prompt(&["add", "alice", "session"], &[NO_NIX]);
+    assert_eq!(f.status(), "");
+    assert_eq!(f.git(&["write-tree"]), index);
+    assert_eq!(f.head(), head);
+}
+
+#[test]
 fn add_guides_the_holder_and_requires_approval() {
     let f = empty_project();
     let head = f.head();
+    let index = f.git(&["write-tree"]);
     for answer in ["no", "yes"] {
         let run = f.dialogue(
             &["add"],
             &[
+                ("Type in a value", "2"),
+                ("Which one", "5"),
                 ("Who holds", ""),
                 ("What is its name", "session"),
                 ("What is it for", "test"),
-                ("Generator type", "hex"),
-                ("Generator setting", "bytes=12"),
-                ("Generator setting", ""),
-                ("Public output", ""),
-                ("Which rotation", ""),
-                ("Other readers", ""),
-                ("Machines", ""),
-                ("Profile", ""),
-                ("Declare only", "no"),
+                ("Name the public", ""),
                 ("Add this secret", answer),
             ],
             &[NO_NIX],
         );
         if answer == "no" {
-            run.expect_refusal("declined").says("Add session for alice");
+            run.expect_refusal("declined")
+                .says("Add session for alice")
+                .says("session_public");
             assert_eq!(f.head(), head);
+            assert_eq!(f.git(&["write-tree"]), index);
         } else {
             run.expect_success("approved")
                 .says("Next: safix get alice session");
             let value = f.run_env(&["get", "alice", "session"], None, &[NO_NIX]);
-            assert_eq!(value.expect_success("stored").stdout.len(), 24);
+            assert!(value.succeeded() && !value.stdout.is_empty());
+            let public = f.run_env(&["get", "alice", "session_public"], None, &[NO_NIX]);
+            assert!(public.succeeded() && public.stdout.starts_with(b"age1"));
         }
         assert_eq!(f.status(), "");
     }
