@@ -237,6 +237,13 @@ EOF
     [[ ! -s $work/calls ]]
     safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
     verify
+    safix deploy --status --tag edge --json | jq -e --argjson n "${#names[@]}" '.schema == "deploy-status/1" and ([.machines[] | select(.status == "current")] | length) == $n'
+    safix deploy --changed --tag edge --json | jq -e '.ok and .summary.installed == 0 and any(.machines[]; .reason == "current")'
+    openssl rand -hex 32 | tr -d '\n' | safix set alice token
+    if safix deploy --status web --json >"$work/behind"; then exit 1; fi
+    jq -e '.machines[0].status == "behind"' "$work/behind"
+    safix deploy --changed --tag edge --json | jq -e --argjson n "${#names[@]}" '.summary.installed == $n'
+    verify
     if [[ $(uname) == Linux && $project == toml ]]; then failures; fi
     safix fix --yes
     git add -A
