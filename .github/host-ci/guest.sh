@@ -11,16 +11,18 @@ inspect() (
     mkdir -p /run/inspection
     mount -t ramfs -o mode=0700 ramfs /run/inspection
     trap 'umount /run/inspection' EXIT
-    for name in session unlock loader before; do
+    names=(session unlock before)
+    if [[ ! -f /etc/fedora-release ]]; then names+=(loader); fi
+    for name in "${names[@]}"; do
         safix get alice "$name" >>/run/inspection/patterns
         printf '\n' >>/run/inspection/patterns
     done
     grep -v '^$' /run/inspection/patterns >/run/inspection/values
-    [[ $(wc -l </run/inspection/values) == 4 ]]
+    [[ $(wc -l </run/inspection/values) == ${#names[@]} ]]
     if [[ -f /etc/safix/early.cred ]]; then
         systemd-creds decrypt --name=safix-initrd /etc/safix/early.cred - |
             grep '^AGE-SECRET-KEY-' >>/run/inspection/values
-        [[ $(wc -l </run/inspection/values) == 5 ]]
+        [[ $(wc -l </run/inspection/values) == $((${#names[@]} + 1)) ]]
         device=$(findmnt -n -o SOURCE /boot)
         cat /proc/sys/kernel/random/uuid >/boot/safix-inspection-marker
         sync /boot/safix-inspection-marker
@@ -50,6 +52,7 @@ PY
         echo 'Found marker but no identity or value on the raw boot partition.'
     fi
     image=/boot/initrd.img-$(uname -r)
+    if [[ -f /etc/fedora-release ]]; then image=/boot/initramfs-$(uname -r).img; fi
     stat -c 'Boot image mode: %a, owner: %u, group: %g' "$image"
     if command -v update-initramfs >/dev/null; then
         TMPDIR=/run/inspection unmkinitramfs "$image" /run/inspection/files
@@ -80,8 +83,14 @@ SH
 )
 case $1 in
 prepare)
-    apt-get update -q
-    apt-get install -y --no-install-recommends age git initramfs-tools grub2-common python3 openssh-client libdigest-sha-perl
+    if [[ -f /etc/fedora-release ]]; then
+        getenforce | grep -Fx Enforcing
+        restorecon /usr/local/bin/{safix,sops}
+        dnf -qy install age git-core openssh-clients tpm2-tools cryptsetup
+    else
+        apt-get update -q
+        apt-get install -y --no-install-recommends age git initramfs-tools grub2-common python3 openssh-client libdigest-sha-perl
+    fi
     for key in operator web early; do age-keygen -o "/root/$key.txt"; done
     mkdir repo
     cd repo
@@ -107,7 +116,7 @@ UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "init
 BEFORE = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }
 EOF
     names=(session unlock before)
-    if [[ ${2:-} != fat ]]; then
+    if [[ ${2:-} != fat && ! -f /etc/fedora-release ]]; then
         echo 'LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }' >>safix.toml
         names+=(loader)
     fi
@@ -120,6 +129,7 @@ EOF
         head -c 24 /dev/urandom | base64 | safix set alice "$name"
     done
     safix bundle web --output /root/bundle
+    if [[ -f /etc/fedora-release ]]; then exit 0; fi
     cat >/etc/grub.d/41_safix_check <<'SH'
 #!/bin/sh
 if [ -s /run/safix-for-bootloader/loader ]; then touch /root/grub-read-value; fi

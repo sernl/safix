@@ -8,6 +8,10 @@ export SAFIX_AGE_KEY_FILE=/root/operator.txt
 
 unlock() (cd /root/repo && safix get alice unlock)
 
+boot_image() {
+    if [[ -f /etc/fedora-release ]]; then echo "initramfs-$1.img"; else echo "initrd.img-$1"; fi
+}
+
 list_image() {
     if [[ ! -e /usr/lib/dracut/modules.d/98unlockprobe ]]; then
         lsinitramfs "$1"
@@ -17,9 +21,11 @@ list_image() {
 }
 
 dracut_root() {
-    local packages=(dracut)
-    if [[ ! -x /usr/lib/systemd/systemd-cryptsetup ]]; then packages+=(systemd-cryptsetup); fi
-    apt-get install -y --no-install-recommends "${packages[@]}"
+    if [[ ! -f /etc/fedora-release ]]; then
+        local packages=(dracut)
+        if [[ ! -x /usr/lib/systemd/systemd-cryptsetup ]]; then packages+=(systemd-cryptsetup); fi
+        apt-get install -y --no-install-recommends "${packages[@]}"
+    fi
     test -x /usr/lib/systemd/systemd-cryptsetup
     if command -v update-initramfs; then dpkg-query -S /usr/sbin/update-initramfs; fi
     local uuid
@@ -53,15 +59,18 @@ select_kernel() {
     local version=$1 prefix
     prefix=$(</root/boot-prefix)
     test -s "/boot/vmlinuz-$version"
-    test -s "/boot/initrd.img-$version"
-    cat >/boot/grub/grub.cfg <<GRUB
+    local image grub=/boot/grub
+    image=$(boot_image "$version")
+    test -s "/boot/$image"
+    if [[ -f /etc/fedora-release ]]; then grub=/boot/grub2; fi
+    cat >"$grub/grub.cfg" <<GRUB
 serial --unit=0 --speed=115200
 terminal_output serial
 set timeout=0
 menuentry 'Encrypted root' {
     echo 'safix: loading encrypted root kernel'
     linux $prefix/vmlinuz-$version root=/dev/mapper/safixroot ro console=ttyS0 $(cat /root/luks-args)
-    initrd $prefix/initrd.img-$version
+    initrd $prefix/$image
     echo 'safix: starting encrypted root kernel'
 }
 GRUB
@@ -118,9 +127,11 @@ prepare() {
     if [[ ${1:-false} == true ]]; then plaintext=true; else plaintext=false; fi
     export plaintext
     bash guest.sh prepare "${1:-false}"
-    printf 'MODULES=dep\nCOMPRESS=gzip\n' >/etc/initramfs-tools/conf.d/safix-test
-    apt-get install -y --no-install-recommends tpm2-tools cryptsetup-initramfs libtss2-tcti-device0t64 \
-        libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
+    if [[ ! -f /etc/fedora-release ]]; then
+        printf 'MODULES=dep\nCOMPRESS=gzip\n' >/etc/initramfs-tools/conf.d/safix-test
+        apt-get install -y --no-install-recommends tpm2-tools cryptsetup-initramfs libtss2-tcti-device0t64 \
+            libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
+    fi
     if [[ ${1:-false} == fat ]]; then
         fat_boot
         return
@@ -133,6 +144,10 @@ prepare() {
     boot=$(findmnt -n -o SOURCE -T /boot)
     [[ $boot == /dev/vda* ]]
     if ! mountpoint -q /boot; then prefix=/boot; fi
+    if [[ -f /etc/fedora-release ]]; then
+        [[ $boot == /dev/vda*'[/boot]' ]]
+        prefix=/boot
+    fi
     echo 'safixroot /dev/vdc none luks,initramfs' >/etc/crypttab
     : >/root/luks-args
     local builder=initramfs-tools
@@ -189,7 +204,7 @@ SH
         echo "$line" >/etc/crypttab
     fi
     if [[ ${1:-false} != true ]]; then
-        image=/boot/initrd.img-$(uname -r)
+        image=/boot/$(boot_image "$(uname -r)")
         [[ $(stat -c %a "$image") == 600 ]]
         list_image "$image" >/run/contents
         grep -F 'etc/safix-initrd/identity.cred' /run/contents
@@ -197,9 +212,9 @@ SH
         check_status current
         ln -s "vmlinuz-$(uname -r)" /boot/vmlinuz-ci-old
         check_status ci-old
-        cp "/boot/.safix-previous/${image##*/}" /boot/initrd.img-ci-old
+        cp "/boot/.safix-previous/${image##*/}" "/boot/$(boot_image ci-old)"
         check_status ci-old
-        rm /boot/{initrd.img,vmlinuz}-ci-old
+        rm "/boot/$(boot_image ci-old)" /boot/vmlinuz-ci-old
         check_status current
     fi
     echo 'Preparing the encrypted root filesystem'
@@ -211,7 +226,11 @@ SH
     cp -ax /. /mnt
     cp -a /root/. /mnt/root/
     echo '/dev/mapper/safixroot / ext4 defaults 0 1' >/mnt/etc/fstab
-    if [[ -z $prefix ]]; then
+    if [[ -f /etc/fedora-release ]]; then
+        echo "${boot%%\[*} /boot btrfs subvol=/boot 0 0" >>/mnt/etc/fstab
+        restorecon -RF /mnt/root
+        touch /mnt/.autorelabel
+    elif [[ -z $prefix ]]; then
         echo "$boot /boot ext4 defaults 0 2" >>/mnt/etc/fstab
     else
         echo "$boot /mnt ext4 defaults 0 2" >>/mnt/etc/fstab
@@ -226,10 +245,15 @@ SH
 upgrade() {
     local package=linux-image-amd64 kernel
     if grep -qx 'ID=ubuntu' /etc/os-release; then package=linux-image-virtual; fi
-    apt-cache policy "$package"
-    apt-get install -y --no-install-recommends "$package"
+    if [[ -f /etc/fedora-release ]]; then
+        dnf -y install kernel-core kernel-modules-core
+    else
+        apt-cache policy "$package"
+        apt-get install -y --no-install-recommends "$package"
+    fi
     for kernel in /boot/vmlinuz-*; do
         kernel=${kernel##*/vmlinuz-}
+        [[ $kernel == *rescue* ]] && continue
         [[ $kernel == "$(uname -r)" ]] && continue
         echo "Checking both images before booting $kernel"
         check_status current
@@ -258,7 +282,7 @@ rotate() (
 
 failed_update() {
     local cred=/etc/safix/early.cred image before
-    image=/boot/initrd.img-$(uname -r)
+    image=/boot/$(boot_image "$(uname -r)")
     before=$(sha256sum "$image")
     mv "$cred" "$cred.saved"
     if [[ $1 == damaged ]]; then head -c 32 "$cred.saved" >"$cred"; fi
@@ -317,7 +341,7 @@ remove)
     fi
     test ! -e /boot/.safix-previous
     test ! -e /var/lib/safix/setup.json
-    for image in /boot/initrd.img-*; do
+    for image in /boot/$(boot_image '*'); do
         list_image "$image" >/run/contents
         if grep -F 'etc/safix-initrd/' /run/contents; then exit 1; fi
     done
@@ -326,6 +350,7 @@ remove)
     ;;
 verify)
     echo 'Checking the running encrypted system'
+    if [[ -f /etc/fedora-release ]]; then getenforce | grep -Fx Enforcing; fi
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
     findmnt -n -o SOURCE /boot | grep -E '^/dev/vda'
