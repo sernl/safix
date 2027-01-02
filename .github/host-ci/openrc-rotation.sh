@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+[ "$SAFIX_HOST_CI" = disposable ]
+apk add --no-cache git su-exec
+mkdir -p /run/openrc
+touch /run/openrc/softlevel
+rc-service crond start
+adduser -D alice
+su-exec alice env HOME=/home/alice sh -eu <<'USER'
+cd "$HOME"
+mkdir repo
+cd repo
+git init -q
+git config user.name alice
+git config user.email alice@example.invalid
+age-keygen -o ../identity >/dev/null 2>&1
+cat >safix.toml <<EOF
+[project]
+name = "daily"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y ../identity)"
+[profiles.default]
+TOKEN = { held_by = "alice" }
+EOF
+git add safix.toml
+git commit -qm declare
+cat >../notify <<'EOF'
+#!/bin/sh
+cat > "$HOME/outcome"
+exit 1
+EOF
+chmod 700 ../notify
+echo '0 0 * * * true' | crontab -
+safix host setup alice --user --generate-key --yes --rotate "$PWD" --notify '["/home/alice/notify"]'
+safix host status --user
+crontab -l >../before
+grep -F '17 3 * * * ' ../before
+mv safix.toml bad
+# Let crond dispatch the registered command at the next minute boundary.
+awk '/# safix: daily rotation$/ { $1="*"; $2="*" } { print }' ../before | crontab -
+if safix host status --user; then exit 1; fi
+timeout 85 sh -c 'until test -s "$HOME/outcome"; do sleep 1; done'
+grep -F '"state":"failed"' ../outcome
+crontab ../before
+safix host remove --user --yes
+test "$(crontab -l)" = '0 0 * * * true'
+USER

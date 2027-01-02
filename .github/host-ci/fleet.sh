@@ -96,6 +96,11 @@ done
 verify() {
     for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
 }
+if [[ ${1:-} == rollout ]]; then
+    target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh
+    source .github/host-ci/rollout.sh
+    exit 0
+fi
 refused() {
     if safix deploy --json "$@" >"$work/report"; then exit 1; fi
     jq -e '.ok == false' "$work/report" >/dev/null
