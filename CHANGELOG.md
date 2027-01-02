@@ -23,7 +23,7 @@ It does not cover the Rust API.
 ### Fixed
 
 - A silent keyring or an unanswered desktop prompt could leave sync waiting indefinitely.
-  Safix now stops waiting after five seconds in the background or two minutes at a terminal and warns when a write may have gone through.
+  Safix now waits up to five seconds per keyring call in the background or two minutes at a terminal, stops on the first timeout and warns when a write may have gone through.
 
 ## [0.10.1] — 2027-01-02
 

@@ -107,6 +107,8 @@ Nothing is ever deleted: `secret-tool clear` is never run, and removing a mappin
   Safix waits up to five seconds per keyring call in the background or two minutes at a terminal.
   A timeout stops all further calls to the keyring in this run.
   If KeePassXC asks for approval on every access, sync from a terminal so you can answer its prompts.
+  KeePassXC can leave its unlock window open even after safix stops waiting.
+  Dismiss it before trying again.
   After an unanswered write, run `safix audit secret-service` before retrying.
 
 The refusal codes are under [Secret Service](../reference/refusals.md#secret-service).

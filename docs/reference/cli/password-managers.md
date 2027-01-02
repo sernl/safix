@@ -118,6 +118,20 @@ Debian's `passage` is a game, not a password manager.
 On macOS put `/Applications/KeePassXC.app/Contents/MacOS` on `PATH` for `keepassxc-cli`.
 On Linux `secret-tool` needs a running session bus and an unlocked provider.
 
+The oldest versions exercised across the package and pinned checks are KeePassXC 2.7.10, pass 1.7.4, gopass 1.17.4, passage 1.7.4a2, libsecret 0.21.7, GNOME Keyring 48.0, OpenBao 2.6.6, SOPS 3.12.2, age 1.2.1 and EJSON 1.6.0.
+These are observations, not minimum version checks.
+Debian and Fedora use the upstream SOPS 3.13.3 executable for the mapping check.
+The package check runs the standalone command with `safix.toml`; `safix-store-host` runs the same `age-dotenv` mapping through a flake in a NixOS VM or with the package selected by a nix-darwin configuration, without activating that configuration.
+
+### Checking earlier writes
+
+If you used 0.10.1, run `safix audit <target>` before syncing again.
+An empty value pushed to `pass`, `age-dotenv`, `sops-file` or `secret-service` could look absent on the next read even though sync reported success.
+A password ending in a line such as `login: alice` could come back from `pass` with that line interpreted as a field.
+`gopass` and `passage` reported these mismatches only after writing.
+A Secret Service write over 8192 bytes could replace the previous item with just the first 8192 bytes before reporting failure.
+Compare both copies with a known good source before choosing which to keep.
+
 ## audit
 
 ```text
