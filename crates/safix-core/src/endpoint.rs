@@ -409,6 +409,15 @@ pub trait Endpoint {
         Ok(())
     }
 
+    /// Check the store-side agreement write before pulling from this address.
+    ///
+    /// # Errors
+    ///
+    /// The agreement cannot safely be added to this item.
+    fn check_remember(&self, _address: &str) -> Result<()> {
+        Ok(())
+    }
+
     /// The agreement remembered for one address, when the store keeps it apart
     /// from the item. Every two-way mapping checks the format, including a
     /// bootstrap that would otherwise overwrite the previous agreement.
