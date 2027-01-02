@@ -151,9 +151,10 @@ impl<'a> Machines<'a> {
                 target.managed
                     && !target.pending
                     && snapshot.installation(name).is_ok_and(|status| {
-                        target.files.iter().any(|(&file, doc)| {
-                            status.entries.get(file) != Some(&doc.digest)
-                        })
+                        !status.accepts_updates()
+                            && target.files.iter().any(|(&file, doc)| {
+                                status.entry(file, &doc.digest).is_none()
+                            })
                     })
             })
             .map(|(&name, _)| name.to_owned())
@@ -172,6 +173,17 @@ impl<'a> Machines<'a> {
         let mut all = Receipt::new();
         let mut failures = Vec::new();
         for (&name, target) in &self.0 {
+            if let Ok(status) = snapshot.installation(name) {
+                for path in target.files.keys() {
+                    let uses = status.early_uses(path);
+                    if !uses.is_empty() {
+                        failures.push(format!(
+                            "{name}: {} used before updates are available. Retained boot choices may still use the old value; check them before manual retirement",
+                            crate::terminal::inline(&uses.join(", "))
+                        ));
+                    }
+                }
+            }
             if waiting.contains(name) {
                 continue;
             }
@@ -206,7 +218,8 @@ impl<'a> Machines<'a> {
         self.0
             .iter()
             .filter_map(|(&name, target)| {
-                if target.managed
+                if (target.managed
+                    && !snapshot.installation(name).is_ok_and(crate::host::Installation::accepts_updates))
                     || target.pending
                     || matches!(snapshot.installation(name), Err("unreachable"))
                     || target.current(snapshot, name).is_ok()
