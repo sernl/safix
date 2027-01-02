@@ -40,6 +40,7 @@ fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match environment("SAFIX_SHIM_ROLE").as_str() {
         "spy" => spy(&arguments),
+        "store" => store(&arguments),
         "interrupt" => interrupt(&arguments),
         "mutate" => mutate(&arguments),
         "hold" => hold(&arguments),
@@ -223,4 +224,54 @@ fn write(path: &std::path::Path, text: &str) {
 fn refuse(reason: &str) -> ! {
     eprintln!("shim: {reason}");
     std::process::exit(127)
+}
+
+// Exercise the real client at every boundary except the fault being injected.
+fn store(arguments: &[String]) -> ! {
+    use std::os::unix::process::CommandExt as _;
+    let real = environment("SAFIX_SHIM_TARGET");
+    let mark = std::path::PathBuf::from(environment("SAFIX_SHIM_STARTED"));
+    let leaks = |word: &str| word.contains("matrix-canary-");
+    if arguments.iter().any(|arg| leaks(arg)) || std::env::vars().any(|(_, value)| leaks(&value)) {
+        write(&mark.with_extension("leak"), "leak");
+        refuse("value in argv or environment");
+    }
+    let mut command = Command::new(real);
+    command.args(arguments);
+    let verb = environment("SAFIX_SHIM_HOLD");
+    if arguments.contains(&verb)
+        || (verb == "edit" && arguments.iter().any(|word| matches!(word.as_str(), "create" | "add")))
+    {
+        write(&mark, "reached");
+        match environment("SAFIX_SHIM_FAULT").as_str() {
+            "before" => std::process::exit(75),
+            "readonly" => refuse("Read-only file system"),
+            "full" => refuse("No space left on device"),
+            "during" => {
+                let mut child = command.spawn().unwrap_or_else(|_| refuse("no client"));
+                let _ = child.kill();
+                let _ = child.wait();
+                std::process::exit(75);
+            }
+            "after" => {
+                if command.status().is_ok_and(|s| s.success()) {
+                    write(&mark, "accepted");
+                }
+                std::process::exit(75);
+            }
+            "lost" => std::process::exit(0),
+            "pause" => {
+                let start = std::time::Instant::now();
+                while !mark.with_extension("continue").exists() {
+                    if start.elapsed() > std::time::Duration::from_secs(30) {
+                        refuse("timed out at write boundary");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            _ => (),
+        }
+    }
+    let _ = command.exec();
+    refuse("could not start client")
 }

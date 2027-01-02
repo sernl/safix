@@ -1,0 +1,227 @@
+//! Shared checks for the nine supported clients. Every observation is made in a
+//! new process: an adapter's cache cannot vouch for its own writes.
+use crate::harness::{self, ALICE_FILE, Fixture, Run};
+use std::fs;
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
+
+pub fn enabled() -> bool {
+    std::env::var_os("SAFIX_TEST_STORE_MATRIX").is_some()
+}
+
+pub fn pipe(command: &mut Command, input: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+const FIRST: &str = "matrix-canary-first";
+const OTHER: &str = "matrix-canary-other";
+const LAST: &str = "matrix-canary-last";
+
+pub struct Cases<'a> {
+    pub fixture: &'a Fixture,
+    pub target: &'static str,
+    pub env: &'a [(String, String)],
+    pub feed: &'a str,
+    pub other: &'a dyn Fn(&str),
+}
+
+impl Cases<'_> {
+    fn client(&self) -> (&'static str, &'static str, &'static str) {
+        match self.target {
+            "keepassxc" => ("SAFIX_KEEPASSXC_CLI", "keepassxc-cli", "edit"),
+            "pass" => ("SAFIX_PASS", "pass", "insert"),
+            "gopass" => ("SAFIX_GOPASS", "gopass", "insert"),
+            "passage" => ("SAFIX_PASSAGE", "passage", "insert"),
+            "secret-service" => ("SAFIX_SECRET_TOOL", "secret-tool", "store"),
+            "openbao" => ("SAFIX_OPENBAO", "bao", "patch"),
+            "sops-file" => ("SAFIX_SOPS", "sops", "set"),
+            "age-dotenv" => ("SAFIX_AGE", "age", "--encrypt"),
+            "ejson" => ("SAFIX_EJSON", "ejson", "decrypt"),
+            "bitwarden" => ("SAFIX_BW", "bw", "edit"),
+            "1password" => ("SAFIX_OP", "op", "edit"),
+            _ => unreachable!(),
+        }
+    }
+
+    fn run(&self, verb: &str, fault: &str) -> Run {
+        let (variable, tool, operation) = self.client();
+        let mark = self.fixture.scratch("boundary");
+        let _ = fs::remove_file(&mark);
+        let tool_path = if fault == "missing" { "/missing/client" } else { harness::shim() };
+        let mut env = harness::borrowed(self.env);
+        let tool = if matches!(tool, "bw" | "op") {
+            let path = env.iter().find(|(key, _)| *key == variable).unwrap().1;
+            assert!(std::path::Path::new(path).is_absolute());
+            path
+        } else {
+            tool
+        };
+        env.retain(|(name, _)| *name != variable);
+        env.extend([
+            (variable, tool_path),
+            ("SAFIX_SHIM_ROLE", "store"),
+            ("SAFIX_SHIM_TARGET", tool),
+            ("SAFIX_SHIM_HOLD", operation),
+            ("SAFIX_SHIM_STARTED", mark.to_str().unwrap()),
+            ("SAFIX_SHIM_FAULT", fault),
+        ]);
+        let args = [verb, self.target];
+        let run = if self.target == "keepassxc" {
+            self.fixture.run_sync(&args, self.feed, &env)
+        } else {
+            let out = self.fixture.command(&args).envs(env).output().unwrap();
+            Run {
+                code: out.status.code(),
+                stdout: out.stdout,
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            }
+        };
+        assert!(!mark.with_extension("leak").exists());
+        assert!(!run.combined().contains("matrix-canary-"));
+        run
+    }
+
+    fn set(&self, text: &str) {
+        self.fixture.run_with(&["set", "alice", "token"], text).expect_success("set");
+    }
+
+    fn sync(&self, word: &str) {
+        self.run("sync", "").expect_success("sync").says(word);
+    }
+
+    fn row(&self, case: &str, result: &str) {
+        println!("\nSTORE\t{}\t{case}\t{}-{}\t{result}", self.target, std::env::consts::ARCH, std::env::consts::OS);
+    }
+
+    fn check(&self, case: &str, test: impl FnOnce()) -> bool {
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)).is_ok();
+        self.row(case, if ok { "pass" } else { "FAIL" });
+        ok
+    }
+
+    pub fn mode(&self, mode: &str) {
+        let pull = mode.ends_with("-to-safix");
+        let pushing = mode.starts_with("safix-to-");
+        let mut ok = self.check(&format!("{mode}/absent"), || {
+            let run = self.run("sync", "");
+            if mode == "two-way" {
+                run.expect_success("both absent").says("unchanged");
+            } else {
+                run.expect_refusal("absent source");
+            }
+        });
+        ok &= self.check(&format!("{mode}/create"), || {
+            if pull { (self.other)(FIRST); } else { self.set(FIRST); }
+            self.sync(if pull { "pulled" } else { "updated" });
+            assert!(self.fixture.exact_value(ALICE_FILE, "token") == FIRST);
+            self.run("audit", "").expect_success("agreed bytes");
+        });
+        ok &= self.check(&format!("{mode}/unchanged"), || {
+            let before = self.fixture.head();
+            self.sync("unchanged");
+            assert!(self.fixture.head() == before && !self.fixture.scratch("boundary").exists() || self.target == "ejson" && self.fixture.head() == before);
+        });
+        ok &= self.check(&format!("{mode}/change"), || {
+            if pull { (self.other)(OTHER); } else { self.set(OTHER); }
+            if mode == "backup" {
+                self.run("sync", "").expect_refusal("populated backup").says("conflict");
+            } else {
+                self.sync(if pull { "pulled" } else { "updated" });
+                self.run("audit", "").expect_success("updated bytes");
+            }
+        });
+        ok &= self.check(&format!("{mode}/both-changed"), || {
+            (self.other)(FIRST);
+            self.set(LAST);
+            if pull || pushing {
+                self.sync(if pull { "pulled" } else { "updated" });
+                self.run("audit", "").expect_success("authoritative side won");
+            } else {
+                self.run("sync", "").expect_refusal("diverged").says("conflict");
+                assert!(self.fixture.exact_value(ALICE_FILE, "token") == LAST);
+            }
+        });
+        if pushing || self.target == "ejson" {
+            ok &= self.probe();
+        }
+        assert!(ok, "store contract failed for {mode}");
+    }
+
+    fn probe(&self) -> bool {
+        let reading = self.target == "ejson";
+        let mut ok = self.check("missing-client", || {
+            self.run("sync", "missing").expect_refusal("missing client");
+        });
+        for (name, text) in [
+            ("non-ascii", "matrix-canary-ā雪"),
+            ("long", &"matrix-canary-length".repeat(4096)),
+            ("multiline", "matrix-canary-first\nsecond"),
+            ("trailing-lf", "matrix-canary-line\n"),
+            ("field-like", "matrix-canary-value\nlogin: alice"),
+            ("nul", "matrix-canary-nul\0suffix"),
+        ] {
+            ok &= self.check(name, || {
+                if reading { (self.other)(text); } else { self.set(text); }
+                let run = self.run("sync", "");
+                if run.succeeded() {
+                    self.run("audit", "").expect_success("exact bytes");
+                    if reading { assert!(self.fixture.exact_value(ALICE_FILE, "token") == text); }
+                } else {
+                    assert!(!reading && !self.fixture.scratch("boundary").exists(), "refused too late");
+                    self.row(name, "refused before write");
+                }
+            });
+        }
+        if !reading {
+            for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
+                ok &= self.check(name, || {
+                    let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
+                    let encrypted = pipe(harness::confined("sops").args(["encrypt", "--age", &self.fixture.alice, "--input-type", "yaml", "--output-type", "yaml"]), yaml.as_bytes());
+                    assert!(encrypted.status.success());
+                    fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
+                    let run = self.run("sync", "");
+                    if run.succeeded() {
+                        self.run("audit", "").expect_success("exact bytes");
+                    } else {
+                        assert!(!self.fixture.scratch("boundary").exists(), "refused too late");
+                    }
+                });
+            }
+        }
+        for fault in ["before", "during", "after", "readonly", "full", "lost"] {
+            ok &= self.check(&format!("client/{fault}"), || {
+                let next = format!("matrix-canary-{fault}");
+                if reading { (self.other)(&next); } else { self.set(&next); }
+                let run = self.run("sync", fault);
+                let mark = fs::read_to_string(self.fixture.scratch("boundary")).unwrap();
+                assert!(fault != "after" || mark == "accepted");
+                run.expect_refusal("injected failure");
+                self.run("sync", "").expect_success("retry");
+                self.run("audit", "").expect_success("retry agrees");
+            });
+        }
+        ok &= self.check("private-channels", || {
+            assert!(self.fixture.holds_anywhere("matrix-canary-").is_none());
+            assert!(self.fixture.scratch_files().is_empty());
+            assert!(!self.fixture.scratch("boundary.leak").exists());
+        });
+        ok
+    }
+}
+
+pub fn modes(target: &str, mut run: impl FnMut(&str)) {
+    let mut passed = true;
+    for mode in [format!("safix-to-{target}"), format!("{target}-to-safix"), "backup".into(), "two-way".into()] {
+        if target != "ejson" || mode == "ejson-to-safix" {
+            passed &= std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mode))).is_ok();
+        }
+    }
+    assert!(passed, "{target} failed");
+}
