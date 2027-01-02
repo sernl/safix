@@ -223,6 +223,9 @@ With a flake safix asks Nix for the client and its tools.
 | Alpine | `postgresql-client` | `mariadb-client openssl coreutils` |
 | Homebrew | `libpq` | `mariadb openssl@3` and the system `od` and `tr` |
 
+When Debian or Ubuntu points `psql` at `pg_wrapper`, the built-in client bypasses the wrapper and its cluster configuration.
+It runs the highest numbered system client under `/usr/lib/postgresql` whose executable and directories belong to root and are not writable by group or others.
+
 For a single PostgreSQL login, create a role named `blue` with permission to connect to `postgres` and change its own password.
 Set its initial password interactively with `\password blue` in `psql`.
 Declare `TOKEN = { held_by = "alice" }` under `[profiles.default]`, commit, run `safix fix --yes`, then enter the same password at `safix set alice token`.

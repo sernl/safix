@@ -95,6 +95,49 @@ fn resolve(generator: &str, name: &str) -> Result<PathBuf> {
     Ok(real)
 }
 
+// Debian's pg_wrapper chooses a cluster using configuration outside the
+// sandbox. Select the distribution client directly from the mounted libraries.
+fn postgresql_bin(generator: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let missing = || {
+        unavailable(
+            generator,
+            "psql",
+            "install postgresql-client with a root-owned versioned psql executable",
+        )
+    };
+    let root = Path::new("/usr/lib/postgresql");
+    std::fs::read_dir(root)
+        .map_err(|_| missing())?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let version = name.to_str()?.parse::<u32>().ok()?;
+            if name.to_str()? != version.to_string() {
+                return None;
+            }
+            let bin = entry.path().join("bin");
+            let client = bin.join("psql");
+            for path in client.ancestors().take(4) {
+                let meta = path.symlink_metadata().ok()?;
+                if meta.uid() != 0
+                    || meta.mode() & 0o022 != 0
+                    || if path == client {
+                        !meta.is_file() || meta.mode() & 1 == 0
+                    } else {
+                        !meta.is_dir()
+                    }
+                {
+                    return None;
+                }
+            }
+            Some((version, bin))
+        })
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, bin)| bin)
+        .ok_or_else(missing)
+}
+
 fn commands(record: &Generator) -> impl Iterator<Item = &str> {
     // `coreutils` is the shared default, not an executable on BSD or BusyBox.
     let extra: &[&str] = if record.kind == Some(TypedKind::X509Identity) {
@@ -142,7 +185,20 @@ impl NativeShell {
     ) -> Result<Self> {
         let shell = resolve(generator, SHELL)?;
         let mut store = shell.starts_with(STORE);
+        let mut database_bin = None;
         for name in commands(record) {
+            if cfg!(target_os = "linux")
+                && name == "psql"
+                && record.service.as_ref().and_then(|s| s.client)
+                    == Some(crate::model::Client::Postgresql)
+                && locate(Path::new(name))
+                    .and_then(|p| p.canonicalize().ok())
+                    .as_deref()
+                    == Some(Path::new("/usr/share/postgresql-common/pg_wrapper"))
+            {
+                database_bin = Some(postgresql_bin(generator)?);
+                continue;
+            }
             store |= resolve(generator, name)?.starts_with(STORE);
         }
         // Preserve PATH order and aliases: BusyBox selects its applet by argv[0].
@@ -151,13 +207,14 @@ impl NativeShell {
             .filter(|dir| dir.is_absolute())
             .filter_map(|dir| dir.canonicalize().ok())
             .filter(|dir| system_program(dir));
-        let path = std::env::join_paths(directories).map_err(|_| {
-            unavailable(
-                generator,
-                SHELL,
-                "a resolved PATH directory contains a colon",
-            )
-        })?;
+        let path =
+            std::env::join_paths(database_bin.into_iter().chain(directories)).map_err(|_| {
+                unavailable(
+                    generator,
+                    SHELL,
+                    "a resolved PATH directory contains a colon",
+                )
+            })?;
         let backend = backend_of(std::env::consts::OS, true)?;
         let program = match backend {
             Backend::Bubblewrap => std::env::var_os(BWRAP_VARIABLE).filter(|s| !s.is_empty()),
