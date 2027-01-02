@@ -720,13 +720,15 @@ let
           services.safix-install-initrd-secrets = {
             description = "Install safix secrets for the initrd";
             wantedBy = [ "sysinit.target" ];
+            # This passive target orders cryptsetup only when pulled into the boot transaction.
+            wants = [ "cryptsetup-pre.target" ];
             before = [
               "sysinit.target"
               "cryptsetup-pre.target"
               "local-fs-pre.target"
               "initrd-switch-root.target"
             ];
-            after = cfg.initrd.afterUnits;
+            after = [ "initrd-nixos-copy-secrets.service" ] ++ cfg.initrd.afterUnits;
             conflicts = [ "initrd-switch-root.target" ];
             unitConfig.DefaultDependencies = false;
             serviceConfig = {

@@ -213,27 +213,6 @@ in
                                 acceptUnencryptedIdentity = true;
                               };
                           boot.initrd.systemd.storePaths = [ initrdProbe ];
-                          boot.initrd.systemd.paths.recovery-probe = {
-                            wantedBy = [ "sysinit.target" ];
-                            unitConfig.DefaultDependencies = false;
-                            pathConfig.PathExistsGlob = "/run/systemd/ask-password/ask.*";
-                          };
-                          boot.initrd.systemd.services.recovery-probe = {
-                            unitConfig.DefaultDependencies = false;
-                            serviceConfig = {
-                              Type = "oneshot";
-                              RemainAfterExit = true;
-                              ExecStart = pkgs.writeShellScript "safix-recovery-probe" ''
-                                for file in /run/systemd/ask-password/ask.*; do
-                                  while read -r line; do
-                                    case "$line" in
-                                      Id=cryptsetup:*) echo 'safix: disk passphrase requested' >/dev/console ;;
-                                    esac
-                                  done <"$file"
-                                done
-                              '';
-                            };
-                          };
                           boot.initrd.systemd.services.safix-initrd-probe = lib.mkIf (generation != null) {
                             wantedBy = [ "sysinit.target" ];
                             after = [ "safix-install-initrd-secrets.service" ];
@@ -448,8 +427,8 @@ in
 
                   def recovery_boot():
                       machine.start()
-                      machine.wait_for_console_text("safix: cannot open the TPM boot identity", timeout=timedelta(seconds=60))
-                      machine.wait_for_console_text("safix: disk passphrase requested", timeout=timedelta(seconds=60))
+                      machine.wait_for_console_text("safix::boot_identity", timeout=timedelta(seconds=60))
+                      machine.wait_for_console_text("Please enter passphrase for disk safixroot", timeout=timedelta(seconds=60))
                       machine.crash()
 
                   with subtest("a disk copy requests the recovery passphrase without the enrolled TPM"):
@@ -481,7 +460,7 @@ in
                       select_generation("removed", 5)
                       machine.succeed(f"{systems['removed']}/bin/switch-to-configuration boot && sync")
                       machine.reboot()
-                      machine.wait_for_console_text("safix: disk passphrase requested", timeout=timedelta(seconds=90))
+                      machine.wait_for_console_text("Please enter passphrase for disk safixroot", timeout=timedelta(seconds=90))
                       machine.crash()
                       del os.environ["QEMU_OPTS"]
                       machine.wait_for_unit("multi-user.target")
