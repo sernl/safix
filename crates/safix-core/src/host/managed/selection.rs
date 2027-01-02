@@ -91,7 +91,11 @@ impl Selection {
         for (i, entry) in bundle.manifest.secrets.iter().enumerate() {
             let source = sources.get_mut(bundle.key(i)?).ok_or_else(invalid)?;
             if source.uses.is_empty() {
-                source.digest = entry.sops_file.to_str().ok_or_else(invalid)?.to_owned();
+                entry
+                    .sops_file
+                    .to_str()
+                    .ok_or_else(invalid)?
+                    .clone_into(&mut source.digest);
             }
             source.uses.push(entry.clone());
         }
@@ -159,6 +163,7 @@ impl State {
             self.authority.roster_history = authority.roster_history;
             self.authority.signers = authority.signers;
             if authority.plan_history.contains(&self.trust.plan) {
+                self.notice.stale_configuration |= self.trust.plan != next.plan;
                 self.trust.plan.clone_from(&next.plan);
                 self.authority.plan_history = authority.plan_history;
                 self.authority.access = authority.access;

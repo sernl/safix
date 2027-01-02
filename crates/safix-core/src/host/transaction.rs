@@ -480,25 +480,7 @@ impl Host<'_> {
                 };
                 incoming
             }
-            Action::Boot => {
-                runtime::prepare(self, config)?;
-                if let (Some(slot), Some(mut bundle)) = (index.current, live) {
-                    self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
-                    let mut record =
-                        super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
-                    for action in record
-                        .actions
-                        .iter_mut()
-                        .chain(record.evidence.values_mut().flat_map(|e| &mut e.actions))
-                    {
-                        action.result = "pending".into();
-                    }
-                    record.mark_published(self.user);
-                    self.save_receipt(&record)?;
-                }
-                unlink(&self.root.join("next.json"))?;
-                return Ok(());
-            }
+            Action::Boot => return self.boot(config, &index, live),
             Action::Rollback => {
                 let slot = index
                     .previous
@@ -903,4 +885,24 @@ fn retire(old: &Bundle, new: &Bundle, runtime: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl Host<'_> {
+    fn boot(&self, config: &Config, index: &Index, live: Option<Bundle>) -> Result<()> {
+        runtime::prepare(self, config)?;
+        if let (Some(slot), Some(mut bundle)) = (index.current, live) {
+            self.install_bundle(config, &self.slot(slot), &mut bundle, false)?;
+            let mut record = super::Installation::for_bundle(&bundle, index.installation.as_ref())?;
+            for action in record
+                .actions
+                .iter_mut()
+                .chain(record.evidence.values_mut().flat_map(|e| &mut e.actions))
+            {
+                action.result = "pending".into();
+            }
+            record.mark_published(self.user);
+            self.save_receipt(&record)?;
+        }
+        unlink(&self.root.join("next.json"))
+    }
 }

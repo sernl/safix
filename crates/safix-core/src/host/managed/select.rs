@@ -120,6 +120,7 @@ pub(super) fn project(
     let mut notice = Notice {
         older_configuration: older,
         stale_configuration: !older
+            && state.notice.stale_configuration
             && selected
                 .lineage
                 .tip
