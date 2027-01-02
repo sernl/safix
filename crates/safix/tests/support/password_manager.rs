@@ -105,6 +105,31 @@ impl Client {
                 .success()
         );
     }
+
+    fn relocate_fixture(&self, fixture: &Fixture, bw: bool, moved: bool) {
+        let renamed = format!("{}-renamed", self.title);
+        if bw {
+            let held = fixture.bitwarden_holds(&self.title).unwrap();
+            let mut item: Value = serde_json::from_str(&held).unwrap();
+            if moved {
+                item["folderId"] = json!("other-id");
+            } else {
+                item["name"] = json!(renamed);
+            }
+            self.write_bw(&item);
+        } else {
+            let held = fixture.onepassword_holds(&self.vault, &self.title).unwrap();
+            let mut item: Value = serde_json::from_str(&held).unwrap();
+            let (vault, title) = if moved {
+                ("Other", &self.title)
+            } else {
+                (self.vault.as_str(), &renamed)
+            };
+            item["title"] = json!(title);
+            fixture.onepassword_seed_item(vault, title, &item);
+            std::fs::remove_file(fixture.onepassword_path(&self.vault, &self.title)).unwrap();
+        }
+    }
 }
 
 fn isolated(target: &str) -> Vec<(String, String)> {
@@ -250,7 +275,7 @@ pub fn matrix(target: &'static str, live: bool) {
             title,
             vault: vault.clone(),
         };
-        cases::Cases {
+        let cases = cases::Cases {
             fixture: &fixture,
             target,
             env: &client.env,
@@ -262,8 +287,16 @@ pub fn matrix(target: &'static str, live: bool) {
                     client.change_op(text);
                 }
             },
+        };
+        if live {
+            cases.mode(mode);
+        } else {
+            cases.at_address(
+                mode,
+                |moved| client.relocate_fixture(&fixture, bw, moved),
+                None,
+            );
         }
-        .mode(mode);
         if !bw && !live {
             let calls = fixture.onepassword_recorded("argv");
             for verb in [

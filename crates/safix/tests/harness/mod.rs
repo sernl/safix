@@ -2649,14 +2649,15 @@ impl Fixture {
     /// so a runtime that reached past the command would find a directory of hex
     /// names holding hex bytes.
     pub fn onepassword_holds(&self, vault: &str, item: &str) -> Option<String> {
-        let held = std::fs::read_to_string(
-            self.onepassword_spool()
-                .join("store")
-                .join(to_hex(vault))
-                .join(format!("{}.item", to_hex(item))),
-        )
-        .ok()?;
+        let held = std::fs::read_to_string(self.onepassword_path(vault, item)).ok()?;
         from_hex(&held)
+    }
+
+    pub fn onepassword_path(&self, vault: &str, item: &str) -> PathBuf {
+        self.onepassword_spool()
+            .join("store")
+            .join(to_hex(vault))
+            .join(format!("{}.item", to_hex(item)))
     }
 
     /// Where the stubbed `lpass` keeps its accounts, its spool and its
@@ -2824,13 +2825,9 @@ impl Fixture {
     /// round-trip fixture is: the JSON is stored exactly as given, so a test
     /// can seed custom fields and sections independently of the transport.
     pub fn onepassword_seed_item(&self, vault: &str, item: &str, document: &serde_json::Value) {
-        let directory = self.onepassword_spool().join("store").join(to_hex(vault));
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(
-            directory.join(format!("{}.item", to_hex(item))),
-            to_hex(&document.to_string()),
-        )
-        .unwrap();
+        let path = self.onepassword_path(vault, item);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, to_hex(&document.to_string())).unwrap();
     }
 
     /// One of the stubbed `op`'s record files, as lines.
