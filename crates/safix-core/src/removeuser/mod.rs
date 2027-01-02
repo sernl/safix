@@ -81,6 +81,74 @@ impl<'a> Request<'a> {
     }
 }
 
+// Both front ends resolve to these types. A new reference-bearing field must
+// be classified here even if a native expression hid it from the source editor.
+fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
+    use crate::model::{Delegation, GroupSubject, MachineSubject, ServiceSubject, Subjects};
+    let Subjects {
+        machines,
+        services,
+        groups,
+    } = ws.subjects()?;
+    let Delegation {
+        managers,
+        managed_by,
+        groups: _,
+        subjects: _,
+    } = ws.delegation()?;
+    let mut places = Vec::new();
+    if ws.placements()?.declares(name) || managed_by.contains_key(name) {
+        places.push(format!("users.{name}"));
+    }
+    for (
+        id,
+        MachineSubject {
+            owner,
+            tags: _,
+            deploy_to: _,
+            pending: _,
+        },
+    ) in machines
+    {
+        if owner.as_deref() == Some(name) {
+            places.push(format!("machines.{id}.owner"));
+        }
+    }
+    for (
+        id,
+        ServiceSubject {
+            owner,
+            machines: _,
+            user: _,
+            group: _,
+        },
+    ) in services
+    {
+        if owner.as_deref() == Some(name) {
+            places.push(format!("services.{id}.owner"));
+        }
+    }
+    for (id, GroupSubject { members }) in groups {
+        if members.iter().any(|m| m == name) {
+            places.push(format!("groups.{id}.members"));
+        }
+    }
+    for (id, people) in managers {
+        if people.iter().any(|m| m == name) {
+            places.push(format!("organizations.{id}.managers"));
+        }
+    }
+    if let Some(signing) = ws.signing_declaration()? {
+        if signing.signers.contains_key(name) {
+            places.push(format!("signing.signers.{name}"));
+        }
+        if signing.signers.values().all(|s| s.directories.is_some()) {
+            return Err(refuse("Keep at least one unrestricted signer."));
+        }
+    }
+    Ok(places)
+}
+
 /// Recover an interrupted publication before taking the signed snapshot.
 ///
 /// # Errors
@@ -116,15 +184,12 @@ pub fn run(
     if !crate::declaration_file::edit::remove_person(ws, next, request, progress)? {
         native::edit(ws, next, request, progress)?;
     }
-    if next.placements()?.declares(request.name) {
-        return Err(refuse(
-            "The declaration still names this person. Edit the computed references by hand.",
-        ));
-    }
-    if let Some(signing) = next.signing_declaration()?
-        && signing.signers.values().all(|s| s.directories.is_some())
-    {
-        return Err(refuse("Keep at least one unrestricted signer."));
+    let references = remaining(next, request.name)?;
+    if !references.is_empty() {
+        return Err(refuse(format!(
+            "Edit computed references by hand: {}",
+            references.join(", ")
+        )));
     }
     let plan = documents::Plan::review(ws, next, request, progress)?;
     let reminder = "Revoke access to Git hosting, servers and other services separately. Replace copied values with safix rotate --exposed and the commands it lists.\n";

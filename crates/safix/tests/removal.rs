@@ -504,13 +504,8 @@ fn interruption_at_each_install_and_commit_leaves_one_complete_tree() -> std::io
     Ok(())
 }
 
-fn references(source: Option<&str>) -> std::io::Result<()> {
-    let f = Fixture::new();
-    let key = f.work.join("paper.age");
-    harness::mint_identity(&key);
-    let recovery = harness::recipient_of(&key);
-    let signing = f.signing_key("other").1;
-    let cases = [
+fn single_references() -> [(&'static str, &'static str, &'static str); 9] {
+    [
         (
             "[profiles.default]\nAPI={held_by='bob'}",
             "users.bob.private.api = { };",
@@ -556,8 +551,16 @@ fn references(source: Option<&str>) -> std::io::Result<()> {
             "users.bob.signingKey = \"SIGNING\";",
             "signing",
         ),
-    ];
-    for (toml, nix, label) in cases {
+    ]
+}
+
+fn references(source: Option<&str>) -> std::io::Result<()> {
+    let f = Fixture::new();
+    let key = f.work.join("paper.age");
+    harness::mint_identity(&key);
+    let recovery = harness::recipient_of(&key);
+    let signing = f.signing_key("other").1;
+    for (toml, nix, label) in single_references() {
         let file = if let Some(source) = source {
             let text = format!(
                 r#"{{

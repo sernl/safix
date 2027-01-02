@@ -37,6 +37,14 @@ impl Changes {
         let place = format!("{file}: {}", path.join("."));
         let report = || progress.write(&format!("  {place}\n"));
         match path {
+            ["users" | "machines" | "services" | "groups" | "organizations" | "signing"]
+            | ["groups" | "organizations" | "machines" | "services", _]
+            | ["signing", "signers"]
+            | ["users", _, "sharedWith"]
+                if binding.close.is_none() =>
+            {
+                self.manual.insert(place);
+            }
             ["users", person, rest @ ..] if *person == name => {
                 report();
                 if binding.parent < 2 {
@@ -57,6 +65,12 @@ impl Changes {
                     ["private" | "carries" | "sharedWith"] | ["sharedWith", _] | []
                         if binding.close.is_none() =>
                     {
+                        self.manual.insert(place);
+                    }
+                    ["private" | "carries", _, _, ..] if binding.parent < 4 => {
+                        self.manual.insert(place);
+                    }
+                    ["sharedWith", _, _, _, ..] if binding.parent < 5 => {
                         self.manual.insert(place);
                     }
                     _ => (),
