@@ -108,10 +108,15 @@ fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
     assert!(!output.status.success());
     let path = ".safix/exposures.json";
     assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
-    if !f.git(&["ls-files", "-u", "--", "safix.toml"]).is_empty() {
-        f.git(&["checkout", "--ours", "--", "safix.toml"]);
-        f.git(&["add", "safix.toml"]);
-    }
+    // Resolve the other paths so a ciphertext conflict cannot mask this one.
+    f.git(&[
+        "checkout",
+        "--no-overlay",
+        "HEAD",
+        "--",
+        ".",
+        ":(exclude).safix/exposures.json",
+    ]);
     f.run(&["check"])
         .expect_refusal("unresolved exposures")
         .says("exposure");
@@ -383,6 +388,32 @@ BOTH={{carried_by=['alice','carol'], shared=true}}
     }
 }
 
+fn verify_keys(f: &Fixture, before: bool) -> std::io::Result<()> {
+    use std::process::Stdio;
+
+    let files = f.git(&["ls-files", "--", "secrets/safix/*.yaml"]);
+    assert!(!files.is_empty());
+    for file in files.lines() {
+        for identity in ["age-key.txt", "departing.age", "paper.age"] {
+            let opened = harness::confined(harness::real_sops())
+                .arg("--decrypt")
+                .arg(f.repo.join(file))
+                .env("SOPS_AGE_KEY_FILE", f.work.join(identity))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()?
+                .success();
+            assert_eq!(
+                opened,
+                before || identity == "age-key.txt",
+                "{file}: {identity}"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     let f = Fixture::new();
     let recipient = |name: &str| {
@@ -431,20 +462,7 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
         )
         .expect_success("write");
     }
-    let removed = |identity: &str, name: &str| {
-        let path = f.work.join(identity);
-        f.run_env(
-            &["get", "alice", name],
-            None,
-            &[
-                ("SAFIX_NIX", "nix"),
-                ("SOPS_AGE_KEY_FILE", &path.to_string_lossy()),
-            ],
-        )
-    };
-    for identity in ["departing.age", "paper.age"] {
-        removed(identity, "other").expect_success("former identity can read");
-    }
+    verify_keys(&f, true)?;
     let args = ["removeuser", "carol", "--successor", "alice", "--yes"];
     let head = f.head();
     run(&args, None).expect_refusal("a signed change needs review");
@@ -473,10 +491,8 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     for name in names {
         assert_eq!(run(&["get", "alice", name], None).output().trim(), "before");
         run(&["set", "alice", name], Some("after")).expect_success("replace");
-        for identity in ["departing.age", "paper.age"] {
-            removed(identity, name).expect_refusal("retired identity");
-        }
     }
+    verify_keys(&f, false)?;
     run(&["check"], None).expect_success("signed replacement");
     Ok(())
 }
