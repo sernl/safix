@@ -468,10 +468,10 @@ in
 
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
                       machine.succeed(
-                          "set -eu; cd /run; path=.initrd-secrets/etc/safix-initrd/identity.cred; mkdir -p $(dirname $path);"
+                          "set -euo pipefail; cd /run; path=.initrd-secrets/etc/safix-initrd/identity.cred; mkdir -p $(dirname $path);"
                           " systemd-creds encrypt --with-key=null --name=safix-initrd - $path </dev/null;"
-                          " echo $path | ${pkgs.cpio}/bin/cpio -o -H newc >/boot/override.cpio;"
-                          " for file in /boot/loader/entries/*.conf; do echo 'initrd /override.cpio' >>$file; done; sync"
+                          " find .initrd-secrets | ${pkgs.cpio}/bin/cpio -o -H newc | zstd -qc >/run/override.zst;"
+                          " for file in /boot/EFI/nixos/*initrd*; do test -s $file; cat /run/override.zst >>$file; done; sync"
                       )
                       machine.crash()
                       recovery_boot()
