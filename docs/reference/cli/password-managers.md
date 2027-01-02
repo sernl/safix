@@ -231,8 +231,10 @@ An address is the mapping's attributes, written `name=value`, sorted and space-s
 Writes require non-empty UTF-8 without NUL and at most 8192 bytes, including any final newline.
 This limit belongs to the input buffer of `secret-tool`, not the keyring or the read path.
 
-The keyring has five seconds of waiting time across all mappings in a background run, or two minutes when standard error is a terminal.
-In the background, safix first checks whether the default collection is locked if `gdbus` is available and the provider publishes that property.
+Safix waits up to five seconds for each keyring call in the background or two minutes when standard error is a terminal.
+The first timeout stops further calls to the keyring.
+Before a background write, safix checks whether the default collection is locked if `gdbus` is available and the provider publishes that property.
+A locked default collection does not prevent a read from another collection.
 An unanswered opening search refuses with `safix::secret_service_unreachable`.
 If a write times out, check `safix audit secret-service` before retrying: the keyring might already hold the new value.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.

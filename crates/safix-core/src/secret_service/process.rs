@@ -1,5 +1,5 @@
-//! One allowance for the keyring, including any prompt, all pipe I/O and all
-//! mappings. A silent service must not spend that allowance once per entry.
+//! Each call gets a deadline covering its prompt and pipe I/O. The first
+//! timeout ends contact with the keyring for the rest of this run.
 use std::cell::Cell;
 use std::io::{self, IsTerminal as _};
 use std::os::unix::process::CommandExt as _;
@@ -21,7 +21,7 @@ pub(super) struct Reply {
 pub(super) struct Budget {
     pub interactive: bool,
     pub limit: Duration,
-    left: Cell<Duration>,
+    timed_out: Cell<bool>,
 }
 
 impl Budget {
@@ -35,13 +35,12 @@ impl Budget {
         Self {
             interactive,
             limit,
-            left: Cell::new(limit),
+            timed_out: Cell::new(false),
         }
     }
 
     pub fn run(&self, command: &mut Command, input: Option<&Secret>) -> io::Result<Reply> {
-        let remaining = self.left.get();
-        if remaining.is_zero() || scratch::interrupted().is_some() {
+        if self.timed_out.get() || scratch::interrupted().is_some() {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let start = Instant::now();
@@ -68,7 +67,7 @@ impl Budget {
                     )
                 })
             });
-            let status = wait(&mut child, start, remaining, self.interactive)?;
+            let status = wait(&mut child, start, self.limit, self.interactive)?;
             if let Some(writer) = feed
                 && status.success()
             {
@@ -86,7 +85,12 @@ impl Budget {
                     .map_err(|_| io::Error::other("keyring diagnostics failed"))??,
             })
         });
-        self.left.set(remaining.saturating_sub(start.elapsed()));
+        if result
+            .as_ref()
+            .is_err_and(|cause: &io::Error| cause.kind() == io::ErrorKind::TimedOut)
+        {
+            self.timed_out.set(true);
+        }
         result
     }
 }

@@ -64,7 +64,7 @@
 //! A session bus with no Secret Service on it is reported by `secret-tool` and
 //! it exits, as `crates/safix/tests/secret_service_cli.rs` observes; one
 //! earlier probe saw it report and not exit. So every run opens with one
-//! question that names no item. The keyring shares one deadline across all calls. A
+//! question that names no item. Each call has its own deadline. A
 //! failure or a service that has not answered by then refuses the run before
 //! any mapping is read.
 
@@ -115,7 +115,7 @@ const STORES: usize = 4;
 /// How many times an item is read for two readings to agree.
 const LOOKUPS: usize = 6;
 
-/// The whole allowance for an unattended keyring, starting at preflight.
+/// Maximum wait for one unattended keyring call, including preflight.
 pub const PREFLIGHT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// One mapping's store half, as `flake.safix.secretService.mappings.<id>`
@@ -194,7 +194,7 @@ impl SecretService {
 
     // Ask about the default collection without requesting access to any item.
     // gdbus is optional and not all providers publish the default alias.
-    fn check_lock(&self) -> Result<()> {
+    fn check_lock(&self, attributes: &BTreeMap<String, String>) -> Result<()> {
         let mut probe = Command::new("gdbus");
         probe.args([
             "call",
@@ -214,10 +214,7 @@ impl SecretService {
             Ok(reply) if reply.status.success() && reply.stdout.trim_ascii() == b"(<true>,)" => {
                 Err(Error::SecretServiceLocked {
                     address: "default collection".to_owned(),
-                    unlock: self.addresses.values().next().map_or_else(
-                        || "Open the default collection in your keyring window.".to_owned(),
-                        |side| unlock_command(&side.attributes),
-                    ),
+                    unlock: unlock_command(attributes),
                     output: "The default collection reports Locked=true.".to_owned(),
                 })
             }
@@ -226,9 +223,6 @@ impl SecretService {
     }
 
     fn preflight(&self) -> Result<()> {
-        if !self.budget.interactive {
-            self.check_lock()?;
-        }
         let mut command = Command::new(&self.program);
         command.args(["search", "--all", STATE_ATTRIBUTE, "safix-preflight"]);
         let reply = self
@@ -397,6 +391,9 @@ impl SecretService {
         value: &Secret,
     ) -> Result<()> {
         self.check_secret(address, value)?;
+        if !self.budget.interactive {
+            self.check_lock(attributes)?;
+        }
         for _ in 1..STORES {
             match self.store_once(address, label, attributes, value) {
                 Err(Error::SecretServiceCommandFailed { output, .. })
