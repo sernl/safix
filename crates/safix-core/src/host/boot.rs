@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Bundle, Host, Result, fail, io, json, mkdir, require, run, runtime, sync, units, unlink,
-    write_new,
+    sealed, write_new,
 };
 use crate::install::{self, Manifest, Phase};
 use crate::progress::log;
@@ -27,9 +27,18 @@ enum Builder {
     Dracut,
 }
 
+// A string remains the explicitly accepted plaintext path. Older releases
+// refuse the versioned object rather than embedding a credential as a key.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Identity {
+    Plain(PathBuf),
+    Sealed { tpm2_v1: PathBuf },
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Image {
-    identity: PathBuf,
+    identity: Identity,
     builder: Builder,
 }
 
@@ -76,7 +85,7 @@ fn memory(path: &Path) -> Result<()> {
 }
 
 impl Image {
-    pub(super) fn detect(identity: PathBuf) -> Result<Self> {
+    pub(super) fn detect(path: PathBuf, protected: bool) -> Result<Self> {
         if !cfg!(target_os = "linux") {
             return Err(fail("only Linux has an initrd phase"));
         }
@@ -87,7 +96,7 @@ impl Image {
             let entry =
                 install::mount_entry_containing(&mounts, &boot.canonicalize().map_err(io(boot))?)
                     .ok_or_else(|| fail("cannot determine the filesystem for /boot"))?;
-            if matches!(entry.filesystem, "vfat" | "msdos" | "exfat" | "fat") {
+            if !protected && matches!(entry.filesystem, "vfat" | "msdos" | "exfat" | "fat") {
                 return Err(fail(format!(
                     "--initrd-identity requires hard links and Unix modes on /boot (found {})",
                     entry.filesystem
@@ -105,7 +114,14 @@ impl Image {
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;
         }
-        check_identity(&identity)?;
+        let identity = if protected {
+            require("systemd-creds")?;
+            sealed::verify_initrd(&path, None)?;
+            Identity::Sealed { tpm2_v1: path }
+        } else {
+            check_identity(&path)?;
+            Identity::Plain(path)
+        };
         // Debian keeps mkinitramfs in initramfs-tools-core when dracut owns kernel updates.
         let builder = if install::available(Path::new("update-initramfs")) {
             require("mkinitramfs")?;
@@ -119,6 +135,24 @@ impl Image {
         Ok(Self { identity, builder })
     }
 
+    fn protected(&self) -> bool {
+        matches!(self.identity, Identity::Sealed { .. })
+    }
+
+    pub(super) fn preview(&self) -> String {
+        let builder = match self.builder {
+            Builder::Initramfs => "initramfs-tools",
+            Builder::Dracut => "dracut",
+        };
+        let tpm = if self.protected() || sealed::usable() { "usable" } else { "unavailable" };
+        let detail = if self.protected() {
+            "Embed only a sealed credential. A disk copy cannot open it. Keep a recovery passphrase."
+        } else {
+            "Embed the separate age identity unencrypted in root-only boot images on disk."
+        };
+        format!("Boot builder: {builder}. TPM 2.0: {tpm}. {detail}")
+    }
+
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {
         let exe = units::program()?;
         let search = super::tools::PATH;
@@ -129,17 +163,18 @@ fi"#;
         // Dracut sources these hooks. Failure must not exit its init or trip errexit.
         let start = r#"#!/bin/sh
 if [ "${1:-}" != prereqs ]; then
-    if TMPDIR=/run /usr/bin/safix host early >/dev/null 2>&1; then
+    if TMPDIR=/run /usr/bin/safix host early@MODE@ >/dev/null 2>&1; then
         echo 'safix: initrd installation succeeded' >/dev/kmsg || :
     else
         echo 'safix: initrd installation failed; continuing without early values' >/dev/kmsg ||
             echo 'safix: initrd installation failed; continuing without early values' >&2 || :
+        echo 'safix: check the boot identity, TPM and entries; use the disk recovery passphrase.' >/dev/console || :
     fi
 fi
-"#;
+"#.replace("@MODE@", if self.protected() { " tpm2" } else { "" });
         let end = r#"#!/bin/sh
 if [ "${1:-}" != prereqs ]; then
-    rm -f /etc/safix-initrd/identity.txt /run/safix-for-initrd ||
+    rm -f /etc/safix-initrd/identity.txt /etc/safix-initrd/identity.cred /run/safix-for-initrd ||
         echo 'safix: failed to retire initrd identity or link' >&2 || :
     if [ -d /run/safix.d-for-initrd ]; then
         umount /run/safix.d-for-initrd ||
@@ -153,10 +188,31 @@ fi
                     "/etc/initramfs-tools/conf.d/safix".into(),
                     format!("export TMPDIR={BUILD}\nUMASK=0077\numask 077\n"),
                 );
-                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase \x24{{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\nif [ -f \"$DESTDIR/etc/safix-initrd/accepted\" ]; then\n    copy_exec \"$(command -v ssh-keygen)\" /usr/bin/ssh-keygen\n    tree=$DESTDIR\n    {account}\nfi\n"));
+                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!(r#"#!/bin/sh
+set -e
+case ${{1:-}} in prereqs) exit 0;; esac
+. /usr/share/initramfs-tools/hook-functions
+export PATH={search}
+'{exe}' host image "$DESTDIR"
+copy_exec '{exe}' /usr/bin/safix
+for tool in age sops; do copy_exec "$(command -v "$tool")" /usr/bin/$tool; done
+if [ -f "$DESTDIR/etc/safix-initrd/identity.cred" ]; then
+    copy_exec "$(command -v systemd-creds)" /usr/bin/systemd-creds
+    for file in /usr/lib/*-linux-gnu/libtss2-*.so.* /usr/lib/*-linux-gnu/libcrypto.so.3; do
+        copy_exec "$file"
+    done
+    force_load tpm_tis
+    force_load tpm_crb
+fi
+if [ -f "$DESTDIR/etc/safix-initrd/accepted" ]; then
+    copy_exec "$(command -v ssh-keygen)" /usr/bin/ssh-keygen
+    tree=$DESTDIR
+    {account}
+fi
+"#));
                 files.insert(
                     "/etc/initramfs-tools/scripts/init-premount/safix".into(),
-                    start.into(),
+                    start,
                 );
                 files.insert(
                     "/etc/initramfs-tools/scripts/init-bottom/safix".into(),
@@ -165,8 +221,28 @@ fi
             }
             Builder::Dracut => {
                 files.insert(DRACUT.into(), include_str!("dracut.conf").into());
-                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    if [ -f \"$initdir/etc/safix-initrd/accepted\" ]; then\n        inst_multiple ssh-keygen || exit 1\n        local tree=$initdir\n        {account}\n    fi\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
-                files.insert("/etc/safix-dracut/start.sh".into(), start.into());
+                files.insert(MODULE.into(), format!(r#"#!/bin/bash
+check() {{ return 0; }}
+depends() {{ echo base; }}
+install() {{
+    local PATH={search}
+    '{exe}' host image "$initdir" || exit 1
+    inst '{exe}' /usr/bin/safix || exit 1
+    inst_multiple age sops || exit 1
+    if [ -f "$initdir/etc/safix-initrd/identity.cred" ]; then
+        inst_multiple systemd-creds /usr/lib/*-linux-gnu/libtss2-*.so.* /usr/lib/*-linux-gnu/libcrypto.so.3 || exit 1
+        instmods tpm_tis tpm_crb || exit 1
+    fi
+    if [ -f "$initdir/etc/safix-initrd/accepted" ]; then
+        inst_multiple ssh-keygen || exit 1
+        local tree=$initdir
+        {account}
+    fi
+    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1
+    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1
+}}
+"#));
+                files.insert("/etc/safix-dracut/start.sh".into(), start);
                 files.insert("/etc/safix-dracut/end.sh".into(), end.into());
             }
         }
@@ -220,21 +296,37 @@ fi
         Ok(())
     }
 
-    pub(super) fn verify(&self, manifest: &mut Manifest) -> Result<()> {
-        check_identity(&self.identity)?;
-        if manifest
-            .age_key_file
-            .as_ref()
-            .is_some_and(|key| fs::canonicalize(key).ok() == self.identity.canonicalize().ok())
+    pub(super) fn verify(&self, manifest: &mut Manifest, bundle: &Bundle) -> Result<crate::Secret> {
+        let path = match &self.identity {
+            Identity::Plain(path) => {
+                if !bundle.accepts_identity() {
+                    return Err(fail("initrd values require installer.accept_unencrypted_identity"));
+                }
+                check_identity(path)?;
+                path
+            }
+            Identity::Sealed { tpm2_v1 } => tpm2_v1,
+        };
+        if manifest.age_key_file.as_ref().is_some_and(|key| {
+            fs::canonicalize(key).ok() == path.canonicalize().ok()
+        })
         {
             return Err(fail("use a separate identity for initrd"));
         }
-        manifest.age_key_file = Some(self.identity.display().to_string());
+        manifest.age_key_file = None;
         manifest.age_ssh_key_paths.clear();
         manifest.age_ssh_key_command = None;
         manifest.gnupg_home = None;
-        let _documents = install::decrypt_documents(manifest, Some(&self.identity))?;
-        Ok(())
+        if self.protected() {
+            let credential = sealed::read(path)?;
+            sealed::with_credential(credential.expose(), |key| {
+                install::decrypt_documents(manifest, Some(key)).map(|_| ())
+            })?;
+            Ok(credential)
+        } else {
+            install::decrypt_documents(manifest, Some(path))?;
+            crate::Secret::read_from(&mut File::open(path).map_err(io(path))?)
+        }
     }
 
     pub(super) fn rebuild(&self, bundle: Option<&Path>) -> Result<()> {
@@ -274,7 +366,15 @@ fi
                 }
                 let previous = backup.join(name);
                 if bundle.is_some() && !previous.try_exists().map_err(io(&previous))? {
-                    fs::hard_link(&path, &previous).map_err(io(&previous))?;
+                    if self.protected() {
+                        let saving = backup.join("saving");
+                        unlink(&saving)?;
+                        fs::copy(&path, &saving).map_err(io(&saving))?;
+                        sync(&saving)?;
+                        fs::rename(&saving, &previous).map_err(io(&previous))?;
+                    } else {
+                        fs::hard_link(&path, &previous).map_err(io(&previous))?;
+                    }
                     sync(backup)?;
                 }
                 publish(&next, &path)
@@ -324,7 +424,7 @@ fn contains_identity(builder: Builder, path: &Path) -> Result<bool> {
     }
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
-        .any(|line| line.ends_with(&IDENTITY[1..])))
+        .any(|line| line.ends_with(&IDENTITY[1..]) || line.ends_with(&sealed::CREDENTIAL[1..])))
 }
 
 fn kernels(builder: Builder, removing: bool) -> Result<Vec<(String, PathBuf)>> {
@@ -399,10 +499,7 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
                 .is_some_and(|s| s.needed_for == Phase::Initrd)
         })
         .ok_or_else(|| fail("no initrd entries; remove the hook before retiring this phase"))?;
-    if !bundle.accepts_identity() {
-        return Err(fail("installer.accept_unencrypted_identity is required"));
-    }
-    image.verify(&mut manifest)?;
+    let key = image.verify(&mut manifest, &bundle)?;
     let directory = tree.join(&EARLY[1..]);
     mkdir(&directory)?;
     memory(&directory)?;
@@ -425,16 +522,17 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
         }
         entry.sops_file = target;
     }
-    manifest.age_key_file = Some(IDENTITY.to_owned());
+    if !image.protected() {
+        manifest.age_key_file = Some(IDENTITY.to_owned());
+    }
     if bundle.verified.is_some() {
         bundle.save_early(&directory)?;
     } else {
         write_new(&directory.join("manifest.json"), &json(&manifest)?, 0o600)?;
         write_new(&directory.join("unsigned"), b"", 0o600)?;
     }
-    let key =
-        crate::Secret::read_from(&mut File::open(&image.identity).map_err(io(&image.identity))?)?;
-    write_new(&directory.join("identity.txt"), key.expose(), 0o600)?;
+    let file = if image.protected() { "identity.cred" } else { "identity.txt" };
+    write_new(&directory.join(file), key.expose(), 0o600)?;
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).map_err(io(&directory))?;
     log(
         host.progress,
@@ -443,7 +541,7 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn early(progress: &dyn crate::progress::Progress) -> Result<()> {
+pub(super) fn early(progress: &dyn crate::progress::Progress, protected: bool) -> Result<()> {
     let directory = Path::new(EARLY);
     let options = install::Options {
         ignore_passwd: true,
@@ -458,7 +556,12 @@ pub(super) fn early(progress: &dyn crate::progress::Progress) -> Result<()> {
             .try_exists()
             .map_err(io(directory))?
     {
-        return install::run(&directory.join("manifest.json"), &options, progress);
+        let path = directory.join("manifest.json");
+        return if protected {
+            sealed::early_manifest(&path, progress)
+        } else {
+            install::run(&path, &options, progress)
+        };
     }
     let bundle = Bundle::open_early(directory)?;
     let snapshot = bundle
@@ -473,6 +576,15 @@ pub(super) fn early(progress: &dyn crate::progress::Progress) -> Result<()> {
                 .is_some_and(|s| s.needed_for == Phase::Initrd)
         })
         .ok_or_else(|| fail("missing initrd phase"))?;
+    if protected {
+        return sealed::open(Path::new(sealed::CREDENTIAL), |key| {
+            manifest.age_key_file = Some(key.display().to_string());
+            manifest.age_ssh_key_paths.clear();
+            manifest.age_ssh_key_command = None;
+            manifest.gnupg_home = None;
+            install::install(manifest, options, progress, None, |_, _, _| Ok(()))
+        });
+    }
     manifest.age_key_file = Some(IDENTITY.to_owned());
     manifest.age_ssh_key_paths.clear();
     manifest.age_ssh_key_command = None;

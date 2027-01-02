@@ -98,7 +98,7 @@ fn parent(path: &Path) -> Result<&Path> {
     Ok(dir)
 }
 
-fn read(path: &Path) -> Result<Secret> {
+pub(super) fn read(path: &Path) -> Result<Secret> {
     parent(path)?;
     let meta = path.symlink_metadata().map_err(io(path))?;
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.len() > LIMIT {
@@ -166,8 +166,22 @@ fn with_key<T>(_: &[u8], _: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
 }
 
 pub(super) fn open<T>(path: &Path, use_key: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    with_credential(read(path)?.expose(), use_key)
+}
+
+pub(super) fn with_credential<T>(bytes: &[u8], use_key: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     check_host()?;
-    with_key(&decrypt(read(path)?.expose())?, use_key)
+    with_key(&decrypt(bytes)?, use_key)
+}
+
+pub(super) fn usable() -> bool {
+    let Ok(mut command) = tool("systemd-creds") else {
+        return false;
+    };
+    command.args(["encrypt", NAME, "--with-key=tpm2", "--tpm2-pcrs=", "-", "-"]);
+    execute(command, Some(b"safix TPM probe"))
+        .and_then(|bytes| decrypt(&bytes))
+        .is_ok_and(|bytes| bytes.as_slice() == b"safix TPM probe")
 }
 
 /// Install the NixOS early manifest with the credential inside the boot image.

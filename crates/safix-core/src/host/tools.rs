@@ -28,6 +28,7 @@ const PROGRAMS: &[&str] = &[
     "umount",
     "restorecon",
     "update-grub",
+    "systemd-creds",
     "dracut",
     "mkinitramfs",
     "update-initramfs",
@@ -137,7 +138,7 @@ pub fn secure_cli(user: bool, action: &Action) -> Result<()> {
     let exe = env::current_exe().map_err(io(Path::new("safix")))?;
     let program = trusted(&exe, "safix")?;
     let image = matches!(action, Action::Image(_));
-    let early = matches!(action, Action::Early);
+    let early = matches!(action, Action::Early | Action::EarlySealed);
     let trusting = matches!(action, Action::Setup(_) | Action::Trust { .. });
     if env::var_os("PATH").as_deref() == Some(PATH.as_ref())
         && env::vars_os().all(|(key, value)| {

@@ -894,6 +894,7 @@ pub(crate) const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
 const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
+const SEALED_INITRD_KEY: Flag = Flag::valued("--sealed-initrd-identity", Kind::Path);
 const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
@@ -936,7 +937,8 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity] \
+           [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
            | host seal-initrd PATH [--generate] [--replace] | host verify-initrd PATH [--from MANIFEST] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
@@ -959,6 +961,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 TRUSTED_ROSTER,
                 GENERATE_KEY,
                 INITRD_KEY,
+                SEALED_INITRD_KEY,
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,

@@ -627,9 +627,9 @@ impl Host<'_> {
             runtime::localize(manifest, &runtime);
             if phase(manifest) == Phase::Initrd {
                 let image = config.initrd.as_ref().ok_or_else(|| {
-                    fail("set up --initrd-identity with --accept-unencrypted-identity first")
+                    fail("set up --sealed-initrd-identity or explicitly accept an unencrypted initrd identity first")
                 })?;
-                image.verify(manifest)?;
+                image.verify(manifest, bundle)?;
             } else if manifests_need_preflight(bundle) {
                 install::install(
                     manifest.clone(),

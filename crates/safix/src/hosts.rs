@@ -29,7 +29,8 @@ impl<'a> Args<'a> {
         let mut words = input.iter().map(String::as_str);
         while let Some(word) = words.next() {
             let value = match word {
-                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity" | "--rotate"
+                "--output" | "--from" | "--to" | "--machine" | "--initrd-identity"
+                | "--sealed-initrd-identity" | "--rotate"
                 | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -321,6 +322,10 @@ pub(super) fn host(input: &[String]) -> Outcome {
         ["setup", name] if !name.is_empty() => {
             let subject = (*name).to_owned();
             let initrd_identity = args.flags.remove("--initrd-identity").map(Into::into);
+            let sealed_initrd_identity = args.flags.remove("--sealed-initrd-identity").map(Into::into);
+            if sealed_initrd_identity.is_some() && initrd_identity.is_some() {
+                return Err(args.usage());
+            }
             if initrd_identity.is_some() != args.flag("--accept-unencrypted-identity") {
                 return Err(args.usage());
             }
@@ -330,6 +335,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
                 from: args.flags.remove("--from").map(Into::into),
                 trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
                 initrd_identity,
+                sealed_initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),
                 allow_disk_staging: args.flag("--allow-disk-staging"),
@@ -348,6 +354,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
             return Ok(ExitCode::SUCCESS);
         }
         ["early"] if !user => Action::Early,
+        ["early", "tpm2"] if !user => Action::EarlySealed,
         ["update"] | ["update", _] => Action::Update {
             subject,
             from: args.required("--from")?.into(),

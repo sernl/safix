@@ -279,11 +279,6 @@ pub(super) fn check(host: &Host<'_>, bundle: &Bundle) -> Result<()> {
         }
         require("update-grub")?;
     }
-    if bundle.has(Phase::Initrd) && !bundle.accepts_identity() {
-        return Err(fail(
-            "initrd values require installer.accept_unencrypted_identity",
-        ));
-    }
     if !host.user {
         require("umount")?;
     }

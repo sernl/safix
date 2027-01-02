@@ -256,6 +256,8 @@ pub struct Setup {
     pub generate_key: bool,
     /// Separate identity explicitly accepted for inclusion in boot images.
     pub initrd_identity: Option<PathBuf>,
+    /// Separate TPM-only systemd credential for boot images.
+    pub sealed_initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
     /// Permit a scheduled generator to stage plaintext on disk.
@@ -291,6 +293,8 @@ pub enum Action {
     Forget,
     /// Verify and install the initrd projection of an accepted bundle.
     Early,
+    /// Install the initrd projection only after a successful TPM unseal.
+    EarlySealed,
     /// Install a local bundle or build one from a local clone.
     Update {
         /// Directory containing a bundle or safix.toml.
@@ -580,7 +584,7 @@ impl Host<'_> {
         Ok(trust)
     }
 
-    fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
+    fn preview_setup(&self, files: &units::Files, generate: bool, early: Option<&boot::Image>) -> Result<()> {
         for path in files.keys().flat_map(|p| [p.clone(), units::pending(p)]) {
             if path.symlink_metadata().is_ok() {
                 return Err(fail(format!(
@@ -603,8 +607,8 @@ impl Host<'_> {
                 self.key().display()
             );
         }
-        if early {
-            preview.push_str("\nEmbed the separate age identity in root-only boot images on disk.");
+        if let Some(image) = early {
+            let _ = write!(preview, "\n{}", image.preview());
         }
         log(self.progress, &preview);
         Ok(())
@@ -648,13 +652,15 @@ impl Host<'_> {
                 "rotation needs a user timer or LaunchAgent; pass --user",
             ));
         }
-        if self.user && options.initrd_identity.is_some() {
+        if self.user && (options.initrd_identity.is_some() || options.sealed_initrd_identity.is_some()) {
             return Err(fail("a user service cannot build an initrd"));
         }
-        let initrd = options
-            .initrd_identity
-            .map(boot::Image::detect)
-            .transpose()?;
+        let initrd = match (options.initrd_identity, options.sealed_initrd_identity) {
+            (Some(_), Some(_)) => return Err(fail("select only one initrd identity")),
+            (Some(path), None) => Some(boot::Image::detect(path, false)?),
+            (None, Some(path)) => Some(boot::Image::detect(path, true)?),
+            (None, None) => None,
+        };
         let rotation = options
             .rotation
             .map(|dir| dir.canonicalize().map_err(io(&dir)))
@@ -668,7 +674,7 @@ impl Host<'_> {
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
-        self.preview_setup(&files, options.generate_key, initrd.is_some())?;
+        self.preview_setup(&files, options.generate_key, initrd.as_ref())?;
         if !confirm("Proceed with host setup? [y/N] ")? {
             return Err(fail("setup cancelled"));
         }
@@ -771,8 +777,8 @@ pub fn execute(
     progress: &dyn Progress,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
-    if matches!(action, Action::Early) {
-        return boot::early(progress);
+    if matches!(action, Action::Early | Action::EarlySealed) {
+        return boot::early(progress, matches!(action, Action::EarlySealed));
     }
     if let Action::UserStore(name, operation) = action {
         #[cfg(target_os = "macos")]
