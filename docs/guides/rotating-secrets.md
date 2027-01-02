@@ -225,6 +225,9 @@ With a flake safix asks Nix for the client and its tools.
 | Alpine | `postgresql-client` | `mariadb-client openssl coreutils` |
 | Homebrew | `libpq` | `mariadb openssl@3` and the system `od` and `tr` |
 
+On macOS install the Command Line Tools for Xcode (`xcode-select --install`) for `otool`, which finds the Homebrew library links used by these clients.
+For the keg-only formulae put `$(brew --prefix libpq)/bin` and `$(brew --prefix openssl@3)/bin` before the system directories on `PATH`.
+
 When Debian or Ubuntu points `psql` at `pg_wrapper`, the built-in client bypasses the wrapper and its cluster configuration.
 It runs the highest numbered system client under `/usr/lib/postgresql` whose executable and directories belong to root and are not writable by group or others.
 

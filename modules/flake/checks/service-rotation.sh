@@ -17,6 +17,18 @@ stop() {
 trap 'stop; rm -rf "$work"' EXIT
 cd "$work"
 maria_dir=${3:-$work}
+if [[ -n ${SAFIX_TEST_OD:-} ]]; then
+    for path in "$SAFIX_TEST_HOME" "$SAFIX_TEST_CONFIG" "$SAFIX_AGE_KEY_FILE"; do [[ -r $path ]]; done
+    cat >"$SAFIX_TEST_OD" <<CHECK
+#!/bin/bash
+for path in '$SAFIX_TEST_HOME' '$SAFIX_TEST_CONFIG' '$SAFIX_AGE_KEY_FILE'; do
+    if { : <"$path"; } 2>/dev/null; then exit 99; fi
+done
+exec /usr/bin/od "$@"
+CHECK
+    chmod +x "$SAFIX_TEST_OD"
+    if "$SAFIX_TEST_OD" </dev/null; then exit 1; fi
+fi
 age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
 admin() {
     if [[ $client == postgresql ]]; then

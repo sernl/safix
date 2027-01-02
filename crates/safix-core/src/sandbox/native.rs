@@ -10,6 +10,9 @@ use crate::model::{Generator, TypedKind};
 use crate::secret::Secret;
 use crate::staging::Staging;
 
+#[cfg(target_os = "macos")]
+mod homebrew;
+
 const PROGRAMS: &[&str] = &[
     "/bin",
     "/sbin",
@@ -161,6 +164,8 @@ pub(crate) struct NativeShell {
     network: bool,
     private_proc: bool,
     store: bool,
+    #[cfg(target_os = "macos")]
+    client_metadata: String,
 }
 
 impl NativeShell {
@@ -186,6 +191,8 @@ impl NativeShell {
         let shell = resolve(generator, SHELL)?;
         let mut store = shell.starts_with(STORE);
         let mut database_bin = None;
+        #[cfg(target_os = "macos")]
+        let mut client_metadata = String::new();
         for name in commands(record) {
             if cfg!(target_os = "linux")
                 && name == "psql"
@@ -199,7 +206,17 @@ impl NativeShell {
                 database_bin = Some(postgresql_bin(generator)?);
                 continue;
             }
-            store |= resolve(generator, name)?.starts_with(STORE);
+            let executable = resolve(generator, name)?;
+            store |= executable.starts_with(STORE);
+            #[cfg(target_os = "macos")]
+            if record
+                .service
+                .as_ref()
+                .is_some_and(|s| s.database.is_some())
+                && matches!(name, "psql" | "mariadb" | "openssl")
+            {
+                client_metadata.push_str(&homebrew::metadata(generator, name, &executable)?);
+            }
         }
         // Preserve PATH order and aliases: BusyBox selects its applet by argv[0].
         let search = std::env::var_os("PATH").unwrap_or_default();
@@ -235,6 +252,8 @@ impl NativeShell {
             network: record.network,
             private_proc: record.service.is_some(),
             store,
+            #[cfg(target_os = "macos")]
+            client_metadata,
         };
         this.check_commands(generator, record, accounts)?;
         Ok(this)
@@ -360,6 +379,8 @@ impl NativeShell {
 
     fn sandbox_exec(&self, command: &mut Command, staging: Option<&Path>) {
         let mut profile = String::from(DARWIN);
+        #[cfg(target_os = "macos")]
+        profile.push_str(&self.client_metadata);
         if self.store {
             profile.push_str("(allow file-read* process-exec (subpath \"/nix/store\"))\n");
         }

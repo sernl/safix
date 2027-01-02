@@ -7,10 +7,15 @@ if [[ $(uname) == Darwin ]]; then
     brew install postgresql@17 mariadb openssl@3 age
     prefix=$(brew --prefix)
     disk=$(hdiutil attach -nomount ram://1048576 | tr -d '[:space:]')
-    trap 'hdiutil detach "$disk"' EXIT
+    probe=$(mktemp -d "$prefix/Cellar/safix-test.XXXXXXXX")
+    config=$(mktemp "$prefix/etc/safix-test.XXXXXXXX")
+    private=$(mktemp "$HOME/safix-test.XXXXXXXX")
+    trap 'rm -rf "$probe"; rm -f "$config" "$private"; hdiutil detach "$disk"' EXIT
     diskutil eraseVolume HFS+ SafixDB "$disk"
     export PATH="$PWD/standalone/bin:$prefix/opt/postgresql@17/bin:$prefix/opt/openssl@3/bin:$prefix/opt/mariadb/bin:$prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     file -L "$(command -v mariadb)" | grep 'Mach-O'
+    mkdir -p "$probe/1/bin"
+    export PATH="$probe/1/bin:$PATH" SAFIX_TEST_OD="$probe/1/bin/od" SAFIX_TEST_CONFIG="$config" SAFIX_TEST_HOME="$private"
     /bin/bash "$walk" /Volumes/SafixDB
     exit
 fi

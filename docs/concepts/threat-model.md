@@ -253,6 +253,7 @@ Without one, `--allow-disk-staging` permits a file on disk, where the blocks can
 ## Generator scripts and the terminal
 
 A script generator and its validation fragments run code from the declarations, which may have come with a clone or from a colleague, and from the tools `runtimeInputs` names.
+On macOS the database sandbox can inspect the Homebrew links its clients use to load libraries from the Cellar; the same user can change both those libraries and the clients themselves.
 The sandbox gives that code no terminal.
 Its standard input is empty, and a prompt's answer reaches a script only as a file under `$prompts`.
 Its standard output and standard error are pipes that safix copies to its own, so what a script prints reaches the screen and nothing else of the terminal reaches the script.
