@@ -969,6 +969,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity] \
            [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] [--notify JSON] | host fetch [--due] \
            | host seal-initrd PATH [--generate] [--replace] | host verify-initrd PATH [--from MANIFEST] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \

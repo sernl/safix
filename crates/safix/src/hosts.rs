@@ -31,6 +31,7 @@ impl<'a> Args<'a> {
             let value = match word {
                 "--output" | "--from" | "--to" | "--machine" | "--initrd-identity"
                 | "--sealed-initrd-identity" | "--rotate"
+                | "--notify" | "--fetch" | "--every" | "--max-age" | "--credential-file"
                 | "--user-store" | "--trusted-roster" | "--tag" | "--jobs" => words
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -487,6 +488,27 @@ pub(super) fn host(input: &[String]) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_or_missing_installations_are_not_successful_comparisons() {
+        let status = StatusReport {
+            envelope: json::Envelope::new("host-status/1", true),
+            state: host::HostStatus::default(),
+        };
+        json::corpus(status.envelope.schema, "unconfigured", &status);
+        let report = Fleet::new(vec![
+            deploy::Comparison {
+                name: "web".into(),
+                status: deploy::State::Current,
+            },
+            deploy::Comparison {
+                name: "db".into(),
+                status: deploy::State::Unknown,
+            },
+        ]);
+        json::corpus(report.envelope.schema, "incomplete", &report);
+        assert!(!report.envelope.ok);
+    }
 
     #[test]
     fn generate_and_replace_are_independent_explicit_choices() {

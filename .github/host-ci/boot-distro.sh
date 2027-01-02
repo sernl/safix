@@ -98,16 +98,7 @@ scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
 if [[ $1 != alpine ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
-    if [[ $1 != fedora ]]; then
-        scp "${options[@]}" -P 2222 guest.sh luks.sh tester@127.0.0.1:
-        remote install safix /usr/local/bin/
-        remote bash luks.sh prepare
-        reboot_guest
-        remote bash luks.sh verify
-        exit 0
-    fi
 fi
-step prepare
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
@@ -119,9 +110,18 @@ debian)
     remote install safix /usr/local/bin/
     ;;
 esac
-fetch_test "$1"
-if [[ $1 == debian ]]; then exit 0; fi
 step() { remote bash distro-guest.sh "$@"; }
+if [[ $1 == debian || $1 == fedora || $1 == alpine ]]; then
+    fetch_test "$1"
+fi
+if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
+    scp "${options[@]}" -P 2222 guest.sh luks.sh tester@127.0.0.1:
+    remote install safix sops /usr/local/bin/
+    remote bash luks.sh prepare
+    reboot_guest
+    remote bash luks.sh verify
+    exit 0
+fi
 step prepare
 export SAFIX_AGE_KEY_FILE="$work/operator.txt"
 kind=()
