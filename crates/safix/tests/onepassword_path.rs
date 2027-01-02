@@ -480,6 +480,27 @@ fn one_vault_list_serves_multiple_mappings_and_a_limit_stops_further_writes() {
 }
 
 #[test]
+fn an_archived_item_is_not_imported_even_when_the_shell_includes_archives() {
+    let fixture = declared();
+    fixture.onepassword_seed_item(VAULT, "pulled", &item("pulled", "retired"));
+    let mut env = fixture.onepassword_env();
+    env.push(("OP_INCLUDE_ARCHIVE".into(), "true".into()));
+    env.push(("SAFIX_OP_STUB_ARCHIVED".into(), "pulled".into()));
+    let before = fixture.head();
+    let args = ["sync", "1password", "pull"];
+    let run = fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_refusal("the only match is archived");
+    run.says("holds no item 'pulled'");
+    run.silent_about("retired");
+    assert_eq!(fixture.head(), before);
+    env.pop();
+    fixture
+        .run_env(&args, None, &borrowed(&env))
+        .expect_success("the restored item is visible");
+}
+
+#[test]
 fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
     let mut fixture = declared();
     fixture.accept_passkey_replacement("push");

@@ -399,6 +399,8 @@ The last refresh and the edit are separate requests, not a server lock.
 #### What it addresses
 
 An item in a named vault.
+safix excludes archived items even when your shell sets `OP_INCLUDE_ARCHIVE`.
+Restore an archived Login before syncing it, or a push can create a new one under the same title.
 
 #### How it is declared
 

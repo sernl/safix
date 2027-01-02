@@ -195,6 +195,11 @@ fn vault_list(rest: &[&str]) -> ! {
     );
     std::process::exit(0);
 }
+fn archived(title: &str) -> bool {
+    named("SAFIX_OP_STUB_ARCHIVED").as_deref() == Some(title)
+        && named("OP_INCLUDE_ARCHIVE").as_deref() != Some("true")
+}
+
 
 /// One item, printed as the documented JSON.
 fn item_get(rest: &[&str], title: &str) -> ! {
@@ -204,7 +209,7 @@ fn item_get(rest: &[&str], title: &str) -> ! {
         record("exit", "unknown-vault");
         refuse(&not_a_vault(&unknown));
     }
-    if named(UNKNOWN_ITEM).is_some() {
+    if named(UNKNOWN_ITEM).is_some() || archived(title) {
         record("exit", "unknown-item");
         refuse(&not_an_item(title));
     }
@@ -316,7 +321,9 @@ fn item_list(rest: &[&str]) -> ! {
             let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".item")) else {
                 continue;
             };
-            if let Some(title) = decoded_name(name) {
+            if let Some(title) = decoded_name(name)
+                && !archived(&title)
+            {
                 titles.push(title);
             }
         }
