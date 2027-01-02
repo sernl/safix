@@ -98,13 +98,12 @@ fn adduser_commits_the_scaffold_and_the_policy_that_saw_it() {
         "a private key reached the tree"
     );
 
-    // The output says what it did and what it did not, and names the sequence
-    // that gives them their first secret.
+    // Point to the command that can give this person their first secret.
     run.says("safix/users/carol.nix");
     run.says("no key was minted");
     run.says("onboardingHook is unset");
-    run.says("safix fix");
-    run.says("safix set carol");
+    run.says("safix add carol <name>");
+    run.says("--no-value");
 
     let head = fixture.head();
     fixture
