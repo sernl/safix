@@ -1500,6 +1500,9 @@ fn parse(printed: &[u8], id: &str, arguments: &[String]) -> Result<Item> {
 // Client errors can quote rejected input. Never echo them, even on a failed write.
 fn diagnostic(complaint: &str) -> String {
     let lower = complaint.to_ascii_lowercase();
+    if lower.contains("more than one item matches") {
+        return "More than one item matches. Give each a unique title before retrying.".into();
+    }
     if lower.contains("unknown flag") || lower.contains("unknown command") {
         return "Unsupported 1Password CLI. Check op --version and install CLI 2.".into();
     }

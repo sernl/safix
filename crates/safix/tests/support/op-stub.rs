@@ -222,8 +222,12 @@ fn item_get(rest: &[&str], title: &str) -> ! {
     match named("SAFIX_OP_STUB_READ").as_deref() {
         Some("limit") => refuse("429 too many requests: rejected-payload"),
         Some("change") => {
-            let mut next: serde_json::Value = serde_json::from_str(&held).unwrap();
-            next["version"] = serde_json::json!(2);
+            let mut next: serde_json::Value =
+                serde_json::from_str(&held).unwrap_or_else(|_| refuse("invalid fixture item"));
+            let version = next
+                .get_mut("version")
+                .unwrap_or_else(|| refuse("expected a versioned fixture item"));
+            *version = serde_json::json!(2);
             store(&vault, title, &next.to_string());
         }
         _ => {}
