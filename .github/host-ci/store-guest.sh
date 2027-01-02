@@ -15,7 +15,10 @@ case $1 in
         ;;
     fedora) rpm -q age keepassxc pass gopass libsecret gnome-keyring openbao ;;
     alpine) apk list --installed age keepassxc pass gopass passage libsecret gnome-keyring openbao sops ;;
-    macos) brew list --versions age pass gopass sops openbao keepassxc ;;
+    macos)
+        brew list --versions age pass gopass sops openbao
+        keepassxc-cli --version
+        ;;
     *) exit 2 ;;
 esac
 safix --version
