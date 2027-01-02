@@ -178,7 +178,7 @@ fn a_cause_chain_carries_its_codes() {
 /// The committed schemas, embedded at compile time so a run of one test in a
 /// sandbox without the source tree still compares against the committed bytes.
 /// The registry's own unit test holds the command's list to the directory.
-const COMMITTED: [(&str, &[u8]); 11] = [
+const COMMITTED: &[(&str, &[u8])] = &[
     (
         "access-log-record",
         include_bytes!("../../../schema/access-log-record.schema.json"),
@@ -192,6 +192,14 @@ const COMMITTED: [(&str, &[u8]); 11] = [
     (
         "deploy",
         include_bytes!("../../../schema/deploy.schema.json"),
+    ),
+    (
+        "deploy-status",
+        include_bytes!("../../../schema/deploy-status.schema.json"),
+    ),
+    (
+        "host-status",
+        include_bytes!("../../../schema/host-status.schema.json"),
     ),
     ("list", include_bytes!("../../../schema/list.schema.json")),
     (
@@ -207,8 +215,16 @@ const COMMITTED: [(&str, &[u8]); 11] = [
         include_bytes!("../../../schema/refusal.schema.json"),
     ),
     (
+        "rotate-deploy",
+        include_bytes!("../../../schema/rotate-deploy.schema.json"),
+    ),
+    (
         "rotate-due",
         include_bytes!("../../../schema/rotate-due.schema.json"),
+    ),
+    (
+        "rotate-retire",
+        include_bytes!("../../../schema/rotate-retire.schema.json"),
     ),
     ("sync", include_bytes!("../../../schema/sync.schema.json")),
 ];
@@ -218,7 +234,7 @@ const COMMITTED: [(&str, &[u8]); 11] = [
 #[test]
 fn schema_prints_a_committed_file_verbatim_without_a_repository() {
     let fixture = Fixture::new();
-    for (name, committed) in COMMITTED {
+    for &(name, committed) in COMMITTED {
         let run = bare(&fixture, &["schema", name]);
         assert_eq!(run.code, Some(0), "{name}: {}", run.combined());
         assert_eq!(run.stdout, committed, "{name} is not printed verbatim");

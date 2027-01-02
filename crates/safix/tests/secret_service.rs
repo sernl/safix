@@ -516,6 +516,39 @@ fn no_session_bus_refuses_before_any_mapping_is_read() {
     );
 }
 
+#[test]
+fn slow_mappings_keep_their_full_deadline_until_one_stops_answering() {
+    let mut fixture = Fixture::new();
+    for index in 0..200 {
+        let name = format!("token-{index:03}");
+        fixture.seed_output(&name, ALICE_FILE);
+        fixture.seed_store_mapping(
+            "secret-service",
+            &name,
+            "two-way",
+            ("alice", &name),
+            &json!({"attributes":{"account":name}, "label":null}),
+            &json!({}),
+        );
+    }
+    let spool = fixture.secret_service_spool();
+    let extra = fixture.secret_service_env();
+    let audit = || fixture.run_env(&["audit", "secret-service"], None, &borrowed(&extra));
+    switch(&spool, "slow");
+    audit().expect_success("two hundred unanswered addresses on a responsive service");
+    let calls = recorded(&spool, "argv");
+    assert!(calls.iter().any(|line| line.ends_with("account token-199")));
+    switch(&spool, "silent-middle");
+    let start = std::time::Instant::now();
+    audit()
+        .expect_refusal("a timeout halfway through audit")
+        .says("within 5 seconds");
+    let after = recorded(&spool, "argv");
+    assert!(after.last().unwrap().ends_with("account token-100"));
+    assert!(after.len() > calls.len() + 100);
+    assert!(start.elapsed().as_secs() < 30);
+}
+
 /// A bus where nothing owns the Secret Service's name, on which `secret-tool`
 /// waits forever, refuses at the opening question's deadline.
 #[test]
@@ -528,11 +561,11 @@ fn a_bus_with_no_secret_service_refuses_at_the_deadline() {
 
     let started = std::time::Instant::now();
     let run = fixture
-        .run_sync(&["audit", "secret-service"], NOTHING_TO_FEED, &extra)
+        .run_env(&["audit", "secret-service"], None, &extra)
         .expect_refusal("a run on a bus with no Secret Service");
-    run.says("no Secret Service answered within 10 seconds");
+    run.says("no Secret Service answered within 5 seconds");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(60),
+        started.elapsed() < std::time::Duration::from_secs(15),
         "the refusal waited far past its deadline"
     );
     assert_eq!(recorded(&spool, "argv").len(), 1, "a mapping was read");

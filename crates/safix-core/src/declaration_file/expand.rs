@@ -72,6 +72,8 @@ pub(crate) struct Entry {
     pub(crate) group: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) rotation: Option<String>,
+    pub(crate) expires: Option<String>,
+    pub(crate) retirement: Option<crate::model::AutomaticRetirement>,
     pub(crate) shared: bool,
     pub(crate) recoverable_by: Vec<String>,
     pub(crate) needed_for: String,
@@ -95,6 +97,7 @@ pub(crate) struct Person {
     pub(crate) private: BTreeMap<String, Entry>,
     /// Grantee to the names granted to them.
     pub(crate) shared_with: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) personal_scopes: BTreeMap<String, super::fleet::Scope>,
 }
 
 /// The registry the resolver reads.
@@ -104,7 +107,7 @@ pub(crate) struct Registry {
     pub(crate) fleet: super::fleet::Fleet,
     pub(crate) catalogue: BTreeMap<String, Entry>,
     pub(crate) storage: Storage,
-    pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) rotation: BTreeMap<String, crate::model::Interval>,
     /// `[age_plugins]` and the card plugin.
     pub(crate) age_plugins: crate::recipient::Plugins,
     pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
@@ -115,6 +118,8 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         format: storing.format.clone(),
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
+        expires: storing.expires.clone(),
+        retirement: storing.retirement,
         mode: storing.mode.clone(),
         owner: storing.owner.clone(),
         group: storing.group.clone(),
@@ -224,6 +229,16 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
                     recovery: user.recovery.clone(),
                     escrowed_to: user.escrowed_to.clone(),
                     managed_by: user.managed_by.clone(),
+                    personal_scopes: user
+                        .per_host
+                        .iter()
+                        .map(|(host, scope)| (format!("per_host.{host}"), scope.clone()))
+                        .chain(
+                            user.per_tag
+                                .iter()
+                                .map(|(tag, scope)| (format!("per_tag.{tag}"), scope.clone())),
+                        )
+                        .collect(),
                     ..Person::default()
                 },
             )

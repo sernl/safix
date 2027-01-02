@@ -60,6 +60,7 @@ mod picker;
 mod prompt;
 mod render;
 mod reporter;
+mod scheduled;
 mod stream;
 mod table;
 mod tty;
@@ -1587,6 +1588,7 @@ struct Dispatch {
     names: Vec<String>,
     /// `--direction`'s value, when given.
     direction: Option<Direction>,
+    dry_run: bool,
 }
 
 /// Parse `sync`'s and `audit`'s shared dispatch grammar:
@@ -1621,6 +1623,7 @@ fn parse_dispatch(
 
     let mut names = Vec::new();
     let mut direction = None;
+    let mut dry_run = false;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DIRECTION.spelling => {
@@ -1636,6 +1639,10 @@ fn parse_dispatch(
                     _ => return Err(Refusal::Usage { form }),
                 });
                 rest = after;
+            }
+            word if verb == "sync" && word == grammar::DRY_RUN.spelling => {
+                dry_run = true;
+                rest = tail;
             }
             option if option.starts_with('-') => {
                 return Err(Refusal::UnknownOption {
@@ -1682,6 +1689,7 @@ fn parse_dispatch(
         target,
         names,
         direction,
+        dry_run,
     })
 }
 
@@ -1724,6 +1732,29 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     })
 }
 
+fn planned_imports(run: bridge::Run, report: bridge::bridge_sync::Report) -> Vec<String> {
+    run.transferred
+        .into_iter()
+        .filter(|entry| {
+            entry.direction == Direction::ClanToSafix
+                && matches!(entry.outcome, bridge::Outcome::Updated)
+        })
+        .map(|entry| entry.safix)
+        .chain(
+            report
+                .converged
+                .into_iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.outcome,
+                        bridge::bridge_sync::Outcome::UpdatedTowardSafix
+                    )
+                })
+                .map(|entry| entry.safix),
+        )
+        .collect()
+}
+
 /// The two targets `sync` converges, over the named one or both, narrowed by
 /// mapping names and, for the clan target, `--direction`.
 ///
@@ -1743,11 +1774,24 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &Terminal
     };
     let mut out = String::new();
-    let mut document = json::sync::Document::default();
+    let mut document = json::sync::Document {
+        dry_run: dispatch.dry_run.then_some(true),
+        ..Default::default()
+    };
+    if dispatch.dry_run {
+        out.push_str("Dry run: proposed changes only; nothing written.\n");
+    }
     let mut refused = false;
+    let mut imports = Vec::new();
 
     if matches!(dispatch.target, None | Some(bridge::Target::Clan)) {
-        let run = bridge::sync(&workspace, progress, dispatch.direction, &dispatch.names)?;
+        let run = bridge::sync(
+            &workspace,
+            progress,
+            dispatch.direction,
+            &dispatch.names,
+            dispatch.dry_run,
+        )?;
         refused |= run.refused();
         out.push_str(&render::transfer(&run));
 
@@ -1756,10 +1800,14 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             progress,
             dispatch.direction,
             &dispatch.names,
+            dispatch.dry_run,
         )?;
         refused |= !converged.is_clean();
         out.push_str(&render::bridge_sync(&converged));
         document.clan(&run, &converged);
+        if dispatch.dry_run && dispatch.target.is_none() {
+            imports = planned_imports(run, converged);
+        }
     }
     if dispatch.target != Some(bridge::Target::Clan) {
         let runs = sync::run(
@@ -1768,6 +1816,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             &mut prompt::Prompted,
             dispatch.target,
             &dispatch.names,
+            dispatch.dry_run.then_some(imports.as_slice()),
         )?;
         refused |= !runs.is_clean();
         if let Some(report) = &runs.keepassxc {
@@ -2464,14 +2513,29 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return exposure_command(arguments);
     }
 
+    let mut offline = false;
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;
     let mut decision = None;
+    let mut notify = None;
+    let mut deploy = false;
+    let mut push = false;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DUE.spelling => bulk = true,
+            word if word == grammar::OFFLINE.spelling => offline = true,
+            word if word == grammar::ROTATE_DEPLOY.spelling => deploy = true,
+            word if word == grammar::PUSH.spelling => push = true,
+            word if word == grammar::HOST_NOTIFY.spelling && notify.is_none() => {
+                let Some((json, more)) = tail.split_first() else {
+                    return Err(Refusal::Usage { form: FORM });
+                };
+                notify = Some(scheduled::parse(json)?);
+                rest = more;
+                continue;
+            }
             word if word == grammar::RETIRE.spelling && decision.is_none() => {
                 decision = Some(Decision::Retire);
             }
@@ -2488,8 +2552,18 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         rest = tail;
     }
+    if notify.is_some() && (!bulk || dry_run)
+        || push && !deploy
+        || deploy && (dry_run || decision.is_some())
+    {
+        return Err(Refusal::Usage { form: FORM });
+    }
 
-    if decision.is_some() && (bulk || dry_run || options.assume_yes || options.allow_disk_staging) {
+    let retire = decision == Some(Decision::Retire);
+    if (offline && !retire)
+        || decision.is_some()
+            && (bulk || dry_run || (!retire && options.assume_yes) || options.allow_disk_staging)
+    {
         return Err(Refusal::Usage { form: FORM });
     }
     // A listing takes none of a minting run's flags, and a minting run prints
@@ -2511,35 +2585,65 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    if json::requested() {
+    if json::requested() && !retire && (!deploy || bulk) {
         return Err(Refusal::Usage { form: FORM });
     }
 
     // A re-minted generator's hidden prompts come after the evaluation, so echo
     // is held off from here.
     let _held = hold_terminal();
-    let workspace = discover(true)?;
     if bulk {
         let only = match rest {
             [] => None,
-            [user] => Some(user.clone()),
+            [user] => Some(user.as_str()),
             _ => return Err(Refusal::Usage { form: FORM }),
         };
-        let status = rotate::all(
-            &workspace,
-            &Terminal,
-            &mut prompt::Prompted,
-            only.as_deref(),
-            options,
-        )?;
-        return Ok(abort::exit_code(status));
+        return scheduled::due(only, options, notify.as_deref(), deploy, push);
     }
+    rotate_named(rest, options, decision, offline, deploy, push)
+}
+
+fn rotate_named(
+    rest: &[String],
+    options: generate::Options,
+    decision: Option<safix_core::service_rotation::Decision>,
+    offline: bool,
+    deploy: bool,
+    push: bool,
+) -> Result<ExitCode, Refusal> {
+    use safix_core::service_rotation::{Decision, rollout};
+
+    const FORM: &str = grammar::ROTATE.form;
+    let workspace = discover(true)?;
 
     let (user, name) = match rest {
         [name] => (workspace.default_user()?, name.clone()),
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    if decision == Some(Decision::Retire) {
+        return retire_command(&workspace, &user, &name, offline, options.assume_yes);
+    }
+    if deploy {
+        let report = rollout::named(
+            &workspace,
+            &Terminal,
+            &mut prompt::Prompted,
+            &user,
+            &name,
+            options,
+        )?;
+        if push {
+            rollout::push(&workspace)?;
+        }
+        if json::requested() {
+            json::emit(&json::rotate::Deployment {
+                envelope: json::Envelope::new("rotate-deploy/1", true),
+                result: report,
+            });
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(action) = decision {
         safix_core::service_rotation::decide(&workspace, &Terminal, &user, &name, action)?;
         return Ok(ExitCode::SUCCESS);
@@ -2553,6 +2657,72 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         options,
     )?;
     Ok(abort::exit_code(status))
+}
+
+fn retire_command(
+    workspace: &Workspace,
+    user: &str,
+    name: &str,
+    offline: bool,
+    yes: bool,
+) -> Result<ExitCode, Refusal> {
+    use safix_core::generate::Interaction;
+    use safix_core::service_rotation::{self, Decision, rollout};
+    let groups = rollout::advisory(workspace, &Terminal, user, name, offline);
+    if !groups.stale.is_empty() {
+        crate::output::errln!("Services using the old credential will lose access.");
+    }
+    for (label, items) in [
+        ("Current with completed actions", &groups.current),
+        ("Old value or unfinished restart", &groups.stale),
+        ("Not checked", &groups.unchecked),
+    ] {
+        crate::output::err!("{label}:");
+        if items.is_empty() {
+            crate::output::err!(" none");
+        }
+        for item in items {
+            crate::output::err!(" {}", crate::output::inline(item));
+        }
+        crate::output::errln!();
+    }
+    let agreed = yes
+        || !std::io::stdin().is_terminal()
+        || Interaction::confirm(
+            &mut prompt::Prompted,
+            "Retire the previous credential? [y/N] ",
+        )?;
+    let mut refusal = None;
+    let outcome = if agreed {
+        match service_rotation::decide(workspace, &Terminal, user, name, Decision::Retire) {
+            Ok(()) => "retired",
+            Err(error) if json::requested() && safix_core::scratch::interrupted().is_none() => {
+                let err = Refusal::from(error);
+                reporter::report(&err);
+                refusal = Some(json::RefusalDocument::of(&err).code);
+                "refused"
+            }
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        "declined"
+    };
+    let ok = outcome == "retired";
+    if json::requested() {
+        json::emit(&json::rotate::Retirement {
+            envelope: json::Envelope::new("rotate-retire/1", ok),
+            result: json::rotate::Decision {
+                groups,
+                outcome,
+                refusal,
+            },
+        });
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// Assign or remove the rotation policy one entry's declaration names.
@@ -2857,6 +3027,7 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
+            expires: None,
             needed_for: safix_core::install::Phase::Services,
             accept_unencrypted_boot: false,
             delivery: safix_core::install::Delivery::Link,

@@ -3,9 +3,20 @@
 mod boot;
 mod bundle;
 mod checkout;
+mod cron;
 pub mod deploy;
+mod evidence;
+pub use evidence::EntryEvidence;
+mod fetch;
+pub(crate) mod managed;
+pub use fetch::Fetch;
+mod publish;
+pub use publish::publish;
 mod proof;
+mod report;
 pub(crate) use proof::Policy;
+pub(crate) use report::{Attempt, observe_until};
+pub use report::{HostStatus, Installation, ObservationError, UnitAction, observe, status};
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
@@ -91,21 +102,21 @@ fn sync(path: &Path) -> Result<()> {
 }
 
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    write_checked(path, bytes, mode).map_err(io(path))
+}
+
+fn write_checked(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(mode)
-        .open(path)
-        .map_err(io(path))?;
+        .open(path)?;
     let result = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(io(path))
         .and_then(|()| {
-            if crate::digest::sha256(&fs::read(path).map_err(io(path))?)
-                != crate::digest::sha256(bytes)
-            {
-                return Err(fail(format!("{} failed read-back", path.display())));
+            if crate::digest::sha256(&fs::read(path)?) != crate::digest::sha256(bytes) {
+                return Err(io::Error::other("failed read-back"));
             }
             Ok(())
         });
@@ -254,6 +265,10 @@ pub struct Setup {
     pub initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
+    /// Absolute notification executable and its literal arguments.
+    pub notify: Option<Vec<String>>,
+    /// Scheduled HTTPS updates for a signed machine.
+    pub fetch: Option<Fetch>,
     /// Permit a scheduled generator to stage plaintext on disk.
     pub allow_disk_staging: bool,
     /// Explicitly choose a disk-backed user store on macOS.
@@ -298,6 +313,13 @@ pub enum Action {
     },
     /// Read a deployment from standard input.
     Receive,
+    /// Receive with a required restoration point for service failure.
+    ReceiveProtected,
+    /// Fetch the machine's signed directory.
+    Fetch {
+        /// Honor the persisted next attempt time.
+        scheduled: bool,
+    },
     /// Reinstall the selected generation at boot.
     Boot,
     /// Exchange the active and previous deployments.
@@ -319,6 +341,10 @@ struct Config {
     programs: tools::Programs,
     files: BTreeMap<PathBuf, String>,
     rotation: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notify: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fetch: Option<Fetch>,
     #[serde(default)]
     allow_disk_staging: bool,
     initrd: Option<boot::Image>,
@@ -484,12 +510,20 @@ impl Host<'_> {
         self.root.join("identity.txt")
     }
     fn config(&self) -> Result<Config> {
+        self.checked_config(false)
+    }
+
+    fn checked_config(&self, status: bool) -> Result<Config> {
         let path = self.root.join("setup.json");
         let bytes = fs::read(&path).map_err(io(&path))?;
         let config: Config = serde_json::from_slice(&bytes).map_err(|_| {
             fail("invalid host setup record; if a newer release wrote it, upgrade safix")
         })?;
-        tools::verify(&config.programs, self.user)?;
+        if status {
+            tools::capture(self.user)?;
+        } else {
+            tools::verify(&config.programs, self.user)?;
+        }
         Ok(config)
     }
 
@@ -606,7 +640,7 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn validate_setup(&self, options: &Setup) -> Result<()> {
         if options.subject.is_empty() || (!self.user && options.machine.is_some()) {
             return Err(fail(
                 "run safix host setup <machine> to record the local machine name",
@@ -620,9 +654,21 @@ impl Host<'_> {
         if options.allow_disk_staging && options.rotation.is_none() {
             return Err(fail("--allow-disk-staging requires --rotate DIR"));
         }
+        if let Some(argv) = &options.notify {
+            crate::notify::validate(argv)?;
+        }
         if Path::new("/sys/fs/selinux/enforce").exists() {
             require("restorecon")?;
         }
+        Ok(())
+    }
+
+    fn setup(
+        &self,
+        options: Setup,
+        confirm: impl FnOnce(&str) -> Result<bool>,
+    ) -> Result<units::Manager> {
+        self.validate_setup(&options)?;
         let record = self.root.join("setup.json");
         if record.exists() {
             return Err(fail(
@@ -636,6 +682,9 @@ impl Host<'_> {
             darwin::directory()?;
         }
         let trust = self.check_source(&options)?;
+        if let Some(fetch) = &options.fetch {
+            fetch.check(&options.subject, !self.user && trust.is_some())?;
+        }
         if options.generate_key {
             require("age-keygen")?;
         }
@@ -659,8 +708,15 @@ impl Host<'_> {
             check_schedule(repo, options.allow_disk_staging)?;
             log(self.progress, rotation_policy(options.allow_disk_staging));
         }
-        let mut files =
-            manager.files(self.user, rotation.as_deref(), options.allow_disk_staging)?;
+        let mut files = manager.files(
+            self.user,
+            rotation.as_deref(),
+            options.allow_disk_staging,
+            options.notify.as_deref(),
+        )?;
+        if options.fetch.is_some() {
+            manager.fetch_files(&mut files)?;
+        }
         if let Some(image) = &initrd {
             image.files(&mut files)?;
         }
@@ -674,6 +730,8 @@ impl Host<'_> {
             manager,
             programs,
             rotation,
+            notify: options.notify,
+            fetch: options.fetch,
             allow_disk_staging: options.allow_disk_staging,
             initrd,
             generated: options.generate_key,
@@ -685,6 +743,9 @@ impl Host<'_> {
                 })
                 .collect(),
         };
+        if !self.root.join("index.json").exists() {
+            self.clear_reports()?;
+        }
         if options.generate_key {
             self.generate()?;
         } else if !self.user {
@@ -701,7 +762,10 @@ impl Host<'_> {
         runtime::prepare(self, &config)?;
         units::place(&files)?;
         manager.register(self.user, config.rotation.is_some())?;
-        Ok(())
+        if config.fetch.is_some() {
+            manager.start_fetch()?;
+        }
+        Ok(manager)
     }
 
     fn remove(&self, config: &Config, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
@@ -724,6 +788,9 @@ impl Host<'_> {
         if !confirm("Remove safix from this host? [y/N] ")? {
             return Err(fail("removal cancelled"));
         }
+        if config.fetch.is_some() {
+            config.manager.stop_fetch()?;
+        }
         config
             .manager
             .unregister(self.user, config.rotation.is_some())?;
@@ -745,6 +812,16 @@ impl Host<'_> {
         log(self.progress, &format!("Removed safix.{}", self.retained()));
         Ok(())
     }
+}
+
+fn state_root(user: bool) -> Result<PathBuf> {
+    Ok(if user {
+        home()?.join(".local/state/safix/host")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/var/db/safix")
+    } else {
+        PathBuf::from("/var/lib/safix")
+    })
 }
 
 /// Execute one host operation under an exclusive lock on the state directory.
@@ -771,13 +848,7 @@ pub fn execute(
             "--user-store requires macOS and cannot be combined with --user",
         ));
     }
-    let root = if user {
-        home()?.join(".local/state/safix/host")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from("/var/db/safix")
-    } else {
-        PathBuf::from("/var/lib/safix")
-    };
+    let root = state_root(user)?;
     if !user && !rustix::process::geteuid().is_root() && !matches!(action, Action::Status) {
         return Err(fail("machine setup needs root; for one person use --user"));
     }
@@ -791,7 +862,7 @@ pub fn execute(
     }
     if matches!(action, Action::Setup(_)) {
         mkdir(&host.root)?;
-    } else if !host.configured()? {
+    } else if !host.configured()? && !managed::enabled(&host)? {
         if matches!(action, Action::Status) {
             log(progress, "not configured");
             return Ok(());
@@ -811,24 +882,57 @@ pub fn execute(
             return Ok(());
         }
     }
-    let _lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    let lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    if managed::enabled(&host)? {
+        return managed::execute(&host, &action, lock);
+    }
     if let Action::Setup(options) = action {
-        return host.setup(options, confirm);
+        let manager = host.setup(options, confirm)?;
+        // A consumer with Requires=safix.service would otherwise start boot
+        // while its first deployment holds this lock waiting for the consumer.
+        drop(lock);
+        return manager.start_registered(user);
     }
     // The operation this one waited for may have been a removal.
     if !host.configured()? {
         return Err(unconfigured());
     }
-    let config = host.config()?;
-    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
-        if !matches!(action, Action::Boot) {
-            return Err(error);
-        }
-        log(
-            progress,
-            &format!("safix: warning: {error}; continuing at boot"),
-        );
+    if let Action::Fetch { scheduled } = action {
+        let config = host.config()?;
+        units::check(&config.files, false)?;
+        return host.fetch(&config, scheduled, lock);
     }
+    if matches!(action, Action::Boot) {
+        return host.startup();
+    }
+    let tracked = matches!(
+        action,
+        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
+    );
+    if tracked {
+        host.attempt("pending")?;
+    }
+    let result = dispatch(&host, action, confirm);
+    if tracked {
+        host.attempt(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?;
+    }
+    result
+}
+
+fn dispatch(
+    host: &Host<'_>,
+    action: Action,
+    confirm: impl FnOnce(&str) -> Result<bool>,
+) -> Result<()> {
+    let config = host.checked_config(matches!(action, Action::Status))?;
+    if host.user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
+        cron::check()?;
+    }
+    units::check(&config.files, matches!(action, Action::Remove))?;
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
     }

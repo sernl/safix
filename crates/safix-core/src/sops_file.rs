@@ -122,6 +122,7 @@ impl Place {
 
 /// The declared SOPS files, for the length of one run.
 pub struct SopsFile {
+    budget: crate::store_process::Budget,
     identities: Identities,
     sides: BTreeMap<String, Side>,
     places: BTreeMap<String, Place>,
@@ -178,6 +179,7 @@ impl SopsFile {
         }
         Ok(Self {
             identities: absolute(Identities::from_environment()?),
+            budget: crate::store_process::Budget::new(TARGET),
             sides,
             places,
             documents: RefCell::new(BTreeMap::new()),
@@ -196,7 +198,10 @@ impl SopsFile {
 
     /// The document at `source`, decrypted to JSON in memory.
     fn decrypt(&self, place: &Place, source: &Source) -> Result<Secret> {
-        ciphertext::read_document_json(source, &self.identities).map_err(|cause| {
+        ciphertext::store_document(source, &self.identities, &self.budget).map_err(|cause| {
+            if matches!(cause, Error::StoreUnusable { .. }) {
+                return cause;
+            }
             Error::StoreUnusable {
                 target: TARGET,
                 place: place.declared.clone(),
@@ -235,6 +240,15 @@ impl SopsFile {
             path: candidate.path().to_path_buf(),
             ..place.source()
         };
+        if let Some(held) = self.documents.borrow().get(&place.path)
+            && !held.equals(&self.decrypt(place, &source)?)
+        {
+            return Err(Error::StoreMoved {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("the file changed after safix read it"),
+            });
+        }
         for (key, value) in sets {
             let index = document::index_of(&before, key)?;
             if !document::encrypts(&before, key)? {
@@ -306,7 +320,14 @@ impl SopsFile {
             key: key.join("/"),
             ..source.clone()
         };
-        ciphertext::set_text(&keyed, index, value, &self.identities, place.path.parent())
+        ciphertext::set_text(
+            &keyed,
+            index,
+            value,
+            &self.identities,
+            place.path.parent(),
+            &self.budget,
+        )
     }
 }
 
@@ -388,6 +409,20 @@ impl Endpoint for SopsFile {
         self.select(address, place, &place.companion()).ok()?
     }
 
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+
+        if value.is_empty() || !value.is_utf8() {
+            return Err(Error::StoreWriteRefused {
+                target: TARGET,
+                address: address.to_owned(),
+                reason: String::from("a mapped SOPS value must be non-empty UTF-8 text"),
+                remedy: String::from("Store an encoding of it, such as base64, as the entry."),
+            });
+        }
+        Ok(())
+    }
+
     fn write(
         &mut self,
         address: &str,
@@ -398,14 +433,7 @@ impl Endpoint for SopsFile {
         let Some(value) = &record.value else {
             return Err(Error::NoValueRead);
         };
-        if !value.is_utf8() {
-            return Err(Error::StoreWriteRefused {
-                target: TARGET,
-                address: address.to_owned(),
-                reason: String::from("the value is not UTF-8 text, and a SOPS value is text"),
-                remedy: String::from("Store an encoding of it, such as base64, as the entry."),
-            });
-        }
+        self.check_write(address, record)?;
         let place = self.place(address)?;
         let mut sets = vec![(place.key.clone(), value)];
         if let Some(memory) = memory {

@@ -239,6 +239,36 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::GeneratedOrphan { .. } => push_orphan(out, finding),
         Finding::DefinitionDrift { .. } => push_definition(out, finding, declared),
         Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
+        Finding::RotationUpcoming {
+            user,
+            name,
+            remaining_seconds,
+            expires,
+        } => {
+            let reason = expires.as_ref().map_or_else(
+                || "is due for rotation".to_owned(),
+                |date| format!("expires on {date} UTC"),
+            );
+            headline(
+                out,
+                &format!(
+                    "{user}/{name} {reason} in {}.",
+                    remaining(*remaining_seconds)
+                ),
+            );
+        }
+        Finding::Expired {
+            user,
+            name,
+            expires,
+        } => {
+            headline(
+                out,
+                &format!(
+                    "{user}/{name} expired on {expires} UTC. Replace it with safix set {user} {name} and update expires. Setting the value does not move the expiry date."
+                ),
+            );
+        }
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
         Finding::Exposed { user, name, remedy } => {
             headline(out, &format!("{user} {name} is exposed. {remedy}"));
@@ -1433,7 +1463,20 @@ pub fn rotation_cell(
     stamps: Option<safix_core::stamps::Stamps>,
     now: u64,
 ) -> String {
-    deadline_cell(safix_core::stamps::Deadline::at(stamps, placement, now))
+    let deadline = safix_core::stamps::Deadline::at(stamps, placement, now);
+    let mut cell = deadline_cell(deadline);
+    if deadline.warning(placement).is_some() {
+        cell.push_str(" (soon)");
+    }
+    if let Some(date) = &placement.expires {
+        let state = if safix_core::stamps::expiration(date).is_some_and(|at| at <= now) {
+            "expired"
+        } else {
+            "expires"
+        };
+        return format!("{cell} {state} {date}");
+    }
+    cell
 }
 
 /// The `ROTATES` cell for a deadline already computed, which is what the

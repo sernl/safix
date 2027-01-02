@@ -53,7 +53,8 @@ in
             system.activationScripts.safixVerifyPublic = lib.mkIf publicOnly (lib.stringAfter [ ] publicCheck);
           };
     }
-  ];
+  ]
+  ++ lib.optional (!systemManager) (import ./rotation.nix { manager = "nixos"; });
 
   options.safix =
     common.sharedOptions {
@@ -84,11 +85,13 @@ in
     };
 
   config = {
-    environment = lib.mkIf cfg.secretspecProvider.enable {
-      systemPackages = [ cfg.installer.package ];
+    environment = {
+      systemPackages = lib.optional (
+        cfg.secretspecProvider.enable || (cfg.enable && cfg.updates.enable)
+      ) cfg.installer.package;
       # `mode` makes the entry a copy: secretspec refuses a claim that is not
       # a regular, non-symlink file.
-      etc."secretspec/providers.d/safix.secretspec.json" = {
+      etc."secretspec/providers.d/safix.secretspec.json" = lib.mkIf cfg.secretspecProvider.enable {
         source = common.secretspecClaim {
           inherit pkgs;
           package = cfg.installer.validationPackage;

@@ -10,6 +10,26 @@ use super::Envelope;
 /// The schema a dry-run listing names.
 pub const SCHEMA: &str = "rotate-due/1";
 
+#[derive(Serialize)]
+pub(crate) struct Deployment {
+    #[serde(flatten)]
+    pub(crate) envelope: Envelope,
+    pub(crate) result: safix_core::service_rotation::rollout::Report,
+}
+#[derive(Serialize)]
+pub(crate) struct Retirement {
+    #[serde(flatten)]
+    pub(crate) envelope: Envelope,
+    pub(crate) result: Decision,
+}
+#[derive(Serialize)]
+pub(crate) struct Decision {
+    #[serde(flatten)]
+    pub(crate) groups: safix_core::service_rotation::rollout::Advisory,
+    pub(crate) outcome: &'static str,
+    pub(crate) refusal: Option<String>,
+}
+
 /// One entry past its deadline.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +79,9 @@ pub struct Document {
     pub envelope: Envelope,
     /// Every entry past its deadline.
     pub due: Vec<Due>,
+    /// Future deadlines, absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub upcoming: Vec<safix_core::rotate::Upcoming>,
     /// The generators a rotation runs, per holder.
     pub runs: Vec<Run>,
     /// The due entries this rotation does not mint.
@@ -71,6 +94,7 @@ impl Document {
     pub fn new(plan: &Plan) -> Self {
         Self {
             envelope: Envelope::new(SCHEMA, true),
+            upcoming: plan.upcoming.clone(),
             due: plan
                 .due
                 .iter()

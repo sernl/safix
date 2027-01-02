@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/rotate-retire.schema.json",
+  "title": "safix manual retirement",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "result"],
+  "properties": {
+    "schema": { "const": "rotate-retire/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current", "stale", "unchecked", "outcome", "refusal"],
+      "properties": {
+        "current": { "$ref": "#/$defs/group" },
+        "stale": { "$ref": "#/$defs/group" },
+        "unchecked": { "$ref": "#/$defs/group" },
+        "outcome": { "enum": ["retired", "refused", "declined"] },
+        "refusal": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "$defs": {
+    "group": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+  }
+}

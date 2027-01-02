@@ -16,7 +16,11 @@ These invocations print JSON on standard output:
 | `safix audit --json` | `audit/1` |
 | `safix sync --json` | `sync/1` |
 | `safix rotate --due --dry-run --json` | `rotate-due/1` |
+| `safix rotate --deploy --json USER NAME` | `rotate-deploy/1` |
+| `safix rotate --retire --json USER NAME` | `rotate-retire/1` |
 | `safix deploy --json` | `deploy/1` |
+| `safix deploy --status --all --json` | `deploy-status/1` |
+| `safix host status --json` | `host-status/1` |
 | `safix log --json` | `access-log-record/1`, one per line |
 
 Any of them, refused, prints a `refusal/1` document instead.
@@ -116,6 +120,23 @@ A mapping of a `sync/1` document carries `staged` where the value was written to
 `outcome` is `updated` for it, as for any written value.
 `version` is the version's id, `number` its number, and `deploy` the command that deploys it with everything else the run staged there.
 
+## Rotation
+
+`rotate-due/1` includes `upcoming` when a warning interval has started.
+Each warning gives the `user`, `name`, `remainingSeconds` and an `expires` date for externally issued credentials.
+For an interval measured from the last rotation, `expires` is null.
+
+In `rotate-retire/1`, `result.current`, `result.stale` and `result.unchecked` describe consumers before the decision.
+`outcome` is `retired`, `declined` or `refused`.
+Only `retired` exits successfully.
+`refusal` carries the refusal code for `refused` and is null otherwise.
+
+In `rotate-deploy/1`, `result.action` says what the command did: `rotate` started a new rotation, `resume` continued an open one and `deliver` installed an existing value without minting another.
+`writtenAt` is when the value found at the start was written, or null if there was no timestamp.
+`next` gives a manual command and `waitingUntil` gives the earliest time to check for retirement.
+Each is null when it does not apply.
+If a managed machine needs a rebuild, `waitingForRebuild` lists its name and `next` tells you to rebuild and repeat the command.
+
 ## Deployments
 
 In a `deploy/1` report, `machines` lists the name, SSH address, proposed output paths and status of each target.
@@ -127,6 +148,23 @@ The separate `summary.notAcknowledged` count covers machines where SSH ended wit
 Run `safix host status` on each of those machines before deciding whether to retry.
 A failed transfer still prints the report, with `ok` false.
 A refusal before transfer prints `refusal/1` instead.
+
+`deploy-status/1` lists the `name` and `status` of each selected machine.
+Only an entirely `current` selection sets `ok` to true.
+`behind` and `ahead` indicate the direction of the difference; `unhealthy` means a service action failed or is pending.
+`unreachable` means SSH failed and `unknown` means the report cannot establish a comparison.
+
+In `host-status/1`, `ok` means the status could be read, not that the last update succeeded.
+Check `lastAttempt.result`, `interrupted` and `installation` before relying on an installation.
+An absent receipt gives `installation: null`.
+`installation.entries` maps stored paths to SHA-256 digests of ciphertext; unsigned version 1 bundles use the digest as the key too.
+`installation.evidence` records continuous installation and the service actions for each document.
+`installed_at`, `lastAttempt.at` and the times in `fetch.record` count seconds since the Unix epoch.
+`fetch.ageSeconds` is null before the first success or when the last success is in the future.
+`fetch.record.health` records the last observed state: `healthy`, `failed` or `stale`.
+`fetch.clockError` reports a timestamp in the future until the next fetch resets the schedule.
+The optional notification command receives `fetch-event/1` with `machine`, `event` (`failure`, `stale` or `recovery`) and the same `fetch` object.
+See [Hosts](cli/hosts.md) for recovery instructions.
 
 ## The refusal document
 

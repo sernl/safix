@@ -105,6 +105,55 @@ pub enum Deadline {
     None,
 }
 
+/// Midnight UTC in Unix seconds. Dates before the epoch have already expired.
+#[must_use]
+pub fn expiration(date: &str) -> Option<u64> {
+    let mut parts = date.split('-');
+    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    if year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || ![year, month, day]
+            .iter()
+            .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let year = year.parse::<u64>().ok()?;
+    let month = month.parse::<usize>().ok()?.checked_sub(1)?;
+    let day = day.parse::<u64>().ok()?.checked_sub(1)?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let lengths = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if day >= *lengths.get(month)? {
+        return None;
+    }
+    let before = year.checked_sub(1)?;
+    let days = before
+        .checked_mul(365)?
+        .checked_add(before / 4)?
+        .checked_sub(before / 100)?
+        .checked_add(before / 400)?
+        .checked_add(lengths.get(..month)?.iter().sum::<u64>())?
+        .checked_add(day)?;
+    days.saturating_sub(719_162).checked_mul(86_400)
+}
+
 impl Deadline {
     /// What this entry's stamps and policy come to at `now`.
     ///
@@ -141,6 +190,16 @@ impl Deadline {
     #[must_use]
     pub fn at(stamps: Option<Stamps>, placement: &Placement, now: u64) -> Self {
         Self::of(stamps, placement.rotation.as_ref(), now)
+    }
+
+    /// Seconds left if the warning window has opened but rotation is not due.
+    #[must_use]
+    pub fn warning(self, placement: &Placement) -> Option<u64> {
+        let lead = placement.rotation.as_ref()?.warn_seconds?;
+        match self {
+            Self::Remaining(left) if left <= lead => Some(left),
+            _ => None,
+        }
     }
 
     /// How long ago the deadline passed, when it has.
@@ -386,6 +445,22 @@ mod tests {
         Rotation {
             policy: String::from("quarterly"),
             every_seconds: seconds,
+            warn_seconds: None,
+        }
+    }
+
+    #[test]
+    fn expiration_is_midnight_utc_on_a_real_calendar_day() {
+        assert_eq!(super::expiration("1970-01-02"), Some(86_400));
+        assert_eq!(super::expiration("2000-02-29"), Some(951_782_400));
+        for bad in [
+            "1900-02-29",
+            "0000-01-01",
+            "2025-11-31",
+            "2025-2-05",
+            "2025-00-03",
+        ] {
+            assert_eq!(super::expiration(bad), None, "{bad}");
         }
     }
 

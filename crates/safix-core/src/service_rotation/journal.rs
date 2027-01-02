@@ -293,14 +293,22 @@ pub(crate) fn acquire(ws: &Workspace) -> Result<Guard> {
 }
 
 impl Guard {
+    pub(crate) fn require_published(&self) -> Result<()> {
+        if self.marker.try_exists().map_err(disk)? {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
     pub(super) fn publish(
         &self,
         ws: &Workspace,
         progress: &dyn Progress,
         files: &Files,
         finished: Option<String>,
+        message: Option<&str>,
     ) -> Result<()> {
-        self.publish_files(ws, progress, files, finished, None)
+        self.publish_files(ws, progress, files, finished, None, message)
     }
 
     pub(crate) fn publish_edit(
@@ -311,7 +319,7 @@ impl Guard {
         declarations: &Files,
         action: Edit,
     ) -> Result<()> {
-        let result = self.publish_files(ws, progress, files, None, Some((declarations, action)));
+        let result = self.publish_files(ws, progress, files, None, Some((declarations, action)), None);
         if result.is_err()
             && let Some(journal) = Journal::read(&self.marker)?
         {
@@ -332,6 +340,7 @@ impl Guard {
         files: &Files,
         finished: Option<String>,
         edit: Option<(&Files, Edit)>,
+        message: Option<&str>,
     ) -> Result<()> {
         let repo = Repo::vault(ws);
         let changes = changes(&repo, files)?;
@@ -396,7 +405,14 @@ impl Guard {
             )?;
         }
         if !journal.changes.is_empty() {
-            commit(ws, &repo, &journal.changes, None, journal.edit.as_ref())?;
+            commit(
+                ws,
+                &repo,
+                &journal.changes,
+                None,
+                journal.edit.as_ref(),
+                message,
+            )?;
         }
         self.finish(ws, &journal, progress, false)?;
         Ok(())
@@ -534,6 +550,7 @@ impl Guard {
                 &edit.declarations,
                 ws.changed_gitlink()?.as_deref(),
                 Some(edit),
+                None,
             )?;
         } else {
             let mut reset = vec!["reset", "-q", "HEAD", "--"];
@@ -631,11 +648,15 @@ fn commit(
     changes: &BTreeMap<String, Change>,
     link: Option<&str>,
     edit: Option<&Publication>,
+    rotation_message: Option<&str>,
 ) -> Result<()> {
     let (message, name_of_change) = match edit.map(|e| &e.action) {
         Some(Edit::Remove) => ("chore(safix): remove access", "removal"),
         Some(Edit::Add(_)) => ("feat(safix): add secret", "addition"),
-        None => ("chore(safix): advance service rotation", "rotation"),
+        None => (
+            rotation_message.unwrap_or("chore(safix): advance service rotation"),
+            "rotation",
+        ),
     };
     let identity = repo.git.author_identity(ws.root())?;
     let name = format!("user.name={}", identity.name);

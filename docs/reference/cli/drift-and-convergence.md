@@ -39,6 +39,8 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::generated_orphan` | A public output or a generator record under its root that no placement names, which `safix prune` removes |
 | `safix::check::definition_drift` | A generated value minted under a generator definition that has changed since |
 | `safix::check::derived_value_stale` | A generated value one of whose dependencies was written after it, naming `safix generate --regenerate <user> <entry>` for the dependent entry |
+| `safix::check::rotation_upcoming` | A warning: an entry is in its policy's warning window or has a future issuer expiry date |
+| `safix::check::expired` | The issuer's date has arrived; replace the value and update `expires` |
 | `safix::check::rotation_due` | A value past the deadline its rotation policy sets |
 | `safix::check::rotation_pending` | A service change is incomplete and clients may be unable to authenticate; retry `safix rotate <user> <name>` |
 | `safix::check::exposed` | A former reader may still know this value; run `safix rotate --exposed` and finish the listed replacements |

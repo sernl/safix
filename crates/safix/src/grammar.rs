@@ -286,7 +286,10 @@ pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 pub(crate) const DUE: Flag = Flag::switch("--due");
 pub(crate) const EXPOSED: Flag = Flag::switch("--exposed");
 pub(crate) const ACCEPT_EXPOSURE: Flag = Flag::switch("--accept-exposure");
+pub(crate) const ROTATE_DEPLOY: Flag = Flag::switch("--deploy");
+pub(crate) const PUSH: Flag = Flag::switch("--push");
 pub(crate) const RETIRE: Flag = Flag::switch("--retire");
+pub(crate) const OFFLINE: Flag = Flag::switch("--offline");
 pub(crate) const PENDING: Flag = Flag::switch("--pending");
 pub(crate) const PREVIOUS: Flag = Flag::switch("--previous");
 /// `--directory <dir>`.
@@ -697,27 +700,30 @@ pub(crate) const PRUNE: Grammar = Grammar {
 };
 
 /// The dispatch grammar `audit` and `sync` share.
-const DISPATCH: &[Form] = &[Form {
+const DISPATCH: Form = Form {
     flags: &[DIRECTION, JSON],
     slots: &[Kind::Target, Kind::Mapping],
     repeats_last: true,
     flags_first: false,
-}];
+};
 
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
     form: "audit [<target>] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
-    forms: DISPATCH,
+    forms: &[DISPATCH],
 };
 
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [<target>] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]",
     summary: "converge declared relationships",
-    forms: DISPATCH,
+    forms: &[Form {
+        flags: &[DIRECTION, DRY_RUN, JSON],
+        ..DISPATCH
+    }],
 };
 
 /// `safix keygen`.
@@ -886,19 +892,32 @@ pub(crate) const GROUP: Grammar = Grammar {
 /// `safix rotate`.
 pub(crate) const ROTATE: Grammar = Grammar {
     name: "rotate",
-    form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
-           rotate --retire [<user>] <name> | \
+    form: "rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name> | \
+           rotate --retire [--offline] [--yes] [--json] [<user>] <name> | \
            rotate --abandon [<user>] <name> | \
-           rotate --due [--yes] [--allow-disk-staging] [<user>] | \
+           rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>] | \
            rotate --due --dry-run [--json] [<user>] | \
            rotate --exposed [--yes] [--allow-disk-staging] | \
            rotate --accept-exposure [<user>] <name> --reason <text>",
     summary: "mint a new value for an aged one",
     forms: &[
-        leading(&[RETIRE], USER_ENTRY),
+        leading(&[RETIRE, OFFLINE, YES, JSON], USER_ENTRY),
         leading(&[ABANDON], USER_ENTRY),
-        leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
-        leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
+        leading(
+            &[YES, ALLOW_DISK_STAGING, ROTATE_DEPLOY, PUSH, JSON],
+            USER_ENTRY,
+        ),
+        leading(
+            &[
+                DUE,
+                YES,
+                ALLOW_DISK_STAGING,
+                ROTATE_DEPLOY,
+                PUSH,
+                HOST_NOTIFY,
+            ],
+            &[Kind::User],
+        ),
         leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
         leading(&[EXPOSED, YES, ALLOW_DISK_STAGING], &[]),
         form(&[ACCEPT_EXPOSURE, REASON], USER_ENTRY),
@@ -940,49 +959,71 @@ const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
+pub(crate) const HOST_NOTIFY: Flag = Flag::valued("--notify", Kind::Free);
 const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
     name: "bundle",
-    form: "bundle <name> --output DIR [--user [--machine NAME]]",
+    form: "bundle <name> --output DIR [--user [--machine NAME]] | bundle --all --output DIR",
     summary: "write a ciphertext-only installation bundle",
-    forms: &[form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine])],
+    forms: &[
+        form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine]),
+        form(&[OUTPUT, ALL_ENTRIES], &[]),
+    ],
 };
 const JOBS: Flag = Flag::valued("--jobs", Kind::Free);
 const KEEP_GOING: Flag = Flag::switch("--keep-going");
+const DEPLOY_STATUS: Flag = Flag::switch("--status");
+const CHANGED: Flag = Flag::switch("--changed");
+const ROLLBACK: Flag = Flag::switch("--rollback-on-failure");
+const DEPLOY_TAG: Flag = Flag::valued("--tag", Kind::Free);
+
+const fn deploy_many(flags: &'static [Flag]) -> Form {
+    Form {
+        repeats_last: true,
+        ..form(flags, &[Kind::Machine])
+    }
+}
+
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
         form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
-        Form {
-            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON],
-            slots: &[Kind::Machine],
-            repeats_last: true,
-            flags_first: false,
-        },
+        form(&[TO, JSON, CHANGED, ROLLBACK], &[Kind::Machine]),
+        form(&[TO, JSON, JOBS, DEPLOY_STATUS], &[Kind::Machine]),
+        deploy_many(&[JOBS, KEEP_GOING, DRY_RUN, JSON]),
+        deploy_many(&[JOBS, KEEP_GOING, CHANGED, ROLLBACK, JSON]),
+        deploy_many(&[DEPLOY_STATUS, JOBS, JSON]),
+        form(
+            &[ALL_ENTRIES, DEPLOY_TAG, JOBS, KEEP_GOING, DRY_RUN, JSON],
+            &[],
+        ),
         form(
             &[
                 ALL_ENTRIES,
-                Flag::valued("--tag", Kind::Free),
+                DEPLOY_TAG,
                 JOBS,
                 KEEP_GOING,
-                DRY_RUN,
+                CHANGED,
+                ROLLBACK,
                 JSON,
             ],
             &[],
         ),
+        form(&[ALL_ENTRIES, DEPLOY_TAG, DEPLOY_STATUS, JOBS, JSON], &[]),
     ],
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
+           [--fetch URL [--every INTERVAL] [--max-age INTERVAL] [--credential-file PATH]] [--notify JSON] | host fetch [--due] \
            | host setup|remove --user-store NAME [--yes] \
            | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
-           | host rollback|status [--user] | host remove [--user] [--yes]",
+           | host rollback [--user] | host status [--user] [--json] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",
     forms: &[
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
@@ -998,7 +1039,22 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
+                HOST_NOTIFY,
                 ALLOW_DISK_STAGING,
+            ],
+            &[Kind::Words(&["setup"]), Kind::Machine],
+        ),
+        form(
+            &[
+                YES,
+                FROM,
+                TRUSTED_ROSTER,
+                GENERATE_KEY,
+                HOST_NOTIFY,
+                Flag::valued("--fetch", Kind::Free),
+                Flag::valued("--every", Kind::Free),
+                Flag::valued("--max-age", Kind::Free),
+                Flag::valued("--credential-file", Kind::Path),
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
         ),
@@ -1011,8 +1067,10 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
             &[Kind::Words(&["trust"])],
         ),
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
+        form(&[DUE], &[Kind::Words(&["fetch"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
         form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
+        form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
     ],
 };
 

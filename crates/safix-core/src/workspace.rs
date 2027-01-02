@@ -190,7 +190,23 @@ impl Workspace {
     /// # Errors
     /// Refuses a busy checkout, an unrelated edit or unverified declarations.
     pub fn discover_rotation(nix: Nix, options: crate::signing::Options) -> Result<Self> {
-        let mut ws = Self::discover_roots(nix)?;
+        use std::os::unix::fs::MetadataExt;
+        let git = Git::from_environment();
+        let root = if rustix::process::geteuid().is_root() {
+            let refused = || {
+                crate::service_rotation::fail(
+                    "Cannot confirm a root-owned checkout; run rotation as the checkout owner, not with sudo.",
+                )
+            };
+            let root = git.repository_root().map_err(|_| refused())?;
+            if std::fs::metadata(&root).map_err(|_| refused())?.uid() != 0 {
+                return Err(refused());
+            }
+            root
+        } else {
+            git.repository_root()?
+        };
+        let mut ws = Self::open_roots(nix, git, root)?;
         crate::service_rotation::require_finished_edit(&ws)?;
         if ws
             .placements()?
@@ -229,6 +245,10 @@ impl Workspace {
     pub(crate) fn discover_roots(nix: Nix) -> Result<Self> {
         let git = Git::from_environment();
         let root = git.repository_root()?;
+        Self::open_roots(nix, git, root)
+    }
+
+    fn open_roots(nix: Nix, git: Git, root: PathBuf) -> Result<Self> {
         let source = declaration_source(&nix, &root)?;
         let (vault_root, projection) = if let DeclarationSource::DeclarationFile { path } = &source
         {

@@ -12,11 +12,13 @@ if [[ $(uname) == Darwin ]]; then
     sudo "$(command -v safix)" host setup --user-store "$account" --yes
 else
     sudo loginctl enable-linger "$account"
+    sudo apt-get install -y bubblewrap
     sudo systemctl start "user@$uid.service"
     runtime=/run/user/$uid
     export XDG_RUNTIME_DIR=$runtime
     export DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus
 fi
+source_dir=$PWD/.github/host-ci
 mkdir "$work/repo"
 cd "$work/repo"
 git init -q
@@ -36,10 +38,41 @@ TOKEN = { held_by = "alice", format = "age" }
 EOF
 git add safix.toml
 git commit -qm declare
-safix fix --yes
-git add -A
-git commit --allow-empty -qm policy
-safix host setup alice --user --generate-key --rotate "$PWD" --yes
+git clone -q . "$work/scheduled"
+cd "$work/scheduled"
+git config user.name alice
+git config user.email alice@example.invalid
+. "$source_dir/rotation-pair.sh"
+if sudo "$(command -v safix)" rotate --due --yes 2>"$work/root.err"; then exit 1; fi
+grep -F 'as the checkout owner' "$work/root.err" || { cat "$work/root.err" >&2; exit 1; }
+before=$(git rev-parse HEAD)
+cat >"$work/fail-notify" <<'SH'
+#!/bin/sh
+cat >"$1"
+exit 1
+SH
+chmod +x "$work/fail-notify"
+staging=()
+if [[ $(uname) == Darwin ]]; then staging=(--allow-disk-staging); fi
+safix host setup alice --user --generate-key --rotate "$PWD" --yes --notify "[\"$work/fail-notify\",\"$work/outcome\"]" ${staging[@]+"${staging[@]}"}
+: >"$work/outcome"
+if [[ $(uname) == Darwin ]]; then
+    launchctl kickstart "gui/$uid/org.safix.rotate"
+    for _ in {1..30}; do
+        if [[ -s $work/outcome ]]; then break; fi
+        sleep 1
+    done
+else
+    if systemctl --user start safix-rotate.service; then exit 1; fi
+fi
+jq -e '.state == "failed" and .next == "safix rotate --due"' "$work/outcome"
+jq -e '([.entries[].name] | sort) == ["broken", "good"]' "$work/outcome"
+[[ $(git rev-parse HEAD) != "$before" ]]
+git ls-files --error-unmatch ':(glob)**/good.stamps'
+if git ls-files --error-unmatch ':(glob)**/broken.stamps' 2>/dev/null; then exit 1; fi
+safix get alice good | grep -qE '^[[:xdigit:]]+$'
+safix rotate --due --dry-run --json | jq -e '[.upcoming[].name] == ["good"] and [.due[].name] == ["broken"]'
+cd "$work/repo"
 for attempt in first second; do
     openssl rand -hex 32 | tr -d '\n' | safix set alice token
     safix bundle alice --user --output "$work/$attempt"

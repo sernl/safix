@@ -80,11 +80,13 @@ fn present(what: &str) -> bool {
 /// D-Bus starts on demand.
 struct Keyring {
     bus: Child,
+    service: Option<Child>,
     root: PathBuf,
 }
 
 impl Keyring {
     fn start(fixture: &Fixture, with_keyring: bool) -> Self {
+        eprintln!("starting private bus, GNOME Keyring: {with_keyring}");
         let root = fixture.work.join("keyring");
         let services = root.join("services");
         for directory in ["services", "data", "config", "runtime"] {
@@ -166,7 +168,90 @@ impl Keyring {
             address.starts_with("unix:path="),
             "dbus-daemon printed {address:?}"
         );
-        Self { bus, root }
+        Self {
+            bus,
+            service: None,
+            root,
+        }
+    }
+
+    // An empty database with a known root UUID. Only metadata crosses the XML file.
+    fn keepassxc(&mut self) {
+        eprintln!("importing empty database");
+        let xml = self.root.join("empty.xml");
+        let db = self.root.join("service.kdbx");
+        let config = self.root.join("keepassxc.ini");
+        std::fs::write(
+            &xml,
+            "<KeePassFile><Meta><DatabaseName>test</DatabaseName><CustomData>\
+             <Item><Key>FDO_SECRETS_EXPOSED_GROUP</Key>\
+             <Value>{00000000-0000-0000-0000-000000000001}</Value></Item>\
+             </CustomData></Meta><Root><Group><UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID>\
+             <Name>test</Name></Group></Root></KeePassFile>",
+        )
+        .unwrap();
+        let imported = cases::pipe(
+            harness::confined("keepassxc-cli")
+                .args(["import", "--set-password"])
+                .arg(xml)
+                .arg(&db),
+            format!("{KEYRING_PASSWORD}\n{KEYRING_PASSWORD}\n").as_bytes(),
+        );
+        assert!(imported.status.success(), "import of empty database failed");
+        std::fs::write(
+            &config,
+            "[General]\nUpdateCheckMessageShown=true\n[FdoSecrets]\nEnabled=true\n\
+             ShowNotification=false\nConfirmAccessItem=false\nConfirmDeleteItem=false\n",
+        )
+        .unwrap();
+        eprintln!("starting KeePassXC and waiting for its default collection");
+        let platform = if std::env::var_os("SAFIX_TEST_PRIVATE_DISPLAY").is_some() {
+            "xcb"
+        } else {
+            "offscreen"
+        };
+        let mut child = harness::confined("keepassxc")
+            .env("DBUS_SESSION_BUS_ADDRESS", self.address())
+            .env("HOME", &self.root)
+            .env("QT_QPA_PLATFORM", platform)
+            .env("XDG_RUNTIME_DIR", self.root.join("runtime"))
+            .args(["--pw-stdin", "--config"])
+            .arg(config)
+            .arg(db)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{KEYRING_PASSWORD}").unwrap();
+        self.service = Some(child);
+        self.wait_unlocked();
+    }
+
+    fn wait_unlocked(&self) {
+        let start = std::time::Instant::now();
+        loop {
+            let answer = harness::confined("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.secrets",
+                    "/org/freedesktop/secrets/aliases/default",
+                    "org.freedesktop.DBus.Properties.Get",
+                    "string:org.freedesktop.Secret.Collection",
+                    "string:Locked",
+                ])
+                .env("DBUS_SESSION_BUS_ADDRESS", self.address())
+                .output()
+                .unwrap();
+            if answer.status.success()
+                && String::from_utf8_lossy(&answer.stdout).contains("boolean false")
+            {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 15, "no default collection");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     fn address(&self) -> String {
@@ -182,6 +267,7 @@ impl Keyring {
 
     /// `secret-tool` itself, with a value only ever on standard input.
     fn tool(&self, arguments: &[&str], value: Option<&[u8]>) -> Output {
+        eprintln!("fixture secret-tool {}", arguments[0]);
         let mut child = harness::confined("secret-tool")
             .args(arguments)
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
@@ -199,11 +285,39 @@ impl Keyring {
         child.wait_with_output().unwrap()
     }
 
+    fn size_boundary(&self) {
+        let attributes = ["account", "boundary"];
+        let fits = vec![b'a'; 8192];
+        self.store("boundary", &attributes, &fits);
+        assert!(self.lookup(&attributes).eq(&fits));
+        let too_long = vec![b'b'; 8193];
+        self.store("boundary", &attributes, &too_long);
+        assert!(self.lookup(&attributes).eq(&too_long[..8192]));
+        // Bypass secret-tool's input buffer, not the provider or the read path.
+        eprintln!("seeding item above secret-tool input limit");
+        let out = cases::pipe(
+            harness::confined("seed-large-item").env("DBUS_SESSION_BUS_ADDRESS", self.address()),
+            &too_long,
+        );
+        assert!(out.status.success());
+        assert!(self.lookup(&attributes).eq(&too_long));
+    }
+
     fn store(&self, label: &str, attributes: &[&str], value: &[u8]) {
         let mut arguments = vec!["store".to_owned(), format!("--label={label}")];
         arguments.extend(attributes.iter().map(|word| (*word).to_owned()));
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let stored = self.tool(&words, Some(value));
+        let mut stored = self.tool(&words, Some(value));
+        // The same libsecret session failure handled by the adapter can
+        // occur when the fixture itself seeds an item.
+        for _ in 0..5 {
+            if !String::from_utf8_lossy(&stored.stderr)
+                .contains("The secret was transferred or encrypted in an invalid way")
+            {
+                break;
+            }
+            stored = self.tool(&words, Some(value));
+        }
         assert!(
             stored.status.success(),
             "{}\nthe keyring said:\n{}",
@@ -242,7 +356,7 @@ impl Keyring {
             .count()
     }
 
-    fn lock(&self) {
+    fn lock(&self, collection: &str) {
         let locked = harness::confined("dbus-send")
             .args([
                 "--session",
@@ -250,7 +364,7 @@ impl Keyring {
                 "--dest=org.freedesktop.secrets",
                 "/org/freedesktop/secrets",
                 "org.freedesktop.Secret.Service.Lock",
-                "array:objpath:/org/freedesktop/secrets/collection/login",
+                &format!("array:objpath:/org/freedesktop/secrets/{collection}"),
             ])
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
             .output()
@@ -265,6 +379,10 @@ impl Keyring {
 
 impl Drop for Keyring {
     fn drop(&mut self) {
+        if let Some(child) = &mut self.service {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = self.bus.kill();
         let _ = self.bus.wait();
     }
@@ -289,6 +407,59 @@ fn declared(mode: &str, name: &str, attributes: &serde_json::Value) -> Fixture {
         &json!({}),
     );
     fixture
+}
+
+#[test]
+fn a_scheduled_retry_publishes_without_rotating_again_after_a_timeout() {
+    if !present("scheduled rotation") || !harness::envelope_or_skip() {
+        return;
+    }
+    let mut fixture = declared(
+        "safix-to-secret-service",
+        "api-token",
+        &json!({"account": "alice"}),
+    );
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "api-token",
+        ALICE_FILE,
+        &[],
+        &json!({
+            "script": "openssl rand -hex 8 > \"$out/api-token\"",
+            "network": false, "runtimeInputs": ["openssl"],
+            "prompts": {}, "dependencies": [], "files": {},
+            "share": false, "validation": null, "description": null,
+        }),
+    );
+    fixture.declare_rotation("hourly", 3600);
+    fixture.govern("alice", "api-token", "hourly", 3600);
+    fixture.stamp("alice", "api-token", 1);
+    let spool = fixture.secret_service_spool();
+    std::fs::create_dir_all(&spool).unwrap();
+    std::fs::write(spool.join("no-service"), []).unwrap();
+    let tick = |env: &[(String, String)]| {
+        fixture.run_sync(
+            &["rotate", "--due", "--deploy", "--yes"],
+            NOTHING_TO_FEED,
+            &borrowed(env),
+        )
+    };
+    let before = fixture.head();
+    tick(&fixture.secret_service_env())
+        .expect_refusal("a timeout must fail the scheduled run")
+        .says("no Secret Service answered within");
+    let rotated = fixture.head();
+    assert_ne!(before, rotated, "the failed publication undid the rotation");
+    let token = fixture
+        .run(&["get", "alice", "api-token"])
+        .expect_success("read the rotated token");
+    let keyring = Keyring::start(&fixture, true);
+    tick(&keyring.env()).expect_success("retry with the real keyring available");
+    assert_eq!(fixture.head(), rotated, "the retry minted a second value");
+    assert!(
+        keyring.lookup(&["account", "alice"]) == token.stdout,
+        "the retry did not publish the committed token"
+    );
 }
 
 /// A push stores the value through standard input, a newline included, and a
@@ -388,6 +559,45 @@ fn a_two_way_memory_is_a_companion_item() {
         .says("unchanged");
 }
 
+#[test]
+fn a_locked_default_does_not_hide_an_unlocked_session_item() {
+    if !cases::enabled() {
+        return;
+    }
+    let fixture = declared(
+        "secret-service-to-safix",
+        "token",
+        &json!({"account": "alice"}),
+    );
+    let keyring = Keyring::start(&fixture, true);
+    keyring.store("login", &["account", "bob"], b"held-before");
+    let stored = keyring.tool(
+        &[
+            "store",
+            "--collection=/org/freedesktop/secrets/collection/session",
+            "--label=test",
+            "account",
+            "alice",
+        ],
+        Some(b"matrix-canary-session"),
+    );
+    assert!(
+        stored.status.success(),
+        "could not seed the session collection"
+    );
+    keyring.lock("collection/login");
+    fixture
+        .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
+        .expect_success("reading a different, unlocked collection")
+        .says("pulled");
+    assert!(
+        fixture
+            .exact_value(harness::ALICE_FILE, "token")
+            .eq("matrix-canary-session")
+    );
+    cases::result("secret-service", "gnome/unlocked-session", "pass");
+}
+
 /// A locked keyring is refused naming the unlock command, before any write.
 #[test]
 fn a_locked_keyring_is_refused() {
@@ -401,7 +611,7 @@ fn a_locked_keyring_is_refused() {
     );
     let keyring = Keyring::start(&fixture, true);
     keyring.store("grafana", &["service", "grafana"], b"held-before");
-    keyring.lock();
+    keyring.lock("collection/login");
     let extra = keyring.env();
     let extra = borrowed(&extra);
     fixture
@@ -418,6 +628,7 @@ fn a_locked_keyring_is_refused() {
         1,
         "a locked run added an item"
     );
+    cases::result("secret-service", "gnome/locked", "pass");
 }
 
 /// Attributes naming several items refuse; a write over a wider item refuses.
@@ -481,4 +692,174 @@ fn a_bus_with_no_secret_service_is_refused() {
         .expect_refusal("a run on a bus with no Secret Service")
         .says("reached no Secret Service")
         .says("org.freedesktop.secrets was not provided by any .service files");
+}
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    provider_contract(false);
+}
+
+#[test]
+fn keepassxc_service_contract() {
+    if cases::enabled() {
+        provider_contract(true);
+    }
+}
+
+fn answer_late_prompt(keyring: &Keyring) {
+    let pid = keyring.service.as_ref().unwrap().id().to_string();
+    let windows = harness::confined("xdotool")
+        .args(["search", "--onlyvisible", "--pid", &pid])
+        .output()
+        .unwrap();
+    let visible = String::from_utf8(windows.stdout).unwrap();
+    let prompt = visible.lines().last().expect("no unlock window");
+    let typed = cases::pipe(
+        harness::confined("xdotool").args(["windowfocus", prompt, "type", "--file", "-"]),
+        KEYRING_PASSWORD.as_bytes(),
+    );
+    assert!(typed.status.success(), "could not answer the unlock window");
+    assert!(
+        harness::confined("xdotool")
+            .args(["key", "Return"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    keyring.wait_unlocked();
+    let items = keyring.tool(&["search", "--all", "account", "alice"], None);
+    assert!(items.status.success() && items.stdout.is_empty());
+    cases::result("secret-service", "keepassxc/late-unlock", "pass");
+}
+
+#[test]
+fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
+    if !cases::enabled() {
+        return;
+    }
+    let fixture = declared(
+        "safix-to-secret-service",
+        "token",
+        &json!({"account": "alice"}),
+    );
+    fixture
+        .run_with(&["set", "alice", "token"], "matrix-canary-before")
+        .expect_success("seed before asking the locked provider");
+    let mut keyring = Keyring::start(&fixture, false);
+    keyring.keepassxc();
+    let child = keyring.service.as_ref().unwrap();
+    let pid = rustix::process::Pid::from_child(child);
+    let refuse = |case: &str| {
+        eprintln!("checking {case}");
+        let start = std::time::Instant::now();
+        let run = fixture
+            .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
+            .expect_refusal("unanswered keyring");
+        let said = run.combined();
+        run.silent_about("matrix-canary-before");
+        if case == "keepassxc/locked" {
+            run.says("cannot release a value to this run");
+        }
+        assert!(
+            said.contains("keyring")
+                && (said.contains("locked") || said.contains("within 5 seconds")),
+            "{said}"
+        );
+        assert!(start.elapsed().as_secs() < 12);
+        cases::result("secret-service", case, "pass");
+    };
+    rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
+    refuse("keepassxc/silent");
+    rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
+    let locked = harness::confined("seed-large-item")
+        .arg("lock")
+        .env("DBUS_SESSION_BUS_ADDRESS", keyring.address())
+        .status()
+        .unwrap();
+    assert!(locked.success(), "libsecret could not lock the database");
+    refuse("keepassxc/locked");
+    if std::env::var_os("SAFIX_TEST_PRIVATE_DISPLAY").is_some() {
+        answer_late_prompt(&keyring);
+    }
+}
+
+#[test]
+fn an_oversize_write_preserves_the_previous_item() {
+    if !cases::enabled() {
+        return;
+    }
+    let attributes = ["account", "alice"];
+    let fixture = declared(
+        "safix-to-secret-service",
+        "token",
+        &json!({"account":"alice"}),
+    );
+    let keyring = Keyring::start(&fixture, true);
+    keyring.store("test", &attributes, b"before");
+    fixture
+        .run_with(&["set", "alice", "token"], &"x".repeat(8193))
+        .expect_success("set long value");
+    let reply = fixture.run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()));
+    let item = keyring.lookup(&attributes);
+    eprintln!(
+        "8193-byte sync: status {:?}, stored length {}, prefix only: {}",
+        reply.code,
+        item.len(),
+        item == vec![b'x'; 8192]
+    );
+    reply.expect_refusal("oversize item").says("8192");
+    assert!(item.as_slice().eq(b"before"));
+}
+
+fn provider_contract(keepassxc: bool) {
+    cases::modes("secret-service", |mode| {
+        let f = declared(mode, "token", &json!({"account": "alice"}));
+        let mut keyring = Keyring::start(&f, !keepassxc);
+        if keepassxc {
+            keyring.keepassxc();
+        }
+        let mut env = keyring.env();
+        let provider = if keepassxc { "keepassxc" } else { "gnome" };
+        if mode == "safix-to-secret-service" && !cases::packaged() {
+            keyring.size_boundary();
+            cases::result(
+                "secret-service",
+                &format!("{provider}/size-boundary"),
+                "pass",
+            );
+        }
+        env.push(("SAFIX_TEST_PROVIDER".into(), provider.into()));
+        cases::Cases {
+            fixture: &f,
+            target: "secret-service",
+            env: &env,
+            feed: "",
+            other: &|text| keyring.store("test", &["account", "alice"], text.as_bytes()),
+        }
+        .at_address(
+            mode,
+            |moved| {
+                let new_account = if moved { "bob" } else { "carol" };
+                keyring.store("test", &["account", new_account], b"other");
+                assert!(
+                    keyring
+                        .tool(&["clear", "account", "alice"], None)
+                        .status
+                        .success()
+                );
+            },
+            Some(&|| {
+                for host in ["a", "b"] {
+                    keyring.store("test", &["account", "alice", "host", host], b"other");
+                }
+                assert_eq!(keyring.count(&["account", "alice"]), 2);
+            }),
+        );
+    });
 }

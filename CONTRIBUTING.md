@@ -13,8 +13,8 @@ Every key that a test actually decrypts with is minted inside that test's own sc
 A real recipient has been carried into this repository twice and removed twice — see `adecf4d` and `e4a8ad1`.
 Both arrived as an example beside a working change, which is the shape to watch for.
 
-Nothing in this repository deploys, switches or activates anything.
-Every check builds or evaluates.
+Local checks build or evaluate without activating a system.
+The guarded host tests in `.github/host-ci` also deploy, switch generations and activate profiles on disposable GitHub runners and their guests.
 
 ## Getting a shell
 

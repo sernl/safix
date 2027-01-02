@@ -260,6 +260,19 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::RotationPending { user, name } | Finding::Exposed { user, name, .. } => {
             json!({ "user": user, "name": name })
         }
+        Finding::RotationUpcoming {
+            user,
+            name,
+            remaining_seconds,
+            expires,
+        } => json!({
+            "user": user, "name": name, "remainingSeconds": remaining_seconds, "expires": expires,
+        }),
+        Finding::Expired {
+            user,
+            name,
+            expires,
+        } => json!({ "user": user, "name": name, "expires": expires }),
         Finding::RotationDue {
             user,
             name,
@@ -500,6 +513,17 @@ mod tests {
                 generator: text("db-hash"),
                 dependency: text("db-password"),
                 record: text("state/safix/definitions/alice/db-password.stamps"),
+            },
+            Finding::RotationUpcoming {
+                user: text("alice"),
+                name: text("api-token"),
+                remaining_seconds: 60,
+                expires: None,
+            },
+            Finding::Expired {
+                user: text("alice"),
+                name: text("api-token"),
+                expires: text("2001-01-01"),
             },
             Finding::RotationDue {
                 user: text("alice"),

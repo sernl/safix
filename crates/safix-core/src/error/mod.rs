@@ -1151,6 +1151,19 @@ pub enum Error {
     #[error("{HOST_WITHOUT_HOOK}")]
     HostWithoutHook,
 
+    /// The scheduled job cannot safely invoke the requested notifier.
+    #[error(
+        "notify needs a JSON array of strings with an absolute program path first and no NUL bytes"
+    )]
+    InvalidNotification,
+
+    /// The configured machine update could not safely proceed.
+    #[error("cannot fetch machine update: {reason}")]
+    MachineUpdate {
+        /// Public diagnosis without a source URL, response body or credential.
+        reason: &'static str,
+    },
+
     /// A generated file does not parse, so nothing is staged.
     #[error("generated {path} does not parse; nothing was staged")]
     Unparsable {
@@ -3060,6 +3073,20 @@ pub enum Error {
         mapping: String,
         /// The mappings of the same entry that could not be read.
         unjudged: Vec<String>,
+    },
+
+    /// A preview cannot assume the result of a proposed clan import.
+    #[error("{}", prose::sync_preview_depends_on_clan(mapping))]
+    SyncPreviewDependsOnClan {
+        /// The store mapping that reads the pending import.
+        mapping: String,
+    },
+
+    /// A store would pull, conflicts, or failed to confirm a rotated copy.
+    #[error("{}", prose::sync_copy_unconfirmed(mapping))]
+    SyncCopyUnconfirmed {
+        /// The affected mapping.
+        mapping: String,
     },
 
     /// A mapping was not written because safix's own write path refused the

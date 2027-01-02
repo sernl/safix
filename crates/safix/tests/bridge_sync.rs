@@ -59,6 +59,56 @@ fn with_two_way_mapping() -> Fixture {
 const COMPANION_KEY: &str = "api-token-safix-bridge-sync-state";
 
 #[test]
+fn preview_does_not_publish_or_assume_a_planned_clan_import() {
+    let mut fixture = with_two_way_mapping();
+    fixture.seed_pass_mapping(
+        "copy",
+        "safix-to-pass",
+        ("alice", "api-token"),
+        "api",
+        serde_json::json!({}),
+    );
+    fixture.pass_store_exists();
+    fixture.clan_seed(MACHINE, VAR, "CANARY-pending");
+    let head = fixture.head();
+    let index = fixture.git(&["write-tree"]);
+    let status = fixture.git(&["status", "--porcelain"]);
+    let mut stores = fixture.store_env();
+    stores.extend(fixture.pass_env());
+    let run = converge(
+        &fixture,
+        &["sync", "--dry-run", "--json"],
+        &harness::borrowed(&stores),
+    )
+    .expect_refusal("the pass mapping depends on a proposed import");
+    run.says("updated_toward_safix");
+    run.says("safix::sync_preview_depends_on_clan");
+    run.silent_about("CANARY-pending");
+    assert_eq!(fixture.clan_writes(), 0);
+    assert!(fixture.pass_holds("api").is_none());
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["write-tree"]), index);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), status);
+}
+
+#[test]
+fn preview_neither_sets_the_clan_var_nor_records_an_agreement() {
+    let fixture = with_two_way_mapping();
+    fixture
+        .set("alice", "api-token", "CANARY-outgoing")
+        .expect_success("seed");
+    let head = fixture.head();
+    let status = fixture.git(&["status", "--porcelain"]);
+    converge(&fixture, &["sync", "clan", "--dry-run", "--json"], &[])
+        .expect_success("preview a two-way push")
+        .says("updated_toward_clan");
+    assert_eq!(fixture.clan_writes(), 0);
+    assert!(fixture.clan_holds(MACHINE, VAR).is_none());
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), status);
+}
+
+#[test]
 fn a_newer_companion_prevents_a_bootstrap_write() {
     let fixture = with_two_way_mapping();
     fixture

@@ -150,6 +150,7 @@ struct Leg {
     existing: Existing,
     /// The store's value.
     theirs: Option<Secret>,
+    held: ResolvedFields,
     /// The declared fields the store's side did not match.
     drifted: Vec<&'static str>,
     /// Whether both sides were read, which a group needs before it may decide
@@ -164,6 +165,7 @@ impl Leg {
             resolved: None,
             existing: Existing::Absent,
             theirs: None,
+            held: ResolvedFields::default(),
             drifted: Vec::new(),
             seen: false,
             decision: Decision::Settled(outcome),
@@ -199,16 +201,25 @@ fn take_back(
     }
 }
 
-/// Converge every link, and return what happened to each, in link order.
-///
-/// `endpoints` are the opened stores; each link names one by index.
-#[must_use]
-pub fn converge(
+fn preview(endpoint: &dyn Endpoint, link: &Link<'_>, leg: Leg) -> Outcome {
+    match leg.decision {
+        Decision::Settled(outcome) => outcome,
+        Decision::Push { value, drifted, .. } => {
+            let record = Record {
+                value: Some(value),
+                fields: leg.resolved.unwrap_or_default(),
+            };
+            pushed(endpoint.check_write(&link.address, &record), drifted)
+        }
+        Decision::Pull { .. } | Decision::Recorded => Outcome::Pulled,
+    }
+}
+
+fn decisions(
     workspace: &Workspace,
-    progress: &dyn Progress,
-    endpoints: &mut [&mut dyn Endpoint],
+    endpoints: &[&mut dyn Endpoint],
     links: &[Link<'_>],
-) -> Vec<Outcome> {
+) -> Vec<Leg> {
     let mut legs: Vec<Leg> = links
         .iter()
         .map(|link| match endpoints.get(link.endpoint) {
@@ -221,6 +232,80 @@ pub fn converge(
         if group.len() > 1 {
             reconcile(&mut legs, links, group);
         }
+    }
+    legs
+}
+
+pub(crate) fn outbound(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+    verify_only: bool,
+) -> Result<()> {
+    let mut legs = decisions(workspace, endpoints, links);
+    for (link, leg) in links.iter().zip(&mut legs) {
+        match &leg.decision {
+            Decision::Settled(Outcome::Unchanged) if leg.theirs.is_some() => (),
+            Decision::Push { .. } if !verify_only => (),
+            _ => {
+                let decision = std::mem::replace(&mut leg.decision, Decision::Recorded);
+                return Err(match decision {
+                    Decision::Settled(Outcome::Refused(error) | Outcome::NotJudged(error)) => error,
+                    _ => Error::SyncCopyUnconfirmed {
+                        mapping: link.id.to_owned(),
+                    },
+                });
+            }
+        }
+    }
+    if verify_only {
+        return Ok(());
+    }
+    let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
+    write_stores(
+        progress,
+        endpoints,
+        links,
+        &mut legs,
+        &BTreeMap::new(),
+        &mut outcomes,
+    );
+    for (link, outcome) in links.iter().zip(outcomes) {
+        match outcome {
+            Some(Outcome::Updated | Outcome::Unchanged | Outcome::FieldsUpdated(_)) => (),
+            Some(Outcome::Refused(error) | Outcome::NotJudged(error)) => return Err(error),
+            _ => {
+                return Err(Error::SyncCopyUnconfirmed {
+                    mapping: link.id.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Converge every link, and return what happened to each, in link order.
+///
+/// `endpoints` are the opened stores; each link names one by index.
+#[must_use]
+pub fn converge(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+    dry_run: bool,
+) -> Vec<Outcome> {
+    let mut legs = decisions(workspace, endpoints, links);
+    if dry_run {
+        return links
+            .iter()
+            .zip(legs)
+            .map(|(link, leg)| match endpoints.get(link.endpoint) {
+                Some(endpoint) => preview(&**endpoint, link, leg),
+                None => Outcome::NotJudged(Error::NoValueRead),
+            })
+            .collect();
     }
 
     let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
@@ -313,6 +398,15 @@ fn write_stores(
                 ) => match prepare(progress, link, leg, value, remember, drifted) {
                     Err(reason) => Outcome::Refused(reason),
                     Ok(prepared) => {
+                        if let Err(reason) = endpoint.recheck(
+                            &link.address,
+                            prepared.existing,
+                            leg.theirs.as_ref(),
+                            &leg.held,
+                        ) {
+                            *slot = Some(Outcome::Refused(reason));
+                            continue;
+                        }
                         if let Some(shared) = endpoint.together(&link.address) {
                             together.entry(shared).or_default().push((at, prepared));
                             continue;
@@ -521,10 +615,16 @@ fn read_leg(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) -> 
         memory,
         &drifted,
     );
+    if matches!(decision, Decision::Pull { remember: true })
+        && let Err(reason) = endpoint.check_remember(&link.address)
+    {
+        return Leg::settled(Outcome::Refused(reason));
+    }
     Leg {
         resolved: Some(resolved),
         existing,
         theirs,
+        held,
         drifted,
         seen: true,
         decision,

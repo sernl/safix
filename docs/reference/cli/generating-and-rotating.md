@@ -81,10 +81,10 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 ## rotate
 
 ```text
-safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
-safix rotate --retire [<user>] <name>
+safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
+safix rotate --retire [--offline] [--yes] [--json] [<user>] <name>
 safix rotate --abandon [<user>] <name>
-safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 safix rotate --exposed [--yes] [--allow-disk-staging]
 safix rotate --accept-exposure [<user>] <name> --reason <text>
@@ -97,7 +97,13 @@ The candidate is committed under encryption before changing the service and prom
 With one password, clients cannot reconnect until deployment.
 `--due` reports a single password for manual rotation unless `service.unattended` is true.
 With two, deploy and check every client before `--retire` invalidates the previous credential.
-The timer can complete that decision but cannot make it.
+Manual retirement lists machines with the current ciphertext and completed actions, machines still using an older installation or awaiting a restart, and consumers it could not check.
+It reads status over SSH in parallel for up to five seconds in total, after validating deployment policy.
+Use `--offline` to skip these connections.
+Check personal installations, outgoing copies and retained boot choices yourself.
+On a terminal the question defaults to no; `--yes` skips it.
+Non-interactive calls still continue without a question, even when no machine answers.
+A timer without `--deploy` can finish a manual retirement decision but cannot authorize one.
 `--abandon` removes a pending candidate only when verification confirms that just the old credential works.
 
 `--exposed` runs generators for values that lost a reader, regardless of deadline, and lists the commands for manual replacements and unfinished service changes.
@@ -116,6 +122,22 @@ Nothing due is reported and exits 0.
 `--due --dry-run` lists the entries past their deadline, the generators a rotation would run for each person in the order it would run them, and the typed entries with the `safix set` each needs.
 It mints, stages and commits nothing, and needs no identity.
 
+With `--json`, the optional `upcoming` array reports `user`, `name`, `remainingSeconds` and `expires` (null for a policy warning).
+An issuer date and a policy deadline produce separate reports.
+Expiry asks for manual renewal and never triggers generation by itself.
+
+[Finish deployment](../../guides/rotating-secrets.md#finish-deployment) with `--deploy`.
+On a named request, `--json` reports `rotate-deploy/1` with `result.action` (`rotate`, `resume` or `deliver`), the last write time `writtenAt`, an optional `next` command and `waitingUntil` for a pending retirement.
+`waitingForRebuild` lists managed machines that need a rebuild before confirmation.
+`--due --deploy` also reconciles previously written, policy-governed values so a retry finishes interrupted delivery.
+
+`--notify '["/home/alice/bin/report-rotation","daily"]'` invokes the executable directly with one JSON document on standard input.
+It inherits only `PATH`, `HOME`, `USER`, `LANG` and `XDG_RUNTIME_DIR`, when set.
+Safix discards its output and stops waiting after 30 seconds.
+The version is `1`, the `state` is `failed` or `manual`, `next` suggests a command and `entries` lists known names, users, states and any individual next commands.
+The program receives no values.
+An unsuccessful notification is reported but does not change the rotation's exit status.
+
 Rotating mints a new value; it does not revoke the old one from anyone who read it, and the old value stays in git history encrypted to its old audience.
 See the revocation rule in [Custody](../../concepts/custody.md).
 
@@ -126,12 +148,16 @@ See the revocation rule in [Custody](../../concepts/custody.md).
 --exposed             replace generated values a former reader could know
 --accept-exposure     close one exposure without replacing the value
 --reason <text>       explain why this exposure can be accepted
+--deploy              check outgoing copies, deploy and confirm installation
+--push                with --deploy, push to the configured upstream without force
+--notify JSON         with --due, run an argument vector on failure or manual work
 --retire              authorize retiring the previous credential for one entry
+--offline             with --retire, skip SSH observations
 --abandon             discard an unaccepted candidate for one entry
---yes                 answer the cascade confirmation in advance
+--yes                 answer the cascade or retirement confirmation in advance
 --allow-disk-staging  accept a disk-backed staging filesystem
 --dry-run             with --due, list what would run and change nothing
---json                with --dry-run, print the listing as one rotate-due/1 document
+--json                print a due preview, named deployment or manual retirement as JSON
 ```
 
 ### What it writes
@@ -149,7 +175,9 @@ What `generate` writes, for each generator the rotation runs.
 | Code | When |
 | --- | --- |
 | `safix::no_generator` | The named entry has no generator, so `safix set` replaces it; or another person granted it, and the message names their command |
-| `safix::usage` | `--dry-run` was given with a named entry, `--yes` or `--allow-disk-staging`, or `--json` without `--dry-run` |
+| `safix::usage` | Incompatible options, such as `--push` without `--deploy`, or `--json` without a due preview or named deployment |
+| `safix::invalid_notification` | The command is not an array of strings starting with an absolute path |
+| `safix::service_rotation` | Delivery or retirement could not be confirmed; correct the reported problem and retry |
 
 The refusals of `generate` apply.
 

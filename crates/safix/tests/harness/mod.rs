@@ -843,7 +843,7 @@ impl Fixture {
         // runs a suite with every person holding a hybrid identity.
         let key_file = work.join("age-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&key_file),
+            keygen(kind).arg("-o").arg(&key_file),
             "minting alice's identity",
         );
         let alice = capture(confined("age-keygen").arg("-y").arg(&key_file));
@@ -853,7 +853,7 @@ impl Fixture {
         // claim a file encrypted to the writer alone would fail.
         let bob_key = work.join("bob-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&bob_key),
+            keygen(kind).arg("-o").arg(&bob_key),
             "minting bob's identity",
         );
         let bob = capture(confined("age-keygen").arg("-y").arg(&bob_key));
@@ -3417,7 +3417,7 @@ impl Fixture {
                 "the terminal did not echo the typed lines before startup"
             );
         }
-        let mut child = command.spawn().expect("could not spawn the command");
+        let child = command.spawn().expect("could not spawn the command");
         drop(command);
         if let Session::Dialogue(answers) = session {
             let mut from = 0;
@@ -3446,18 +3446,16 @@ impl Fixture {
         // a failure. The read ends when the child does — `command` is dropped
         // first so the only descriptions of the slave left are the child's.
 
-        let mut stdout = Vec::new();
-        if let Some(mut pipe) = child.stdout.take() {
-            let _ = pipe.read_to_end(&mut stdout);
-        }
-        let status = child.wait().expect("the command did not finish");
+        let output = child
+            .wait_with_output()
+            .expect("the command did not finish");
         drop(terminal);
         reader.join().expect("the terminal reader failed");
         let seen = drawn.take();
 
         Run {
-            code: status.code(),
-            stdout,
+            code: output.status.code(),
+            stdout: output.stdout,
             stderr: String::from_utf8_lossy(&seen).into_owned(),
         }
     }
@@ -4516,6 +4514,18 @@ impl Fixture {
         self.git(&["commit", "-q", "-m", "fixture: two declared people"]);
     }
 
+    pub fn relocate(path: &std::path::Path, moved: bool) {
+        let dest = if moved {
+            let dir = path.parent().unwrap().join("elsewhere");
+            std::fs::create_dir(&dir).unwrap();
+            dir.join(path.file_name().unwrap())
+        } else {
+            path.with_file_name("renamed")
+                .with_extension(path.extension().unwrap())
+        };
+        std::fs::rename(path, dest).unwrap();
+    }
+
     /// A scratch directory of this fixture's own, made rather than named.
     pub fn scratch_dir(&self, name: &str) -> PathBuf {
         let path = self.work.join(name);
@@ -4538,7 +4548,7 @@ impl Fixture {
     fn recipient_minted_with(&self, kind: &str) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            confined("age-keygen").arg(kind).arg("-o").arg(&path),
+            keygen(kind).arg("-o").arg(&path),
             "minting a stranger's identity",
         );
         let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
@@ -4557,10 +4567,7 @@ impl Fixture {
             .scratch_dir("kept-identities")
             .join(format!("{name}-key.txt"));
         run_to_success(
-            confined("age-keygen")
-                .arg(identity_kind())
-                .arg("-o")
-                .arg(&path),
+            keygen(identity_kind()).arg("-o").arg(&path),
             "minting a kept identity",
         );
         let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
@@ -5093,13 +5100,18 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
         .iter()
         .find(|(variable, _)| *variable == "SAFIX_KEEPASSXC_CLI")
         .map(|(_, value)| *value);
-    assert_eq!(
-        named,
-        Some(card_stub()),
-        "a sync run was not pointed at the store stub through SAFIX_KEEPASSXC_CLI; it \
-         would have reached the real keepassxc-cli, and the database on this machine is \
-         not a fixture. Build the environment with Fixture::store_env."
-    );
+    if std::env::var_os("SAFIX_TEST_STORE_MATRIX").is_some()
+        && extra.contains(&("SAFIX_SHIM_TARGET", "keepassxc-cli"))
+    {
+        assert!(named == Some(shim()) || named == Some("/missing/client"));
+        assert!(fixture.kdbx().is_file());
+    } else {
+        assert_eq!(
+            named,
+            Some(card_stub()),
+            "expected the fixture database stub"
+        );
+    }
 
     let declared = std::fs::read_to_string(fixture.work.join("keepassxc.json")).unwrap_or_default();
     let scratch = fixture.work.to_string_lossy().into_owned();
@@ -5503,9 +5515,19 @@ pub fn mint_classic_identity(path: &Path) {
 
 fn mint_identity_of(kind: &str, path: &Path) {
     run_to_success(
-        confined("age-keygen").arg(kind).arg("-o").arg(path),
+        keygen(kind).arg("-o").arg(path),
         "minting a stand-in identity",
     );
+}
+
+fn keygen(kind: &str) -> Command {
+    let mut command = confined("age-keygen");
+    if std::env::var_os("SAFIX_TEST_CLASSIC_ONLY").is_some() {
+        assert_eq!(kind, CLASSIC);
+    } else {
+        command.arg(kind);
+    }
+    command
 }
 
 /// The `age-keygen` flag that mints a classic X25519 identity.

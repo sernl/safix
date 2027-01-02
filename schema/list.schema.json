@@ -53,6 +53,8 @@
             "additionalProperties": false,
             "required": ["policy", "state", "seconds"],
             "properties": {
+              "expires": { "type": "string", "format": "date" },
+              "warning": { "type": "boolean" },
               "policy": { "type": ["string", "null"] },
               "state": { "enum": ["none", "remaining", "due"] },
               "seconds": { "type": ["integer", "null"], "minimum": 0, "description": "Seconds left when remaining, seconds past when due, null when none." }

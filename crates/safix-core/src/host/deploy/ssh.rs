@@ -18,10 +18,11 @@ type Foreground<'a> = Option<(&'a str, &'a dyn Progress)>;
 pub(super) fn send(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> Outcome {
-    let (exit, sent, bytes) = match transfer(address, user, files, foreground) {
+    let (exit, sent, bytes) = match transfer(address, user, rollback, files, foreground) {
         Ok(result) => result,
         Err(error) => {
             return Outcome {
@@ -44,9 +45,112 @@ pub(super) fn send(
     }
 }
 
+pub(in crate::host) fn query(
+    address: &str,
+    user: bool,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, crate::host::ObservationError> {
+    use crate::host::ObservationError::{Unknown, Unreachable};
+    let remote = if user {
+        "safix host status --user --json"
+    } else if address.starts_with("root@") {
+        "safix host status --json"
+    } else {
+        "sudo -n safix host status --json"
+    };
+    if std::time::Instant::now() >= deadline {
+        return Err(Unreachable);
+    }
+    let mut child = connection(address, remote, true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Unreachable)?;
+    match read_status(&mut child, deadline) {
+        Ok((status, bytes)) => match status.code() {
+            Some(0) => Ok(bytes),
+            Some(255) | None => Err(Unreachable),
+            _ => Err(Unknown),
+        },
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
+    }
+}
+
+fn read_status(
+    child: &mut std::process::Child,
+    deadline: std::time::Instant,
+) -> Result<(ExitStatus, Vec<u8>), crate::host::ObservationError> {
+    use crate::host::ObservationError::{Unknown, Unreachable};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::time::{Duration, Instant};
+
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(Unreachable)
+    };
+    let mut stdout = child.stdout.take().ok_or(Unknown)?;
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let timeout = Timespec::try_from(remaining()?).map_err(|_| Unknown)?;
+        match poll(&mut [PollFd::new(&stdout, PollFlags::IN)], Some(&timeout)) {
+            Ok(0) => return Err(Unreachable),
+            Ok(_) => (),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return Err(Unknown),
+        }
+        let n = stdout.read(&mut buffer).map_err(|_| Unknown)?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len().saturating_add(n) > 4 * 1024 * 1024 {
+            return Err(Unknown);
+        }
+        bytes.extend_from_slice(buffer.get(..n).ok_or(Unknown)?);
+    }
+    loop {
+        if let Some(status) = child.try_wait().map_err(|_| Unreachable)? {
+            return Ok((status, bytes));
+        }
+        thread::sleep(remaining()?.min(Duration::from_millis(10)));
+    }
+}
+
+fn connection(address: &str, remote: &str, batch: bool) -> Command {
+    let mut ssh = Command::new("ssh");
+    if batch {
+        ssh.args(["-o", "BatchMode=yes"]).process_group(0);
+    }
+    ssh.args([
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "ControlMaster=no",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        "--",
+        address,
+        remote,
+    ])
+    .env("LC_ALL", "C");
+    ssh
+}
+
 fn transfer(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> io::Result<(ExitStatus, bool, Vec<u8>)> {
@@ -57,29 +161,14 @@ fn transfer(
     } else {
         "sudo -n safix host receive"
     };
+    let remote = if rollback {
+        format!("{remote} --rollback-on-failure")
+    } else {
+        remote.to_owned()
+    };
     let (mut reader, writer) = io::pipe()?;
-    let mut ssh = Command::new("ssh");
-    if foreground.is_none() {
-        ssh.args(["-o", "BatchMode=yes"]).process_group(0);
-    }
+    let mut ssh = connection(address, &remote, foreground.is_none());
     let mut child = ssh
-        .args([
-            "-T",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ConnectTimeout=15",
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=4",
-            "--",
-            address,
-            remote,
-        ])
-        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(writer.try_clone()?)
         .stderr(writer)

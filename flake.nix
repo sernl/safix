@@ -205,6 +205,7 @@
         ./modules/flake/checks/retirement.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
+        ./modules/flake/checks/store-host.nix
         ./modules/flake/checks/store-target-modes.nix
         ./modules/flake/checks/store-targets.nix
         ./modules/flake/checks/system-manager.nix
