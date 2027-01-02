@@ -235,6 +235,9 @@ fn item_create(rest: &[&str]) -> ! {
 
 /// One item, edited from the payload on standard input.
 fn item_edit(rest: &[&str], title: &str) -> ! {
+    if rest.contains(&"-") {
+        refuse("edit reads JSON directly; '-' is not an assignment");
+    }
     let vault = vault_of(rest);
     write_item(&vault, title, "item-edit")
 }

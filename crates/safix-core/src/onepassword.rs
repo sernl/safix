@@ -13,12 +13,9 @@
 //! # These facts are documented rather than measured, which is the difference
 //! from [`crate::store`]
 //!
-//! `crate::store`'s header records `keepassxc-cli` 2.7.12 behaviour read off
-//! scratch databases. Nothing here was measured, and nothing here can be: no
-//! check of this repository may run the real program (see below). Every claim
-//! below comes from 1Password's published command-line reference, and the
-//! stand-in the suite drives emits the documented shape rather than a shape
-//! chosen for convenience:
+//! The hermetic suite imitates the published JSON shapes. The protected
+//! service job exercises the pinned client without adding an unfree package
+//! or a network requirement to the flake.
 //!
 //! - an item prints as `{ id, title, category, tags: [..], urls: [{ label,
 //!   primary, href }], fields: [{ id, type, purpose, label, value }] }`, with
@@ -26,35 +23,14 @@
 //! - `--reveal` is what makes a concealed field's value appear in that JSON
 //!   instead of a placeholder.
 //! - `--format json` is the machine-readable form of every read.
-//! - `op item create -` and `op item edit -` take the whole item as one JSON
+//! - `op item create -` and `op item edit TITLE` take the whole item as one JSON
 //!   object on standard input, which is the only write form safix uses.
 //! - the item's `urls[]` entry is the autofill website; the `url` *field type*
 //!   is explicitly not used for autofill, so a declared url goes to `urls[]`
 //!   and a declared url written anywhere else would be a field safix wrote and
 //!   nobody sees.
-//! - an item edited from a JSON *template* loses the passkeys on it. [`Endpoint::write`]
-//!   against [`Existing::Present`] therefore starts from the item's own current
-//!   JSON, including every member this version does not understand
-//!   ([`Item::rest`]), and replaces only the value, the declared fields and the
-//!   recorded agreement. safix cannot reach that outcome, because it never sends
-//!   a template — which is why no refusal about passkey-bearing items exists and
-//!   an ordinary login item carrying one stays mappable.
-//!
-//! A contributor holding a licensed `op` should re-measure exactly those six
-//! facts, in that order, and the wording this module classifies a refusal by:
-//! [`NOT_A_VAULT`] and [`NOT_AN_ITEM`].
-//!
-//! # No check of this repository drives a real `op`, and that is permanent
-//!
-//! Three grounds, each sufficient alone: `_1password-cli` at this flake's pin is
-//! unfree, so naming it from a check, a package or a development shell makes
-//! evaluation fail for every consumer who has not allowed unfree packages; there
-//! is no self-hostable 1Password server to point a sandboxed node at; and every
-//! authentication path needs the network, which no `nix build` and no hermetic
-//! VM node has. None of the three is a condition that may later be satisfied.
-//! The claim is written here, in `modules/flake/safix/onepassword.nix` and in
-//! `openspec/specs/onepassword-sync/`, rather than inferred from a missing file,
-//! because an unstated absence is a claim nobody decided to stop making.
+//! - the client warns that JSON edits can lose passkeys. Preserving the
+//!   members returned by `op` does not guarantee that it returned everything.
 //!
 //! # The refusals this transport does not have
 //!
@@ -216,12 +192,6 @@ pub struct OnePassword<'a> {
     progress: &'a dyn Progress,
     /// The item JSON last read per address, which is what the edit leg starts
     /// from.
-    ///
-    /// Interior mutability because [`Endpoint::read`] takes `&self` and this is
-    /// its by-product rather than its answer: the alternative is a second `item
-    /// get` inside the write, which is a second answer the two could disagree
-    /// over — and a round trip through an item nobody re-read is the whole of
-    /// how a passkey survives.
     items: RefCell<BTreeMap<String, Item>>,
     /// The mapping id each declared address belongs to.
     ///
@@ -327,13 +297,25 @@ impl<'a> OnePassword<'a> {
             Existing::Present => edit_arguments(self.account.as_deref(), vault, title),
         };
 
-        // Only an edit round-trips, and only through an item this run read: a
-        // create has nothing to preserve, and a base fetched inside the write
-        // would be a second answer to a question the caller already answered.
+        // Retain the original edit base; a newer revision invalidates the decision.
         let base = match existing {
             Existing::Absent => None,
             Existing::Present => self.items.borrow_mut().remove(id),
         };
+        if let Some(original) = &base
+            && original.rest.contains_key("version")
+        {
+            self.read_address(id)?;
+            let latest = self.items.borrow_mut().remove(id);
+            if latest.as_ref().is_none_or(|item| {
+                item.id != original.id || item.rest.get("version") != original.rest.get("version")
+            }) {
+                return Err(Error::OnePasswordCommandFailed {
+                    item: id.to_owned(), arguments: arguments.join(" "),
+                    output: "The item changed after it was read. Run safix audit 1password before retrying.".into(),
+                });
+            }
+        }
         let payload = Payload {
             title,
             base: base.as_ref(),
@@ -346,7 +328,21 @@ impl<'a> OnePassword<'a> {
         // what it says, so it is gone rather than stale.
         self.items.borrow_mut().remove(id);
         if finished.status.success() {
-            return Ok(());
+            let confirmed = self.read_address(id)?;
+            self.items.borrow_mut().remove(id);
+            if confirmed.is_some_and(|held| {
+                held.record.value.is_some_and(|actual| actual.equals(value))
+                    && record.fields.diff(&held.record.fields).is_empty()
+                    && memory.is_none_or(|expected| {
+                        held.memory.is_some_and(|actual| actual.equals(expected))
+                    })
+            }) {
+                return Ok(());
+            }
+            return Err(Error::OnePasswordCommandFailed {
+                item: id.to_owned(), arguments: arguments.join(" "),
+                output: "Read-back did not confirm the write. Run safix audit 1password before retrying.".into(),
+            });
         }
         let complaint = trimmed(&String::from_utf8_lossy(&finished.stderr));
         Err(self
@@ -354,7 +350,7 @@ impl<'a> OnePassword<'a> {
             .unwrap_or_else(|| Error::OnePasswordCommandFailed {
                 item: id.to_owned(),
                 arguments: arguments.join(" "),
-                output: complaint,
+                output: diagnostic(&complaint),
             }))
     }
 
@@ -413,7 +409,7 @@ impl<'a> OnePassword<'a> {
                     .cloned()
                     .unwrap_or_else(|| id.to_owned()),
                 vault: vault.to_owned(),
-                output: complaint.to_owned(),
+                output: "Check vault access with op vault list.".into(),
             });
         }
         if NOT_AN_ITEM.iter().any(|wording| lowered.contains(wording)) {
@@ -422,7 +418,7 @@ impl<'a> OnePassword<'a> {
         Some(Error::OnePasswordCommandFailed {
             item: id.to_owned(),
             arguments: arguments.join(" "),
-            output: complaint.to_owned(),
+            output: diagnostic(complaint),
         })
     }
 
@@ -450,6 +446,7 @@ impl<'a> OnePassword<'a> {
             .transpose()?;
         let mut child = Command::new(&self.program)
             .args(arguments)
+            .env_remove("OP_INCLUDE_ARCHIVE")
             .stdin(if payload.is_some() {
                 Stdio::piped()
             } else {
@@ -512,7 +509,7 @@ impl OnePassword<'_> {
         }
         Err(Error::OnePasswordSignedOut {
             account: self.account.clone(),
-            output: trimmed(&String::from_utf8_lossy(&finished.stderr)),
+            output: diagnostic(&String::from_utf8_lossy(&finished.stderr)),
         })
     }
 }
@@ -755,7 +752,6 @@ pub fn edit_arguments(account: Option<&str>, vault: &str, item: &str) -> Vec<Str
         item.to_owned(),
         String::from("--vault"),
         vault.to_owned(),
-        String::from("-"),
     ]);
     arguments
 }
@@ -1353,11 +1349,27 @@ fn write_field<W: io::Write>(sink: &mut W, carried: &Carried<'_>) -> io::Result<
 /// One item's JSON, parsed, or the program's answer refused for not being the
 /// documented shape.
 fn parse(printed: &[u8], id: &str, arguments: &[String]) -> Result<Item> {
-    serde_json::from_slice(printed).map_err(|cause| Error::OnePasswordCommandFailed {
+    serde_json::from_slice(printed).map_err(|_| Error::OnePasswordCommandFailed {
         item: id.to_owned(),
         arguments: arguments.join(" "),
-        output: format!("its answer did not parse as the documented item shape: {cause}"),
+        output: "Unexpected item JSON. Check op --version and install CLI 2.".into(),
     })
+}
+
+// Client errors can quote rejected input. Never echo them, even on a failed write.
+fn diagnostic(complaint: &str) -> String {
+    let lower = complaint.to_ascii_lowercase();
+    if lower.contains("429") || lower.contains("rate limit") || lower.contains("too many requests")
+    {
+        return "1Password request limit reached. Check op service-account ratelimit and retry after the reported reset.".into();
+    }
+    if lower.contains("unknown flag") || lower.contains("unknown command") {
+        return "Unsupported 1Password CLI. Check op --version and install CLI 2.".into();
+    }
+    if lower.contains("locked") {
+        return "Unlock the 1Password desktop app and retry op whoami.".into();
+    }
+    "Check op whoami, sign in with op signin if needed, and check vault permissions.".into()
 }
 
 /// A complaint without the newline the command's own prints end with.

@@ -417,7 +417,22 @@ impl Bitwarden {
         // The item's identifier is new after a create, and stale after an edit
         // that moved it, so the memo is dropped rather than guessed at.
         self.resolved.borrow_mut().remove(address);
-        Ok(())
+        if let Some(written) = self.resolve(address)? {
+            let held = self.read_item(&written)?;
+            if value_of(&held).is_some_and(|actual| actual.as_bytes() == value.expose())
+                && fields.diff(&held_fields(&held, fields)?).is_empty()
+                && memory.is_none_or(|expected| {
+                    custom_field(&held, STATE_FIELD).as_deref() == Some(expected)
+                })
+            {
+                return Ok(());
+            }
+        }
+        Err(self.failed(
+            address,
+            "Read-back did not confirm the write. Run safix audit bitwarden before retrying."
+                .into(),
+        ))
     }
 
     /// One item, as the client prints it.
@@ -467,9 +482,7 @@ impl Bitwarden {
     /// # Errors
     ///
     /// [`Error::BitwardenUnavailable`] when the client cannot be run, and
-    /// [`Error::BitwardenCommandFailed`] carrying the argument vector as
-    /// printed and the client's own standard error verbatim when it exits
-    /// non-zero.
+    /// [`Error::BitwardenCommandFailed`] with a safe diagnostic when it exits non-zero.
     fn invoke(&self, arguments: &[String], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
         let mut command = Command::new(&self.program);
         command.arg("--nointeraction");
@@ -508,9 +521,7 @@ impl Bitwarden {
             return Err(Error::BitwardenCommandFailed {
                 address: address_in(arguments),
                 arguments: arguments.join(" "),
-                output: String::from_utf8_lossy(&finished.stderr)
-                    .trim_end_matches('\n')
-                    .to_owned(),
+                output: diagnostic(&finished.stderr),
             });
         }
         Ok(finished.stdout)
@@ -550,9 +561,7 @@ impl Bitwarden {
             return Err(Error::BitwardenCommandFailed {
                 address: String::from("<the vault>"),
                 arguments: unlock_arguments().join(" "),
-                output: String::from_utf8_lossy(&finished.stderr)
-                    .trim_end_matches('\n')
-                    .to_owned(),
+                output: diagnostic(&finished.stderr),
             });
         }
         let output = Zeroizing::new(finished.stdout);
@@ -720,6 +729,17 @@ fn line_of(memory: &Secret) -> Result<String> {
     std::str::from_utf8(&bytes)
         .map(str::to_owned)
         .map_err(|_| Error::NoValueRead)
+}
+fn diagnostic(stderr: &[u8]) -> String {
+    let lower = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if lower.contains("unknown option") || lower.contains("unknown command") {
+        return "Unsupported Bitwarden CLI. Check bw --version and update bw.".into();
+    }
+    if lower.contains("locked") || lower.contains("session") {
+        return "The session expired or the vault is locked. Check bw status and run bw unlock."
+            .into();
+    }
+    "Check bw status, bw sync and item permissions.".into()
 }
 
 /// The client [`PROGRAM_OVERRIDE`] names, or `bw`.
