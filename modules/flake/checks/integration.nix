@@ -273,14 +273,29 @@ let
       ''
         export HOME="$PWD"
 
-        set +e
-        output="$(${suite}/bin/${target} ${
-          if filter == "" || byPrefix then filter else "${filter} --exact"
-        } --nocapture --test-threads 1 2>&1)"
-        status=$?
-        set -e
-
-        printf '%s\n' "$output"
+        ${
+          if target == "secret_service_cli" then
+            ''
+              # Do not let a provider prompt hide the current step behind captured output.
+              binary=${suite}/bin/${target}
+              "$binary" --list --format terse | cut -d: -f1 | while read -r test; do
+                echo "starting $test"
+                timeout -k 5s 90s "$binary" "$test" --exact --nocapture --test-threads 1 2>&1 || exit $?
+              done | tee results
+              output=$(<results)
+              status=0
+            ''
+          else
+            ''
+              set +e
+              output="$(${suite}/bin/${target} ${
+                if filter == "" || byPrefix then filter else "${filter} --exact"
+              } --nocapture --test-threads 1 2>&1)"
+              status=$?
+              set -e
+              printf '%s\n' "$output"
+            ''
+        }
         if [ "$status" != 0 ]; then
           echo "the suite refused ${target} ${filter}" >&2
           exit "$status"

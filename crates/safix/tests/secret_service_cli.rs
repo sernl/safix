@@ -86,6 +86,7 @@ struct Keyring {
 
 impl Keyring {
     fn start(fixture: &Fixture, with_keyring: bool) -> Self {
+        eprintln!("starting private bus, GNOME Keyring: {with_keyring}");
         let root = fixture.work.join("keyring");
         let services = root.join("services");
         for directory in ["services", "data", "config", "runtime"] {
@@ -176,6 +177,7 @@ impl Keyring {
 
     // An empty database with a known root UUID. Only metadata crosses the XML file.
     fn keepassxc(&mut self) {
+        eprintln!("importing empty database");
         let xml = self.root.join("empty.xml");
         let db = self.root.join("service.kdbx");
         let config = self.root.join("keepassxc.ini");
@@ -202,6 +204,7 @@ impl Keyring {
              ShowNotification=false\nConfirmAccessItem=false\nConfirmDeleteItem=false\n",
         )
         .unwrap();
+        eprintln!("starting KeePassXC and waiting for its default collection");
         let mut child = harness::confined("keepassxc")
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
             .env("HOME", &self.root)
@@ -254,6 +257,7 @@ impl Keyring {
 
     /// `secret-tool` itself, with a value only ever on standard input.
     fn tool(&self, arguments: &[&str], value: Option<&[u8]>) -> Output {
+        eprintln!("fixture secret-tool {}", arguments[0]);
         let mut child = harness::confined("secret-tool")
             .args(arguments)
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
@@ -280,6 +284,7 @@ impl Keyring {
         self.store("boundary", &attributes, &too_long);
         assert!(self.lookup(&attributes).eq(&too_long[..8192]));
         // Bypass secret-tool's input buffer, not the provider or the read path.
+        eprintln!("seeding item above secret-tool input limit");
         let out = cases::pipe(
             harness::confined("seed-large-item").env("DBUS_SESSION_BUS_ADDRESS", self.address()),
             &too_long,
@@ -593,6 +598,55 @@ fn keepassxc_service_contract() {
     if cases::enabled() {
         provider_contract(true);
     }
+}
+
+#[test]
+fn an_unanswered_prompt_and_a_silent_service_are_bounded() {
+    if !cases::enabled() {
+        return;
+    }
+    let fixture = declared(
+        "safix-to-secret-service",
+        "token",
+        &json!({"account": "alice"}),
+    );
+    let mut keyring = Keyring::start(&fixture, false);
+    keyring.keepassxc();
+    let child = keyring.service.as_ref().unwrap();
+    let pid = rustix::process::Pid::from_child(child);
+    let refuse = |case: &str| {
+        eprintln!("checking {case}");
+        let start = std::time::Instant::now();
+        let out = fixture
+            .command(&["sync", "secret-service"])
+            .envs(keyring.env())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.contains("keyring")
+                && (said.contains("locked") || said.contains("within 5 seconds")),
+            "{said}"
+        );
+        assert!(start.elapsed().as_secs() < 12);
+        cases::result("secret-service", case, "pass");
+    };
+    rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
+    refuse("keepassxc/silent");
+    rustix::process::kill_process(pid, rustix::process::Signal::CONT).unwrap();
+    let lock = harness::confined("keepassxc")
+        .env("DBUS_SESSION_BUS_ADDRESS", keyring.address())
+        .env("HOME", &keyring.root)
+        .env("QT_QPA_PLATFORM", "offscreen")
+        .env("XDG_RUNTIME_DIR", keyring.root.join("runtime"))
+        .arg("--lock")
+        .output()
+        .unwrap();
+    assert!(
+        lock.status.success() && String::from_utf8_lossy(&lock.stderr).contains("have been locked")
+    );
+    refuse("keepassxc/locked");
 }
 
 fn provider_contract(keepassxc: bool) {

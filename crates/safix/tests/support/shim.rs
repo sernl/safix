@@ -289,6 +289,13 @@ fn store(arguments: &[String]) -> ! {
                 let _ = child.wait();
                 std::process::exit(75);
             }
+            "silent" => {
+                if !command.status().is_ok_and(|s| s.success()) {
+                    refuse("client refused before silent reply");
+                }
+                let _ = Command::new("sleep").arg("60").status();
+                refuse("reply was not bounded");
+            }
             "after" => {
                 if command.status().is_ok_and(|s| s.success()) {
                     write(&mark, "accepted");

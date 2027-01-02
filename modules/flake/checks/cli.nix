@@ -2194,6 +2194,7 @@
         # Linux only: the Secret Service is a freedesktop.org session service.
         checks.safix-secret-service-cli = integration.runOneWith [
           pkgs.libsecret
+          pkgs.glib.bin
           (pkgs.runCommandCC "secret-service-seed"
             {
               nativeBuildInputs = [ pkgs.pkg-config ];

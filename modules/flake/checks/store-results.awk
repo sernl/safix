@@ -8,7 +8,7 @@ BEGIN {
     if (platform ~ /-linux$/) {
         require_store("secret-service", "gnome/")
         require_store("secret-service", "keepassxc/")
-        require_cases("secret-service", "", "gnome/locked gnome/size-boundary keepassxc/size-boundary")
+        require_cases("secret-service", "", "gnome/locked gnome/size-boundary keepassxc/size-boundary keepassxc/locked keepassxc/silent gnome/uncertain-write")
     } else {
         print "secret-service", "all", platform, "not applicable: Linux session service"
     }
