@@ -7,17 +7,15 @@
   fleet,
 }:
 let
-  rejected =
+  rejectedFleet =
     name: native: declaration:
     let
       fleetPlan =
         (moduleForm {
-          flake.safix = {
+          flake.safix = lib.recursiveUpdate {
             users.alice.recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
-            machines.web = {
-              recipient = "age1web";
-            }
-            // native;
+            machines.web.recipient = "age1web";
+          } native;
           };
         }).config.flake.safix.lib.installation
           { machine = "web"; };
@@ -41,6 +39,7 @@ let
           exit 1
         fi
       '';
+  rejected = name: native: rejectedFleet name { machines.web = native; };
 
   compare =
     name: root: projection: machine: user:
@@ -155,6 +154,29 @@ compare "fleet-system" (fixtures + "/fleet") fleet "web" null
 + rejected "ordinary identity for early boot" {
   installer.initrdIdentity = "web";
 } ''installer.initrd_identity = "web"''
++ rejectedFleet "alias for ordinary identity" {
+  machines.web.installer.initrdIdentity = "early";
+  users.early.recipient = "age1web";
+} ''
+  installer.initrd_identity = "early"
+  [users.early]
+  recipient = "age1web"
+''
++ rejectedFleet "one early identity for two machines" {
+  machines.web.installer.initrdIdentity = "early";
+  machines.db = {
+    recipient = "age1db";
+    installer.initrdIdentity = "early";
+  };
+  users.early.recipient = "age1early";
+} ''
+  installer.initrd_identity = "early"
+  [machines.db]
+  recipient = "age1db"
+  installer.initrd_identity = "early"
+  [users.early]
+  recipient = "age1early"
+''
 + rejected "identity in the store" {
   identity.keyFile = "/nix/store/key";
 } ''identity.key_file = "/nix/store/key"''
