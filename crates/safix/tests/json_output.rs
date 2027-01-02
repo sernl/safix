@@ -826,6 +826,7 @@ fn sync_json_reports_each_mapping_and_its_outcome() {
 }
 
 fn service_project(api: &issuer::Api) -> Fixture {
+    use std::fmt::Write as _;
     let f = Fixture::new();
     let path = f.repo.join("safix.toml");
     let mut declaration = format!(
@@ -838,10 +839,12 @@ recipient = "{}"
         f.alice
     );
     for machine in ["web", "db", "worker"] {
-        declaration.push_str(&format!(
+        write!(
+            declaration,
             "[machines.{machine}]\nrecipient = '{}'\ndeploy_to = 'root@{machine}'\n",
             f.new_recipient()
-        ));
+        )
+        .unwrap();
     }
     declaration.push_str(
         "[profiles.default.TOKEN]\nheld_by = 'alice'\nshared_with = ['web', 'db', 'worker']\n",
@@ -922,7 +925,7 @@ esac
         assert_eq!(result["outcome"], outcome);
         assert_eq!(result["current"], json!(["web"]));
         assert_eq!(result["stale"], json!(["db"]));
-        assert_eq!(result["unchecked"], json!(["worker"]));
+        assert_eq!(result["unchecked"], json!(["personal:alice", "worker"]));
         assert_eq!(result["refusal"].is_null(), success);
         assert_eq!(api.retirements, usize::from(success));
     }
