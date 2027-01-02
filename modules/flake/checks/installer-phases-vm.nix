@@ -403,8 +403,10 @@ in
                       boot_generation("upgrade", "initrd")
                       assert machine.succeed("uname -r") != old_kernel
                       machine.succeed("rm /nix/var/nix/profiles/system-2-link")
+                      machine.succeed(f"{systems['upgrade']}/bin/switch-to-configuration boot")
                       boot_generation("rotated", "rotated")
                       machine.succeed("rm /nix/var/nix/profiles/system-3-link")
+                      machine.succeed(f"{systems['rotated']}/bin/switch-to-configuration boot")
                       boot_generation("initrd", "initrd")
                       assert machine.succeed("uname -r") == old_kernel
 
@@ -459,9 +461,9 @@ in
                       machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
 
                   with subtest("a cleared TPM rejects the old credential and boots after explicit re-enrolment"):
-                      machine.succeed("rm /var/lib/safix/early.cred.previous && ${{pkgs.tpm2-tools}/bin/tpm2_clear")
+                      machine.succeed("rm /var/lib/safix/early.cred.previous && ${pkgs.tpm2-tools}/bin/tpm2_clear")
                       machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
-                      assert machine.succeed(seal + " --replace <${{fixture.earlyKey}").strip() == imported
+                      assert machine.succeed(seal + " --replace <${fixture.earlyKey}").strip() == imported
                       boot_generation("initrd", "initrd")
 
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
