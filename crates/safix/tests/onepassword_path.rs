@@ -384,7 +384,7 @@ fn unmanaged_login_requires_permission_only_for_an_edit() {
     fixture
         .run_env(&["sync", "1password", "both"], None, &extra)
         .expect_success("no edit");
-    assert!(fixture.onepassword_recorded("stdin").is_empty());
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn a_two_way_pull_cannot_record_agreement_on_a_newer_revision() {
         .run_env(&["sync", "1password", "both"], None, &borrowed(&env))
         .expect_refusal("agreement is for the original revision");
     run.says("changed after it was read");
-    assert!(fixture.onepassword_recorded("stdin").is_empty());
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn a_changed_item_or_rate_limit_stops_the_edit_without_echoing_client_text() {
             .expect_refusal(reason);
         run.says(reason);
         run.silent_about("rejected-payload");
-        assert!(fixture.onepassword_recorded("stdin").is_empty());
+        assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
     }
 }
 
@@ -584,7 +584,7 @@ fn an_edit_preserves_what_the_declaration_does_not_name() {
         .run_env(&["sync", "1password"], None, &extra)
         .expect_refusal("an unmarked Login without consent")
         .says("replaces_passkey");
-    assert!(fixture.onepassword_recorded("stdin").is_empty());
+    assert_eq!(fixture.onepassword_recorded("stdin").len(), 0);
     fixture.accept_passkey_replacement("rotate");
     fixture
         .run_env(&["sync", "1password"], None, &extra)
