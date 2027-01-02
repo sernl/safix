@@ -29,7 +29,7 @@ pub struct Cases<'a> {
     pub target: &'static str,
     pub env: &'a [(String, String)],
     pub feed: &'a str,
-    pub other: &'a dyn Fn(&str),
+    pub other: &'a (dyn Fn(&str) + Sync),
 }
 
 impl Cases<'_> {
@@ -173,6 +173,25 @@ impl Cases<'_> {
         assert!(ok, "store contract failed for {mode}");
     }
 
+    fn competing_write(&self) {
+        self.set("matrix-canary-ours");
+        let mark = self.fixture.scratch("boundary");
+        std::thread::scope(|scope| {
+            let command = scope.spawn(|| self.run("sync", "race"));
+            let start = std::time::Instant::now();
+            while !mark.with_extension("read").exists() {
+                assert!(!command.is_finished() && start.elapsed().as_secs() < 30, "no read barrier");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            (self.other)(OTHER);
+            fs::write(mark.with_extension("continue"), []).unwrap();
+            command.join().unwrap().expect_refusal("contested write");
+        });
+        self.set(OTHER);
+        self.run("audit", "").expect_success("competing write kept");
+    }
+
+
     fn probe(&self) -> bool {
         let reading = self.target == "ejson";
         let mut ok = self.check("missing-client", || {
@@ -233,6 +252,9 @@ impl Cases<'_> {
                 self.run("sync", "").expect_success("retry");
                 self.run("audit", "").expect_success("retry agrees");
             });
+        }
+        if !matches!(self.target, "ejson" | "1password" | "bitwarden") {
+            ok &= self.check("competing-write", || self.competing_write());
         }
         ok &= self.check("private-channels", || {
             assert!(self.fixture.holds_anywhere("matrix-canary-").is_none());

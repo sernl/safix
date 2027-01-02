@@ -239,6 +239,30 @@ fn store(arguments: &[String]) -> ! {
     let mut command = Command::new(real);
     command.args(arguments);
     let verb = environment("SAFIX_SHIM_HOLD");
+    if environment("SAFIX_SHIM_FAULT") == "race" && !mark.with_extension("read").exists() {
+        let read = match verb.as_str() {
+            "insert" | "edit" => "show",
+            "patch" => "get",
+            "set" => "decrypt",
+            "--encrypt" => "--decrypt",
+            "store" => "lookup",
+            _ => refuse("unknown client"),
+        };
+        if arguments.iter().any(|word| word == read) {
+            let code = command.status().unwrap_or_else(|_| refuse("no client"));
+            if code.success() {
+                write(&mark.with_extension("read"), "ready");
+                let start = std::time::Instant::now();
+                while !mark.with_extension("continue").exists() {
+                    if start.elapsed().as_secs() >= 30 {
+                        refuse("timed out after reading");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            std::process::exit(code.code().unwrap_or(75));
+        }
+    }
     if arguments.contains(&verb)
         || (verb == "edit" && arguments.iter().any(|word| matches!(word.as_str(), "create" | "add")))
     {
@@ -260,15 +284,6 @@ fn store(arguments: &[String]) -> ! {
                 std::process::exit(75);
             }
             "lost" => std::process::exit(0),
-            "pause" => {
-                let start = std::time::Instant::now();
-                while !mark.with_extension("continue").exists() {
-                    if start.elapsed() > std::time::Duration::from_secs(30) {
-                        refuse("timed out at write boundary");
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-            }
             _ => (),
         }
     }
