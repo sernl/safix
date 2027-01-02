@@ -50,12 +50,20 @@ Only `--push` SHALL request a non-forced push to the current upstream.
 - **THEN** safix does not send that machine a bundle containing the unconfirmed change
 - **AND** safix continues delivery on independent machines and reports every failure
 
-### Requirement: Retirement depends on fresh evidence
+### Requirement: Account for all consumers before automatic retirement
 
-Automatic retirement SHALL require a declared delay, at least one installing machine, every current digest, successful unit actions and agreement of all mapped copies.
 A holder MUST assert that personal installations and manual reads do not rely on this credential.
 Safix SHALL refuse a known personal installation or a machine with neither unit actions nor an explicit promise that readers reopen the file.
 Safix SHALL count unit actions on templates and conversions, not just direct installations.
+
+#### Scenario: A derived file has a restart action
+
+- **WHEN** a template using the credential requires a restart and the restart fails
+- **THEN** the machine cannot confirm the credential even if its direct installation succeeded
+
+### Requirement: Retirement depends on fresh evidence
+
+Automatic retirement SHALL require a declared delay, at least one installing machine, every current digest, successful unit actions and agreement of all mapped copies.
 Safix SHALL wait from the last confirmation and commit the machine names, continuous installation identifiers and digests with the decision.
 
 #### Scenario: The operator clock moves backwards
