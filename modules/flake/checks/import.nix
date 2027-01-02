@@ -113,7 +113,10 @@
         safix-onboarding-path =
           from "onboarding" "safix-onboarding-path"
             "three_commands_from_a_dotenv_to_a_running_process";
-        safix-add = from "onboarding" "safix-add" { prefix = "add_"; };
+        safix-add = from "onboarding" "safix-add" {
+          prefix = "add_";
+          minimum = 11;
+        };
         safix-add-signed =
           from "signing" "safix-add-signed"
             "declarations::add_signs_the_new_generator_and_the_document_in_one_commit";
