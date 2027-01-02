@@ -192,7 +192,8 @@ safix removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--
 Removes a person from literal declarations and reports the entries they could read.
 Run it from a clean checkout as someone else with access to the affected files.
 The command checks the login name, Git author name and, for a signed project, the signer name.
-It cannot tell whether you also hold a key under another name.
+It also compares the public recipients derived from the session's age identity file.
+It asks separately if a recipient matches or it cannot tell without unlocking a key or consulting an external identity source.
 It reports computed declarations that need a manual edit rather than guessing how to change them.
 
 ### Options
@@ -200,7 +201,7 @@ It reports computed declarations that need a manual edit rather than guessing ho
 - `--successor` transfers held entries and required ownership to another declared reader.
 - `--discard-entries` deletes entries held only by that person instead of transferring them.
 - `--dry-run` shows the plan without publishing it.
-- `--yes` skips the ordinary confirmation, not a signed project's review.
+- `--yes` skips the ordinary confirmation, not a possible lockout or a signed project's review.
 
 ### What it writes
 

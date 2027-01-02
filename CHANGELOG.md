@@ -16,6 +16,7 @@ It does not cover the Rust API.
 - `safix removeuser` transfers or discards held entries and removes access in one reviewed change.
   `check` and `list` show which values a former reader might still know, including after `group remove` or `fix`.
   `safix rotate --exposed` replaces generated values and lists the rest.
+  `fix --record-key-loss` also marks values when a reader replaces a lost or compromised key.
 
 ## [0.10.1] — 2027-01-02
 

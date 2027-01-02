@@ -2,6 +2,14 @@
 title: "After removing access"
 ---
 
+For a standalone installation use `git` (`git-core` on Fedora), `age` and `sops`.
+`age` supplies both `age` and `age-keygen`.
+On Debian and Fedora install the verified upstream SOPS release if `sops` is not packaged for your version.
+On Alpine use the community repository for `sops`.
+For a signed project install `openssh-client` on Debian, `openssh-clients` on Fedora, `openssh-keygen` on Alpine or `openssh` with Homebrew.
+A flake project also needs Nix with flakes enabled.
+The Nix package supplies the command's tools.
+
 ## Remove a person
 
 Have a remaining reader do this in a clean checkout with the keys to open the affected files.
@@ -11,6 +19,8 @@ Here alice takes over bob's entries and any machines or services he owns:
 $ safix removeuser bob --successor alice
 ```
 
+If your decryption identity matches bob's, or safix cannot tell without asking a device, it asks separately whether to risk losing access.
+Do not proceed unless another reader can finish the work.
 Review the declarations, the transfers and the list of values to replace before confirming.
 Use `--dry-run` to see the plan without publishing it.
 Use `--discard-entries` instead of `--successor` only if you intend to delete bob's own entries and no ownership needs transferring.
@@ -44,6 +54,19 @@ $ safix rotate --accept-exposure alice deploy-key --reason 'Key revoked at the s
 
 The reason goes into Git history.
 Never include a secret in it.
+
+## If someone only changed keys
+
+Run `safix fix` after editing the declaration, before replacing the old `.sops.yaml`.
+When the same reader keeps access, safix asks once at a terminal whether an old key might have been lost or copied.
+Unattended runs report the change without opening exposures for those replacements.
+If an old key might be compromised, use `safix fix --record-key-loss` for that first repair.
+This also applies to machine and recovery keys.
+A key safix cannot attribute to a continuing reader counts as a lost reader.
+
+Keep `.safix/exposures.json` in Git even after all replacements are complete.
+If it disappears, restore it from the last commit that had it.
+In a shallow checkout without the file, run `git fetch --unshallow` before relying on the report.
 
 ## If only one permission changed
 

@@ -1710,7 +1710,7 @@ safix removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--
 Remove one person and re-encrypt the affected files. Transfer entries and
 ownership to another reader with --successor. --discard-entries instead
 removes the person's own entries. --dry-run lists changes without writing.
---yes skips the ordinary confirmation, not a required signing review.
+--yes skips the ordinary confirmation, not lockout or signing review.
 Replace exposed values afterwards with safix rotate --exposed and the
 commands it lists. A former reader may still have copies.";
 
