@@ -20,8 +20,8 @@
 
 ## 5. Rotate database logins
 
-- [ ] 5.1 Expose typed options in both declarations, signed rules, schemas and reference.
-- [ ] 5.2 Run the guide against PostgreSQL and MariaDB with one and two logins, interruptions and disclosure checks.
+- [x] 5.1 Expose typed options in both declarations, signed rules, schemas and reference.
+- [x] 5.2 Run the guide against PostgreSQL and MariaDB with one and two logins, interruptions and disclosure checks.
 
 ## 6. Rotate deploy keys
 
