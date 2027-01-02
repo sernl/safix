@@ -250,6 +250,9 @@ pub(crate) fn managed_status(user: bool) -> Result<Option<(Option<String>, Insta
             return Err(layout_error("conflicting installation subjects"));
         }
         let other = report.installation;
+        for (path, uses) in other.early {
+            installation.early.entry(path).or_default().extend(uses);
+        }
         for (key, value) in other.entries {
             if installation.entries.get(&key).is_some_and(|v| *v != value) {
                 return Err(layout_error("installation phases disagree on a ciphertext"));
