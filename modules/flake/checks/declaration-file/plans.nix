@@ -16,7 +16,6 @@ let
             users.alice.recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
             machines.web.recipient = "age1web";
           } native;
-          };
         }).config.flake.safix.lib.installation
           { machine = "web"; };
       project = pkgs.writeTextDir "safix.toml" ''
