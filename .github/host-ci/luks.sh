@@ -222,7 +222,8 @@ SH
 
 upgrade() {
     local package=linux-image-amd64 kernel
-    if grep -qx 'ID=ubuntu' /etc/os-release; then package=linux-image-kvm; fi
+    if grep -qx 'ID=ubuntu' /etc/os-release; then package=linux-image-virtual; fi
+    apt-cache policy "$package"
     apt-get install -y --no-install-recommends "$package"
     for kernel in /boot/vmlinuz-*; do
         kernel=${kernel##*/vmlinuz-}
