@@ -16,20 +16,20 @@ cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
 if test -e "$work/stop-promoted"; then
-    touch "$work/hit"
+    touch "$work/hit-promoted"
     while test -e "$work/stop-promoted"; do sleep .05; done
     exit 1
 fi
 case "\$*" in
     *'host receive'*)
         if test -e "$work/stop-copied"; then
-            touch "$work/hit"
+            touch "$work/hit-copied"
             while test -e "$work/stop-copied"; do sleep .05; done
             exit 1
         fi
         if test -e "$work/stop-installed"; then
             /usr/bin/ssh -F "$work/config" "\$@" || exit 1
-            touch "$work/hit"
+            touch "$work/hit-installed"
             while test -e "$work/stop-installed"; do sleep .05; done
             exit 1
         fi ;;

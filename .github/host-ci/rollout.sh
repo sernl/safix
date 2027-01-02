@@ -121,11 +121,11 @@ crash() {
     touch "$work/stop-$1"
     safix rotate --due --yes --deploy --push &
     pid=$!
-    timeout 45 bash -c 'until [[ -e $1/hit ]]; do sleep .05; done' bash "$work"
+    timeout 45 bash -c 'until [[ -e $1/hit-$2 ]]; do sleep .05; done' bash "$work" "$1"
     kill -KILL "$pid"
     wait "$pid" || status=$?
     [[ $status == 137 ]]
-    rm "$work/hit" "$work/stop-$1"
+    rm "$work/stop-$1" "$work/hit-$1"
     database "$2"
 }
 refuse_step() {
@@ -155,7 +155,8 @@ for name in db web; do
         cat "$work/base"
     } >"$work/config"
     refuse_step "$name"
-    safix get --previous alice token | target "$name" cmp -s - "$store/token"
+    safix get alice token | target db cmp -s - "$store/token"
+    safix get --previous alice token | target web cmp -s - "$store/token"
     safix get alice token | cmp -s - <(pass show alice/api | tr -d '\n')
 done
 cp "$work/base" "$work/config"
@@ -202,12 +203,11 @@ confirmed=$(jq -r .confirmation.since "$record")
 refuse_step db
 cp "$work/base" "$work/config"
 [[ $(jq -r .confirmation.since "$record") == "$confirmed" ]]
-# Losing the reply to the final push cannot cause a second revocation.
+crash retired new
 git remote set-url origin "$work/not-an-upstream"
 if rotate 2>"$work/push-refused"; then exit 1; fi
 grep -F 'Push failed' "$work/push-refused"
 git remote set-url origin "$work/upstream"
-crash retired new
 rotate
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
 database new

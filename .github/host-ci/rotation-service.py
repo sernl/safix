@@ -36,7 +36,7 @@ def login(password):
 def checkpoint(step):
     marker = pathlib.Path("stop-" + step)
     if marker.exists():
-        pathlib.Path("hit").touch()
+        pathlib.Path("hit-" + step).touch()
         deadline = time.monotonic() + 10
         while marker.exists() and time.monotonic() < deadline:
             time.sleep(0.02)
