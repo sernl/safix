@@ -400,6 +400,15 @@ pub trait Endpoint {
     /// names more than one item.
     fn read(&self, address: &str, declared: &ResolvedFields) -> Result<Option<Reading>>;
 
+    /// Check a proposed replacement without writing it, for both plans and writes.
+    ///
+    /// # Errors
+    ///
+    /// The target cannot safely store this record at the selected address.
+    fn check_write(&self, _address: &str, _record: &Record) -> Result<()> {
+        Ok(())
+    }
+
     /// The agreement remembered for one address, when the store keeps it apart
     /// from the item. Every two-way mapping checks the format, including a
     /// bootstrap that would otherwise overwrite the previous agreement.
