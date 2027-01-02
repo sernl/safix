@@ -8,6 +8,7 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
+if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
 if [[ $1 != alpine ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
@@ -91,8 +92,11 @@ case $1 in
 alpine) remote install safix sops /usr/local/bin/ ;;
 fedora) remote dnf -y install age openssh-clients ;;
 debian)
-    remote apt-get install -y curl ca-certificates
+    remote apt-get install -y curl ca-certificates jq
     remote install safix /usr/local/bin/
+    scp "${options[@]}" -P 2222 released tester@127.0.0.1:
+    remote install -D -m 755 released /opt/released/safix
+    remote /opt/released/safix --version | grep -Fx 'safix 0.10.1'
     ;;
 esac
 fetch_test "$1"

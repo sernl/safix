@@ -59,6 +59,7 @@ safix bundle web --output ../old
 if [[ ${SAFIX_VM:-} == yes ]]; then
     export SAFIX_PREVIOUS=$SAFIX_REVIEW SAFIX_REVIEW=$work/stale
     export SAFIX_CI_KEY=$work/web.txt SAFIX_DELIVERY=$work/rotated
+    export SAFIX_ORIGINAL=$work/old
     cp -R . ../rotation
     (cd ../rotation && mint token && safix bundle web --output "$SAFIX_DELIVERY")
     printf '\n[profiles.default.LATER]\nheld_by = "alice"\nshared_with = ["web"]\nformat = "age"\n' >>safix.toml

@@ -56,6 +56,34 @@ PY
     (cd successor && safix get alice token | remote cmp -s - /run/safix/token)
 }
 
+boot_without_writes() {
+    local cli=$1 mode
+    for mode in readonly full; do
+        echo "Booting with $mode state: $cli"
+        remote unshare --mount sh -eu -s -- "$cli" "$mode" <<'EOF'
+state=/var/lib/safix
+if [ "$2" = readonly ]; then
+    mount --bind "$state" "$state"
+    mount -o remount,bind,ro "$state"
+else
+    mount -t tmpfs -o size=8M,mode=0700 tmpfs /mnt
+    cp -a "$state"/. /mnt/
+    mount --bind /mnt "$state"
+    dd if=/dev/zero of=/mnt/fill bs=4096 count=2048 status=none || :
+fi
+if echo x >"$state/probe"; then exit 1; fi
+test -L /run/safix
+unlink /run/safix
+"$1" host boot
+test -s /run/safix/token
+if [ "$1" = safix ]; then
+    "$1" host status --json | jq -e '.installation == null'
+fi
+EOF
+        safix get alice token | remote cmp -s - /run/safix/token
+    done
+}
+
 fetch_test() (
     set -euo pipefail
     trap 'echo "fetch fixture stopped at line $LINENO" >&2' ERR
@@ -123,6 +151,14 @@ EOF
     git commit --allow-empty -qm policy
     mint() { "$tls" rand -hex 32 | tr -d '\n' | safix set alice token; }
     mint
+    if [[ $guest == debian ]]; then
+        safix bundle web --output ../unsigned
+        scp "${options[@]}" -P 2222 -r ../unsigned tester@127.0.0.1:
+        remote /opt/released/safix host setup web --generate-key --yes
+        remote /opt/released/safix host update --from unsigned
+        boot_without_writes /opt/released/safix
+        remote /opt/released/safix host remove --yes
+    fi
     if [[ ${SAFIX_BULK:-} == yes ]]; then
         "$python" -c 'import secrets
 for i in range(1,301): print(f"ITEM{i}={secrets.token_hex(24)}")' | safix import --yes alice -
@@ -379,6 +415,8 @@ EOF
         privileged mv /usr/local/bin/sops.missing /usr/local/bin/sops
         machine boot
         machine status --json | jq -e --arg since "$since" '.installation.evidence[].since != $since'
+        (cd repo && boot_without_writes safix)
+        machine boot
         cp -R repo successor
         (cd successor && mint && safix bundle --all --output ../next)
         interrupt_publication "$(machine status --json)"
