@@ -240,6 +240,39 @@ signed_removal() {
     test -z "$(git status --porcelain -uall)"
     safix check > /dev/null
 }
+signed_rotation() {
+    local repo="$work/signed-rotation" result=0 before
+    cp -a "$work/signed" "$repo"
+    cd "$repo"
+    cat >> safix.toml <<'EOF'
+[profiles.default.OTHER]
+held_by = "alice"
+[profiles.default.TOKEN]
+held_by = "alice"
+EOF
+    git commit -qam 'Declare service credential'
+    timeout 60 python3 "$work/review" safix sign --declarations
+    head -c 24 /dev/urandom | base64 | tr -d '\n' | safix set alice token
+    cat >> safix.toml <<'EOF'
+type = "hex"
+generate.service = { verify = "exit 1", change = "exit 1" }
+EOF
+    git commit -qam 'Declare service'
+    timeout 60 python3 "$work/review" safix sign --declarations
+    before=$(git rev-parse HEAD)
+    echo 'interrupt signed service rotation after staging'
+    SAFIX_GIT="$shim" KILL_ROOT="$repo" AFTER=add safix rotate --yes alice token || result=$?
+    test "$result" = 137
+    test -f .git/safix-rotation.json
+    test "$(safix get alice token | wc -c)" -eq 32
+    test "$(safix get alice previous | wc -c)" -eq 64
+    if safix rotate --yes alice other 2> "$work/reason"; then exit 1; fi
+    grep -q 'no_generator' "$work/reason"
+    test ! -f .git/safix-rotation.json
+    test "$(git rev-parse HEAD)" = "$before"
+    test -z "$(git status --porcelain -uall)"
+    test "$(safix get alice token | wc -c)" -eq 32
+}
 tracked_marker() {
     cd "$work/signed"
     git pull --quiet --ff-only "$work/peer" HEAD
@@ -255,7 +288,10 @@ tracked_marker() {
 }
 for format in toml nix signed vault; do
     setup
-    if [[ $format == signed ]]; then signed_removal; fi
+    if [[ $format == signed ]]; then
+        signed_removal
+        signed_rotation
+    fi
     exercise 1
     for ((i = 2; i <= writes; i++)); do exercise "$i"; done
     if [[ $format == vault ]]; then exercise vault-add; exercise vault-commit; fi

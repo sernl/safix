@@ -20,6 +20,11 @@ It does not cover the Rust API.
   `safix rotate --exposed` replaces generated values and lists the rest.
   `fix --record-key-loss` also marks values when a reader replaces a lost or compromised key.
 
+### Fixed
+
+- In signed projects on 0.10.0 and 0.10.1, reading a secret after an interrupted service rotation could make safix refuse the restored version as older.
+  If you already see this refusal, [review the restored version before signing it](docs/guides/upgrading-to-0-11.md#a-rotation-was-interrupted-in-010).
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

@@ -24,6 +24,10 @@ pub(crate) struct Guard {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
+    #[serde(default)]
+    version: u8,
+    #[serde(default)]
+    binding: String,
     outer: Option<String>,
     changes: BTreeMap<String, Change>,
     finished: Option<String>,
@@ -32,6 +36,7 @@ struct Journal {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
     before: Option<String>,
     after: Option<String>,
@@ -41,9 +46,7 @@ struct Change {
 #[serde(deny_unknown_fields)]
 struct Publication {
     action: Edit,
-    binding: String,
     vault_head: String,
-    version: u8,
     declarations: BTreeMap<String, Change>,
 }
 
@@ -111,24 +114,38 @@ impl Journal {
         }
         let mut record: Self =
             serde_json::from_reader(io::BufReader::new(file)).map_err(|_| invalid_journal())?;
-        if let Some(edit) = &mut record.edit {
-            let binding = std::mem::take(&mut edit.binding);
-            if edit.version != 1 || binding != record.binding(marker)? {
-                return Err(invalid_journal());
-            }
+        let binding = std::mem::take(&mut record.binding);
+        match record.version {
+            0 if record.edit.is_none() && binding.is_empty() => (),
+            1 if binding == record.binding(marker)? => (),
+            _ => return Err(invalid_journal()),
         }
         Ok(Some(record))
     }
 }
 
-pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
+fn pending(repo: &Repo<'_>) -> Result<Option<Journal>> {
     let dir = repo.root.join(".git");
     let git = if dir.is_file() {
         PathBuf::from(repo.text(&["rev-parse", "--absolute-git-dir"])?)
     } else {
         dir
     };
-    let Some(record) = Journal::read(&git.join("safix-rotation.json"))? else {
+    Journal::read(&git.join("safix-rotation.json"))
+}
+
+pub(crate) fn provisional(ws: &Workspace) -> Result<bool> {
+    match pending(&Repo::vault(ws))? {
+        None => Ok(false),
+        Some(record) if record.version == 1 => Ok(true),
+        Some(_) => Err(fail(
+            "Resume the interrupted 0.10 service rotation in this checkout before reading signed files.",
+        )),
+    }
+}
+
+pub(crate) fn notice(repo: &Repo<'_>) -> Result<Option<&'static str>> {
+    let Some(record) = pending(repo)? else {
         return Ok(None);
     };
     Ok(record.edit.map(|p| match p.action {
@@ -327,9 +344,7 @@ impl Guard {
             .map(|(files, action)| {
                 Ok::<_, Error>(Publication {
                     action,
-                    binding: String::new(),
                     vault_head: repo.git.head_oid(repo.root)?,
-                    version: 1,
                     declarations: self::changes(&outer, files)?,
                 })
             })
@@ -340,6 +355,8 @@ impl Guard {
             return Err(conflict());
         }
         let mut journal = Journal {
+            version: 1,
+            binding: String::new(),
             outer: ws
                 .portable_vault()
                 .map(|path| repo.git.gitlink(ws.root(), path))
@@ -349,12 +366,7 @@ impl Guard {
             finished,
             edit,
         };
-        if journal.edit.is_some() {
-            let binding = journal.binding(&self.marker)?;
-            if let Some(edit) = &mut journal.edit {
-                edit.binding = binding;
-            }
-        }
+        journal.binding = journal.binding(&self.marker)?;
         let tmp = self.marker.with_extension("tmp");
         let encoded = serde_json::to_vec(&journal).map_err(|_| conflict())?;
         install(
@@ -463,11 +475,9 @@ impl Guard {
             ws.record_vault_commit(progress)?;
         }
         // A signed reader holds this lock from its first version check through
-        // the decision to save. It must not miss a whole edit and its undo.
-        let _lock = journal
-            .edit
-            .as_ref()
-            .map(|_| crate::signing::lock_trust(ws))
+        // the decision to save. A live signed rotation already holds it.
+        let _lock = (recovering || journal.edit.is_some())
+            .then(|| crate::signing::lock_trust(ws))
             .transpose()?;
         fs::remove_file(&self.marker).map_err(disk)?;
         sync(self.marker.parent().ok_or_else(conflict)?)?;

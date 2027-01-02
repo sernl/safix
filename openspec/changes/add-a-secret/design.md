@@ -27,10 +27,11 @@ Check the original checkout and its Git revision again before publishing.
 Keep only file digests, Git revisions and the operation identity in the recovery journal shared with rotation and removal.
 After an interruption, `check` and `list` direct the user to repeat the command.
 Readers can still use entries that verify but never repair the checkout.
-For both addition and removal, a reader checks every signature and every version already trusted.
+For addition, removal and service rotation, a reader checks every signature and every version already trusted.
 It does not record a newer version while a private recovery record is present: the next writer may still take that version back.
 Only a record in the user's Git directory, bound to that directory and the recorded changes, counts.
 Reject damaged, foreign or non-private records instead of reading provisionally.
+An interrupted 0.10 service rotation has no checkout binding, so resume it before reading signed files.
 After recovery the resulting signed state advances local trust as usual.
 An editing command repairs the checkout first, without asking for a password or signing key.
 Repeating an addition completed by recovery succeeds without storing a second value.

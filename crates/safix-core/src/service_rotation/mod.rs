@@ -9,7 +9,7 @@ use crate::progress::note;
 use crate::signing::{Directory, declarations::Selection};
 use crate::{Error, Progress, Result, Secret, Workspace};
 use crate::{age_audience, base64, definition, set, stamps};
-pub(crate) use journal::{Edit, Guard, acquire, edit_notice, require_finished_edit};
+pub(crate) use journal::{Edit, Guard, acquire, edit_notice, provisional, require_finished_edit};
 use scripts::{Accepted, Scripts};
 use serde::{Deserialize, Serialize};
 use std::fs;
