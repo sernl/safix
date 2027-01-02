@@ -86,6 +86,51 @@ const END_OF_INPUT: u8 = 0x04;
 pub const SHARED_FILE: &str = "secrets/safix/shared/alice,bob/secrets.yaml";
 
 /// The built binary under test.
+/// Feed an actual command's output to the native resolver and removal editor.
+pub fn remove_written(text: &str, name: &str, other: &str, extra: &str) {
+    let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
+        return;
+    };
+    let f = Fixture::new();
+    f.commit_as(other, "bob@example.com");
+    f.write("written.nix", text);
+    f.write(
+        "flake.nix",
+        &format!(
+            r#"{{
+  inputs.safix.url = "path:{source}";
+  outputs = {{ self, safix }}: {{
+    safix.lib = safix.lib.mkVault {{
+      root = self;
+      modules = [ ./written.nix {{ flake.safix = {{ {extra} }}; }} ];
+    }};
+  }};
+}}"#
+        ),
+    );
+    f.git(&["add", "--force", "flake.nix", "written.nix"]);
+    f.git(&["commit", "-qm", "declare"]);
+    assert!(
+        confined("nix")
+            .current_dir(&f.repo)
+            .args(["flake", "lock"])
+            .status()
+            .expect("lock")
+            .success()
+    );
+    f.git(&["add", "flake.lock"]);
+    f.git(&["commit", "-qm", "lock"]);
+    f.run_env(
+        &["removeuser", name, "--successor", other, "--yes"],
+        None,
+        &[("SAFIX_NIX", "nix"), ("USER", other)],
+    )
+    .expect_success("remove from generated declaration");
+    assert!(!f.read("written.nix").contains(&format!("users.{name} =")));
+    assert!(!f.read("written.nix").contains(&format!("\"{name}\"")));
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
 pub fn safix() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_BINARY", env!("CARGO_BIN_EXE_safix")))

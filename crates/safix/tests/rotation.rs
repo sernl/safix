@@ -256,11 +256,20 @@ fn rotation_set_assigns_replaces_and_unsets_the_declaration() {
     fixture.seed_declarations();
     fixture.declare_rotation("hourly", HOUR);
     fixture.declare_rotation("quarterly", 90 * 86_400);
-    fixture.write_declaration_text("alice", ALICE);
+    fixture.write_declaration_text("alice", &ALICE.replace("age1example", &fixture.alice));
 
     fixture
         .run(&["rotation", "set", "alice", "api-token", "hourly"])
         .expect_success("assigning a policy");
+    harness::remove_written(
+        &fixture.declaration_text("alice"),
+        "alice",
+        "bob",
+        &format!(
+            "users.bob = {{ recipient = \"{}\"; }}; rotation.hourly.every = \"1h\";",
+            fixture.bob
+        ),
+    );
     assert!(
         fixture
             .declaration_text("alice")

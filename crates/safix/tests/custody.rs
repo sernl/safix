@@ -42,6 +42,12 @@ fn adduser_commits_the_scaffold_and_the_policy_that_saw_it() {
         .expect_success("scaffolding a new person");
 
     let scaffold = fixture.read("safix/users/carol.nix");
+    harness::remove_written(
+        &scaffold,
+        "carol",
+        "bob",
+        &format!("users.bob = {{ recipient = \"{}\"; }};", fixture.bob),
+    );
     assert!(
         scaffold.contains(&format!("recipient = \"{recipient}\";")),
         "the recipient handed in is not the one recorded"

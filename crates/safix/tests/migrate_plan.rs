@@ -288,6 +288,12 @@ fn an_agenix_rules_file_lands_in_declared_entries_each_audience_opens() {
             &["--rename", "-leading-hyphen-filename.age=leading-hyphen"],
         )
         .expect_success("the rules file generates a plan");
+    harness::remove_written(
+        &std::fs::read_to_string(legacy.out.join("declarations.nix")).unwrap(),
+        "user2",
+        "user1",
+        "",
+    );
     let report = generated.combined();
     assert!(
         report.contains("armor = true is not carried"),

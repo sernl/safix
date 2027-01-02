@@ -276,6 +276,12 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
 
     // ── the wiring ──
     let declaration = fixture.read("safix/users/alice.nix");
+    harness::remove_written(
+        &declaration,
+        "alice",
+        "bob",
+        &format!("users.bob = {{ recipient = \"{}\"; }};", fixture.bob),
+    );
     assert!(
         declaration.contains("recoveryRecipients = {")
             && declaration.contains(&format!("\"yubikey-{SERIAL}\".key = \"{CARD}\";")),

@@ -431,6 +431,7 @@ impl Session {
     }
 
     pub(crate) fn sign_removal(&self, ws: &Workspace, proposed: &Workspace) -> Result<()> {
+        use std::fmt::Write as _;
         if self.options.unattended || !self.persist {
             return Err(fail("Removing a person requires a signer at a terminal."));
         }
@@ -465,7 +466,6 @@ impl Session {
             if let Some(audience) = crate::fix::file_audience(proposed.audiences()?, path) {
                 require_known(&roster, path, &audience.recipients)?;
                 let holders = proposed.recipients()?.holders_of(&audience.recipients);
-                use std::fmt::Write as _;
                 let _ = writeln!(readers, "  {path} ({names}): {}", holders.named.join(", "));
             }
         }
