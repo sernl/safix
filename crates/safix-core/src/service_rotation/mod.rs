@@ -49,9 +49,14 @@ pub(crate) fn path(entry: &Placement) -> String {
 pub(crate) fn refuse_replacement(ws: &Workspace, entry: &Placement) -> Result<()> {
     if declared(entry)
         || services(ws)?.any(|(user, _, primary)| {
-            primary.generator.iter().flat_map(|g| g.files.keys()).any(|name| {
-                ws.resolve(user, name).is_ok_and(|part| part.definition_record == entry.definition_record)
-            })
+            primary
+                .generator
+                .iter()
+                .flat_map(|g| g.files.keys())
+                .any(|name| {
+                    ws.resolve(user, name)
+                        .is_ok_and(|part| part.definition_record == entry.definition_record)
+                })
         })
         || ws
             .vault_root()
@@ -210,12 +215,21 @@ fn candidate(dir: &Directory, entry: &Placement) -> Result<std::path::PathBuf> {
         .join(Path::new(&entry.file).file_name().ok_or_else(invalid)?))
 }
 
-fn encrypt(ws: &Workspace, entry: &Placement, value: &Secret, preserve: bool, previous: Option<&[u8]>) -> Result<Vec<u8>> {
+fn encrypt(
+    ws: &Workspace,
+    entry: &Placement,
+    value: &Secret,
+    preserve: bool,
+    previous: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let dir = Directory::new()?;
     let file = candidate(&dir, entry)?;
     if let Some(bytes) = previous {
         fs::write(&file, bytes).map_err(|_| storage())?;
-    } else if preserve && !entry.key.is_empty() && let Some(source) = ws.stored_at(entry)? {
+    } else if preserve
+        && !entry.key.is_empty()
+        && let Some(source) = ws.stored_at(entry)?
+    {
         fs::copy(source, &file).map_err(|_| storage())?;
     }
     set::write_candidate(
@@ -237,11 +251,22 @@ pub(crate) fn check_record(ws: &Workspace, entry: &Placement, bytes: &[u8]) -> R
 }
 
 impl Record {
-    fn prepare(ws: &Workspace, user: &str, entry: &Placement, values: &[Secret], phase: Phase) -> Result<Self> {
+    fn prepare(
+        ws: &Workspace,
+        user: &str,
+        entry: &Placement,
+        values: &[Secret],
+        phase: Phase,
+    ) -> Result<Self> {
         if let [value] = values {
             Self::seal(ws, entry, value, phase)
         } else {
-            Self::seal(ws, entry, &credential::pack(ws, user, entry, values)?, phase)
+            Self::seal(
+                ws,
+                entry,
+                &credential::pack(ws, user, entry, values)?,
+                phase,
+            )
         }
     }
 
@@ -351,7 +376,12 @@ fn services(ws: &Workspace) -> Result<impl Iterator<Item = (&str, &str, &Placeme
 
 pub(crate) fn refuse_signing(ws: &Workspace, file: &str) -> Result<()> {
     for (user, name, entry) in services(ws)? {
-        if entry.file == file
+        if (entry.file == file
+            || entry
+                .generator
+                .iter()
+                .flat_map(|g| g.files.keys())
+                .any(|name| ws.resolve(user, name).is_ok_and(|part| part.file == file)))
             && let Some(step) = phase(ws, entry)?
         {
             return Err(fail(step.notice(user, name)));
@@ -411,15 +441,24 @@ pub(crate) fn retiring(ws: &Workspace, entry: &Placement) -> Result<bool> {
 /// # Errors
 /// Refuses missing phases, changed readers and unreadable ciphertext.
 pub fn read(ws: &Workspace, user: &str, name: &str, which: Read) -> Result<Secret> {
-    let (primary, generator) = ws.placements()?.producer_of(user, name)
-        .filter(|(_, g)| g.service.is_some()).ok_or_else(|| removed(user, name))?;
+    let (primary, generator) = ws
+        .placements()?
+        .producer_of(user, name)
+        .filter(|(_, g)| g.service.is_some())
+        .ok_or_else(|| removed(user, name))?;
     let entry = ws.resolve(user, primary)?;
-    let index = credential::names(primary, generator).position(|n| n == name).ok_or_else(invalid)?;
+    let index = credential::names(primary, generator)
+        .position(|n| n == name)
+        .ok_or_else(invalid)?;
     let record = Record::load(ws, entry)?.ok_or_else(|| fail(format!("{user} {name}: no saved rotation. Use safix get {user} {name} for the current credential.")))?;
     if matches!(which, Read::Pending) != (record.phase == Phase::Pending) {
         return Err(fail(record.phase.notice(user, name)));
     }
-    record.decrypt(ws, user, entry)?.into_iter().nth(index).ok_or_else(invalid)
+    record
+        .decrypt(ws, user, entry)?
+        .into_iter()
+        .nth(index)
+        .ok_or_else(invalid)
 }
 
 struct Rotation<'a> {
@@ -481,7 +520,8 @@ impl Rotation<'_> {
             }
             None => {
                 let value = self.scripts.mint(current)?;
-                let pending = Record::prepare(self.ws, self.user, self.entry, &value, Phase::Pending)?;
+                let pending =
+                    Record::prepare(self.ws, self.user, self.entry, &value, Phase::Pending)?;
                 self.publish(Files::new(), Some(&pending), false)?;
                 Record::load(self.ws, self.entry)?.ok_or_else(invalid)?
             }
@@ -496,7 +536,10 @@ impl Rotation<'_> {
         }
         let other = record.decrypt(self.ws, self.user, self.entry)?;
         if other.iter().any(|v| v.is_empty() || v.contains_nul())
-            || current.first().zip(other.first()).is_some_and(|(a, b)| a.equals(b))
+            || current
+                .first()
+                .zip(other.first())
+                .is_some_and(|(a, b)| a.equals(b))
         {
             return Err(invalid());
         }

@@ -1,10 +1,10 @@
 //! Exercise the service protocol against a loopback token issuer and disposable SQL servers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod harness;
-#[path = "service_rotation/sql.rs"]
-mod sql;
 #[path = "service_rotation/parts.rs"]
 mod parts;
+#[path = "service_rotation/sql.rs"]
+mod sql;
 
 use harness::Fixture;
 use std::fs;

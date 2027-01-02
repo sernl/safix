@@ -15,14 +15,22 @@ fn inputs(names: impl Iterator<Item = String>, script: &str) -> Result<String> {
     let mut seen = std::collections::BTreeSet::new();
     for (i, name) in names.enumerate() {
         let name = name.replace('-', "_");
-        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || !seen.insert(name.clone()) {
-            return Err(fail("Choose distinct service input names made of letters, digits and underscores."));
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || !seen.insert(name.clone())
+        {
+            return Err(fail(
+                "Choose distinct service input names made of letters, digits and underscores.",
+            ));
         }
         let fd = i.saturating_add(3);
-        writeln!(body, r#"IFS= read -r -d '' _safix_part
+        writeln!(
+            body,
+            r#"IFS= read -r -d '' _safix_part
 exec {fd}< <(builtin printf %s "$_safix_part")
 unset _safix_part
-export {name}=/dev/fd/{fd}"#).map_err(|_| refused())?;
+export {name}=/dev/fd/{fd}"#
+        )
+        .map_err(|_| refused())?;
     }
     body.push_str(script);
     Ok(body)
@@ -81,7 +89,12 @@ impl<'a> Scripts<'a> {
         })
     }
 
-    fn command(&self, script: &str, generating: bool, stage: Option<&std::path::Path>) -> Result<Command> {
+    fn command(
+        &self,
+        script: &str,
+        generating: bool,
+        stage: Option<&std::path::Path>,
+    ) -> Result<Command> {
         match &self.runner {
             Runner::Native(native) => {
                 if generating {
@@ -101,16 +114,30 @@ impl<'a> Scripts<'a> {
                     self.ws.root(),
                     tools,
                     script,
-                    &stage.map_or_else(|| envelope.service(network), |dir| envelope.confine(Some(dir), network)),
+                    &stage.map_or_else(
+                        || envelope.service(network),
+                        |dir| envelope.confine(Some(dir), network),
+                    ),
                 ))
             }
         }
     }
 
-    fn call(&self, script: &str, old: &[Secret], new: &[Secret], generating: bool) -> Result<(bool, Secret)> {
+    fn call(
+        &self,
+        script: &str,
+        old: &[Secret],
+        new: &[Secret],
+        generating: bool,
+    ) -> Result<(bool, Secret)> {
         let vars = |prefix: &'static str, count| {
             std::iter::once(prefix.to_owned())
-                .chain(self.record.files.keys().map(move |key| format!("{prefix}_{key}")))
+                .chain(
+                    self.record
+                        .files
+                        .keys()
+                        .map(move |key| format!("{prefix}_{key}")),
+                )
                 .take(count)
         };
         let names = vars("old", old.len()).chain(vars("new", new.len()));
@@ -123,9 +150,14 @@ impl<'a> Scripts<'a> {
         let stage = crate::staging::Staging::establish(false)?;
         let out = stage.directory(std::path::Path::new("out"))?;
         let mut command = self.command(&fragment.script, true, Some(stage.root()))?;
-        let status = command.envs(fragment.environment.iter().map(|(k, v)| (*k, v)))
-            .env("out", &out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .status().map_err(|_| refused())?;
+        let status = command
+            .envs(fragment.environment.iter().map(|(k, v)| (*k, v)))
+            .env("out", &out)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|_| refused())?;
         if !status.success() {
             return Err(refused());
         }
@@ -133,7 +165,9 @@ impl<'a> Scripts<'a> {
     }
 
     pub(super) fn mint(&self, old: &[Secret]) -> Result<Vec<Secret>> {
-        let outputs = super::credential::names(self.name, self.record).map(str::to_owned).collect::<Vec<_>>();
+        let outputs = super::credential::names(self.name, self.record)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let kind = self.record.kind.ok_or_else(refused)?;
         let values = if kind == TypedKind::Command {
             let typed::options::Spec::Command { command } = typed::spec_of(kind, self.record)?
@@ -150,8 +184,13 @@ impl<'a> Scripts<'a> {
         } else {
             typed::mint(kind, self.record, self.name, &outputs, false)?
         };
-        if values.len() != outputs.len() || values.iter().any(|v| v.is_empty() || v.contains_nul())
-            || values.first().zip(old.first()).is_some_and(|(a, b)| a.equals(b)) {
+        if values.len() != outputs.len()
+            || values.iter().any(|v| v.is_empty() || v.contains_nul())
+            || values
+                .first()
+                .zip(old.first())
+                .is_some_and(|(a, b)| a.equals(b))
+        {
             return Err(fail(
                 "The candidate must be nonempty, different and contain no NUL. Fix the generator and retry.",
             ));
@@ -225,7 +264,11 @@ fn run(
     let output = output?;
     let errors = errors.map_err(|_| refused())??;
     if !errors.is_empty() {
-        let mask = Redactor::credentials(old.iter().chain(new).chain(new.is_empty().then_some(&output)))?;
+        let mask = Redactor::credentials(
+            old.iter()
+                .chain(new)
+                .chain(new.is_empty().then_some(&output)),
+        )?;
         let mut stream = mask.stream();
         let mut message = Vec::new();
         stream.push(errors.expose(), &mut message);

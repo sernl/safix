@@ -921,7 +921,10 @@ impl Session {
         }
         let mut files = self.files()?;
         for (path, bytes) in &*changes {
-            if !documents.iter().any(|file| files.get(file).is_some_and(|doc| doc.paths.contains(path))) {
+            if !documents
+                .iter()
+                .any(|file| files.get(file).is_some_and(|doc| doc.paths.contains(path)))
+            {
                 return Err(super::malformed());
             }
             if let Some(value) = bytes {
@@ -930,13 +933,7 @@ impl Session {
                 remove(self.root(), path)?;
             }
         }
-        let signed = self.prepare(
-            ws,
-            &self.documents,
-            &files,
-            ws.vault_root(),
-            documents,
-        )?;
+        let signed = self.prepare(ws, &self.documents, &files, ws.vault_root(), documents)?;
         if signed.changed.iter().any(|key| !changes.contains_key(key)) {
             return Err(super::malformed());
         }

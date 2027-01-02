@@ -56,6 +56,16 @@ retire = "exit 1"
     for value in [&original, &peer, &pending, &next] {
         assert!(!denied.combined().contains(value.trim()) && !record.contains(value.trim()));
     }
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("PEER", "ANOTHER"),
+    )
+    .unwrap();
+    commit(&f);
+    f.run(PENDING)
+        .expect_refusal("part renamed during rotation");
     configure("echo both");
     f.run(ROTATE).expect_success("promote");
     assert!(token(&f, public) == next && token(&f, GET) == pending);
