@@ -109,20 +109,14 @@ fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
     let path = ".safix/exposures.json";
     assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
     // Resolve the other paths so a ciphertext conflict cannot mask this one.
-    let exclude = ":(exclude).safix/exposures.json";
-    f.git(&["add", "-A", "--", ".", exclude]);
     for file in f
-        .git(&[
-            "diff",
-            "--cached",
-            "--name-only",
-            "HEAD",
-            "--",
-            ".",
-            exclude,
-        ])
+        .git(&["diff", "--cached", "--name-only", "HEAD"])
         .lines()
+        .filter(|file| *file != path)
     {
+        if !f.git(&["ls-files", "-u", "--", file]).is_empty() {
+            f.git(&["add", "-A", "--", file]);
+        }
         f.git(&[
             "restore",
             "--source=HEAD",

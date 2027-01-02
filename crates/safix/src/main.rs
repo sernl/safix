@@ -2417,7 +2417,7 @@ fn exposure_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if word == grammar::EXPOSED.spelling => {}
             word if word == grammar::YES.spelling => options.assume_yes = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
-                options.allow_disk_staging = true
+                options.allow_disk_staging = true;
             }
             _ => return Err(usage()),
         }
@@ -2428,6 +2428,7 @@ fn exposure_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 
 fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     use safix_core::service_rotation::Decision;
+    const FORM: &str = grammar::ROTATE.form;
     if arguments
         .iter()
         .any(|word| word == grammar::EXPOSED.spelling || word == grammar::ACCEPT_EXPOSURE.spelling)
@@ -2435,7 +2436,6 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return exposure_command(arguments);
     }
 
-    const FORM: &str = grammar::ROTATE.form;
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;

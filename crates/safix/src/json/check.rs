@@ -257,8 +257,9 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "dependency": dependency,
             "record": record,
         }),
-        Finding::RotationPending { user, name } => json!({ "user": user, "name": name }),
-        Finding::Exposed { user, name, .. } => json!({ "user": user, "name": name }),
+        Finding::RotationPending { user, name } | Finding::Exposed { user, name, .. } => {
+            json!({ "user": user, "name": name })
+        }
         Finding::RotationDue {
             user,
             name,
