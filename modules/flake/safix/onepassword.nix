@@ -105,6 +105,16 @@ let
         '';
       };
 
+      replacesPasskey = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Permit JSON edits of an existing Login not created by safix.
+          1Password warns that this can remove its passkey.
+          Prefer a dedicated item without a passkey.
+        '';
+      };
+
       fields = lib.mkOption {
         type = fields.fields;
         default = { };

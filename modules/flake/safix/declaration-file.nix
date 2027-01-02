@@ -1380,7 +1380,7 @@ let
       address = spelled [
         "vault"
         "item"
-      ];
+      ] // { replaces_passkey = "replacesPasskey"; };
       scalars = spelled [ "account" ];
     };
   }

@@ -252,6 +252,11 @@ static FIRST: [Target; 4] = [
         address: &[
             field("vault", Holds::Required),
             field("item", Holds::Required),
+            Field {
+                name: "replaces_passkey",
+                projected: "replacesPasskey",
+                holds: Holds::Flag,
+            },
         ],
         names: |_, side| format!("{}/{}", text(side, "vault"), text(side, "item")),
         channels: [Channel::Stdin; 4],

@@ -223,6 +223,7 @@
       "NotInsideRepository:safix::not_a_repository",
       "NothingToPick:safix::nothing_to_pick",
       "OnePasswordCommandFailed:safix::onepassword_command_failed",
+      "OnePasswordPasskeyRisk:safix::onepassword_passkey_risk",
       "OnePasswordItemAbsent:safix::onepassword_item_absent",
       "OnePasswordItemEmpty:safix::onepassword_item_empty",
       "OnePasswordSignedOut:safix::onepassword_signed_out",

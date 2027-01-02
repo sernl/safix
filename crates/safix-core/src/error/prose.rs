@@ -1404,6 +1404,12 @@ pub(super) fn onepassword_signed_out(account: Option<&str>, output: &str) -> Str
     )
 }
 
+pub(super) fn onepassword_passkey_risk(mapping: &str) -> String {
+    format!(
+        "mapping '{mapping}' would edit an existing 1Password Login. A JSON edit can remove its passkey. Use a dedicated item without a passkey, or accept this risk for this mapping only with onepassword.replaces_passkey = true (Nix: onepassword.replacesPasskey = true). Restore a previous item version from 1Password history if needed."
+    )
+}
+
 /// The 1Password command refused over one item.
 pub(super) fn onepassword_command_failed(item: &str, arguments: &str, output: &str) -> String {
     format!(

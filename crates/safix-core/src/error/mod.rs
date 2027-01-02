@@ -1765,6 +1765,13 @@ pub enum Error {
         output: String,
     },
 
+    /// An edit might discard a Login's passkey.
+    #[error("{}", prose::onepassword_passkey_risk(mapping))]
+    OnePasswordPasskeyRisk {
+        /// The declaration that would cause the edit.
+        mapping: String,
+    },
+
     /// The program refused over one item.
     #[error("{}", prose::onepassword_command_failed(item, arguments, output))]
     OnePasswordCommandFailed {

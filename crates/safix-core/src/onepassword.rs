@@ -90,6 +90,8 @@ pub const OP_OVERRIDE: &str = "SAFIX_OP";
 /// claims a field of it rather than a sibling of it.
 pub const STATE_FIELD: &str = "safix-sync-state";
 
+const CREATED: &str = "safix-created";
+
 /// What this transport can carry beside a value, and what shape of value its
 /// channel accepts.
 ///
@@ -199,7 +201,7 @@ pub struct OnePassword<'a> {
     /// transport an address rather than a mapping: the declaration knows both,
     /// so the correspondence is taken from it once here rather than threaded
     /// through every read and write.
-    declared: BTreeMap<String, String>,
+    declared: BTreeMap<String, (String, bool)>,
 }
 
 impl<'a> OnePassword<'a> {
@@ -212,9 +214,12 @@ impl<'a> OnePassword<'a> {
                 vaults.push(mapping.onepassword.vault.clone());
             }
         }
-        let mut declared: BTreeMap<String, String> = BTreeMap::new();
+        let mut declared = BTreeMap::new();
         for mapping in &mirror.mappings {
-            declared.insert(mirror.item_of(mapping), mapping.id.clone());
+            declared.insert(
+                mirror.item_of(mapping),
+                (mapping.id.clone(), mapping.onepassword.replaces_passkey),
+            );
         }
         Self {
             program: op_binary(),
@@ -264,9 +269,8 @@ impl<'a> OnePassword<'a> {
     /// Write the value, the declared fields and — where the mode records one —
     /// the agreement, in one write.
     ///
-    /// Against [`Existing::Present`] this is a round trip: the payload is the
-    /// item's own JSON with three kinds of member replaced, so every member the
-    /// declaration does not name survives, a passkey among them. Against
+    /// On edits we retain the members the client returned. A passkey may be
+    /// absent from that representation even when the item has one. Against
     /// [`Existing::Absent`] it is a created login item.
     ///
     /// The memory is a parameter rather than a member of [`Record`], because
@@ -291,6 +295,7 @@ impl<'a> OnePassword<'a> {
         let Some(value) = record.value.as_ref() else {
             return Err(Error::NoValueRead);
         };
+        self.check_write(id, record)?;
         let (vault, title) = address(id);
         let arguments = match existing {
             Existing::Absent => create_arguments(self.account.as_deref(), vault, title),
@@ -300,7 +305,12 @@ impl<'a> OnePassword<'a> {
         // Retain the original edit base; a newer revision invalidates the decision.
         let base = match existing {
             Existing::Absent => None,
-            Existing::Present => self.items.borrow_mut().remove(id),
+            Existing::Present => Some(
+                self.items
+                    .borrow_mut()
+                    .remove(id)
+                    .ok_or(Error::NoValueRead)?,
+            ),
         };
         if let Some(original) = &base
             && original.rest.contains_key("version")
@@ -406,7 +416,7 @@ impl<'a> OnePassword<'a> {
                 mapping: self
                     .declared
                     .get(id)
-                    .cloned()
+                    .map(|(name, _)| name.clone())
                     .unwrap_or_else(|| id.to_owned()),
                 vault: vault.to_owned(),
                 output: "Check vault access with op vault list.".into(),
@@ -534,6 +544,38 @@ impl Endpoint for OnePassword<'_> {
             record: reading.record,
             memory: reading.memory,
         }))
+    }
+
+    fn check_write(&self, id: &str, _record: &Record) -> Result<()> {
+        self.check_remember(id)
+    }
+
+    fn check_remember(&self, id: &str) -> Result<()> {
+        let items = self.items.borrow();
+        let Some(item) = items.get(id) else {
+            return Ok(());
+        };
+        let declaration = self.declared.get(id);
+        if declaration.is_some_and(|(_, accepted)| *accepted)
+            || item
+                .category
+                .as_deref()
+                .is_some_and(|category| !category.eq_ignore_ascii_case(CATEGORY))
+        {
+            return Ok(());
+        }
+        if let Some(marker) = item
+            .fields
+            .iter()
+            .find(|field| field.label.as_deref() == Some(CREATED))
+            && let Some(value) = &marker.value
+            && value.0.equals(&Secret::read_from(&mut "yes".as_bytes())?)
+        {
+            return Ok(());
+        }
+        Err(Error::OnePasswordPasskeyRisk {
+            mapping: declaration.map_or_else(|| id.to_owned(), |(name, _)| name.clone()),
+        })
     }
 
     /// The value, its declared fields and the memory, in one round-trip edit.
@@ -810,12 +852,7 @@ struct Item {
     /// Every field, built-in and custom alike.
     #[serde(default)]
     fields: Vec<ItemField>,
-    /// Every member of the object this version does not name — a passkey among
-    /// them.
-    ///
-    /// What makes the edit leg a round trip rather than a template: it is
-    /// written back verbatim, so a member safix has never heard of survives a
-    /// write that safix made.
+    /// Unknown members returned by the client, retained in the outgoing JSON.
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -1165,6 +1202,17 @@ impl Payload<'_> {
             });
         }
 
+        if self.base.is_none() {
+            carried.push(Carried {
+                base: None,
+                shape: Shape {
+                    id: CREATED,
+                    kind: "STRING",
+                    purpose: None,
+                },
+                value: Some(Source::Text("yes")),
+            });
+        }
         members.begin("fields")?;
         write_array(members.sink, &carried, write_field)
     }
