@@ -30,7 +30,7 @@ read_as_bob() {
 }
 test "$(read_as_bob | wc -c)" -eq 26
 before=$(git rev-parse HEAD)
-safix rotate alice session --yes
+safix rotate --yes alice session
 test "$(git rev-parse HEAD^)" = "$before"
 test "$(read_as_bob | wc -c)" -eq 26
 safix add alice identity --type age_identity --option hybrid=false --public recipient

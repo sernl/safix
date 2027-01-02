@@ -59,13 +59,15 @@ let
     git diff "$before" -- people.nix | grep -q '^+.*generator.type'
     git show "$before":people.nix | diff - <(grep -v 'flake.safix.users."alice"\|flake.safix.delivery' people.nix)
     before=$(git rev-parse HEAD)
-    safix rotate alice token --yes
+    safix rotate --yes alice token
     test "$(git rev-parse HEAD^)" = "$before"
     test "$(safix get alice token | wc -c)" = 24
     head -c 16 /dev/urandom | base64 | tr -d '\n' | safix add alice supplied
     test "$(safix get alice supplied | wc -c)" = 24
     safix add alice identity --type age_identity --public recipient
     safix get alice identity | age-keygen -y | grep -q '^age1'
+    safix add alice later --no-value
+    if safix add alice later --type hex; then exit 1; fi
     if safix add alice missing --machine unknown --no-value; then exit 1; fi
     if SAFIX_SOPS="$HOME/missing-sops" safix add alice missing </dev/null 2> ../reason; then exit 1; fi
     grep -q 'missing-sops' ../reason

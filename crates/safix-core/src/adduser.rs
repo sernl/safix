@@ -185,7 +185,7 @@ pub fn run(
 
     progress.write(&done(&relative, &request.name));
     run_hook(workspace, progress, &hook, request)?;
-    progress.write(&remaining(&relative, &request.name, target.toml()));
+    progress.write(&remaining(&request.name));
     Ok(())
 }
 
@@ -362,12 +362,7 @@ fn done(relative: &str, name: &str) -> String {
 }
 
 /// What is left, and why none of it is this command's.
-fn remaining(relative: &str, name: &str, toml: bool) -> String {
-    let where_to = if toml {
-        "under [profiles.default] with held_by"
-    } else {
-        "under private or carries"
-    };
+fn remaining(name: &str) -> String {
     format!(
         "What remains, and none of it is something this command may do for you:\n\
         \n\
@@ -376,8 +371,8 @@ fn remaining(relative: &str, name: &str, toml: bool) -> String {
         \x20   the shape was verified. If that string did not come from them,\n\
         \x20   every file it is added to is one they cannot open.\n\
         \n\
-        \x20 their first secret — add a name to {relative} {where_to},\n\
-        \x20   then safix fix to write the rule, then safix set {name} <name>.\n"
+        \x20 their first secret — run safix add {name} <name> to declare it and\n\
+        \x20   store its value, or add --no-value to declare it only.\n"
     )
 }
 
