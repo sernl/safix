@@ -123,10 +123,14 @@ EOF
         fi
     } >>safix.toml
     commit
-    if [[ $mode == refuse ]]; then
+    if [[ $mode == refuse || $mode == missing ]]; then
         before=$(git rev-parse HEAD)
         if message=$(safix rotate alice token 2>&1); then exit 1; fi
-        [[ $message == *sandbox_unavailable* && $message == *pivot_root* ]]
+        if [[ $mode == missing ]]; then
+            [[ $message == *generator_command_unavailable* && $message == *postgresql-client* ]]
+        else
+            [[ $message == *sandbox_unavailable* && $message == *pivot_root* ]]
+        fi
         [[ $(git rev-parse HEAD) == "$before" && -z $(git status --porcelain) ]]
         echo 'Refused before preparation in a default container'
         exit 0
@@ -140,8 +144,8 @@ EOF
     done
     echo "$client $1 OK"
 )
-if [[ ${2:-} == refuse ]]; then
-    client=postgresql port=5432 mode=refuse
+if [[ ${2:-} == refuse || ${2:-} == missing ]]; then
+    client=postgresql port=5432 mode=$2
     rotate single
     exit
 fi

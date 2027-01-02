@@ -436,6 +436,56 @@ fn interrupted(root: &Path, pg: bool, port: u16, pair: bool) {
         assert!(!f.repo.join(super::RECORD).exists());
         assert_eq!(f.git(&["status", "--porcelain"]), "");
     }
+    #[cfg(target_os = "linux")]
+    lost_replies(&f, &mut api);
+}
+
+// Hold the return from the real sandbox, after the database call finished.
+// Only the checkpoint acknowledgement travels over this separate connection.
+#[cfg(target_os = "linux")]
+fn lost_replies(f: &super::Fixture, api: &mut Api) {
+    let find = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+            .unwrap()
+    };
+    let launcher = f.work.join("tmp").join("hold-reply");
+    std::fs::write(&launcher, format!("#!{}\nset -eu\n'{}' \"$@\"\n'{}' -fsS --max-time 5 -d done http://{}/checkpoint >/dev/null\n",find("bash").display(),find("bwrap").display(),find("curl").display(),api.socket.local_addr().unwrap())).unwrap();
+    std::fs::set_permissions(
+        &launcher,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let command = |args: &[&str]| {
+        let mut cmd = f.command(args);
+        cmd.env("SAFIX_BWRAP", &launcher);
+        cmd
+    };
+    // Probe, preflight, verify, change, verify. Retirement has no preflight.
+    for (step, retirement) in (2..=5).zip(1..=4) {
+        let previous = token(f, GET);
+        api.serve(f, command(ROTATE), Some(step), false);
+        let pending = if step == 2 {
+            assert!(!f.repo.join(super::RECORD).exists());
+            None
+        } else {
+            Some(token(f, PENDING))
+        };
+        assert!(token(f, GET).eq(&previous));
+        f.run(ROTATE).expect_success("recover lost database reply");
+        let current = token(f, GET);
+        assert!(!current.eq(&previous) && pending.is_none_or(|p| current.eq(&p)));
+        if api.overlap {
+            if step != 2 {
+                api.serve(f, command(RETIRE), Some(retirement), false);
+                assert!(token(f, PREVIOUS).eq(&previous));
+            }
+            f.run(RETIRE)
+                .expect_success("recover lost retirement reply");
+        }
+        assert!(!f.repo.join(super::RECORD).exists());
+    }
 }
 
 fn refuse_plugin(root: &Path, port: u16) {

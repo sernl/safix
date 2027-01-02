@@ -18,7 +18,9 @@ docker run --rm -i \
     --mount "type=bind,src=$(realpath standalone/bin/safix),dst=/usr/local/bin/safix,readonly" \
     --mount "type=bind,src=$walk,dst=/walk.sh,readonly" debian:stable bash -eu <<'SH'
 apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git age bubblewrap postgresql-client
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git age bubblewrap postgresql-client-common
 useradd -m alice
+su - alice -c 'bash /walk.sh /dev/shm missing'
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client
 su - alice -c 'bash /walk.sh /dev/shm refuse'
 SH
