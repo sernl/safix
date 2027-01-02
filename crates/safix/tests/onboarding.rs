@@ -232,8 +232,12 @@ fn add_refuses_invalid_settings_without_accepting_a_value() {
     ] {
         let mut args = vec!["add", "alice", "secret"];
         args.extend_from_slice(extra);
-        f.run_env(&args, None, &[NO_NIX])
-            .expect_refusal("invalid declaration")
+        let run = f.run_env(&args, Some("canary"), &[NO_NIX]);
+        if extra.first() == Some(&"--expires") {
+            run.says("YYYY-MM-DD");
+        }
+        run.expect_refusal("invalid declaration")
+            .silent_about("canary")
             .silent_about("extra-argument")
             .silent_about("no value read");
         assert_eq!(f.head(), before);
