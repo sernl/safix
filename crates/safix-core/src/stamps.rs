@@ -215,7 +215,7 @@ pub fn touch(workspace: &Workspace, placement: &Placement, now: u64) -> Result<(
         &candidate,
         line(Stamps {
             created,
-            updated: now,
+            updated: crate::exposure::updated(workspace, placement, now)?,
         }),
     )
     .map_err(|cause| Error::FileUnwritable {

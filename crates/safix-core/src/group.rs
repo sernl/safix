@@ -105,6 +105,11 @@ pub fn run(
         file: relative.clone(),
     };
     let original = workspace.read_relative(&relative)?.ok_or_else(missing)?;
+    if act == Act::Remove {
+        workspace.audiences()?;
+        crate::exposure::Record::load(workspace)?;
+        crate::set::refuse_bad_repository_state(workspace, &[(workspace.root(), crate::exposure::PATH)])?;
+    }
     let present = workspace
         .delegation()?
         .group(group)
@@ -172,7 +177,10 @@ pub fn run(
         edit::Change::Membership(act, group, subject),
     )?;
 
-    let paths = stage_membership(workspace, &relative, Some(&original))?;
+    let mut paths = stage_membership(workspace, &relative, Some(&original))?;
+    if act == Act::Remove && crate::exposure::losses(&edit::fresh(workspace), Some(workspace))? {
+        paths.push(crate::exposure::PATH.to_owned());
+    }
     commit(workspace, progress, &scope, act, group, subject, &paths)?;
     progress.write(&report(act, group, subject, &relative));
     Ok(())

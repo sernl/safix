@@ -93,6 +93,7 @@ pub mod ejson;
 pub mod endpoint;
 pub mod enroll;
 mod error;
+pub mod exposure;
 pub mod fix;
 mod foreign;
 #[cfg(any(test, fuzzing))]

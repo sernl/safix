@@ -450,7 +450,7 @@ impl Rotation<'_> {
             );
         }
         files.insert(entry.file.clone(), Some(bytes));
-        let updated = stamps::now();
+        let updated = crate::exposure::updated(self.ws, entry, stamps::now())?;
         let created = stamps::read(self.ws, entry)?.map_or(updated, |s| s.created);
         files.insert(
             entry.stamp_record.clone(),

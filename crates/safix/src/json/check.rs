@@ -258,6 +258,7 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "record": record,
         }),
         Finding::RotationPending { user, name } => json!({ "user": user, "name": name }),
+        Finding::Exposed { user, name, .. } => json!({ "user": user, "name": name }),
         Finding::RotationDue {
             user,
             name,
@@ -509,6 +510,11 @@ mod tests {
             Finding::RotationPending {
                 user: text("alice"),
                 name: text("api-token"),
+            },
+            Finding::Exposed {
+                user: text("alice"),
+                name: text("api-token"),
+                remedy: text("safix set alice api-token"),
             },
             Finding::SignatureInvalid {
                 reason: text("Restore secrets/db.yaml."),

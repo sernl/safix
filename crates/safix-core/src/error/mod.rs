@@ -41,6 +41,12 @@ use prose::{
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// Removal or acceptance would lose track of an obligation.
+    #[error("access change refused: {reason}")]
+    RemovalRefused {
+        /// What needs review before continuing.
+        reason: String,
+    },
     /// A statement, roster or trust anchor failed verification.
     #[error("signing refused: {reason}")]
     SigningRefused {

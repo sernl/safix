@@ -769,7 +769,12 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // cell, so the reader's own failure is raised here rather than folded
     // into the `-` a value with no record renders as.
     let mut recorded = std::collections::BTreeMap::new();
+    let exposures = safix_core::exposure::Record::load(&workspace)?;
+    let mut exposed = std::collections::BTreeSet::new();
     for (name, placement) in held {
+        if exposures.open(&workspace, placement)? {
+            exposed.insert(name.as_str());
+        }
         let _ = recorded.insert(
             name.clone(),
             safix_core::stamps::read(&workspace, placement)?,
@@ -790,6 +795,7 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 |name| json::context::contract(declared, workspace.profile(), name),
                 safix_core::stamps::now(),
             )
+            .exposing(&exposed)
             .asking(json::context::asked(declared, selected)),
         );
         return Ok(ExitCode::SUCCESS);
@@ -798,6 +804,9 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
         crate::output::outln!("{} holds no secret.", workspace.declared().user(&user));
     } else {
         crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
+        for name in exposed {
+            crate::output::outln!("{user} {name}: exposed; run safix rotate --exposed");
+        }
         for (name, entry) in held {
             if let Some(phase) = safix_core::service_rotation::phase(&workspace, entry)? {
                 let owner = workspace
