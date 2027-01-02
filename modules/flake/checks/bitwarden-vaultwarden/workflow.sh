@@ -23,7 +23,7 @@ case ${0##*/} in
       printf 'STORE\t%s\tpasskey\tlinux\tFAIL\tprivate-detail\n' "$SERVICE"
     fi
     echo 'do-not-log'
-    printf '[{"id":"mine","name":"%s-backup","title":"%s-backup"}]' "$SAFIX_TEST_MANAGER_RUN" "$SAFIX_TEST_MANAGER_RUN" > "$HOME/items"
+    printf '[{"id":"mine","name":"%s-backup","title":"%s-backup","vault":{"id":"vault"}}]' "$SAFIX_TEST_MANAGER_RUN" "$SAFIX_TEST_MANAGER_RUN" > "$HOME/items"
     exit "${TEST_STATUS:-0}" ;;
 esac
 if [[ $1 == --nointeraction ]]; then shift; fi
@@ -33,11 +33,24 @@ case "$*" in
   '--raw unlock --passwordfile /dev/stdin')
     [[ -z ${BW_MASTER_PASSWORD:-} && -z ${BW_CLIENTSECRET:-} ]]
     read -r line; [[ -n $line ]]; echo 'simulation' ;;
-  'service-account ratelimit') echo 'account read_write 1000 20 980' ;;
+  'service-account ratelimit')
+    echo 'TYPE ACTION LIMIT USED REMAINING RESET'
+    row() { echo "$1 $2 $3 $(( $3 - $4 )) $4 23 hours from now"; }
+    row account read_write 1000 "${DAILY:-980}"
+    row token read 1000 "${READS:-990}"
+    case ${FORMAT:-normal} in
+      missing) ;;
+      changed) echo 'token write 100 0 private-detail N/A' ;;
+      *) row token write 100 "${WRITES:-100}" ;;
+    esac ;;
   'vault list --format json') echo '[{"id":"vault","name":"SafixTest"}]' ;;
   'list items'|'item list --include-archive --vault vault --format json') cat "$HOME/items" ;;
   'list organizations'|'list folders'|'list items --trash'|'list items --archived') echo '[]' ;;
-  'delete item mine --permanent'|'item delete mine --vault vault') echo '[]' > "$HOME/items" ;;
+  'delete item mine --permanent') echo '[]' > "$HOME/items" ;;
+  'item delete '* )
+    [[ $4 == --vault && $5 == vault && $3 != "${INTERRUPT:-}" ]] || exit 1
+    jq --arg id "$3" 'map(select(.id != $id))' "$HOME/items" > "$HOME/kept"
+    mv "$HOME/kept" "$HOME/items" ;;
   'sync'|'logout') ;;
   *) exit 1 ;;
 esac
@@ -65,11 +78,11 @@ for SERVICE in bitwarden 1password; do
       OP_SERVICE_ACCOUNT_TOKEN=fixture bash "$script" test
     fi
   }
-  echo '[{"name":"foreign","title":"foreign","id":"other"}]' > "$root/items"
+  echo '[{"name":"foreign","title":"foreign","id":"other","vault":{"id":"vault"}}]' > "$root/items"
   if run > "$root/result" 2>&1; then exit 1; fi
   grep -q 'Unexpected items' "$root/result"
   grep -q 'foreign' "$root/items"
-  echo '[{"name":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","title":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","id":"older"}]' > "$root/items"
+  echo '[{"name":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","title":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","id":"older","vault":{"id":"vault"}}]' > "$root/items"
   run > "$root/result" 2>&1
   grep -q 'Earlier attempts' "$root/result"
   grep -qx 'change pass' "$root/result"
@@ -81,5 +94,46 @@ for SERVICE in bitwarden 1password; do
   if grep -Eq 'do-not-log|private-detail' "$root/result"; then exit 1; fi
   grep -Fxq '[]' "$root/items"
 done
+
+SERVICE=1password
+refuse_service() {
+  : > "$root/calls"
+  if run > "$root/result" 2>&1; then exit 1; fi
+  grep -Fq "$1" "$root/result"
+  if grep -Eq 'onepassword_path|op item delete' "$root/calls" || grep -Fq 'private-detail' "$root/result"; then exit 1; fi
+}
+DAILY=599 refuse_service '23 hours from now'
+READS=569 refuse_service '23 hours from now'
+WRITES=29 refuse_service '23 hours from now'
+FORMAT=missing refuse_service 'Cannot read'
+FORMAT=changed refuse_service 'Cannot read'
+DAILY=600 READS=570 WRITES=30 run > "$root/result" 2>&1
+grep -Fq 'daily usage before: 400/1000' "$root/result"
+grep -Fq 'daily usage after: 400/1000' "$root/result"
+export CLEANUP_RUN_ID=123
+leftovers() {
+  jq -nc --argjson ids "$1" '[ $ids[] as $id | {id: $id, vault: {id: "vault"},
+      title: ("safix-" + (if $id == "other" then "1234" else "123" end) + "-2-00000000-0000-0000-0000-000000000001-" + (if $id == "second" then "two-way" else "backup" end))} ]' > "$root/items"
+}
+leftovers '["first", "second", "other"]'
+CLEANUP_RUN_ID='123.*' refuse_service 'Invalid cleanup'
+WRITES=1 refuse_service '23 hours from now'
+jq '.[1].title = "private-detail"' "$root/items" > "$root/mixed"
+mv "$root/mixed" "$root/items"
+refuse_service 'Unexpected items'
+leftovers '["first", "second", "other"]'
+jq '.[1].vault.id = "another"' "$root/items" > "$root/mixed"
+mv "$root/mixed" "$root/items"
+refuse_service 'Cannot inventory'
+leftovers '["first", "second", "other"]'
+if INTERRUPT=second run > "$root/result" 2>&1; then exit 1; fi
+grep -Fq 'Cleanup failed' "$root/result"
+jq -e 'map(.id) == ["second", "other"]' "$root/items" >/dev/null
+DAILY=20 READS=18 WRITES=1 run > "$root/result" 2>&1
+grep -Fq 'Remaining run: 1234' "$root/result"
+run > "$root/result" 2>&1
+jq -e 'map(.id) == ["other"]' "$root/items" >/dev/null
+if grep -Fq 'onepassword_path' "$root/calls"; then exit 1; fi
+unset CLEANUP_RUN_ID
 SERVICE=bitwarden bash "$script" discard
 test ! -e "$root"

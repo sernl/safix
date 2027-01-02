@@ -24,16 +24,22 @@ case "$SERVICE" in
   1password) package=_1password-cli; client=op; driver=onepassword_path ;;
   *) fail 'Unknown service.' ;;
 esac
+cleanup_run=${CLEANUP_RUN_ID:-}
+if [[ -n $cleanup_run ]]; then
+  [[ $client == op && $cleanup_run =~ ^[1-9][0-9]*$ ]] || fail 'Invalid cleanup request.'
+fi
 
 if [[ $1 == prepare ]]; then
   sudo swapoff -a
   [[ $(stat -f -c %T /dev/shm) == tmpfs ]] || fail 'No memory-backed client home.'
   mkdir -m700 "$root"
-  zstd -dc tests.zst | sudo "$(command -v nix-store)" --import > "$root/paths"
-  while IFS= read -r path; do
-    if [[ -f $path/setup && -x $path/bin/bitwarden ]]; then ln -s "$path" "$root/suite"; fi
-  done < "$root/paths"
-  test -f "$root/suite/setup"
+  if [[ -z $cleanup_run ]]; then
+    zstd -dc tests.zst | sudo "$(command -v nix-store)" --import > "$root/paths"
+    while IFS= read -r path; do
+      if [[ -f $path/setup && -x $path/bin/bitwarden ]]; then ln -s "$path" "$root/suite"; fi
+    done < "$root/paths"
+    test -f "$root/suite/setup"
+  fi
   nix build --out-link "$root/client" --impure --expr "
     let f = builtins.getFlake (toString ./.); in
     (import f.inputs.nixpkgs { system = builtins.currentSystem; config.allowUnfree = true; }).$package"
@@ -74,8 +80,10 @@ else
   [[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} ]] || missing OP_SERVICE_ACCOUNT_TOKEN
   export -n OP_SERVICE_ACCOUNT_TOKEN
 fi
-# shellcheck source=/dev/null
-source "$root/suite/setup"
+if [[ -z $cleanup_run ]]; then
+  # shellcheck source=/dev/null
+  source "$root/suite/setup"
+fi
 "$root/client/bin/$client" --version
 bw() { BW_SESSION=$session "$SAFIX_BW" --nointeraction "$@" 2>/dev/null; }
 op() { OP_SERVICE_ACCOUNT_TOKEN=$OP_SERVICE_ACCOUNT_TOKEN "$SAFIX_OP" "$@" 2>/dev/null; }
@@ -87,12 +95,28 @@ inventory() {
     bw list items | jq -ce 'if type == "array" then map({id, title:.name}) else error("inventory") end'
   else
     op item list --include-archive --vault "$SAFIX_TEST_VAULT" --format json |
-      jq -ce 'if type == "array" then map({id, title}) else error("inventory") end'
+      jq -ce --arg vault "$SAFIX_TEST_VAULT" '
+        if type == "array" and all(.[]; .vault.id == $vault and (.id | test("^[a-zA-Z0-9]+\\z")))
+        then map({id, title}) else error("inventory") end' 2>/dev/null
   fi
 }
 
 usage() {
-  op service-account ratelimit | awk '$1 == "account" && $2 == "read_write" && $4 ~ /^[0-9]+$/ {print $4; found=1} END {exit !found}'
+  op service-account ratelimit | awk -v phase="$1" -v reads="$2" -v writes="$3" '
+    BEGIN {need["account read_write"]=reads+writes; need["token read"]=reads; need["token write"]=writes}
+    NR == 1 && $1 == "TYPE" && $2 == "ACTION" && $3 == "LIMIT" && $4 == "USED" && $5 == "REMAINING" && $6 == "RESET" {header=1; next}
+    {
+      key=$1 " " $2
+      if (!header || !(key in need) || seen[key]++ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ || $3 != $4+$5) exit 1
+      if (key == "account read_write") printf "1Password daily usage %s: %d/%d\n", phase, $4, $3
+      if ($5+0 < need[key]) {
+        reset="check op service-account ratelimit"
+        if (NF == 9 && $6 ~ /^[0-9]+$/ && $7 ~ /^(second|minute|hour|day)s?$/ && $8 == "from" && $9 == "now") reset=$6 " " $7 " from now"
+        printf "::error::Insufficient %s requests: %d remaining, need %d; reset: %s\n", key, $5, need[key], reset
+        shortfall=1
+      }
+    }
+    END {for (key in need) if (seen[key] != 1) exit 1; if (shortfall) exit 1}' || fail 'Cannot read sufficient 1Password allowances. Check op service-account ratelimit.'
 }
 
 if [[ $client == bw ]]; then
@@ -104,7 +128,7 @@ if [[ $client == bw ]]; then
     bw list items "$area" | jq -e '. == []' >/dev/null || fail "Empty Bitwarden $area before testing."
   done
 else
-  before=$(usage) || fail 'Cannot read service account usage.'
+  if [[ -z $cleanup_run ]]; then usage before 570 30; fi
   SAFIX_TEST_VAULT=$(op vault list --format json | jq -er 'if length == 1 and .[0].name == "SafixTest" then .[0].id | select(type == "string" and length > 0) else empty end') || fail 'Grant access only to SafixTest.'
   export SAFIX_TEST_VAULT
 fi
@@ -112,9 +136,29 @@ fi
 items=$(inventory) || fail 'Cannot inventory the test vault.'
 suffix="safix-to-$SERVICE|$SERVICE-to-safix|backup|two-way"
 if [[ $client == bw ]]; then suffix+='|passkey'; fi
-pattern="^safix-$GITHUB_RUN_ID-[0-9]+-[0-9a-f-]{36}-($suffix)$"
+uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+run=$GITHUB_RUN_ID
+if [[ -n $cleanup_run ]]; then run='[1-9][0-9]*'; fi
+pattern="^safix-$run-[1-9][0-9]*-$uuid-($suffix)\\z"
 if ! printf '%s' "$items" | jq -e --arg pat "$pattern" 'all(.[]; .title | test($pat))' >/dev/null; then
   fail 'Unexpected items or leftovers from another run. Inspect the test vault; nothing was written.'
+fi
+if [[ -n $cleanup_run ]]; then
+  ids=$(printf '%s' "$items" | jq -r --arg run "$cleanup_run" '.[] | select(.title | split("-")[1] == $run) | .id')
+  count=$(printf '%s' "$ids" | awk 'NF {n++} END {print n+0}')
+  usage before "$((10 + 4 * count))" "$count"
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    op item delete "$id" --vault "$SAFIX_TEST_VAULT" >/dev/null || break
+  done <<< "$ids"
+  remaining=$(inventory) || fail 'Cannot check for leftovers.'
+  usage after 0 0
+  printf '%s' "$remaining" | jq -er --arg pat "$pattern" --arg run "$cleanup_run" '
+    if all(.[]; .title | test($pat)) then
+      (map(.title | split("-")[1]) | unique) as $runs |
+      ($runs[] | "Remaining run: " + .), (if $runs | index($run) then error("leftovers") else "Cleanup complete." end)
+    else error("inventory") end' 2>/dev/null || fail 'Cleanup failed. Inspect the test vault for leftovers.'
+  exit 0
 fi
 if [[ $items != '[]' ]]; then
   echo '::warning::Earlier attempts of this run left test items. Inspect and remove them separately.'
@@ -133,13 +177,12 @@ cleanup() {
     if [[ $client == bw ]]; then
       bw delete item "$id" --permanent >/dev/null || result=1
     else
-      op item delete "$id" --vault "$SAFIX_TEST_VAULT" >/dev/null || result=1
+      op item delete "$id" --vault "$SAFIX_TEST_VAULT" >/dev/null || { result=1; break; }
     fi
   done <<< "$ids"
   inventory | jq -e --arg prefix "$SAFIX_TEST_MANAGER_RUN-" 'all(.[]; .title | startswith($prefix) | not)' >/dev/null || result=1
   if [[ $client == op ]]; then
-    after=$(usage) || fail 'Cannot measure service account usage. Inspect the vault for leftovers.'
-    printf '1Password account request delta: %d\n' "$((after - before))"
+    usage after 0 0
   fi
   (( result == 0 )) || fail 'Cleanup failed. Inspect the test vault for leftovers.'
 }
@@ -149,7 +192,7 @@ if [[ $client == bw ]]; then export BW_SESSION=$session; else export OP_SERVICE_
 "$driver" --ignored --exact live_store_contract --nocapture 2>&1 |
   awk -F '\t' '
     /^safix::bitwarden_(unavailable|locked|command_failed|server_mismatch|item_ambiguous|item_absent|item_empty|stale)$/ ||
-    /^safix::onepassword_(unavailable|signed_out|command_failed|passkey_risk|item_absent|item_empty|vault_absent)$/ {code=$0}
+    /^safix::onepassword_(unavailable|signed_out|command_failed|rate_limited|passkey_risk|item_absent|item_empty|vault_absent)$/ {code=$0}
     $1 == "STORE" && $3 ~ /^[a-z0-9/-]+$/ && $5 ~ /^(pass|FAIL)$/ {
       print $3, $5 (($5 == "FAIL" && code != "") ? " " code : "")
       code=""; n++
