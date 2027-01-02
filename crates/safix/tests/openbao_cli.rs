@@ -428,6 +428,7 @@ fn a_sealed_server_is_refused_naming_the_unseal() {
         remedy,
         format!("bao operator unseal -address={}", server.address)
     );
+    cases::result("openbao", "sealed", "pass");
 }
 
 #[path = "support/store_cases.rs"]

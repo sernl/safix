@@ -511,6 +511,7 @@ fn a_locked_keyring_is_refused() {
         1,
         "a locked run added an item"
     );
+    cases::result("secret-service", "gnome/locked", "pass");
 }
 
 /// Attributes naming several items refuse; a write over a wider item refuses.
@@ -602,10 +603,11 @@ fn provider_contract(keepassxc: bool) {
             keyring.keepassxc();
         }
         let mut env = keyring.env();
+        let provider = if keepassxc { "keepassxc" } else { "gnome" };
         if mode == "safix-to-secret-service" {
             keyring.size_boundary();
+            cases::result("secret-service", &format!("{provider}/size-boundary"), "pass");
         }
-        let provider = if keepassxc { "keepassxc" } else { "gnome" };
         env.push(("SAFIX_TEST_PROVIDER".into(), provider.into()));
         cases::Cases {
             fixture: &f,

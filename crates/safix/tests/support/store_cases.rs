@@ -108,8 +108,16 @@ impl Cases<'_> {
     }
 
     fn check(&self, case: &str, test: impl FnOnce()) -> bool {
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)).is_ok();
-        self.row(case, if ok { "pass" } else { "FAIL" });
+        self.observe(case, || {
+            test();
+            "pass"
+        })
+    }
+
+    fn observe(&self, case: &str, test: impl FnOnce() -> &'static str) -> bool {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
+        let ok = outcome.is_ok();
+        self.row(case, outcome.unwrap_or("FAIL"));
         ok
     }
 
@@ -231,21 +239,31 @@ impl Cases<'_> {
             ("field-like", "matrix-canary-value\nlogin: alice"),
             ("nul", "matrix-canary-nul\0suffix"),
         ] {
-            ok &= self.check(name, || {
+            ok &= self.observe(name, || {
                 if reading { (self.other)(text); } else { self.set(text); }
                 let run = self.run("sync", "");
                 if run.succeeded() {
                     self.run("audit", "").expect_success("exact bytes");
                     if reading { assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(text)); }
+                    "exact"
                 } else {
                     assert!(!reading && !self.fixture.scratch("boundary").exists(), "refused too late");
-                    self.row(name, "refused before write");
+                    assert!(!matches!(name, "non-ascii"));
+                    "refused before write"
                 }
             });
         }
-        if !reading {
+        if reading {
+            ok &= self.observe("empty", || {
+                (self.other)("");
+                let head = self.fixture.head();
+                self.run("sync", "").expect_refusal("empty import");
+                assert_eq!(self.fixture.head(), head);
+                "refused before write"
+            });
+        } else {
             for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
-                ok &= self.check(name, || {
+                ok &= self.observe(name, || {
                     let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
                     let encrypted = pipe(
                         harness::confined("sops").args([
@@ -261,8 +279,10 @@ impl Cases<'_> {
                     let run = self.run("sync", "");
                     if run.succeeded() {
                         self.run("audit", "").expect_success("exact bytes");
+                        "exact"
                     } else {
                         assert!(!self.fixture.scratch("boundary").exists(), "refused too late");
+                        "refused before write"
                     }
                 });
             }

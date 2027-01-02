@@ -379,6 +379,7 @@ fn a_wrong_password_and_an_absent_entry_are_both_refusals_and_a_newline_is_lost(
         !wrong.status,
         "show opened the database with a wrong password"
     );
+    cases::result("keepassxc", "wrong-password", "pass");
 
     // A value carrying a newline does not survive: what lands is the bytes before
     // it. This is the measurement the runtime's refusal exists for — the refusal
