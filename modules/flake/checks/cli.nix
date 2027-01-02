@@ -1550,14 +1550,6 @@
         # vectors safix sends because it was written to; this one establishes that
         # those vectors mean to `pass` what the runtime thinks they mean, and it
         # is where the byte-exactness of `--multiline` was measured.
-        #
-        # Linux only, and the guard is a claim rather than a convenience: the
-        # nixpkgs derivation for `pass` disables its own insert, show, edit and
-        # reencryption tests on darwin, so a check that built there would be
-        # stating something the tool's own suite does not. The check is merged in
-        # at the end of this module under `lib.mkIf`, because a `mkIf` on the one
-        # attribute's value leaves the name defined with no value, which
-        # `nix flake show` refuses on the platform the condition excludes.
 
         # A shared entry is one value: both carriers' placements name one file and
         # one key, one of them mints, the other reads back what was minted, and
@@ -2203,15 +2195,15 @@
         checks.safix-secret-service-cli = integration.runOneWith [
           pkgs.libsecret
           pkgs.gnome-keyring
+          integration.keepassxc
           pkgs.dbus
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
-
       })
       {
         checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
 
         # gopass over gpg and passage over age, each the real tool with a store
-        # and a key the test makes. Linux only, as `safix-pass-cli` is.
+        # and a key the test makes.
         checks.safix-pass-tree-cli = integration.runOneWith [
           pkgs.gopass
           pkgs.passage

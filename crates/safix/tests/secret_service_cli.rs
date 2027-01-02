@@ -80,6 +80,7 @@ fn present(what: &str) -> bool {
 /// D-Bus starts on demand.
 struct Keyring {
     bus: Child,
+    service: Option<Child>,
     root: PathBuf,
 }
 
@@ -166,7 +167,78 @@ impl Keyring {
             address.starts_with("unix:path="),
             "dbus-daemon printed {address:?}"
         );
-        Self { bus, root }
+        Self {
+            bus,
+            service: None,
+            root,
+        }
+    }
+
+    // An empty database with a known root UUID. Only metadata crosses the XML file.
+    fn keepassxc(&mut self) {
+        let xml = self.root.join("empty.xml");
+        let db = self.root.join("service.kdbx");
+        let config = self.root.join("keepassxc.ini");
+        std::fs::write(
+            &xml,
+            "<KeePassFile><Meta><DatabaseName>test</DatabaseName><CustomData>\
+             <Item><Key>FDO_SECRETS_EXPOSED_GROUP</Key>\
+             <Value>{00000000-0000-0000-0000-000000000001}</Value></Item>\
+             </CustomData></Meta><Root><Group><UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID>\
+             <Name>test</Name></Group></Root></KeePassFile>",
+        )
+        .unwrap();
+        let imported = cases::pipe(
+            harness::confined("keepassxc-cli")
+                .args(["import", "--set-password"])
+                .arg(xml)
+                .arg(&db),
+            format!("{KEYRING_PASSWORD}\n{KEYRING_PASSWORD}\n").as_bytes(),
+        );
+        assert!(imported.status.success(), "import of empty database failed");
+        std::fs::write(
+            &config,
+            "[General]\nUpdateCheckMessageShown=true\n[FdoSecrets]\nEnabled=true\n\
+             ShowNotification=false\nConfirmAccessItem=false\nConfirmDeleteItem=false\n",
+        )
+        .unwrap();
+        let mut child = harness::confined("keepassxc")
+            .env("DBUS_SESSION_BUS_ADDRESS", self.address())
+            .env("HOME", &self.root)
+            .env("QT_QPA_PLATFORM", "offscreen")
+            .env("XDG_RUNTIME_DIR", self.root.join("runtime"))
+            .args(["--pw-stdin", "--config"])
+            .arg(config)
+            .arg(db)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{KEYRING_PASSWORD}").unwrap();
+        self.service = Some(child);
+        let start = std::time::Instant::now();
+        loop {
+            let answer = harness::confined("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.secrets",
+                    "/org/freedesktop/secrets",
+                    "org.freedesktop.Secret.Service.ReadAlias",
+                    "string:default",
+                ])
+                .env("DBUS_SESSION_BUS_ADDRESS", self.address())
+                .output()
+                .unwrap();
+            if answer.status.success()
+                && String::from_utf8_lossy(&answer.stdout).contains("/collection/")
+            {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 15, "no default collection");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     fn address(&self) -> String {
@@ -265,6 +337,10 @@ impl Keyring {
 
 impl Drop for Keyring {
     fn drop(&mut self) {
+        if let Some(child) = &mut self.service {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = self.bus.kill();
         let _ = self.bus.wait();
     }
@@ -491,13 +567,30 @@ fn supported_store_contract() {
     if !cases::enabled() {
         return;
     }
+    provider_contract(false);
+}
+
+#[test]
+fn keepassxc_service_contract() {
+    if cases::enabled() {
+        provider_contract(true);
+    }
+}
+
+fn provider_contract(keepassxc: bool) {
     cases::modes("secret-service", |mode| {
         let f = declared(mode, "token", &json!({"account": "alice"}));
-        let keyring = Keyring::start(&f, true);
+        let mut keyring = Keyring::start(&f, !keepassxc);
+        if keepassxc {
+            keyring.keepassxc();
+        }
+        let mut env = keyring.env();
+        let provider = if keepassxc { "keepassxc" } else { "gnome" };
+        env.push(("SAFIX_TEST_PROVIDER".into(), provider.into()));
         cases::Cases {
             fixture: &f,
             target: "secret-service",
-            env: &keyring.env(),
+            env: &env,
             feed: "",
             other: &|text| keyring.store("test", &["account", "alice"], text.as_bytes()),
         }.mode(mode);

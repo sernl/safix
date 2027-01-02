@@ -97,7 +97,14 @@ impl Cases<'_> {
     }
 
     fn row(&self, case: &str, result: &str) {
-        println!("\nSTORE\t{}\t{case}\t{}-{}\t{result}", self.target, std::env::consts::ARCH, std::env::consts::OS);
+        let provider = self.env.iter().find(|(key, _)| key == "SAFIX_TEST_PROVIDER");
+        let prefix = provider.map_or_else(String::new, |(_, name)| format!("{name}/"));
+        println!(
+            "\nSTORE\t{}\t{prefix}{case}\t{}-{}\t{result}",
+            self.target,
+            std::env::consts::ARCH,
+            std::env::consts::OS,
+        );
     }
 
     fn check(&self, case: &str, test: impl FnOnce()) -> bool {
@@ -126,7 +133,8 @@ impl Cases<'_> {
         ok &= self.check(&format!("{mode}/unchanged"), || {
             let before = self.fixture.head();
             self.sync("unchanged");
-            assert!(self.fixture.head() == before && !self.fixture.scratch("boundary").exists() || self.target == "ejson" && self.fixture.head() == before);
+            assert!(self.fixture.head() == before);
+            assert!(self.target == "ejson" || !self.fixture.scratch("boundary").exists());
         });
         ok &= self.check(&format!("{mode}/change"), || {
             if pull { (self.other)(OTHER); } else { self.set(OTHER); }
