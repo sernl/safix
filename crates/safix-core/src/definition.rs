@@ -164,6 +164,9 @@ fn canonical(record: &Generator) -> String {
     // in common with them and not with a list of tool names.
     field(&mut out, "network", if record.network { "1" } else { "0" });
     if let Some(service) = &record.service {
+        if let Some(after) = record.automatic_retirement_seconds {
+            field(&mut out, "service.automaticRetirementSeconds", &after.to_string());
+        }
         field(&mut out, "service.verify", &service.verify);
         field(
             &mut out,

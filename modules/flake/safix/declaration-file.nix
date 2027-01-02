@@ -1147,6 +1147,7 @@ let
     "sops_key"
     "rotation"
     "expires"
+    "automatic_retirement"
     "mode"
     "path"
     "owner"
@@ -1269,6 +1270,13 @@ let
             date
           else
             invalid file at "`expires` needs a calendar date: YYYY-MM-DD";
+        automaticRetirement = optional d "automatic_retirement" (
+          v:
+          if builtins.isAttrs v && builtins.attrNames v == [ "after" ] && validInterval v.after then
+            v
+          else
+            invalid file at "`automatic_retirement` needs only `after`, a positive interval such as 24h"
+        );
         mode = str "mode";
         path = str "path";
         owner = str "owner";
@@ -1737,6 +1745,7 @@ let
     "sopsKey"
     "rotation"
     "expires"
+    "automaticRetirement"
     "mode"
     "path"
     "owner"
@@ -2081,6 +2090,7 @@ let
                     sopsKey
                     rotation
                     expires
+                    automaticRetirement
                     mode
                     path
                     owner

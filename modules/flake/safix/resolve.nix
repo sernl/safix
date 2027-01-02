@@ -1271,6 +1271,9 @@ let
                 else
                   entry.generator
               )
+              // lib.optionalAttrs ((entry.automaticRetirement or null) != null) {
+                automaticRetirementSeconds = rotationSeconds entry.automaticRetirement.after;
+              }
               // {
                 # Derived rather than authored, and true only when every entry
                 # this generator writes agrees. A generator whose outputs
@@ -3106,6 +3109,10 @@ let
               + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
               + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
             )
+            ++ lib.optional (
+              (entry.automaticRetirement or null) != null
+              && (machinesIn == [ ] || (entry.generator.service.retire or null) == null)
+            ) "${owner}/${name}: automaticRetirement needs generator.service.retire and at least one installing machine"
           ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
         ) names;
       baseErrors =

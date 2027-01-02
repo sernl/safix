@@ -577,6 +577,19 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     // entryErrors
     for (owner, name) in registry.owned() {
         if let Some(entry) = registry.own_entry(owner, name)
+            && entry.retirement.is_some()
+        {
+            let installs = registry.users[owner].shared_with.iter().any(|(reference, granted)| {
+                granted.contains(name) && registry.fleet.routes(reference).into_iter()
+                    .any(|(leaf, _)| registry.fleet.machines.contains_key(leaf))
+            });
+            if !installs || entry.intermediary || entry.generator.as_ref()
+                .and_then(|g| g.service.as_ref()).and_then(|s| s.retire.as_ref()).is_none()
+            {
+                return Err(refuse.at(name, "automatic_retirement needs generate.service.retire and at least one installing machine"));
+            }
+        }
+        if let Some(entry) = registry.own_entry(owner, name)
             && (entry.format == "binary" || entry.format == "age")
             && entry.sops_key.as_deref().is_some_and(|key| !key.is_empty())
         {
@@ -1183,6 +1196,9 @@ impl Resolved<'_> {
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
+        if let Some(after) = entry.retirement {
+            placement["generator"]["automaticRetirementSeconds"] = json!(after);
+        }
         if let Some(fields) = placement.as_object_mut() {
             if let Some(date) = &entry.expires {
                 fields.insert("expires".to_owned(), json!(date));

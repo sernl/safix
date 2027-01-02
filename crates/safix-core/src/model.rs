@@ -344,6 +344,9 @@ pub struct Generator {
     pub runtime_inputs: Vec<String>,
     /// How to rotate an existing credential at its service.
     pub service: Option<Service>,
+    /// Required continuous confirmation interval before automatic retirement.
+    #[serde(rename = "automaticRetirementSeconds")]
+    pub automatic_retirement_seconds: Option<u64>,
     /// The shell fragment that produces the value.
     pub script: String,
     /// Whether every entry this generator writes is shared.

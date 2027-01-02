@@ -695,6 +695,13 @@ let
           would produce a value that opens nothing.
         '';
       };
+      automaticRetirement = lib.mkOption {
+        type = lib.types.nullOr (lib.types.submodule {
+          options.after = lib.mkOption { type = rotationInterval; };
+        });
+        default = null;
+        description = "Wait this long after confirming all copies and machines before retiring. Readers using get or run cannot be observed.";
+      };
       expires = lib.mkOption {
         type = lib.types.nullOr (lib.types.addCheck lib.types.str (import ./resolve.nix { inherit lib; }).validDate);
         default = null;

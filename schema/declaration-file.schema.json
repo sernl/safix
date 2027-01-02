@@ -1034,6 +1034,14 @@
         "sops_key": {
           "type": "string"
         },
+        "automatic_retirement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["after"],
+          "properties": {
+            "after": { "type": "string", "pattern": "^[1-9][0-9]*[hdw]$" }
+          }
+        },
         "expires": {
           "type": "string",
           "format": "date",

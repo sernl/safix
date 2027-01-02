@@ -179,6 +179,7 @@ pub(crate) struct Declaration {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) expires: Option<String>,
+    pub(crate) retirement: Option<u64>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -984,6 +985,15 @@ impl Reader<'_> {
             "shared" => declaration.shared = Some(self.flag(item, at, key)?),
             "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
+            "automatic_retirement" => {
+                let fields = self.table(item, at)?;
+                let seconds = fields.get("after").and_then(Item::as_str)
+                    .filter(|_| fields.len() == 1)
+                    .and_then(super::resolve::interval_seconds)
+                    .and_then(|s| u64::try_from(s).ok())
+                    .ok_or_else(|| self.invalid(at, "`automatic_retirement` needs only `after`, a positive interval such as 24h"))?;
+                declaration.retirement = Some(seconds);
+            }
             "expires" => {
                 let date = self.string(item, at, key)?;
                 if crate::stamps::expiration(&date).is_none() {

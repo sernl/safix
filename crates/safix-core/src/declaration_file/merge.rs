@@ -65,6 +65,7 @@ pub(crate) struct Storing {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) expires: Option<String>,
+    pub(crate) retirement: Option<u64>,
     pub(crate) mode: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -498,6 +499,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
         expires: own.expires.clone().or_else(|| base.expires.clone()),
+        retirement: own.retirement.or(base.retirement),
         mode: own.mode.clone().or_else(|| base.mode.clone()),
         path: own.path.clone().or_else(|| base.path.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
@@ -990,6 +992,7 @@ impl Judge<'_> {
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
             expires: written.expires.clone(),
+            retirement: written.retirement,
             mode: written.mode.clone(),
             path: written.path.clone(),
             owner: written.owner.clone(),
@@ -1212,6 +1215,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.sops_key.is_some()
         || written.rotation.is_some()
         || written.expires.is_some()
+        || written.retirement.is_some()
         || written.mode.is_some()
         || written.path.is_some()
         || written.owner.is_some()
