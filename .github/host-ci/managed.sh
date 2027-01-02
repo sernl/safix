@@ -7,7 +7,15 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 export SAFIX_REVIEW=$work/review
 export SAFIX_AGE_KEY_FILE=$work/alice.txt
-if [[ $(uname) == Darwin ]]; then export PATH=/private/var/db/safix-tools/bin:$PATH; fi
+if [[ $(uname) == Darwin ]]; then
+    export PATH=/private/var/db/safix-tools/bin:$PATH
+    # A bare runner has not activated nix-darwin's synthetic /run link.
+    if [[ ! -e /run ]]; then
+        printf 'run\tprivate/var/run\n' | sudo tee -a /etc/synthetic.conf >/dev/null
+        sudo /System/Library/Filesystems/apfs.fs/Contents/Resources/apfs.util -t
+    fi
+    [[ /run -ef /private/var/run ]]
+fi
 cli=$(command -v safix)
 cd "$work"
 age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
