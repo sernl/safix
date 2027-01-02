@@ -114,6 +114,10 @@ else
 fi
 export SAFIX_AGE_KEY_FILE=$work/operator.txt
 age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
+if [[ -n ${SAFIX_TEST_SQL_BIN:-} ]]; then
+    source "$source_dir/rotation-confirm.sh"
+    exit 0
+fi
 mkdir "$work/project"
 cd "$work/project"
 git init -q
