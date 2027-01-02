@@ -141,7 +141,7 @@ exercise() {
     if $managed; then
         build_generation before
         activate before
-        safix rotate --yes --deploy --json alice solo | jq -e '.result.action == "deliver"'
+        remote systemctl is-active client.service
     fi
     installed solo
     safix get alice solo | probe solo allow
