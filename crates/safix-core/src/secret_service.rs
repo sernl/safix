@@ -89,6 +89,8 @@ use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarg
 /// `modules/flake/safix/secret-service.nix` refuses a declaration naming it.
 pub const STATE_ATTRIBUTE: &str = "safix-sync-state";
 
+const LATE_UNLOCK: &str = "KeePassXC may leave an unlock window open. Answering it now cannot release a value to this run.";
+
 /// What secret-tool says of an item whose collection is locked.
 const LOCKED: &str = "Cannot get secret of a locked object";
 
@@ -241,7 +243,7 @@ impl SecretService {
         if cause.kind() == std::io::ErrorKind::TimedOut {
             return Error::SecretServiceUnreachable {
                 output: format!(
-                    "no Secret Service answered within {} seconds. Check for a locked keyring or an unanswered prompt.",
+                    "no Secret Service answered within {} seconds. Check for a locked keyring or an unanswered prompt. {LATE_UNLOCK}",
                     self.budget.limit.as_secs()
                 ),
             };
@@ -462,7 +464,7 @@ impl SecretService {
                     address: address.to_owned(),
                     arguments: arguments.join(" "),
                     output: format!(
-                        "The keyring did not answer within {} seconds. {consequence}",
+                        "The keyring did not answer within {} seconds. {consequence} {LATE_UNLOCK}",
                         self.budget.limit.as_secs()
                     ),
                 }
