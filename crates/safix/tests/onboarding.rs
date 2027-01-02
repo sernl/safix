@@ -45,7 +45,7 @@ fn add_stores_once_and_refuses_a_second_value() {
         .says("safix set");
     let got = f.run_env(&["get", "alice", "api_token"], None, &[NO_NIX]);
     assert_eq!(got.expect_success("get").stdout, b"first\nsecond");
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(f.status(), "");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
     let args = ["add", "alice", "api_token"];
     f.run_env(&args, Some(""), &[NO_NIX])
         .expect_refusal("empty pipe");
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(f.status(), "");
     f.write(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
     std::fs::set_permissions(
         f.repo.join(".git/hooks/pre-commit"),
@@ -66,7 +66,7 @@ fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
         .expect_refusal("commit refused")
         .says("commit");
     assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(f.status(), "");
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn add_refuses_invalid_settings_without_accepting_a_value() {
             .silent_about("extra-argument")
             .silent_about("no value read");
         assert_eq!(f.head(), before);
-        assert!(f.status().is_empty());
+        assert_eq!(f.status(), "");
     }
 }
 
@@ -226,10 +226,10 @@ fn add_supports_each_generator_and_its_public_output() {
                     companion.succeeded() && !companion.stdout.is_empty(),
                     "{ty}"
                 );
-                assert!(value.stdout != companion.stdout);
+                assert!(!value.stdout.eq(&companion.stdout));
             }
         }
-        assert!(f.status().is_empty());
+        assert_eq!(f.status(), "");
     }
 }
 
@@ -242,7 +242,7 @@ fn add_rolls_back_when_the_terminal_closes_before_confirmation() {
         .says("no confirmation read")
         .silent_about("unconfirmed");
     assert_eq!(f.head(), head);
-    assert!(f.status().is_empty());
+    assert_eq!(f.status(), "");
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn add_rolls_back_a_hangup_while_reading() {
     );
     assert_eq!(run.code, Some(129));
     assert_eq!(f.head(), head);
-    assert!(f.status().is_empty());
+    assert_eq!(f.status(), "");
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn add_guides_the_holder_and_requires_approval() {
             let value = f.run_env(&["get", "alice", "session"], None, &[NO_NIX]);
             assert_eq!(value.expect_success("stored").stdout.len(), 24);
         }
-        assert!(f.status().is_empty());
+        assert_eq!(f.status(), "");
     }
 }
 

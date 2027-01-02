@@ -130,8 +130,8 @@ fn add_restores_the_vault_when_the_outer_commit_fails() {
     fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     run(&f, &args, None).expect_refusal("outer commit refused");
     assert_eq!((f.head(), vault_head(&f)), before);
-    assert!(f.git(&["status", "--porcelain"]).is_empty());
-    assert!(f.git(&["-C", "vault", "status", "--porcelain"]).is_empty());
+    assert_eq!(f.status(), "");
+    assert_eq!(f.git(&["-C", "vault", "status", "--porcelain"]), "");
     fs::remove_file(hook).unwrap();
     run(&f, &args, None).expect_success("add a generated vault secret");
     assert_ne!(vault_head(&f), before.1);

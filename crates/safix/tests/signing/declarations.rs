@@ -8,7 +8,7 @@ fn add_signs_the_new_generator_and_the_document_in_one_commit() {
     p.run(&args, None)
         .expect_refusal("approval requires a terminal");
     assert_eq!(p.fixture.head(), before);
-    assert!(p.fixture.status().is_empty());
+    assert_eq!(p.fixture.status(), "");
     p.approve(&args);
     assert_eq!(p.fixture.git(&["rev-parse", "HEAD^"]), before);
     p.run(&["get", "alice", "session"], None)
