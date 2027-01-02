@@ -23,6 +23,14 @@ A failure stops before the next step, names it and leaves the old credential wor
 `--push` additionally pushes the current branch to its upstream, without force; never push otherwise.
 The same flags work with `--due`.
 
+`Named.tla` checks that an interrupted delivery cannot start a second change.
+An open service change resumes first.
+Without one, a missing or unconfirmed installation or a store that disagrees means deliver the existing value without minting.
+Name its write time, offer a choice on a terminal and report the distinction in JSON.
+Once everything agrees, even after losing the final success message, a named request asks to start another rotation.
+Use plain `rotate USER NAME` to force a new value when delivery is blocked.
+Use `--due --deploy` for retries in scripts: it reconciles governed entries even after the stamp advances, but never starts a fresh change before the deadline.
+
 ### Only evidence allows automatic retirement
 
 Retirement stays a person's decision unless the entry declares `automatic_retirement = { after = "24h" }`.
