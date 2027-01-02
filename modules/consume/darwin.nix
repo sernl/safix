@@ -46,6 +46,7 @@ let
     useTmpfs = true;
   };
   environment = common.toolEnvironment { inherit cfg pkgs; };
+  updates = import ./updates.nix { inherit lib cfg pkgs; };
   installerScript = pkgs.writeShellScript "safix-install-secrets" ''
     set -euo pipefail
     ${common.exportEnvironment environment}
@@ -149,6 +150,7 @@ let
   '';
 in
 {
+  imports = [ (import ./rotation.nix { manager = "darwin"; }) ];
   options.safix =
     lib.recursiveUpdate
       (common.sharedOptions {
@@ -161,6 +163,7 @@ in
       })
       {
         installer = common.installerOptions { inherit cfg pkgs; };
+        updates = updates.options;
         identity.deriveHostKeys = lib.mkOption {
           type = lib.types.bool;
           default = true;
@@ -246,6 +249,8 @@ in
       };
     }
     (lib.mkIf cfg.enable {
+      environment.systemPackages = lib.optional cfg.updates.enable cfg.installer.package;
+      launchd.daemons.safix-fetch = lib.mkIf updates.scheduled updates.launchd;
       assertions =
         map (message: {
           assertion = false;

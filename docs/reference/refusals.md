@@ -110,6 +110,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::service_rotation` | The service, its saved credentials or the checkout cannot safely advance | Follow the message and retry in the same checkout; never discard a pending rotation |
+| `safix::invalid_notification` | The notification command is not a valid argument vector | Give a JSON array of strings starting with an absolute executable path, without NUL bytes |
+| `safix::machine_update` | A scheduled update could not safely proceed | Check the clock, HTTPS certificate, root-only credential file, machine name and published bundle; run `safix host fetch` to retry |
 | `safix::no_generator` | The entry has no generator, so there is nothing to run, or it was granted to this person and its owner's generator mints it | Declare one on the entry, or set the value by hand with `safix set <user> <name>`; for a granted entry, run the `safix generate <owner> <name>` the message names |
 | `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
@@ -345,11 +347,11 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::secret_service_unavailable` | `secret-tool` could not be run | Install libsecret, or point safix at the `secret-tool` you have with `SAFIX_SECRET_TOOL` |
-| `safix::secret_service_unreachable` | `secret-tool` reached no Secret Service: no session bus, or none answered within 10 seconds | Run from a session whose keyring is running; the bus is the one `DBUS_SESSION_BUS_ADDRESS` names |
+| `safix::secret_service_unreachable` | No session bus or the keyring did not answer in time | Check `DBUS_SESSION_BUS_ADDRESS` and unlock the keyring; the wait is five seconds in the background or two minutes at a terminal |
 | `safix::secret_service_locked` | The collection holding a mapped item is locked | Unlock it from the desktop's keyring window, or run the `secret-tool search --unlock ...` command the refusal names; safix never unlocks a keyring |
 | `safix::secret_service_ambiguous` | A mapping's attributes match more than one item | Declare the attribute that tells the item apart; `secret-tool search --all` lists every match with its attributes |
 | `safix::secret_service_not_exact` | The item at the address carries attributes the mapping does not declare, so a write would add a second item | Declare the item's full attribute set |
-| `safix::secret_service_command_failed` | `secret-tool` refused over one address | It prints the arguments it ran, which carry no value, and the command's own output |
+| `safix::secret_service_command_failed` | `secret-tool` refused over one address or the keyring stopped answering | If a write timed out, run `safix audit secret-service` before retrying; the item may have changed |
 | `safix::secret_service_item_absent` | A pulling mapping's address holds no item, or an empty one | Store the value in the keyring, and the next run converges safix onto it; or declare the mapping the other way round |
 
 ## LastPass, Proton Pass, Dashlane, Bitwarden Secrets Manager, Passbolt and Keeper
@@ -375,12 +377,12 @@ The targets added since the Secret Service share these codes; each message names
 | --- | --- | --- |
 | `safix::store_declaration_unreadable` | A target's settings or a mapping's store half evaluated to something this command does not read | It names the option, the mapping and what did not read; bring the command and the flake input to one release |
 | `safix::store_tool_unavailable` | The target's own command could not be run | Install it, or name the one you have with the variable the message gives |
-| `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
+| `safix::store_unusable` | The store is absent, inaccessible, locked or managed by safix, the client timed out or TLS verification is disabled | Check for a prompt and run `safix audit` before retrying a timed-out write. On Fedora install `util-linux` if `pass` lacks `getopt`. Unset `BAO_SKIP_VERIFY` or `VAULT_SKIP_VERIFY` and trust the server's CA with `BAO_CACERT` or `VAULT_CACERT`. |
 | `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
 | `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly`, `cloudflare`, `cloudflare-worker` and `vercel` serve `backup` alone |
 | `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
-| `safix::store_moved` | What the store holds changed after this run read it, and nothing was written: a Kubernetes Secret or a Heroku config var another writer changed, or a GitLab variable another writer created | Run sync again; it compares against what is there now |
+| `safix::store_moved` | The item or file changed after safix read it, so safix refused to replace it | Review the other writer's change and retry with a fresh comparison |
 | `safix::store_write_contested` | The store took the write, and it cannot be reported as the declared one: a change to a Heroku app replaced another writer's or could not be shown not to have, or GitLab created a variable otherwise than declared | What the message says; safix writes no more there and takes nothing back |
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
@@ -413,9 +415,11 @@ The targets added since the Secret Service share these codes; each message names
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
+| `safix::sync_copy_unconfirmed` | A rotated entry or field is missing, differs on verification or would need a pull or conflict resolution | Run `safix audit`, reconcile the mapping and retry before retiring the old credential |
 | `safix::sync_group_incomplete` | Another store moved the value of a safix entry, and a mapping of the same entry could not be read, so this mapping was not written | It names the mappings that could not be read; make them readable and run sync again, or run sync naming only the mappings you mean to converge |
 | `safix::sync_group_pull_refused` | This mapping would have carried the value another mapping of the same entry pulled into safix, and safix's write path refused that value | It names the pulling mapping, whose own refusal says why; a store is never given a value safix did not take |
 | `safix::sync_memory_unreadable` | A two-way mapping's agreement record is damaged or uses a format this version cannot read | Upgrade safix if a newer release wrote it; otherwise settle the two sides with a one-way mode before replacing the damaged record |
+| `safix::sync_preview_depends_on_clan` | The mapping reads an entry a proposed clan import would change | Review and run the clan sync first, then preview this mapping again |
 
 ## Mapped fields
 

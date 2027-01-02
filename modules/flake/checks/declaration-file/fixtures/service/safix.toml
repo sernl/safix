@@ -5,8 +5,15 @@ revision = "1.0"
 [users.alice]
 recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 
+[machines.web]
+recipient = "age1web"
+deploy_to = "web"
+
 [profiles.default.API_TOKEN]
 type = "hex"
+held_by = "alice"
+shared_with = ["web"]
+automatic_retirement = { after = "24h", machine_stores_only = true, readers_reopen_file = true }
 
 [profiles.default.API_TOKEN.generate.service]
 uses = ["ADMIN"]

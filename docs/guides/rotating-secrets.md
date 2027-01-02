@@ -378,12 +378,75 @@ Restart or reload every client, including scheduled jobs, and confirm fresh conn
 Only then run `safix rotate --retire alice db_login`.
 Safix records that decision before running `retire` and removes the previous value from the live tree only after verifying `new`.
 Git history and backups still hold encrypted copies.
-Neither deployment nor a timer authorizes retirement.
+Without explicit authorization, neither deployment nor a timer retires the previous credential.
 
 If the server issues tokens itself, give the `command` generator its own `network = true`, omit `change` and declare `retire`.
 Issuing a token must leave the old one valid.
 Name each issuance so you can list tokens at the service by project and creation time.
 An interruption between issue and commit can leave an unused token: compare the list with the active and saved token identifiers before revoking unused ones.
+
+### Finish deployment
+
+For standalone machines configured for SSH deployment, run:
+
+```sh
+safix rotate --due --deploy --yes
+```
+
+Safix updates outgoing store mappings and reopens the stores to check the copies.
+It deploys to one machine first, checks that installation, then continues through the other machines.
+It checks the installed ciphertext and the results of required restarts and reloads.
+Safix cannot observe people who read the value with `get` or `run`, or clients that keep it in memory.
+If you must check those clients yourself, keep retirement manual.
+
+Automatic retirement requires two promises from you.
+First, no personal installation and no manual call to `get` or `run` relies on this credential.
+Second, each running client must either restart or reload when its file changes, or reopen the file before it needs the credential again.
+If you cannot promise both, leave out the setting and use `safix rotate --retire` after checking clients yourself.
+
+For clients with restart or reload units, put this in the entry's `safix.toml` table **before** rotating:
+
+```toml
+automatic_retirement = { after = "24h", machine_stores_only = true }
+```
+
+In Nix, use `automaticRetirement = { after = "24h"; machineStoresOnly = true; };`.
+If the clients reopen the file instead, include `readers_reopen_file = true` (`readersReopenFile = true;` in Nix).
+This setting is incompatible with a declared restart or reload.
+
+Safix requires a service with a retirement script, at least one installing machine and no known personal installation.
+It checks units on secrets, conversions and templates.
+A successful restart or reload does not prove that a client dropped its cached password.
+If a client can keep using the old password after reporting success, check its login yourself and retire manually.
+It commits the machine names, ciphertext digests and evidence of uninterrupted installation with the time of the last confirmation, then reports when to retry.
+Run the same command after that time.
+If a NixOS or nix-darwin machine still has the previous ciphertext, safix names it and reports that it is waiting for a rebuild.
+Rebuild the named machines with your usual tool, including any vault lock update, then repeat the command.
+This wait is not a failed rotation.
+A rollback after confirmation, a failed restart or an unreachable machine is a failure and prevents retirement.
+Safix checks the machines and copies again before authorizing retirement.
+The delay gives clients time to switch; the fresh confirmations protect them, not the clock.
+The delay uses the operator’s wall clock.
+If it reads earlier than the saved confirmation, safix starts the delay again.
+A clock that jumps forward between runs can shorten the delay.
+An unreachable machine blocks retirement but does not erase the confirmation.
+A rollback invalidates the wait, even if the same bytes are later installed again.
+An unrelated deployment preserves the wait if the machine can still prove continuous installation.
+On NixOS, nix-darwin and System Manager a reboot can select a different generation, so the machine must confirm again and the waiting period starts over.
+A standalone machine keeps its confirmation only if the startup job successfully reinstalls the same deployment from its unchanged index.
+If the job never ran, failed or was interrupted, `host status --json` has no installation to report.
+Run `safix deploy --status` to identify the machine, repair the startup job there and restart the services that read the credential.
+Retry `rotate --deploy` to start a new waiting period.
+Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
+
+Use `safix rotate --deploy alice db_login` for a named rotation.
+An open service change takes priority.
+If delivery is incomplete, safix offers to deliver the existing value instead of making another.
+Once everything agrees, repeating the named command starts another rotation, even if you missed the previous success message.
+Use `--due --deploy` in retry loops.
+Add `--push` only if you want to push local commits to the branch's upstream, including a confirmation awaiting retirement.
+If the push fails, reconcile the branch and retry `git push` without force.
+
 
 ### Recover after an interruption
 
@@ -439,16 +502,27 @@ The home-manager profile installs a systemd user timer on Linux or a launchd age
 }
 ```
 
+To declare the same job in the NixOS or nix-darwin module instead, add `safix.rotation.account = "alice";` to the example.
+Choose one scheduler per checkout.
 Each option is described in [Profile options](../reference/profile-options.md#scheduled-rotation).
 The timer is off by default and independent of `safix.enable`: this is the workstation where the declarations and your git identity are, and a machine that only consumes secrets holds neither.
 
 `repository` is the mutable working tree the unit runs in, as an absolute path in a string rather than a nix path, so the repository is not copied into the nix store.
 Linux takes a systemd `OnCalendar` expression and catches up on missed runs.
 On a Mac use the paths under `/Users/alice` instead of `/home/alice` and a [schedule launchd can express](../reference/profile-options.md#safixrotationoncalendar).
-Activation checks the scheduled generators, including their tools and staging requirements, before enabling the job.
+Home-manager checks the scheduled generators, including their tools and staging requirements, during activation.
 
-Without home-manager, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac or a Linux machine with a systemd user manager.
-On OpenRC, arrange for your own scheduler to run `safix rotate --due --yes` in the checkout.
+Without Nix, use [`safix host setup` with `--user --rotate`](../reference/cli/hosts.md) on a Mac, Linux with a systemd user manager, or Alpine with OpenRC and `crond`.
+Configure `safix.rotation.notify` in the module or pass `--notify '["/home/alice/bin/report-rotation"]'` at setup to receive a [public JSON report](../reference/cli/generating-and-rotating.md#rotate) when the run fails or needs a person.
+The notifier runs as the same user and receives only public arguments.
+Do not put credentials in those arguments.
+
+For an unattended server, give a dedicated unprivileged account its own checkout, identity and Git author.
+On systemd, enable lingering for the account with `loginctl enable-linger alice` and enable its user timer.
+On OpenRC, enable and start `crond`; setup adds a daily job at 03:17 local time to the account's crontab.
+A launchd agent on a Mac requires a login session.
+Anyone who can change executable declarations in the checkout can run programs as this account.
+In signed projects, approve changed rules before the scheduled job runs.
 
 The identity in `environment` must decrypt without a prompt and without a card.
 A unit has no terminal and no pinentry, so a rotation needing either fails the unit with the underlying refusal rather than hanging, and leaves the repository uncommitted.

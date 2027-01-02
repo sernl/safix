@@ -64,6 +64,11 @@ let
   # of a policy and not the whole of one: a later axis lands here without every
   # entry that names the policy moving.
   rotationPolicy = lib.types.submodule {
+    options.warn = lib.mkOption {
+      type = lib.types.nullOr rotationInterval;
+      default = null;
+      description = "Warn this long before a rotation is due, for example `7d`.";
+    };
     options.every = lib.mkOption {
       type = rotationInterval;
       example = "90d";
@@ -734,6 +739,34 @@ let
           minted a fresh random string for a credential some server already knows
           would produce a value that opens nothing.
         '';
+      };
+      automaticRetirement = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.submodule {
+            options.after = lib.mkOption { type = rotationInterval; };
+            options.machineStoresOnly = lib.mkOption {
+              type = lib.types.addCheck lib.types.bool (
+                v:
+                lib.assertMsg v "machineStoresOnly = true promises no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire."
+              );
+              description = "Promise that no personal installation and no manual get or run depends on this credential. Otherwise use safix rotate --retire.";
+            };
+            options.readersReopenFile = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Promise that every reader reopens the current file on use. Only for entries without unit actions.";
+            };
+          }
+        );
+        default = null;
+        description = "Wait this long after confirming all copies and machines before retiring. Readers using get or run cannot be observed.";
+      };
+      expires = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.addCheck lib.types.str (import ./resolve.nix { inherit lib; }).validDate
+        );
+        default = null;
+        description = "Date an externally issued value expires, YYYY-MM-DD at midnight UTC.";
       };
       rotation = lib.mkOption {
         type = lib.types.nullOr lib.types.str;

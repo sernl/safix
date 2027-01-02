@@ -478,3 +478,40 @@ fn plain_file(fixture: &Fixture) -> PathBuf {
     std::fs::write(&path, YAML).unwrap();
     path
 }
+
+#[path = "support/store_cases.rs"]
+mod cases;
+
+#[test]
+fn supported_store_contract() {
+    if !cases::enabled() {
+        return;
+    }
+    cases::modes("sops-file", |mode| {
+        let mut f = Fixture::new();
+        let file = Foreign::new(&f, "team.yaml", "other: unrelated\n", &[]);
+        mapping(&mut f, mode, &file.path, "token");
+        cases::Cases {
+            fixture: &f,
+            target: "sops-file",
+            env: &[],
+            feed: "",
+            other: &|text| {
+                if !file.path.exists() {
+                    std::fs::rename(file.path.with_file_name("renamed.yaml"), &file.path).unwrap();
+                }
+                let mut cmd = harness::confined("sops");
+                cmd.args(["set", "--value-stdin"])
+                    .arg(&file.path)
+                    .arg(r#"["token"]"#)
+                    .env("SOPS_AGE_KEY_FILE", &file.owner);
+                assert!(
+                    cases::pipe(&mut cmd, &serde_json::to_vec(text).unwrap())
+                        .status
+                        .success()
+                );
+            },
+        }
+        .at_address(mode, |moved| Fixture::relocate(&file.path, moved), None);
+    });
+}

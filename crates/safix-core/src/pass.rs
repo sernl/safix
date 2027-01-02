@@ -41,23 +41,10 @@
 //! nothing else, which is what keeps a record safix wrote with no field
 //! indistinguishable from one a person wrote by hand.
 //!
-//! Three properties follow, and they are why this layout rather than another. A
-//! single-line value with no declared field round-trips as exactly its own
-//! bytes. `pass show -c` and browserpass keep working, because the value is
-//! still the first line and the field spellings are the ones they already read.
-//! A multi-line value keeps its own last line, because the blank separator is
-//! what tells the value's end from the field block's start.
-//!
-//! The one ambiguity this leaves is stated rather than engineered away: a
-//! *value* whose own trailing lines all look like `url: …` reads back as
-//! fields. Refusing such a value would be a safix-invented limitation on a
-//! store that carries it fine, and a private framing marker would make the
-//! record unreadable by the tools above — `pass -c` would copy a brace and
-//! browserpass would find no password. The blank separator is what keeps
-//! safix's own writes out of that case: a value is always written newline
-//! terminated and followed by an empty line, so the parse strips exactly what
-//! the write added and the round trip is byte-exact for every value, a trailing
-//! newline included.
+//! `pass show -c` and browserpass expect the password first. When no fields
+//! follow, there is no separator to protect a final `url: …` line from being
+//! parsed as a field. Before writing, check that the reader recovers the exact
+//! value and fields. This preserves the layout of existing entries.
 //!
 //! # What the tool's own behaviour requires, measured rather than assumed
 //!
@@ -116,9 +103,8 @@
 //! for a 292 MB whole-file rewrite that has no analogue here.
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use zeroize::Zeroizing;
 
@@ -230,11 +216,7 @@ fn append_field(body: &mut Vec<u8>, field: &Field) {
 pub(crate) fn body_of(record: &Record) -> Zeroizing<Vec<u8>> {
     let mut body: Vec<u8> = Vec::new();
     if let Some(value) = record.value.as_ref() {
-        let mut written = Vec::new();
-        if value.write_to(&mut written).is_ok() {
-            body.extend_from_slice(&written);
-        }
-        written.fill(0);
+        let _ = value.write_to(&mut body);
     }
     if !record.fields.declares() {
         return Zeroizing::new(body);
@@ -401,11 +383,58 @@ pub(crate) fn record_from(bytes: &[u8]) -> Result<Record> {
     Ok(Record { value, fields })
 }
 
+fn matches_record(expected: &Record, held: &Record) -> bool {
+    let same = match (&expected.value, &held.value) {
+        (Some(ours), Some(theirs)) => ours.equals(theirs),
+        (None, None) => true,
+        _ => false,
+    };
+    same && expected.fields.diff(&held.fields).is_empty()
+}
+
+pub(crate) fn checked_body(
+    target: &'static str,
+    address: &str,
+    record: &Record,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let body = body_of(record);
+    if !matches_record(record, &record_from(&body)?) {
+        return Err(Error::StoreWriteRefused {
+            target,
+            address: address.to_owned(),
+            reason: String::from(
+                "the record would read back as an empty value or a different field block",
+            ),
+            remedy: String::from(
+                "Encode the value or change its trailing field lines before syncing.",
+            ),
+        });
+    }
+    Ok(body)
+}
+
+pub(crate) fn confirm_record(
+    target: &'static str,
+    address: &str,
+    record: &Record,
+    held: Option<Record>,
+) -> Result<()> {
+    if held.is_some_and(|held| matches_record(record, &held)) {
+        Ok(())
+    } else {
+        Err(Error::StoreWriteNotHeld {
+            target,
+            address: address.to_owned(),
+        })
+    }
+}
+
 /// One `pass` store, for the length of one run.
 ///
 /// No `Debug`: nothing here is a value, but a listing of an operator's entry
 /// names is not something a stray formatting call should be able to print.
 pub struct Store {
+    budget: crate::store_process::Budget,
     program: PathBuf,
     root: PathBuf,
     names: BTreeSet<String>,
@@ -439,6 +468,7 @@ impl Store {
             program: pass_cli(),
             root,
             names,
+            budget: crate::store_process::Budget::new("pass"),
         })
     }
 
@@ -504,13 +534,7 @@ impl Store {
             return Ok(None);
         }
         let arguments = vec![String::from("show"), entry.to_owned()];
-        let finished =
-            self.command(&arguments)
-                .output()
-                .map_err(|cause| Error::PassUnavailable {
-                    program: self.program.display().to_string(),
-                    cause,
-                })?;
+        let finished = self.run(&arguments, None)?;
         if !finished.status.success() {
             let output = trimmed(&String::from_utf8_lossy(&finished.stderr));
             if declined(&output) {
@@ -525,8 +549,7 @@ impl Store {
                 output,
             });
         }
-        let body = Zeroizing::new(finished.stdout);
-        record_from(&body).map(Some)
+        record_from(&finished.stdout).map(Some)
     }
 
     /// Put one record in the store, value and declared fields in one body.
@@ -543,39 +566,8 @@ impl Store {
             String::from("--force"),
             entry.to_owned(),
         ];
-        let body = body_of(record);
-        let mut child = self
-            .command(&arguments)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|cause| Error::PassUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
-        {
-            // The analogue of `Error::StorePipeMissing`, raised as this target's
-            // own refusal: a command started without the pipe its whole record
-            // travels wrote nothing, and saying so names this entry.
-            let Some(mut stdin) = child.stdin.take() else {
-                return Err(Error::PassCommandFailed {
-                    entry: entry.to_owned(),
-                    arguments: arguments.join(" "),
-                    output: String::from(
-                        "the store's own command was started without the pipe its record travels",
-                    ),
-                });
-            };
-            stdin
-                .write_all(&body)
-                .and_then(|()| stdin.flush())
-                .map_err(|cause| Error::SecretRead { cause })?;
-        }
-        let finished = child
-            .wait_with_output()
-            .map_err(|cause| Error::PassUnavailable {
-                program: self.program.display().to_string(),
-                cause,
-            })?;
+        let body = checked_body(self.target(), entry, record)?;
+        let finished = self.run(&arguments, Some(&body))?;
         if !finished.status.success() {
             return Err(Error::PassCommandFailed {
                 entry: entry.to_owned(),
@@ -584,7 +576,7 @@ impl Store {
             });
         }
         self.names.insert(entry.to_owned());
-        Ok(())
+        confirm_record(self.target(), entry, record, self.read_record(entry)?)
     }
 
     /// One invocation, with the store root in its environment and nothing else.
@@ -597,10 +589,24 @@ impl Store {
         let mut command = Command::new(&self.program);
         command
             .args(arguments)
-            .env("PASSWORD_STORE_DIR", &self.root)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("PASSWORD_STORE_DIR", &self.root);
         command
+    }
+
+    fn run(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+    ) -> Result<crate::store_process::Reply> {
+        self.budget
+            .run(&mut self.command(arguments), input.as_slice())
+            .map_err(|cause| {
+                self.budget
+                    .failure(cause, input.is_some(), |cause| Error::PassUnavailable {
+                        program: self.program.display().to_string(),
+                        cause,
+                    })
+            })
     }
 }
 
@@ -621,6 +627,21 @@ impl Endpoint for Store {
 
     fn capabilities(&self) -> Capabilities {
         Store::capabilities(self)
+    }
+
+    fn recheck(
+        &self,
+        address: &str,
+        existing: Existing,
+        value: Option<&Secret>,
+        fields: &ResolvedFields,
+    ) -> Result<()> {
+        self.vouch(address, existing == Existing::Present)?;
+        crate::endpoint::unchanged(self, address, existing, value, fields)
+    }
+
+    fn check_write(&self, address: &str, record: &Record) -> Result<()> {
+        checked_body(self.target(), address, record).map(drop)
     }
 
     /// The whole record at this address, or nothing where the store holds no
@@ -1058,10 +1079,7 @@ mod tests {
         );
     }
 
-    /// The layout's one ambiguity, asserted as documented behaviour rather than
-    /// reported as a bug: a *value* whose own trailing lines are spelled like
-    /// fields reads back as fields. safix's own writes never produce it, because
-    /// they emit the blank separator and the value is written above it.
+    /// Existing records keep the historical interpretation of a field suffix.
     #[test]
     fn a_value_whose_trailing_lines_look_like_fields_is_read_as_fields() {
         let read = record_from(b"hunter2\nurl: not-a-field-but-part-of-the-value").unwrap();
@@ -1121,6 +1139,7 @@ mod tests {
             program: PathBuf::from("pass"),
             root: PathBuf::from("/nowhere"),
             names: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("pass"),
         };
         let carried = Store::capabilities(&store);
         for field in FieldName::ALL {
@@ -1142,6 +1161,7 @@ mod tests {
             program: PathBuf::from("pass"),
             root: PathBuf::from("/tmp/fixture-store"),
             names: BTreeSet::new(),
+            budget: crate::store_process::Budget::new("pass"),
         };
         let arguments = vec![
             String::from("insert"),

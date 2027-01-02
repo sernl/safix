@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/host-status.schema.json",
+  "title": "safix installation evidence and machine updates",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "machine", "user", "interrupted", "installation", "lastAttempt", "fetch", "rejected"],
+  "properties": {
+    "schema": { "const": "host-status/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "type": "boolean" },
+    "machine": { "type": ["string", "null"] },
+    "user": { "type": "boolean" },
+    "interrupted": { "type": "boolean" },
+    "installation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["generation", "installed_at", "entries", "evidence", "actions", "published", "bundle", "lineage"],
+      "properties": {
+        "generation": { "$ref": "#/$defs/digest" },
+        "installed_at": { "$ref": "#/$defs/time" },
+        "entries": { "$ref": "#/$defs/digests" },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["since", "actions"],
+            "properties": {
+              "since": { "$ref": "#/$defs/digest" },
+              "actions": { "$ref": "#/$defs/actions" }
+            }
+          }
+        },
+        "actions": { "$ref": "#/$defs/actions" },
+        "channel": { "type": "boolean" },
+        "early": { "$ref": "#/$defs/uses" },
+        "published": { "$ref": "#/$defs/time" },
+        "processes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/time" } },
+        "bundle": { "$ref": "#/$defs/optionalDigest" },
+        "lineage": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["tip", "ancestors"],
+          "properties": {
+            "tip": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "roster", "plan", "statements"],
+              "properties": {
+                "repository": { "type": "string" },
+                "roster": { "$ref": "#/$defs/digest" },
+                "plan": { "$ref": "#/$defs/digest" },
+                "statements": { "$ref": "#/$defs/digests" }
+              }
+            },
+            "ancestors": { "type": "array", "items": { "$ref": "#/$defs/digest" } }
+          }
+        }
+      }
+    },
+    "lastAttempt": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["version", "at", "result"],
+      "properties": {
+        "version": { "const": 1 },
+        "at": { "$ref": "#/$defs/time" },
+        "result": { "enum": ["pending", "succeeded", "failed"] }
+      }
+    },
+    "fetch": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["record", "ageSeconds", "stale", "clockError"],
+      "properties": {
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "windowStart", "health", "attempted", "success", "failures", "next", "result"],
+          "properties": {
+            "version": { "const": 1 },
+            "windowStart": { "$ref": "#/$defs/time" },
+            "health": { "enum": ["healthy", "failed", "stale"] },
+            "attempted": { "$ref": "#/$defs/time" },
+            "success": { "type": ["integer", "null"], "minimum": 0 },
+            "failures": { "type": "integer", "minimum": 0 },
+            "next": { "$ref": "#/$defs/time" },
+            "result": { "enum": ["never", "pending", "succeeded", "failed"] }
+          }
+        },
+        "ageSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "stale": { "type": "boolean" },
+        "clockError": { "type": "boolean" }
+      }
+    },
+    "rejected": { "$ref": "#/$defs/optionalDigest" },
+    "updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pendingRebuild", "olderConfiguration", "staleConfiguration", "refusedEntries", "changedAccess", "early"],
+      "properties": {
+        "pendingRebuild": { "$ref": "#/$defs/names" },
+        "olderConfiguration": { "type": "boolean" },
+        "staleConfiguration": { "type": "boolean" },
+        "refusedEntries": { "$ref": "#/$defs/names" },
+        "changedAccess": { "$ref": "#/$defs/names" },
+        "early": { "$ref": "#/$defs/uses" }
+      }
+    },
+    "boot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["builder", "protection", "identityReady", "imagesCurrent"],
+      "properties": {
+        "builder": { "enum": ["initramfs-tools", "dracut"] },
+        "protection": { "enum": ["tpm2", "unencrypted"] },
+        "identityReady": { "type": "boolean" },
+        "imagesCurrent": { "type": "boolean" }
+      }
+    }
+  },
+  "$defs": {
+    "names": { "type": "array", "items": { "type": "string" } },
+    "uses": { "type": "object", "additionalProperties": { "$ref": "#/$defs/names" } },
+    "time": { "type": "integer", "minimum": 0 },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "optionalDigest": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }] },
+    "digests": { "type": "object", "additionalProperties": { "$ref": "#/$defs/digest" } },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit", "action", "result"],
+        "properties": {
+          "unit": { "type": "string" },
+          "action": { "enum": ["restart", "reload"] },
+          "result": { "enum": ["pending", "succeeded", "failed"] }
+        }
+      }
+    }
+  }
+}

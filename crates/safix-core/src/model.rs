@@ -349,6 +349,18 @@ pub struct Service {
     pub runtime_inputs: Vec<String>,
 }
 
+/// Conditions for retiring a previous credential without operator approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AutomaticRetirement {
+    /// Minimum duration of continuous confirmation.
+    pub after_seconds: u64,
+    /// No personal installation, get or run depends on the credential.
+    pub machine_stores_only: bool,
+    /// Every reader opens the current file on use instead of caching it.
+    pub readers_reopen_file: bool,
+}
+
 /// What mints an entry's value, as data rather than as a derivation.
 ///
 /// The whole generator travels inside the placement map, because the command
@@ -384,6 +396,9 @@ pub struct Generator {
     pub runtime_inputs: Vec<String>,
     /// How to rotate an existing credential at its service.
     pub service: Option<Service>,
+    /// Required continuous confirmation interval before automatic retirement.
+    #[serde(rename = "automaticRetirement")]
+    pub automatic_retirement: Option<AutomaticRetirement>,
     /// The shell fragment that produces the value.
     pub script: String,
     /// Whether every entry this generator writes is shared.
@@ -454,6 +469,9 @@ pub struct Rotation {
     /// That policy's interval, in seconds.
     #[serde(rename = "everySeconds")]
     pub every_seconds: u64,
+    /// Lead time for a non-failing warning.
+    #[serde(rename = "warnSeconds")]
+    pub warn_seconds: Option<u64>,
 }
 
 /// `policy -> its interval`, as `flake.safix.lib.rotation` projects it.
@@ -467,12 +485,15 @@ pub struct Rotation {
 pub struct RotationPolicies(pub BTreeMap<String, Interval>);
 
 /// One declared policy's interval, in the unit the runtime reads.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interval {
     /// How long a value this policy governs may live, in seconds.
     #[serde(rename = "everySeconds")]
     pub every_seconds: u64,
+    /// Lead time for a non-failing warning.
+    #[serde(rename = "warnSeconds", skip_serializing_if = "Option::is_none")]
+    pub warn_seconds: Option<u64>,
 }
 
 impl RotationPolicies {
@@ -648,6 +669,8 @@ pub struct Placement {
     /// the runtime derives nothing from them but the arithmetic in
     /// [`crate::stamps::Deadline::of`].
     pub rotation: Option<Rotation>,
+    /// An external issuer's last usable boundary, at midnight UTC.
+    pub expires: Option<String>,
 }
 
 impl Placement {

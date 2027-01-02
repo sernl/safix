@@ -15,6 +15,25 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/client"
 cat >"$work/bin/ssh" <<EOF
 #!/bin/sh
 echo started >>"$work/calls"
+if test -e "$work/stop-promoted"; then
+    touch "$work/hit-promoted"
+    while test -e "$work/stop-promoted"; do sleep .05; done
+    exit 1
+fi
+case "\$*" in
+    *'host receive'*)
+        if test -e "$work/stop-copied"; then
+            touch "$work/hit-copied"
+            while test -e "$work/stop-copied"; do sleep .05; done
+            exit 1
+        fi
+        if test -e "$work/stop-installed"; then
+            /usr/bin/ssh -F "$work/config" "\$@" || exit 1
+            touch "$work/hit-installed"
+            while test -e "$work/stop-installed"; do sleep .05; done
+            exit 1
+        fi ;;
+esac
 if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
 if test -e "$work/foreground"; then
     test "\$(ps -o pgid= -p \$\$)" = "\$(ps -o pgid= -p \$PPID)" || exit 1
@@ -58,7 +77,7 @@ if [[ $(uname) == Linux ]]; then
             -p 127.0.0.1::22 --mount "type=bind,src=$work/bundles,dst=/delivery,readonly" \
             --mount type=bind,src=/usr/local/bin/sops,dst=/usr/local/bin/sops,readonly \
             --mount type=bind,src=/usr/local/bin/safix,dst=/usr/local/bin/safix,readonly alpine:latest sh >"$work/$name.id"
-        target "$name" apk add --no-cache age openrc openssh diffutils
+        target "$name" apk add --no-cache age openrc openssh diffutils git
         target "$name" sh -eu -c '
             ! command -v nix
             mkdir -m 700 /root/.ssh
@@ -78,15 +97,9 @@ else
     state=/var/db/safix
     directory=$work/bundles
     target() { shift; sudo env PATH=/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin "$@"; }
-    ssh-keygen -q -t ed25519 -N '' -f "$work/host"
-    sudo install -m 644 "$work/client.pub" /private/var/db/safix-tools/authorized
-    sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p 2234 \
-        -o AuthorizedKeysFile=/private/var/db/safix-tools/authorized -o UsePAM=yes \
-        -o ListenAddress=127.0.0.1 -o "PidFile=$work/pid" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
-        -o 'ForceCommand=sudo -n /private/var/db/safix-tools/bin/safix host receive'
+    source .github/host-ci/mac-receiver.sh
+    mac_receiver "$work"
     trap 'sudo kill "$(sudo cat "$work/pid")"' EXIT
-    printf 'Host web\n    Port 2234\n    User %s\n' "$(id -un)" >>"$work/base"
-    printf '[127.0.0.1]:2234 %s\n' "$(cat "$work/host.pub")" >"$work/known"
 fi
 cp "$work/base" "$work/config"
 for name in "${names[@]}"; do
@@ -96,6 +109,60 @@ done
 verify() {
     for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
 }
+if [[ ${1:-} == rollout ]]; then
+    sudo apt-get install -y pass bubblewrap postgresql libpq-dev python3-psycopg2
+    export PATH=$work/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+    (
+        mkdir "$work/noop"
+        cd "$work/noop"
+        git init -q
+        git config user.name alice
+        git config user.email alice@example.invalid
+        cat >safix.toml <<EOF
+[project]
+name = "noop"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[rotation.daily]
+every = "1d"
+[profiles.default]
+EOF
+        for key in ONE TWO THREE; do
+            printf '%s = { held_by = "alice", shared_with = ["db","web"], type = "hex", generate = true, rotation = "daily" }\n' "$key" >>safix.toml
+        done
+        for name in "${names[@]}"; do
+            printf '[machines.%s]\nrecipient = "%s"\ndeploy_to = "root@%s"\n' "$name" "$(cat "$work/$name.pub")" "$name" >>safix.toml
+        done
+        git add safix.toml
+        git commit -qm declare
+        safix fix --yes
+        git add -A
+        git commit -qm policy --allow-empty
+        cp safix.toml "$work/working"
+        cat >>safix.toml <<'EOF'
+[profiles.default.BROKEN]
+held_by = "alice"
+rotation = "daily"
+generate.script = 'touch "$out/broken"; exit 42'
+generate.runtime_inputs = ["coreutils"]
+EOF
+        git commit -qam 'Include an independent failing generator'
+        if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
+        cat "$work/fault" >&2
+        grep -F broken "$work/fault"
+        safix get alice three | target db cmp -s - "$store/three"
+        mv "$work/working" safix.toml
+        git commit -qam 'Remove the failure'
+        safix rotate --due --deploy --yes
+        : >"$work/calls"
+        safix rotate --due --deploy --yes
+        [[ $(wc -l <"$work/calls") == 2 ]]
+    )
+    source .github/host-ci/rollout.sh
+    exit 0
+fi
 refused() {
     if safix deploy --json "$@" >"$work/report"; then exit 1; fi
     jq -e '.ok == false' "$work/report" >/dev/null
@@ -122,7 +189,14 @@ if [[ $(uname) == Linux ]]; then
         mv "$work/known" "$work/saved"
         refused web db worker --keep-going
         first_failure
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unreachable"' "$work/status"
         mv "$work/saved" "$work/known"
+        { printf 'command="safix host status --json | head -c 48" '; cat "$work/client.pub"; } |
+            target web sh -c 'cat >/root/.ssh/authorized_keys'
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unknown"' "$work/status"
+        target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
         printf 'Host web\n    Port 1\n' | cat - "$work/base" >"$work/config"
         refused web db worker
         first_failure
@@ -160,6 +234,27 @@ if [[ $(uname) == Linux ]]; then
         grep -Fx 'installed: web' "$work/result"
         grep -Fx 'not acknowledged: db' "$work/result"
         grep -Fx 'not started: worker' "$work/result"
+        verify
+        cp safix.toml "$work/healthy"
+        python3 - <<'PY'
+from pathlib import Path
+path = Path('safix.toml')
+path.write_text(path.read_text().replace('TOKEN = {', 'TOKEN = { restart_units = ["unavailable"],'))
+PY
+        openssl rand -hex 32 | tr -d '\n' | safix set alice token
+        before=$(target web safix host status --json)
+        refused web db worker --rollback-on-failure --keep-going
+        first_failure
+        target web safix host status --json | jq -e --argjson old "$before" '
+            .lastAttempt.result == "failed" and .installation.entries == $old.installation.entries and
+            .installation.generation != $old.installation.generation'
+        refused web
+        refused web --changed
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unhealthy"' "$work/status"
+        target web safix host status --json | jq -e '.installation.evidence[] | any(.actions[]; .result == "failed")'
+        mv "$work/healthy" safix.toml
+        safix deploy --tag edge
         verify
     }
 fi
@@ -235,7 +330,32 @@ EOF
     safix deploy --all --dry-run --json >"$work/preview"
     if [[ $project == flake ]]; then jq -e '.summary.skipped == 3' "$work/preview"; fi
     [[ ! -s $work/calls ]]
+    if [[ $(uname) == Linux && $project == toml ]]; then
+        bash "$source_tree/.github/host-ci/released.sh" "$work"
+        target web sh -eu -c 'cat >/usr/bin/safix; chmod 755 /usr/bin/safix' <"$work/released"
+        target web /usr/bin/safix --version | grep -Fx 'safix 0.10.1'
+        target web safix host remove --yes
+        target web /usr/bin/safix host setup web --generate-key --yes
+        { printf 'command="/usr/bin/safix host receive" '; cat "$work/client.pub"; } |
+            target web sh -c 'cat >/root/.ssh/authorized_keys'
+        safix deploy web
+        safix get alice token | target web cmp -s - "$store/token"
+        target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unknown"' "$work/status"
+        target web /usr/bin/safix host remove --yes
+        target web /usr/local/bin/safix host setup web --generate-key --yes
+    fi
     safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
+    verify
+    if [[ $(uname) == Linux ]]; then mkfifo "$work/overlap"; fi
+    safix deploy --status --tag edge --json | jq -e --argjson n "${#names[@]}" '.schema == "deploy-status/1" and ([.machines[] | select(.status == "current")] | length) == $n'
+    rm -f "$work/overlap"
+    safix deploy --changed --tag edge --json | jq -e '.ok and .summary.installed == 0 and any(.machines[]; .reason == "current")'
+    openssl rand -hex 32 | tr -d '\n' | safix set alice token
+    if safix deploy --status web --json >"$work/behind"; then exit 1; fi
+    jq -e '.machines[0].status == "behind"' "$work/behind"
+    safix deploy --changed --tag edge --json | jq -e --argjson n "${#names[@]}" '.summary.installed == $n'
     verify
     if [[ $(uname) == Linux && $project == toml ]]; then failures; fi
     safix fix --yes
@@ -255,11 +375,20 @@ signing_key = \"$(cat "$SAFIX_SIGNING_KEY.pub")\"
     git commit -qam signing
     printf 'yes\n' | safix sign --adopt
     roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+    if safix bundle --all --output "$work/unapproved" </dev/null; then exit 1; fi
     for name in "${names[@]}"; do
         approve sign --machine "$name"
         safix bundle "$name" --output "$work/bundles/$project-$name"
         target "$name" safix host trust --from "$directory/$project-$name" --trusted-roster "$roster"
     done
+    (
+        unset SAFIX_SIGNING_KEY SAFIX_AGE_KEY_FILE
+        safix bundle --all --output "$work/published-$project" </dev/null
+        for name in "${names[@]}"; do
+            diff -qr "$work/bundles/$project-$name" "$work/published-$project/$name"
+        done
+        [[ $(find "$work/published-$project" -mindepth 1 -maxdepth 1 | wc -l) -eq ${#names[@]} ]]
+    )
     : >"$work/calls"
     if [[ $project == toml ]]; then
         cp safix.toml "$work/original"

@@ -10,6 +10,20 @@
     "schema": { "const": "rotate-due/1" },
     "safixVersion": { "type": "string" },
     "ok": { "const": true },
+    "upcoming": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["user", "name", "remainingSeconds", "expires"],
+        "properties": {
+          "user": { "type": "string" },
+          "name": { "type": "string" },
+          "remainingSeconds": { "type": "integer", "minimum": 1 },
+          "expires": { "type": ["string", "null"] }
+        }
+      }
+    },
     "due": {
       "type": "array",
       "items": {

@@ -27,6 +27,14 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         "deploy",
         include_str!("../../../../schema/deploy.schema.json"),
     ),
+    (
+        "deploy-status",
+        include_str!("../../../../schema/deploy-status.schema.json"),
+    ),
+    (
+        "host-status",
+        include_str!("../../../../schema/host-status.schema.json"),
+    ),
     ("list", include_str!("../../../../schema/list.schema.json")),
     (
         "migrate-receipt",
@@ -41,8 +49,16 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../../schema/refusal.schema.json"),
     ),
     (
+        "rotate-deploy",
+        include_str!("../../../../schema/rotate-deploy.schema.json"),
+    ),
+    (
         "rotate-due",
         include_str!("../../../../schema/rotate-due.schema.json"),
+    ),
+    (
+        "rotate-retire",
+        include_str!("../../../../schema/rotate-retire.schema.json"),
     ),
     ("sync", include_str!("../../../../schema/sync.schema.json")),
 ];

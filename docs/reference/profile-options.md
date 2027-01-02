@@ -448,32 +448,41 @@ The endpoint still serves only repositories whose root is on the user's provider
 
 ## Scheduled rotation
 
-These options schedule rotation under a person's identity on Linux or macOS.
-They are **home only** and independent of `safix.enable`.
+The home-manager, NixOS and nix-darwin modules can schedule rotation under a person's identity.
+These options are independent of `safix.enable`.
 See [Rotating secrets](../guides/rotating-secrets.md).
 
 #### `safix.rotation.enable`
 
-*Type:* boolean. *Default:* `false`. **Home only.**
+*Type:* boolean. *Default:* `false`.
 
 Install a systemd user timer on Linux or a launchd agent on macOS running `safix rotate --due --yes` against `safix.rotation.repository`.
 The identity it runs under must decrypt without a prompt and without a card, since a unit has no terminal and no pinentry.
 The timer commits locally and pushes nothing; machines receive the rotated values on their next rebuild.
 With [service rotation](../guides/rotating-secrets.md#change-a-password-at-the-service) the timer can change a password at the service before deployment.
 Clients with only one password cannot reconnect until deployed.
-The timer can resume retirement but cannot authorize it.
+The timer can finish a manual retirement decision but cannot authorize retirement.
+
+#### `safix.rotation.account`
+
+*Type:* string. **NixOS and nix-darwin only.**
+
+Name the local account that owns the checkout and its identity, for example `"alice"`.
+The system modules require this option when rotation is enabled and refuse `root`.
+On macOS the agent exits for every other account before entering the checkout.
+In home-manager the job runs as the profile owner instead.
 
 #### `safix.rotation.repository`
 
-*Type:* null or string. *Default:* `null`. **Home only.**
+*Type:* null or string. *Default:* `null`.
 
-The absolute path of the declaring repository the verb runs in, as the unit's `WorkingDirectory`.
+The absolute path of the working checkout where the scheduled command runs.
 A string rather than a path, so the repository is not copied into the nix store at evaluation.
 Enabling the timer without one is an assertion failure.
 
 #### `safix.rotation.onCalendar`
 
-*Type:* string. *Default:* `"daily"`. **Home only.**
+*Type:* string. *Default:* `"daily"`.
 
 Linux takes a systemd `OnCalendar` expression and uses a persistent timer.
 On macOS use `hourly`, `daily`, `weekly` (Monday), `monthly`, `yearly`, `HH:MM` or a weekday and time such as `Mon *-*-* 03:00:00`.
@@ -482,15 +491,24 @@ Evaluation refuses a schedule the agent cannot express.
 
 #### `safix.rotation.allowDiskStaging`
 
-*Type:* boolean. *Default:* `false`. **Home only.**
+*Type:* boolean. *Default:* `false`.
 
 Permit temporary plaintext on disk if rotation needs staging and no suitable memory filesystem is available.
 On macOS prefer the [private tmpfs for this account](../guides/macs-without-nix.md#install-for-one-account).
 This option does not change the store where installed secrets live.
 
+#### `safix.rotation.notify`
+
+*Type:* list of strings. *Default:* `[ ]`.
+
+For example, `notify = [ "/home/alice/bin/report-rotation" "daily" ];` runs the named program on failure or when work remains for a person.
+The first string must be an absolute path.
+All arguments are public and the program receives a [JSON report](cli/generating-and-rotating.md#rotate) on standard input.
+Leave the list empty to disable notifications.
+
 #### `safix.rotation.environment`
 
-*Type:* attribute set of strings. *Default:* `{ }`. **Home only.**
+*Type:* attribute set of strings. *Default:* `{ }`.
 
 The environment the rotation unit runs with: the identity the values are decrypted and re-encrypted under, and anything a generator's own script needs.
 It names no secret value, because a value set here would be world-readable in the nix store.
@@ -607,6 +625,60 @@ It does not appear where one of these holds:
 
 Two things the configuration does not show make it wrong: swap encrypted some other way, such as a logical volume inside a LUKS one or a filesystem named by its UUID, warns although it is safe; and a swap partition systemd finds by its partition type, declared nowhere, does not warn although it is not.
 Set this option for the first.
+
+#### `safix.updates.enable`
+
+*Type:* boolean. *Default:* false. **NixOS, System Manager and nix-darwin.**
+
+Accept signed service values without a system rebuild.
+First enrol the machine, sign the project, review its plan with `safix sign --machine web` and commit that approval.
+Keep installer validation enabled and activate a configuration built from the reviewed project.
+Unsigned projects and Home Manager installations still use ordinary rebuilds.
+
+```nix
+safix.updates = {
+  enable = true;
+  url = "https://updates.example.org/releases";
+  every = "1h";
+  maxAge = "6h";
+  credentialFile = "/etc/safix/web.token";
+};
+```
+
+Only `enable` is required.
+Build the machine directory with `safix bundle web --output release/web` after approving any changes.
+Copy it over SSH and run `sudo safix host update --from /root/release/web`, or publish it at `https://updates.example.org/releases/web/`.
+Setting `url` adds a timer; `every` defaults to `1h` and `maxAge` is optional.
+`credentialFile` is a root-only bearer token file outside the store, not the token itself.
+`notify` takes a list of public command arguments, beginning with an absolute executable path.
+See [fetch options](cli/hosts.md#options) for limits and [server access](../guides/servers-without-nix.md#let-a-server-fetch-signed-updates) for publication precautions.
+
+Updates can replace ciphertext, not the running configuration's entries, owners, paths, templates or service actions.
+If policy changes, pull the latest project, review the plan and rebuild first.
+`sudo safix host status --json` reports `updates.pendingRebuild` for changed user, activation, bootloader and initrd inputs.
+A document used before the service installer runs cannot confirm automatic retirement, even if it also supplies a service.
+Use a separate document for a value that must rotate independently.
+
+On activation and boot, the installer uses the running system's policy and the newest verified version of each compatible document on its signed line.
+An older configuration can grant different access to a newer value; inspect `olderConfiguration` and `changedAccess` before relying on a rollback.
+If an older configuration omits an entry, safix keeps its latest accepted ciphertext and proof until an approved successor plan drops it.
+Switching back restores that version even without network access.
+`staleConfiguration` means the configuration was built without the latest values: pull and rebuild.
+A fork or a missing successor withholds that entry and its templates, removes their previous outputs, and fails the installer after installing the rest.
+Check `refusedEntries`, resolve the signed history and rebuild.
+Make readers wait for the required files, especially on launchd where jobs can start in parallel.
+
+Persist all of `/var/lib/safix` on Linux or `/var/db/safix` on macOS and mount it before installation.
+A memory-backed directory is refused.
+Boot can reinstall the recorded selection from read-only or full state storage.
+If you boot another system generation while storage is full or read-only, safix installs the verified selection for that configuration and warns that it could not record it.
+The previous trust record remains in force.
+Until you restore writable storage and reactivate, the installation cannot receive updates or confirm retirement.
+First activation and incoming updates always require writable storage.
+If the private selection or its index is damaged, restore the complete directory from a current trusted backup and reactivate the system.
+If no backup exists, stop updates and consumers, move the damaged directory aside, verify the latest project and approvals independently and rebuild from that trusted revision.
+Starting with empty state loses replay protection against versions accepted before the reset.
+Avoid rolling back this directory with disk snapshots, and remove boot choices that predate or disable the option before retiring a credential.
 
 #### `safix.installer.useSystemdActivation`
 

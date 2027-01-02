@@ -31,6 +31,12 @@ pub struct Rotation {
     /// Seconds left when `remaining`, seconds past when `due`, and none when
     /// `none`.
     pub seconds: Option<u64>,
+    /// Calendar expiry, independent of the minting interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires: Option<String>,
+    /// True when the policy's warning window is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<bool>,
 }
 
 /// One held name.
@@ -138,7 +144,8 @@ fn rotation(placement: &Placement, recorded: Option<Stamps>, now: u64) -> Rotati
         .rotation
         .as_ref()
         .map(|rotation| rotation.policy.clone());
-    let (state, seconds) = match Deadline::at(recorded, placement, now) {
+    let deadline = Deadline::at(recorded, placement, now);
+    let (state, seconds) = match deadline {
         Deadline::None => ("none", None),
         Deadline::Remaining(left) => ("remaining", Some(left)),
         Deadline::Due(past) => ("due", Some(past)),
@@ -147,5 +154,7 @@ fn rotation(placement: &Placement, recorded: Option<Stamps>, now: u64) -> Rotati
         policy,
         state,
         seconds,
+        expires: placement.expires.clone(),
+        warning: deadline.warning(placement).map(|_| true),
     }
 }

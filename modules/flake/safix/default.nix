@@ -237,6 +237,7 @@ let
   materialize = args: resolve.materializeFor (bound args);
 
   projection = withMachineSettings {
+    documentRoot = builtins.unsafeDiscardStringContext (toString signingRoots.documents);
     # The scoped view of one user's secrets on one host, and the names alone.
     inherit resolveSet resolveNames;
 
@@ -387,9 +388,7 @@ let
     # this is `safix rotation set`, which has to refuse a policy the
     # declarations do not define — the one question placements cannot answer,
     # because a declared policy nobody names appears in no placement.
-    rotation = lib.mapAttrs (_policy: declared: {
-      everySeconds = resolve.rotationSeconds declared.every;
-    }) cfg.rotation;
+    rotation = lib.mapAttrs (_policy: resolve.intervalOf) cfg.rotation;
 
     # user -> { order; outputs; inputs; }: the order `safix generate` runs that
     # user's generators in, what each one writes, and the name space its script

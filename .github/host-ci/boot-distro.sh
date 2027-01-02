@@ -3,15 +3,20 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/cloud.sh
 source .github/host-ci/sign.sh
+source .github/host-ci/fetch.sh
 sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils acl
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+source_dir=$PWD/.github/host-ci
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
 if [[ ${2:-} == databases ]]; then
     cp .github/host-ci/database-guest.sh modules/flake/checks/service-rotation.sh "$work/"
     awk '/<!-- begin:bwrap-profile -->/ {copy=1; next} /<!-- end:bwrap-profile -->/ {exit} copy && !/^```/ {print}' docs/guides/generators.md >"$work/bwrap-profile.sh"
     test -s "$work/bwrap-profile.sh"
-elif [[ $1 != alpine ]]; then
+elif [[ $1 == alpine ]]; then
+    cp .github/host-ci/{openrc-rotation,rotation-pair}.sh "$work/"
+elif [[ ${2:-} != rotation ]]; then
+    if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
     cp .github/host-ci/package-guest.sh "$work/"
@@ -49,36 +54,36 @@ reboot_guest() {
 }
 
 case $1 in
-    debian)
-        base=https://cloud.debian.org/images/cloud/trixie/latest
-        image=debian-13-genericcloud-amd64.qcow2
-        curl -fsSLO "$base/$image"
-        curl -fsSL "$base/SHA512SUMS" | grep -F "  $image" | sha512sum -c -
-        ;;
-    noble | resolute)
-        base="https://cloud-images.ubuntu.com/$1/current"
-        image="$1-server-cloudimg-amd64.img"
-        curl -fsSLO "$base/$image"
-        curl -fsSL "$base/SHA256SUMS" | grep -F "*$image" | sha256sum -c -
-        ;;
-    fedora)
-        consumer=nginx.service
-        image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
-        curl --retry 3 -fsSLO "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/$image"
-        echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  $image" | sha256sum -c -
-        ;;
-    alpine)
-        consumer=consumer
-        image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
-        curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
-        echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
-        export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server
+debian)
+    base=https://cloud.debian.org/images/cloud/trixie/latest
+    image=debian-13-genericcloud-amd64.qcow2
+    curl -fsSLO "$base/$image"
+    curl -fsSL "$base/SHA512SUMS" | grep -F "  $image" | sha512sum -c -
+    ;;
+noble | resolute)
+    base="https://cloud-images.ubuntu.com/$1/current"
+    image="$1-server-cloudimg-amd64.img"
+    curl -fsSLO "$base/$image"
+    curl -fsSL "$base/SHA256SUMS" | grep -F "*$image" | sha256sum -c -
+    ;;
+fedora)
+    consumer=nginx.service
+    image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+    curl --retry 3 -fsSLO "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/$image"
+    echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  $image" | sha256sum -c -
+    ;;
+alpine)
+    consumer=consumer
+    image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
+    curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
+    echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
+    export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server curl ca-certificates
   - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester
   - echo "tester:*" | chpasswd -e
   - rc-service sshd restart'
-        printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
-        ;;
-    *) exit 2 ;;
+    printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
+    ;;
+*) exit 2 ;;
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
@@ -87,16 +92,49 @@ if [[ ${2:-} == databases ]]; then
     remote bash database-guest.sh
     exit 0
 fi
-if [[ $1 != alpine ]]; then
+if [[ $1 != alpine && ${2:-} != rotation ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
-    if [[ $1 != fedora ]]; then exit 0; fi
+    if [[ $1 != fedora && $1 != debian ]]; then exit 0; fi
 fi
-step() { remote bash distro-guest.sh "$@"; }
-step prepare
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
+if [[ ${2:-} == rotation ]]; then
+    sudo apt-get install -y bubblewrap postgresql python3-psycopg2
+    if [[ $1 == debian ]]; then
+        remote apt-get update -q
+        remote apt-get install -y age git jq bubblewrap dbus-user-session
+    elif [[ $1 == alpine ]]; then
+        remote install -d /usr/local/bin
+    else
+        remote dnf -y install age git jq bubblewrap openssh-clients
+        remote getenforce | grep -x Enforcing
+    fi
+    remote install safix sops /usr/local/bin/
+    export PATH=$work:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    source "$source_dir/rotation-machine.sh" "$1"
+    exit 0
+fi
+case $1 in
+alpine)
+    remote install safix sops /usr/local/bin/
+    scp "${options[@]}" -P 2222 rotation-pair.sh tester@127.0.0.1:/tmp/
+    remote sh -s <openrc-rotation.sh
+    ;;
+fedora) remote dnf -y install age openssh-clients ;;
+debian)
+    remote apt-get install -y curl ca-certificates jq
+    remote install safix /usr/local/bin/
+    scp "${options[@]}" -P 2222 released tester@127.0.0.1:
+    remote install -D -m 755 released /opt/released/safix
+    remote /opt/released/safix --version | grep -Fx 'safix 0.10.1'
+    ;;
+esac
+fetch_test "$1"
+if [[ $1 == debian ]]; then exit 0; fi
+step() { remote bash distro-guest.sh "$@"; }
+step prepare
 export SAFIX_AGE_KEY_FILE="$work/operator.txt"
 kind=()
 if age-keygen --help 2>&1 | grep -q -- '-pq'; then kind=(-pq=false); fi

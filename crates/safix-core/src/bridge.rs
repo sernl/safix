@@ -382,6 +382,7 @@ pub fn sync(
     progress: &dyn Progress,
     direction: Option<Direction>,
     only: &[String],
+    dry_run: bool,
 ) -> Result<Run> {
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
@@ -418,8 +419,12 @@ pub fn sync(
     let mut transferred = Vec::with_capacity(mappings.len());
     for mapping in mappings {
         let outcome = match mapping.direction {
-            Direction::ClanToSafix => one_import(workspace, progress, &addressing, mapping),
-            Direction::SafixToClan => one_export(workspace, progress, &addressing, mapping),
+            Direction::ClanToSafix => {
+                one_import(workspace, progress, &addressing, mapping, dry_run)
+            }
+            Direction::SafixToClan => {
+                one_export(workspace, progress, &addressing, mapping, dry_run)
+            }
             // Converged by `bridge_sync::converge`, reached separately from
             // the same `sync clan` dispatch; this run reports only the two
             // one-way directions.
@@ -524,6 +529,7 @@ fn one_import(
     progress: &dyn Progress,
     addressing: &Addressing<'_>,
     mapping: &Mapping,
+    dry_run: bool,
 ) -> Result<Outcome> {
     let incoming = match addressing.read(mapping)? {
         Reading::Present(value) => value,
@@ -542,6 +548,9 @@ fn one_import(
         &format!("safix: {clan_address} -> {safix_address}"),
     );
     workspace.admit_foreign(clan_directory(workspace)?.as_deref(), &safix_address)?;
+    if dry_run {
+        return Ok(Outcome::Updated);
+    }
 
     let status = set::run_committing(
         workspace,
@@ -577,6 +586,7 @@ fn one_export(
     progress: &dyn Progress,
     addressing: &Addressing<'_>,
     mapping: &Mapping,
+    dry_run: bool,
 ) -> Result<Outcome> {
     let placement = workspace.resolve(&mapping.safix.user, &mapping.safix.name)?;
     let file = placement.stored_file().to_owned();
@@ -616,6 +626,9 @@ fn one_export(
         }));
     }
 
+    if dry_run {
+        return Ok(Outcome::Updated);
+    }
     let (clan_address, safix_address) = endpoints(mapping);
     log(
         progress,
@@ -1194,6 +1207,7 @@ pub mod bridge_sync {
         progress: &dyn Progress,
         direction: Option<Direction>,
         only: &[String],
+        dry_run: bool,
     ) -> Result<Report> {
         scratch::set_floor(workspace.vault_root());
         let _guard = scratch::Guard;
@@ -1239,6 +1253,8 @@ pub mod bridge_sync {
         for (mapping, decision) in decided {
             let outcome = match decision {
                 Decision::Settled(outcome) => outcome,
+                Decision::Push { .. } if dry_run => Outcome::UpdatedTowardClan,
+                Decision::Pull { .. } if dry_run => Outcome::UpdatedTowardSafix,
                 Decision::Push { value, remember } => {
                     push(workspace, progress, &addressing, mapping, &value, remember)
                 }

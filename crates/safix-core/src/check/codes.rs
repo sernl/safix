@@ -71,6 +71,8 @@ finding_codes! {
     GeneratedOrphan => "safix::check::generated_orphan",
     DefinitionDrift => "safix::check::definition_drift",
     DerivedValueStale => "safix::check::derived_value_stale",
+    RotationUpcoming => "safix::check::rotation_upcoming",
+    Expired => "safix::check::expired",
     RotationDue => "safix::check::rotation_due",
     RotationPending => "safix::check::rotation_pending",
     SignatureInvalid => "safix::check::signature_invalid",

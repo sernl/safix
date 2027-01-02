@@ -38,8 +38,18 @@ use std::process::Command;
 
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments == ["get"]
+        && let Some(socket) = std::env::var_os("SAFIX_TEST_BAO_SOCKET")
+    {
+        let mut token = std::os::unix::net::UnixStream::connect(socket)
+            .unwrap_or_else(|_| refuse("no token helper"));
+        std::io::copy(&mut token, &mut std::io::stdout())
+            .unwrap_or_else(|_| refuse("token pipe closed"));
+        std::process::exit(0);
+    }
     match environment("SAFIX_SHIM_ROLE").as_str() {
         "spy" => spy(&arguments),
+        "store" => store(&arguments),
         "interrupt" => interrupt(&arguments),
         "mutate" => mutate(&arguments),
         "hold" => hold(&arguments),
@@ -223,4 +233,85 @@ fn write(path: &std::path::Path, text: &str) {
 fn refuse(reason: &str) -> ! {
     eprintln!("shim: {reason}");
     std::process::exit(127)
+}
+
+// Exercise the real client at every boundary except the fault being injected.
+fn store(arguments: &[String]) -> ! {
+    use std::os::unix::process::CommandExt as _;
+    let real = environment("SAFIX_SHIM_TARGET");
+    let mark = std::path::PathBuf::from(environment("SAFIX_SHIM_STARTED"));
+    let leaks = |word: &str| word.contains("matrix-canary-");
+    if arguments.iter().any(|arg| leaks(arg)) || std::env::vars().any(|(_, value)| leaks(&value)) {
+        write(&mark.with_extension("leak"), "leak");
+        refuse("value in argv or environment");
+    }
+    let mut command = Command::new(real);
+    command.args(arguments);
+    let verb = environment("SAFIX_SHIM_HOLD");
+    if environment("SAFIX_SHIM_FAULT") == "race" && !mark.with_extension("read").exists() {
+        let operation = match verb.as_str() {
+            "insert" | "edit" => "show",
+            "patch" => "get",
+            "set" => "decrypt",
+            "--encrypt" => "--decrypt",
+            "store" => "lookup",
+            _ => refuse("unknown client"),
+        };
+        if arguments.iter().any(|word| word == operation) {
+            let code = command.status().unwrap_or_else(|_| refuse("no client"));
+            if code.success() {
+                // A Secret Service read needs two matching lookup replies.
+                if verb == "store" && !mark.with_extension("first").exists() {
+                    write(&mark.with_extension("first"), "read");
+                    std::process::exit(0);
+                }
+                write(&mark.with_extension("read"), "ready");
+                let start = std::time::Instant::now();
+                while !mark.with_extension("continue").exists() {
+                    if start.elapsed().as_secs() >= 30 {
+                        refuse("timed out after reading");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            std::process::exit(code.code().unwrap_or(75));
+        }
+    }
+    if arguments.contains(&verb)
+        || (verb == "edit"
+            && arguments
+                .iter()
+                .any(|word| matches!(word.as_str(), "create" | "add")))
+    {
+        write(&mark, "reached");
+        match environment("SAFIX_SHIM_FAULT").as_str() {
+            "before" => std::process::exit(75),
+            "readonly" => refuse("Read-only file system"),
+            "full" => refuse("No space left on device"),
+            "during" => {
+                let mut child = command.spawn().unwrap_or_else(|_| refuse("no client"));
+                let _ = child.kill();
+                let _ = child.wait();
+                std::process::exit(75);
+            }
+            "silent" => {
+                if !command.status().is_ok_and(|s| s.success()) {
+                    refuse("client refused before silent reply");
+                }
+                // The interactive KeePassXC client has a two-minute limit.
+                let _ = Command::new("sleep").arg("150").status();
+                refuse("reply was not bounded");
+            }
+            "after" => {
+                if command.status().is_ok_and(|s| s.success()) {
+                    write(&mark, "accepted");
+                }
+                std::process::exit(75);
+            }
+            "lost" => std::process::exit(0),
+            _ => (),
+        }
+    }
+    let _ = command.exec();
+    refuse("could not start client")
 }

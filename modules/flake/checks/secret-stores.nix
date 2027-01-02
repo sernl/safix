@@ -36,12 +36,12 @@
           env = old.env // environment;
         });
     in
-    lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+    {
       checks.safix-openbao-cli = withServer [ pkgs.openbao ] {
         SAFIX_TEST_REQUIRE_OPENBAO = "1";
       } "safix-openbao-cli" "openbao_cli";
 
-      checks.safix-aws-cli =
+      checks.safix-aws-cli = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (
         withServer
           [
             pkgs.awscli2
@@ -51,6 +51,7 @@
             SAFIX_TEST_REQUIRE_AWS = "1";
           }
           "safix-aws-cli"
-          "aws_cli";
+          "aws_cli"
+      );
     };
 }

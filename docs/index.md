@@ -29,6 +29,7 @@ Each [example](../examples/README.md) is a complete tree that this repository ev
 - [Install on Debian, Ubuntu or Fedora](guides/install-linux-packages.md): choose a package, verify it and install SOPS.
 - [Install with Homebrew](guides/install-homebrew.md): install and upgrade the command on Apple silicon or Linux.
 - [Upgrading to 0.9](guides/upgrading-to-0-9.md): check declaration paths and generator tools before changing versions.
+- [Upgrading to 0.11](guides/upgrading-to-0-11.md): check earlier password and keyring writes before syncing.
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
 - [Signing secret files](guides/signing.md): reject replacements, review new recipients and set up a check without a decryption identity.
 - [Merging encrypted files](guides/merging.md): resolve Git conflicts by entry, keep generated files together and optionally install a merge driver.

@@ -442,7 +442,7 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--dry-run] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 of every target, each in its own declared direction or mode;
@@ -450,6 +450,9 @@ naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
 one spelling for everything.
+
+--dry-run reads both sides and reports the proposed changes without writing
+values, fields or agreements. Conflicts still fail. It cannot test write access.
 
 --json prints what each mapping did as one sync/1 document on standard output
 instead, with the same exit status. A refusal part-way through reports the
@@ -1990,22 +1993,30 @@ value staged and one for each preview decryption. See `safix log`.
 /// `safix bundle -h`.
 pub const BUNDLE: &str = "\
 safix bundle <name> --output DIR [--user [--machine NAME]]
+safix bundle --all --output DIR
 
 Resolve safix.toml or a flake here and write a new directory containing the
 manifest and encrypted documents for one machine or, with --user, one person.
 Use --machine with --user for per-host and per-tag overrides.
 Signed projects ask for approval at a terminal if the installation plan changes.
+With --all, publish approved standalone machines in separate directories.
+This requires signing and never prompts for approval or signs a plan.
 ";
 
 /// `safix deploy -h`.
 pub const DEPLOY: &str = "\
 safix deploy (<name>... | --all | --tag TAG) [--to ADDRESS]
              [--jobs N] [--keep-going] [--dry-run] [--json]
+             [--changed] [--rollback-on-failure]
+safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json]
 safix deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]
 
 Use deploy_to (Nix: deployTo), or --to for one name. Automatic selection skips
 pending machines, system configurations and machines without an address.
 Preview offline with --dry-run. Review all changed plans before connecting.
+Use --status to compare installations over SSH, --changed to skip current
+machines, or --rollback-on-failure to restore a previous installation when
+a service action fails. The last option requires an installed generation.
 The first reachable machine must succeed before the rest run (default: 4 at once).
 --keep-going tries another first machine on connection failure and continues
 after later failures. Interrupt to stop starting transfers and wait for running ones.
@@ -2021,11 +2032,15 @@ safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
                  [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
+                 [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
+                  [--credential-file PATH]] [--notify JSON]
+safix host fetch [--due]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
-safix host rollback|status [--user]
+safix host rollback [--user]
+safix host status [--user] [--json]
 safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
@@ -2035,6 +2050,10 @@ from safix trust --show with --trusted-roster or SAFIX_TRUSTED_ROSTER.
 Trust offers to install the bundle. Forgetting allows unsigned updates.
 Update from a bundle or a built-in safix.toml checkout. Bundle flakes first.
 Rollback exchanges the active and previous bundles.
+Use --fetch with --from to schedule signed HTTPS updates. Default: 1h.
+Read a bearer token from a root-only file. --notify takes a JSON array
+starting with an absolute executable path. Fetch now, or honor the timer
+with --due. Status --json reports installed ciphertext and fetch age.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
 Only --allow-disk-staging permits rotation to stage plaintext on disk.
@@ -2267,7 +2286,7 @@ Share and recover
 Move and sync
   safix migrate      convert and verify before publishing
   safix audit        report bridge or mirror drift
-  safix sync         converge declared relationships
+  safix sync         converge declared relationships; preview with --dry-run
 
 Install on a machine
   safix upload       seed a machine's host identity
@@ -2291,10 +2310,10 @@ Global options
 
 /// `safix rotate -h`.
 pub const ROTATE: &str = "\
-safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
-safix rotate --retire [<user>] <name>
+safix rotate [--yes] [--allow-disk-staging] [--deploy [--push] [--json]] [<user>] <name>
+safix rotate --retire [--offline] [--yes] [--json] [<user>] <name>
 safix rotate --abandon [<user>] <name>
-safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due [--yes] [--allow-disk-staging] [--deploy [--push]] [--notify JSON] [<user>]
 safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
@@ -2303,8 +2322,19 @@ For a service with one password, clients fail until redeployed. With two
 credentials, deploy and check all consumers before --retire revokes the old
 one. Retry interrupted work in the same checkout. --abandon removes a
 pending candidate only when the service accepts the old credential alone.
---due never authorizes retirement. --due --yes starts a one-password change
+--retire reports installations before asking on a terminal (default no).
+Use --yes to skip the question or --offline to skip SSH. A non-terminal
+continues without a question even if machines cannot be checked.
+--deploy reconciles stores and machines, and retires only after the declared
+wait and fresh confirmations. An unfinished delivery makes no new value.
+Once all copies agree, repeating named --deploy starts a new change.
+Use --due --deploy for retries in scripts. --push pushes to the upstream
+without force only after successful delivery. Plain --due never authorizes
+retirement. --due --yes starts a one-password change
 only with service.unattended = true; it can always resume pending work.
+--notify takes a JSON argument vector starting with an absolute path. On
+failure or manual work the program reads a public JSON report on stdin.
+Notification failure does not change the rotation result.
 
 The value travels exactly the path `safix generate` writes one on: the same
 sandbox, the same pipe, the same per-generator commit, the same definition and
@@ -2332,8 +2362,10 @@ Nothing due is a quiet success: it says so and exits zero.
 their deadline, the generators that would run for each person in the order they
 would run, and the typed entries with the `safix set` each needs. It mints,
 stages and commits nothing, needs no identity, and exits zero. --json prints the
-listing as one rotate-due/1 document. A named entry, --yes and
---allow-disk-staging are refused with it, and --json is refused without it.
+listing as one rotate-due/1 document, including upcoming warnings when present.
+A named entry, --yes and --allow-disk-staging are refused with --dry-run.
+With a named --deploy, --json reports whether safix rotated, resumed or
+finished delivery and when to retry for retirement.
 ";
 
 /// `safix rotation -h`.
