@@ -80,10 +80,19 @@ else
     target() { shift; sudo env PATH=/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin "$@"; }
     ssh-keygen -q -t ed25519 -N '' -f "$work/host"
     sudo install -m 644 "$work/client.pub" /private/var/db/safix-tools/authorized
+    cat >"$work/receiver" <<'EOF'
+#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+    'sudo -n safix host receive') exec sudo -n /private/var/db/safix-tools/bin/safix host receive ;;
+    'sudo -n safix host status --json') exec sudo -n /private/var/db/safix-tools/bin/safix host status --json ;;
+    *) exit 1 ;;
+esac
+EOF
+    sudo install -m 755 "$work/receiver" /private/var/db/safix-tools/receiver
     sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p 2234 \
         -o AuthorizedKeysFile=/private/var/db/safix-tools/authorized -o UsePAM=yes \
         -o ListenAddress=127.0.0.1 -o "PidFile=$work/pid" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
-        -o 'ForceCommand=sudo -n /private/var/db/safix-tools/bin/safix host receive'
+        -o 'ForceCommand=/private/var/db/safix-tools/receiver'
     trap 'sudo kill "$(sudo cat "$work/pid")"' EXIT
     printf 'Host web\n    Port 2234\n    User %s\n' "$(id -un)" >>"$work/base"
     printf '[127.0.0.1]:2234 %s\n' "$(cat "$work/host.pub")" >"$work/known"
@@ -122,7 +131,14 @@ if [[ $(uname) == Linux ]]; then
         mv "$work/known" "$work/saved"
         refused web db worker --keep-going
         first_failure
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unreachable"' "$work/status"
         mv "$work/saved" "$work/known"
+        { printf 'command="safix host status --json | head -c 48" '; cat "$work/client.pub"; } |
+            target web sh -c 'cat >/root/.ssh/authorized_keys'
+        if safix deploy --status web --json >"$work/status"; then exit 1; fi
+        jq -e '.machines[0].status == "unknown"' "$work/status"
+        target web sh -c 'cat >/root/.ssh/authorized_keys' <"$work/client.pub"
         printf 'Host web\n    Port 1\n' | cat - "$work/base" >"$work/config"
         refused web db worker
         first_failure
@@ -160,6 +176,22 @@ if [[ $(uname) == Linux ]]; then
         grep -Fx 'installed: web' "$work/result"
         grep -Fx 'not acknowledged: db' "$work/result"
         grep -Fx 'not started: worker' "$work/result"
+        verify
+        cp safix.toml "$work/healthy"
+        python3 - <<'PY'
+from pathlib import Path
+path = Path('safix.toml')
+path.write_text(path.read_text().replace('TOKEN = {', 'TOKEN = { restart_units = ["unavailable"],'))
+PY
+        openssl rand -hex 32 | tr -d '\n' | safix set alice token
+        before=$(target web safix host status --json)
+        refused web db worker --rollback-on-failure --keep-going
+        first_failure
+        target web safix host status --json | jq -e --argjson old "$before" '
+            .lastAttempt.result == "failed" and .installation.entries == $old.installation.entries and
+            .installation.generation != $old.installation.generation'
+        mv "$work/healthy" safix.toml
+        safix deploy --tag edge
         verify
     }
 fi
