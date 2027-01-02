@@ -1115,6 +1115,22 @@ impl Reader<'_> {
         Ok(Prompt::Table { kind, description })
     }
 
+    fn service(&self, item: &Item, at: &str) -> Result<crate::model::Service> {
+        if item
+            .as_table_like()
+            .is_some_and(|table| table.contains_key("runtimeInputs"))
+        {
+            return Err(self.invalid(at, "use generate.service.runtime_inputs"));
+        }
+        let mut service: crate::model::Service = self.decode(item, at, "generate.service")?;
+        for key in &mut service.uses {
+            *key = names::entry_of(key).ok_or_else(|| {
+                self.invalid(at, "generate.service.uses expects declaration keys")
+            })?;
+        }
+        Ok(service)
+    }
+
     /// `generate`: `false` for none, `true` for the type's defaults, or a table
     /// of the type's options beside the keys safix reads itself.
     fn generate(&self, item: &Item, at: &str) -> Result<Option<Generate>> {
@@ -1133,22 +1149,7 @@ impl Reader<'_> {
         for (key, item) in table.iter() {
             match key {
                 "files" => generate.files = self.generate_files(item, at)?,
-                "service" => {
-                    if item
-                        .as_table_like()
-                        .is_some_and(|table| table.contains_key("runtimeInputs"))
-                    {
-                        return Err(self.invalid(at, "use generate.service.runtime_inputs"));
-                    }
-                    let mut service: crate::model::Service =
-                        self.decode(item, at, "generate.service")?;
-                    for key in &mut service.uses {
-                        *key = names::entry_of(key).ok_or_else(|| {
-                            self.invalid(at, "generate.service.uses expects declaration keys")
-                        })?;
-                    }
-                    generate.service = Some(service);
-                }
+                "service" => generate.service = Some(self.service(item, at)?),
                 "runtime_inputs" => {
                     let inputs: Vec<RuntimeInput> =
                         self.decode(item, at, "generate.runtime_inputs")?;

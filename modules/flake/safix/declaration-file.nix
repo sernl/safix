@@ -1044,7 +1044,7 @@ let
             )
           then
             invalid file at
-              "generate.service expects verify and optional uses, change, retire, unattended, network and runtime_inputs"
+              "generate.service expects verify and optional change, retire, unattended, network and runtime_inputs"
           else
             {
               verify = string file at "generate.service.verify" s.verify;
