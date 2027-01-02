@@ -240,7 +240,11 @@ impl Document {
 }
 
 /// One store target's section.
-fn section(location: Option<String>, mappings: Vec<Mapping>, lingering: Option<&[String]>) -> Target {
+fn section(
+    location: Option<String>,
+    mappings: Vec<Mapping>,
+    lingering: Option<&[String]>,
+) -> Target {
     Target {
         location,
         examined: None,

@@ -332,6 +332,16 @@ impl Bitwarden {
                 output: String::from("no declared mapping names this address"),
             });
         };
+        // bw ignores whitespace and strips combining diacritics before searching.
+        if claim
+            .item
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, '\u{feff}' | '\u{300}'..='\u{36f}'))
+        {
+            return Err(Error::BitwardenBlankSearch {
+                mapping: claim.mapping.clone(),
+            });
+        }
         let folder = self.folder_id(claim.folder.as_deref())?;
         let printed = self.invoke(&search_arguments(&claim.item), None)?;
         let mut matched = array_of(&printed)?
