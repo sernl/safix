@@ -4,15 +4,19 @@ let
   inherit (nixpkgs) lib;
   system = builtins.currentSystem;
   darwin = lib.hasSuffix "darwin" system;
-  root = /. + builtins.getEnv "SAFIX_REVIEW";
-  registry = (import (source + "/lib") { inherit lib; }).mkVault {
-    inherit root;
-    modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
-  };
+  reviewed =
+    name:
+    let
+      root = /. + builtins.getEnv name;
+    in
+    (import (source + "/lib") { inherit lib; }).mkVault {
+      inherit root;
+      modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
+    };
   settings = {
     nixpkgs.hostPlatform = system;
     safix = {
-      lib = registry;
+      lib = reviewed "SAFIX_REVIEW";
       machine = "web";
       installer.package = source.packages.${system}.safix;
       identity.keyFile = "/etc/safix-ci.key";
@@ -57,12 +61,22 @@ let
         ];
       }).config;
 in
-assert
-  if darwin then
-    config.launchd.daemons.safix-fetch.serviceConfig.StartInterval > 0
-  else
-    config.systemd.timers ? safix-fetch;
-if target == "manager" then
-  builtins.head config.systemd.services.safix-install-secrets.serviceConfig.ExecStart
+if target == "vm" then
+  (import ./managed-vm.nix {
+    inherit
+      source
+      settings
+      reviewed
+      system
+      ;
+  }).driver
 else
-  config.system.build.safix-installer
+  assert
+    if darwin then
+      config.launchd.daemons.safix-fetch.serviceConfig.StartInterval > 0
+    else
+      config.systemd.timers ? safix-fetch;
+  if target == "manager" then
+    builtins.head config.systemd.services.safix-install-secrets.serviceConfig.ExecStart
+  else
+    config.system.build.safix-installer

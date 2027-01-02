@@ -26,9 +26,10 @@ recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [machines.web]
 recipient = "$(age-keygen -y ../web.txt)"
 [profiles.default]
-TOKEN = { held_by = "alice", shared_with = ["web"] }
+TOKEN = { held_by = "alice", shared_with = ["web"], format = "age" }
+OTHER = { held_by = "alice", shared_with = ["web"], format = "age" }
 EOF
-if [[ $(uname) == Linux ]]; then
+if [[ $(uname) == Linux && ${SAFIX_VM:-} != yes ]]; then
     echo 'EARLY = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }' >>safix.toml
 fi
 git add safix.toml
@@ -38,7 +39,8 @@ git add -A
 git commit --allow-empty -qm policy
 mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice "$1"; }
 mint token
-if [[ $(uname) == Linux ]]; then mint early; fi
+mint other
+if [[ $(uname) == Linux && ${SAFIX_VM:-} != yes ]]; then mint early; fi
 sign_installation --machine web
 snapshot() {
     git add -A
@@ -53,6 +55,21 @@ verify() { safix get alice token | sudo cmp -s - /run/safix/token; }
 status() { sudo "$cli" host status --json; }
 snapshot
 safix bundle web --output ../old
+if [[ ${SAFIX_VM:-} == yes ]]; then
+    export SAFIX_PREVIOUS=$SAFIX_REVIEW SAFIX_REVIEW=$work/stale
+    export SAFIX_CI_KEY=$work/web.txt SAFIX_DELIVERY=$work/rotated
+    cp -R . ../rotation
+    (cd ../rotation && mint token && safix bundle web --output "$SAFIX_DELIVERY")
+    printf '\n[machines.web.templates.env]\ncontent = "TOKEN=<safix:token>"\n' >>safix.toml
+    git commit -qam 'change the approved plan independently of the rotation'
+    approve sign --machine web
+    snapshot
+    sudo apt-get install -y acl
+    sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+    driver=$(installer vm)
+    timeout 600 "$driver/bin/nixos-test-driver"
+    exit 0
+fi
 first=$(installer unit)
 sudo "$first"
 verify
