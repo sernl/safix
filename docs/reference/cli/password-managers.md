@@ -169,6 +169,9 @@ With `--dry-run`, the reported actions are proposals and JSON adds `"dry_run": t
 The command reads the real stores and can ask for access.
 It writes no values, fields or agreement records and makes no commit.
 A preview can report a conflict, but cannot test write permissions, free space or changes made after its reads.
+A real run imports from clan before checking other stores.
+If a proposed clan import would change a value or field source, the preview reports the dependent store mapping as `not judged` and exits unsuccessfully.
+Review and run the clan sync first, then preview the remaining mappings.
 
 Under `--json` a `conflict` raised across stores carries `contested_with`, the mappings of the entry that moved.
 

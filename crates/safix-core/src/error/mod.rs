@@ -3054,6 +3054,13 @@ pub enum Error {
         unjudged: Vec<String>,
     },
 
+    /// A preview cannot assume the result of a proposed clan import.
+    #[error("{}", prose::sync_preview_depends_on_clan(mapping))]
+    SyncPreviewDependsOnClan {
+        /// The store mapping that reads the pending import.
+        mapping: String,
+    },
+
     /// A store would pull, conflicts, or failed to confirm a rotated copy.
     #[error("{}", prose::sync_copy_unconfirmed(mapping))]
     SyncCopyUnconfirmed {

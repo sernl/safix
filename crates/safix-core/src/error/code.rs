@@ -331,6 +331,7 @@ refusal_codes! {
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
     SyncMemoryUnreadable => "safix::sync_memory_unreadable",
+    SyncPreviewDependsOnClan => "safix::sync_preview_depends_on_clan",
     RedactionTooLarge => "safix::redaction_too_large",
     CredentialVariableMissing => "safix::credential_variable_missing",
     CredentialToTerminal => "safix::credential_to_terminal",

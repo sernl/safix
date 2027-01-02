@@ -743,13 +743,17 @@ static UNDECLARED: StoreDeclared = StoreDeclared {
 
 fn affected(
     entries: &[String],
+    separator: char,
     side: &crate::model::SafixSide,
     fields: &crate::model::Fields,
 ) -> bool {
     let selected = |name: &str| {
-        entries
-            .iter()
-            .any(|entry| entry.split_once('/') == Some((side.user.as_str(), name)))
+        entries.iter().any(|entry| {
+            entry
+                .strip_prefix(&side.user)
+                .and_then(|rest| rest.strip_prefix(separator))
+                == Some(name)
+        })
     };
     selected(&side.name)
         || fields.named().into_iter().any(|(_, field)| {
@@ -760,19 +764,19 @@ fn affected(
 impl Selection<'_> {
     fn restrict_to(&mut self, entries: &[String]) {
         if let Some((_, chosen)) = &mut self.keepassxc {
-            chosen.retain(|m| affected(entries, &m.safix, &m.kdbx.fields));
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.kdbx.fields));
         }
         if let Some((_, chosen)) = &mut self.pass {
-            chosen.retain(|m| affected(entries, &m.safix, &m.pass.fields));
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.pass.fields));
         }
         if let Some((_, chosen)) = &mut self.bitwarden {
-            chosen.retain(|m| affected(entries, &m.safix, &m.bitwarden.fields));
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.bitwarden.fields));
         }
         if let Some((_, chosen)) = &mut self.onepassword {
-            chosen.retain(|m| affected(entries, &m.safix, &m.onepassword.fields));
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.onepassword.fields));
         }
         for (_, _, chosen) in &mut self.stores {
-            chosen.retain(|m| affected(entries, &m.safix, &m.fields));
+            chosen.retain(|m| affected(entries, '/', &m.safix, &m.fields));
         }
     }
 }
@@ -827,7 +831,7 @@ pub fn run(
     password: &mut dyn DatabasePassword,
     target: Option<Target>,
     only: &[String],
-    dry_run: bool,
+    preview: Option<&[String]>,
 ) -> Result<Runs> {
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
@@ -842,7 +846,23 @@ pub fn run(
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);
-        converge::converge(workspace, progress, &mut endpoints, &links, dry_run)
+        let mut outcomes = converge::converge(
+            workspace,
+            progress,
+            &mut endpoints,
+            &links,
+            preview.is_some(),
+        );
+        if let Some(imports) = preview.filter(|imports| !imports.is_empty()) {
+            for (link, outcome) in links.iter().zip(&mut outcomes) {
+                if affected(imports, '.', link.safix, link.fields) {
+                    *outcome = Outcome::NotJudged(Error::SyncPreviewDependsOnClan {
+                        mapping: link.id.to_owned(),
+                    });
+                }
+            }
+        }
+        outcomes
     };
     let runs = reports(&selection, &opened, outcomes);
     opened.close();
@@ -1035,7 +1055,7 @@ mod tests {
             r#"{"username":{"entry":"login"},"notes":"token","tags":[{"entry":"tag"}]}"#,
         )
         .expect("fixture fields");
-        let matches = |name: &str| affected(&[name.to_owned()], side, &fields);
+        let matches = |name: &str| affected(&[name.to_owned()], '/', side, &fields);
         assert!(matches("alice/grafana-password"));
         assert!(matches("alice/login"));
         assert!(matches("alice/tag"));

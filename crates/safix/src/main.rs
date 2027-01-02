@@ -1690,6 +1690,29 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     })
 }
 
+fn planned_imports(run: bridge::Run, report: bridge::bridge_sync::Report) -> Vec<String> {
+    run.transferred
+        .into_iter()
+        .filter(|entry| {
+            entry.direction == Direction::ClanToSafix
+                && matches!(entry.outcome, bridge::Outcome::Updated)
+        })
+        .map(|entry| entry.safix)
+        .chain(
+            report
+                .converged
+                .into_iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.outcome,
+                        bridge::bridge_sync::Outcome::UpdatedTowardSafix
+                    )
+                })
+                .map(|entry| entry.safix),
+        )
+        .collect()
+}
+
 /// The two targets `sync` converges, over the named one or both, narrowed by
 /// mapping names and, for the clan target, `--direction`.
 ///
@@ -1717,6 +1740,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         out.push_str("Dry run: proposed changes only; nothing written.\n");
     }
     let mut refused = false;
+    let mut imports = Vec::new();
 
     if matches!(dispatch.target, None | Some(bridge::Target::Clan)) {
         let run = bridge::sync(
@@ -1739,6 +1763,9 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         refused |= !converged.is_clean();
         out.push_str(&render::bridge_sync(&converged));
         document.clan(&run, &converged);
+        if dispatch.dry_run && dispatch.target.is_none() {
+            imports = planned_imports(run, converged);
+        }
     }
     if dispatch.target != Some(bridge::Target::Clan) {
         let runs = sync::run(
@@ -1747,7 +1774,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             &mut prompt::Prompted,
             dispatch.target,
             &dispatch.names,
-            dispatch.dry_run,
+            dispatch.dry_run.then_some(imports.as_slice()),
         )?;
         refused |= !runs.is_clean();
         if let Some(report) = &runs.keepassxc {

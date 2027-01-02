@@ -417,6 +417,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::sync_group_incomplete` | Another store moved the value of a safix entry, and a mapping of the same entry could not be read, so this mapping was not written | It names the mappings that could not be read; make them readable and run sync again, or run sync naming only the mappings you mean to converge |
 | `safix::sync_group_pull_refused` | This mapping would have carried the value another mapping of the same entry pulled into safix, and safix's write path refused that value | It names the pulling mapping, whose own refusal says why; a store is never given a value safix did not take |
 | `safix::sync_memory_unreadable` | A two-way mapping's agreement record is damaged or uses a format this version cannot read | Upgrade safix if a newer release wrote it; otherwise settle the two sides with a one-way mode before replacing the damaged record |
+| `safix::sync_preview_depends_on_clan` | The mapping reads an entry a proposed clan import would change | Review and run the clan sync first, then preview this mapping again |
 
 ## Mapped fields
 
