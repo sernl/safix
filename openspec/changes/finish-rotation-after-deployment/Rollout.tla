@@ -10,18 +10,19 @@ vars == <<online, installed, applied, copied, confirmed, elapsed, phase, bad>>
 Hosts == {1, 2}
 Ready == online = Hosts /\ applied = Hosts /\ installed = Hosts /\ copied
 Init == /\ online \in SUBSET Hosts /\ installed = {} /\ applied = {}
-        /\ ~copied /\ ~confirmed /\ ~elapsed /\ phase = "idle" /\ ~bad
+        /\ copied = FALSE /\ confirmed = FALSE /\ elapsed = FALSE
+        /\ phase = "idle" /\ bad = FALSE
 \* Losing a generation or copy invalidates the wait even if replaced later.
 Drift == /\ phase = "idle"
          /\ \/ /\ online' \in SUBSET Hosts
                /\ UNCHANGED <<installed, applied, copied, confirmed, elapsed>>
             \/ /\ \E h \in installed : /\ installed' = installed \ {h}
                                        /\ applied' = applied \ {h}
-               /\ ~confirmed' /\ ~elapsed' /\ UNCHANGED <<online, copied>>
-            \/ /\ ~copied' /\ ~confirmed' /\ ~elapsed'
+               /\ confirmed' = FALSE /\ elapsed' = FALSE /\ UNCHANGED <<online, copied>>
+            \/ /\ copied' = FALSE /\ confirmed' = FALSE /\ elapsed' = FALSE
                /\ UNCHANGED <<online, installed, applied>>
          /\ UNCHANGED <<phase, bad>>
-Copy == /\ phase = "idle" /\ ~copied /\ copied'
+Copy == /\ phase = "idle" /\ ~copied /\ copied' = TRUE
         /\ UNCHANGED <<online, installed, applied, confirmed, elapsed, phase, bad>>
 Deploy == /\ phase = "idle" /\ copied
           /\ \E h \in online \ installed : installed' = installed \cup {h}
@@ -29,9 +30,9 @@ Deploy == /\ phase = "idle" /\ copied
 Apply == /\ phase = "idle"
          /\ \E h \in (online \cap installed) \ applied : applied' = applied \cup {h}
          /\ UNCHANGED <<online, installed, copied, confirmed, elapsed, phase, bad>>
-Confirm == /\ phase = "idle" /\ Ready /\ ~confirmed /\ confirmed'
+Confirm == /\ phase = "idle" /\ Ready /\ ~confirmed /\ confirmed' = TRUE
            /\ UNCHANGED <<online, installed, applied, copied, elapsed, phase, bad>>
-Tick == /\ confirmed /\ elapsed'
+Tick == /\ confirmed /\ elapsed' = TRUE
         /\ UNCHANGED <<online, installed, applied, copied, confirmed, phase, bad>>
 Observe == /\ phase = "idle" /\ confirmed /\ (elapsed \/ Fault = "early")
            /\ (Ready \/ Fault = "stale") /\ phase' = "checked"
