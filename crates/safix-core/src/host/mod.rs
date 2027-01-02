@@ -897,13 +897,12 @@ pub fn execute(
         units::check(&config.files, false)?;
         return host.fetch(&config, scheduled, lock);
     }
+    if matches!(action, Action::Boot) {
+        return host.startup();
+    }
     let tracked = matches!(
         action,
-        Action::Boot
-            | Action::Update { .. }
-            | Action::Receive
-            | Action::ReceiveProtected
-            | Action::Rollback
+        Action::Update { .. } | Action::Receive | Action::ReceiveProtected | Action::Rollback
     );
     if tracked {
         host.attempt("pending")?;
@@ -924,16 +923,8 @@ fn dispatch(
     action: Action,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
-    let config = host.checked_config(matches!(action, Action::Status | Action::Boot))?;
-    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
-        if !matches!(action, Action::Boot) {
-            return Err(error);
-        }
-        log(
-            host.progress,
-            &format!("safix: warning: {error}; continuing at boot"),
-        );
-    }
+    let config = host.checked_config(matches!(action, Action::Status))?;
+    units::check(&config.files, matches!(action, Action::Remove))?;
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
     }
