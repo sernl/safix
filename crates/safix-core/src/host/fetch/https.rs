@@ -13,7 +13,30 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 fn transfer() -> crate::Error {
-    refused("HTTPS download failed; check the server, certificate, access and response limits")
+    refused("could not run curl or read its HTTPS response")
+}
+
+fn response(exit: Option<i32>, bytes: &mut Vec<u8>) -> Result<()> {
+    let body = bytes.len().saturating_sub(3);
+    let status = &bytes[body..];
+    Err(refused(match (exit, status) {
+        (Some(0), b"200") => {
+            bytes.truncate(body);
+            return Ok(());
+        }
+        (Some(6), _) => "cannot resolve the HTTPS server name",
+        (Some(7), _) => "cannot connect to the HTTPS server",
+        (Some(28), _) => "HTTPS download timed out",
+        (Some(35), _) => "HTTPS handshake failed",
+        (Some(60 | 77), _) => "HTTPS certificate verification failed; check trust and time",
+        (Some(63), _) => "HTTPS response exceeds the 512 MiB bundle limit",
+        (Some(18 | 56), _) => "incomplete HTTPS response; check the server and network",
+        (Some(22), b"401" | b"403") => "HTTPS access denied; check the machine credential",
+        (Some(22), b"404") => "HTTPS bundle file not found; check the published directory",
+        (Some(0), [b'3', _, _]) => "HTTPS redirect refused; use the final directory URL",
+        (Some(0 | 22), _) => "unexpected HTTP status; the server must return 200",
+        _ => "curl failed during the HTTPS download",
+    }))
 }
 
 fn credential(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
@@ -99,8 +122,11 @@ impl Session {
             .saturating_sub(self.start.elapsed())
             .as_secs()
             .min(20);
-        if timeout == 0 || self.remaining == 0 {
-            return Err(transfer());
+        if timeout == 0 {
+            return Err(refused("HTTPS bundle download timed out"));
+        }
+        if self.remaining == 0 {
+            return Err(refused("HTTPS bundle exceeds 512 MiB"));
         }
         let mut command = Command::new(&self.curl);
         command
@@ -152,23 +178,19 @@ impl Session {
                 .take(self.remaining.saturating_add(4))
                 .read_to_end(&mut bytes)
                 .map_err(|_| transfer())?;
-            if !bytes.ends_with(b"200") {
-                return Err(transfer());
+            if bytes.len() as u64 > self.remaining + 3 {
+                return Err(refused("HTTPS response exceeds the 512 MiB bundle limit"));
             }
-            bytes.truncate(bytes.len().saturating_sub(3));
-            self.remaining = self
-                .remaining
-                .checked_sub(bytes.len() as u64)
-                .ok_or_else(transfer)?;
             Ok(bytes)
         })();
         if result.is_err() {
             let _ = child.kill();
         }
-        if !child.wait().map_err(|_| transfer())?.success() {
-            return Err(transfer());
-        }
-        result
+        let exit = child.wait().map_err(|_| transfer())?;
+        let mut bytes = result?;
+        response(exit.code(), &mut bytes)?;
+        self.remaining -= bytes.len() as u64;
+        Ok(bytes)
     }
 }
 

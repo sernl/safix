@@ -37,6 +37,7 @@ fetch_test() (
     machine remove --yes
     export SAFIX_AGE_KEY_FILE=$scratch/operator.txt
     age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
+    age-keygen -o "$scratch/standby.txt" 2>/dev/null
     mkdir repo
     cd repo
     git init -q
@@ -50,8 +51,10 @@ revision = "1.0"
 recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [machines.web]
 recipient = "$recipient"
+[machines.standby]
+recipient = "$(age-keygen -y "$scratch/standby.txt")"
 [profiles.default]
-TOKEN = { held_by = "alice", shared_with = ["web"] }
+TOKEN = { held_by = "alice", shared_with = ["web", "standby"] }
 EOF
     git add safix.toml
     git commit -qm declarations
@@ -61,6 +64,7 @@ EOF
     mint() { "$tls" rand -hex 32 | tr -d '\n' | safix set alice token; }
     mint
     sign_installation --machine web
+    approve sign --machine standby
     safix bundle --all --output ../base
     cp -R "$PWD" ../sibling
     (cd ../sibling && mint && safix bundle --all --output ../fork)
@@ -106,9 +110,16 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.send_error(404)
         print('Serving requested bundle file', flush=True)
         mode = Path('mode').read_text() if Path('mode').exists() else 'live'
+        if mode == 'denied':
+            return self.send_error(403)
+        if mode == 'oversize':
+            self.send_response(200)
+            self.send_header('Content-Length', str(2**30))
+            return self.end_headers()
         if mode == 'redirect':
             self.send_response(302)
             self.send_header('Location', '/web/bundle.json')
+            self.send_header('Content-Length', '0')
             return self.end_headers()
         if mode == 'endless':
             self.send_response(200)
@@ -121,6 +132,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         if not path.is_file():
             return self.send_error(404)
         self.send_response(200)
+        self.send_header('Content-Length', str(path.stat().st_size))
         self.end_headers()
         self.wfile.write(path.read_bytes())
 
@@ -140,7 +152,8 @@ PY
     [[ -e ready ]]
     machine setup web --generate-key --yes --from "$bootstrap" --trusted-roster "$roster" \
         --fetch "https://$ip:18443" --every 30s --credential-file "$source" --max-age 2h
-    if machine fetch; then exit 1; fi
+    if machine fetch 2>reason; then exit 1; fi
+    grep -F 'certificate verification failed' reason
     machine status --json | jq -e '.installation == null and .fetch.record.result == "failed"'
     if [[ $(uname) == Darwin ]]; then
         sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain cert.crt
@@ -178,9 +191,19 @@ PY
     printf 'x' >>tampered/web/manifest.json
     cp -R live mixed
     cp base/web/bundle.json mixed/web/
-    for mode in base fork partial tampered mixed redirect endless; do
+    mkdir wrong
+    cp -R live/standby wrong/web
+    for mode in base fork wrong partial tampered mixed redirect denied oversize endless; do
         printf %s "$mode" >mode
-        if machine fetch; then exit 1; fi
+        if machine fetch 2>reason; then exit 1; fi
+        case $mode in
+            wrong) grep -F 'bundle machine' reason ;;
+            partial) grep -F 'file not found' reason ;;
+            denied) grep -F 'access denied' reason ;;
+            redirect) grep -F 'redirect refused' reason ;;
+            oversize) grep -F 'response exceeds' reason ;;
+            endless) grep -F 'timed out' reason ;;
+        esac
         machine status --json | jq -e --arg id "$generation" '.installation.generation == $id and .fetch.record.result == "failed"'
     done
     rm mode
