@@ -366,7 +366,8 @@ impl Database {
     /// its own message when it refuses.
     pub fn write(&mut self, entry: &str, value: &Secret, fields: &ResolvedFields) -> Result<()> {
         let existing = self.holds(entry);
-        self.write_knowing(entry, value, fields, existing)
+        self.write_knowing(entry, value, fields, existing)?;
+        self.confirm(entry, value, fields)
     }
 
     fn check_password(&self, entry: &str, value: &Secret) -> Result<()> {
@@ -413,6 +414,10 @@ impl Database {
         );
         self.feed(entry, &arguments, value)?;
         self.entries.insert(entry.to_owned());
+        Ok(())
+    }
+
+    fn confirm(&self, entry: &str, value: &Secret, fields: &ResolvedFields) -> Result<()> {
         if !self.read(entry)?.is_some_and(|held| held.equals(value))
             || !fields.diff(&self.read_fields(entry, fields)?).is_empty()
         {
@@ -651,10 +656,38 @@ impl Endpoint for Database {
             &record.fields,
             matches!(existing, Existing::Present),
         )?;
+        self.confirm(id, value, &record.fields)?;
         match memory {
             Some(memory) => self.remember(id, memory, ResolvedFields::default()),
             None => Ok(()),
         }
+    }
+
+    fn together<'a>(&self, _address: &'a str) -> Option<&'a str> {
+        Some("database")
+    }
+
+    fn write_together(&mut self, writes: &[crate::endpoint::Write<'_>]) -> Vec<Result<()>> {
+        // Keep saves consecutive. All rechecks precede this burst, and all
+        // readbacks follow it, including those for companion records.
+        let mut results: Vec<_> = writes.iter().map(|write| {
+            let value = write.record.value.as_ref().ok_or(Error::NoValueRead)?;
+            self.write_knowing(write.address, value, &write.record.fields, write.existing == Existing::Present)?;
+            if let Some(memory) = write.memory {
+                let companion = companion_of(write.address);
+                self.write_knowing(&companion, memory, &ResolvedFields::default(), self.holds(&companion))?;
+            }
+            Ok(())
+        }).collect();
+        for (write, result) in writes.iter().zip(&mut results) {
+            if let (Ok(()), Some(value)) = (&*result, &write.record.value) {
+                *result = self.confirm(write.address, value, &write.record.fields);
+                if let (Ok(()), Some(memory)) = (&*result, write.memory) {
+                    *result = self.confirm(&companion_of(write.address), memory, &ResolvedFields::default());
+                }
+            }
+        }
+        results
     }
 
     /// The memory, in the companion entry beside the mapped one.
