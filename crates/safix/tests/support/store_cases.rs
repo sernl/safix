@@ -85,7 +85,9 @@ impl Cases<'_> {
         } else {
             &[verb, self.target]
         };
-        let run = if self.target == "keepassxc" {
+        let run = if self.target == "keepassxc" && fault == "silent" {
+            self.fixture.run_redirected(args, self.feed, &env)
+        } else if self.target == "keepassxc" {
             self.fixture.run_sync(args, self.feed, &env)
         } else if self.target == "secret-service" {
             self.fixture.run_env(args, None, &env)

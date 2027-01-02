@@ -3238,6 +3238,12 @@ impl Fixture {
         self.on_terminal(arguments, feed, extra, Session::Detached)
     }
 
+    /// The database password still needs a terminal on stdin. Redirect stderr
+    /// to exercise the same deadline as an unattended service.
+    pub fn run_redirected(&self, arguments: &[&str], feed: &str, extra: &[(&str, &str)]) -> Run {
+        self.on_terminal(arguments, feed, extra, Session::Redirected)
+    }
+
     /// The same, with the run leading a session of its own and holding no
     /// controlling terminal.
     ///
@@ -3306,7 +3312,7 @@ impl Fixture {
                 command.arg(safix());
                 command
             }
-            (Session::Detached, Some(setsid)) => {
+            (Session::Detached | Session::Redirected, Some(setsid)) => {
                 let mut command = confined(setsid);
                 command.arg("-w").arg(safix());
                 command
@@ -3323,7 +3329,12 @@ impl Fixture {
                 slave.try_clone().expect("the slave cannot be duplicated"),
             ))
             .stdout(Stdio::piped())
-            .stderr(Stdio::from(slave));
+            .stderr(if matches!(session, Session::Redirected) {
+                drop(slave);
+                Stdio::piped()
+            } else {
+                Stdio::from(slave)
+            });
         let (drawn, reader) = Drawn::read_from(master.try_clone().unwrap());
         let mut terminal = std::fs::File::from(master);
         let typed_ahead = matches!(session, Session::Controlled) && !feed.is_empty();
@@ -3358,18 +3369,15 @@ impl Fixture {
         // a failure. The read ends when the child does — `command` is dropped
         // first so the only descriptions of the slave left are the child's.
 
-        let mut stdout = Vec::new();
-        if let Some(mut pipe) = child.stdout.take() {
-            let _ = pipe.read_to_end(&mut stdout);
-        }
-        let status = child.wait().expect("the command did not finish");
+        let output = child.wait_with_output().expect("the command did not finish");
         drop(terminal);
         reader.join().expect("the terminal reader failed");
-        let seen = drawn.take();
+        let mut seen = drawn.take();
+        seen.extend_from_slice(&output.stderr);
 
         Run {
-            code: status.code(),
-            stdout,
+            code: output.status.code(),
+            stdout: output.stdout,
             stderr: String::from_utf8_lossy(&seen).into_owned(),
         }
     }
@@ -6114,6 +6122,7 @@ enum Session {
     /// A session of its own where this process has a controlling terminal,
     /// so the run cannot reach it; this process's own otherwise.
     Detached,
+    Redirected,
     /// A session of its own, always, led by the run and with no controlling
     /// terminal.
     Leading,
