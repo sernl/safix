@@ -15,11 +15,11 @@
 
 ## 3. Verify platforms
 
-- [ ] 3.1 Exercise fetch and deploy on Debian, Fedora, Alpine and macOS; test tampering, rewind, fork, wrong machine, interrupted upload, endless responses, disk exhaustion, wrong certificate, clock regression, interruption and races.
+- [x] 3.1 Exercise fetch and deploy on Debian, Fedora, Alpine and macOS; test tampering, rewind, fork, wrong machine, interrupted upload, endless responses, disk exhaustion, wrong certificate, clock regression, interruption and races.
 - [ ] 3.2 Document commands and failure handling, and run the affected checks.
 
 ## 4. Update system-managed installations
 
-- [ ] 4.1 Verify an approved baseline and accept service values under the activated policy on NixOS, System Manager and nix-darwin.
-- [ ] 4.2 Merge signed components independently across activation and reboot, preserve unrelated services and name withheld and early uses.
-- [ ] 4.3 Refuse volatile or damaged state with recovery instructions and test the resulting behaviour in a virtual machine.
+- [x] 4.1 Verify an approved baseline and accept service values under the activated policy on NixOS, System Manager and nix-darwin.
+- [x] 4.2 Merge signed components independently across activation and reboot, preserve unrelated services and name withheld and early uses.
+- [x] 4.3 Refuse volatile or damaged state with recovery instructions and test the resulting behaviour in a virtual machine.
