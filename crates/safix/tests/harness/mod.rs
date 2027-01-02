@@ -3417,7 +3417,7 @@ impl Fixture {
                 "the terminal did not echo the typed lines before startup"
             );
         }
-        let child = command.spawn().expect("could not spawn the command");
+        let mut child = command.spawn().expect("could not spawn the command");
         drop(command);
         if let Session::Dialogue(answers) = session {
             let mut from = 0;
