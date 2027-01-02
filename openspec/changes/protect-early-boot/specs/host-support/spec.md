@@ -18,11 +18,10 @@ It SHALL refuse TPM protection if that operation fails.
 
 ### Requirement: Associate the machine with a declared boot identity
 
-The optional `installer.initrd_identity` in `safix.toml` and `installer.initrdIdentity` in a flake SHALL name an existing subject, not a public key.
-The association SHALL add no grants.
-Resolution SHALL refuse the machine itself, its ordinary recipient under another name, an undeclared or unenrolled subject, and reuse of the same protected identity by multiple machines.
-Setup and status SHALL compare the installed identity with the recipient of that subject when the declaration is available.
-An existing project without an association SHALL require no change to keep using an explicitly accepted plaintext identity.
+Optional `installer.initrd_identity` (flake: `installer.initrdIdentity`) SHALL name an enrolled subject without granting access.
+Resolution SHALL refuse the machine itself, its ordinary recipient under another name and reuse of one protected identity across machines.
+Setup and status SHALL compare the installed identity with that subject's recipient when declared.
+Existing plaintext installations SHALL work without this association.
 
 #### Scenario: An entry omits the declared boot identity
 
