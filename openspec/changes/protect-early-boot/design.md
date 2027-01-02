@@ -50,6 +50,19 @@ Keep projects without an association working under the existing explicit plainte
 Compare the recipient at setup and when reporting on an installed machine.
 For NixOS, compare it with the identity selected by `safix.initrd.identity` rather than declaring a second key.
 
+#### Enrolment
+
+Run `safix host seal-initrd PATH --generate` on the machine to generate a new age identity in memory, seal it and print only its recipient on standard output.
+Without `--generate`, the command reads an existing identity from non-terminal standard input.
+Never replace an existing file until the new credential has been opened and its recipient compared with the input.
+An identity change requires rewrapping existing entries.
+After replacing the TPM, generate a new identity, change the recipient, run `safix fix` and deploy again.
+
+`host setup --sealed-initrd-identity PATH` and NixOS `safix.initrd.identity.sealedFrom` take the resulting file, not an unsealed identity.
+Refuse simultaneous plaintext embedding or acceptance.
+Keep that path outside the Nix store.
+Check that the credential opens at setup, status and NixOS activation, not just on first boot.
+
 #### Recovery
 
 Select `--with-key=tpm2 --tpm2-pcrs=` explicitly.
@@ -60,7 +73,7 @@ Secure Boot can limit what starts but does not bind this credential to the boote
 None of the tested `systemd-creds` commands exposed a PIN option.
 
 If unsealing fails, boot continues to the ordinary passphrase prompt, and the console says why.
-Resealing after a replaced TPM or mainboard is one documented command.
+An administrator who kept a separate recovery copy can reseal it with the same command without `--generate`.
 
 ### Prove the purpose, not only the file
 
