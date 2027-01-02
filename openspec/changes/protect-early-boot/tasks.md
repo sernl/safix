@@ -22,4 +22,4 @@
 
 - [x] 4.1 Show the builder, usable TPM and requested protection before setup and verify the preview against the resulting installation.
 - [x] 4.2 Report protection and stale or missing images separately in host status; test a machine with two kernels and one stale image.
-- [ ] 4.3 Check each early entry against its intended identity, exercise both declaration formats and document actionable findings and release changes.
+- [x] 4.3 Check each early entry against its intended identity, exercise both declaration formats and document actionable findings and release changes.

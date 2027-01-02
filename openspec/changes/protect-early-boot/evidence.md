@@ -51,3 +51,5 @@ A completed subtest counts only up to the first failed assertion.
 - 53270712573 / `c63e6d60` reached the Ubuntu 24.04 kernel install after a successful first boot and disk scan, then timed out.
 - 53270712988 / `c63e6d60` reached the Ubuntu 26.04 encrypted root copy after setup and the image checks, then timed out.
 - 53275116465 / `a9495d95` opened the Ubuntu 26.04 root, scanned the boot partition and image and refused the null key. Its archive has no `linux-image-kvm` package.
+- 53275814754 / `9d8818d0` passed the direct comparison of Nix and Rust installation plans and the distinct boot grant test. The formatting check found the new fixture.
+- 53275272267 and 53275272440 / `a9495d95` exposed Ubuntu 26.04 dracut’s `update-initramfs` wrapper and Ubuntu 24.04’s lack of a separate `systemd-cryptsetup` package.
