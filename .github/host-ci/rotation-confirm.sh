@@ -60,6 +60,14 @@ EOF
     commit_fixture
     safix fix --yes
     commit_fixture
+    # First installation never notifies a unit. Publish a predecessor so the
+    # baseline carries real restart evidence for every credential document.
+    for name in token login solo admin; do
+        openssl rand -hex 32 | tr -d '\n' | safix set alice "$name"
+    done
+    safix fix --yes
+    commit_fixture
+    if $managed; then build_generation seed; activate seed; else safix deploy web; fi
     printf initial | safix set alice token
     printf blue | safix set alice login
     printf authority | safix set alice admin
