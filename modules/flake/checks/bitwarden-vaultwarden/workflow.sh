@@ -45,7 +45,9 @@ case "$*" in
     esac ;;
   'vault list --format json') echo '[{"id":"vault","name":"SafixTest"}]' ;;
   'list items'|'item list --include-archive --vault vault --format json') cat "$HOME/items" ;;
-  'list organizations'|'list folders'|'list items --trash'|'list items --archived') echo '[]' ;;
+  'list items --archived')
+    if [[ ${ARCHIVED:-} == yes ]]; then echo '[{"id":"archived"}]'; else cat "$HOME/items"; fi ;;
+  'list organizations'|'list folders'|'list items --trash') echo '[]' ;;
   'delete item mine --permanent') echo '[]' > "$HOME/items" ;;
   'item delete '* )
     [[ $4 == --vault && $5 == vault && $3 != "${INTERRUPT:-}" ]] || exit 1
@@ -83,6 +85,10 @@ for SERVICE in bitwarden 1password; do
   grep -q 'Unexpected items' "$root/result"
   grep -q 'foreign' "$root/items"
   echo '[{"name":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","title":"safix-123456789-1-00000000-0000-0000-0000-000000000001-backup","id":"older","vault":{"id":"vault"}}]' > "$root/items"
+  if [[ $SERVICE == bitwarden ]]; then
+    if ARCHIVED=yes run > "$root/result" 2>&1; then exit 1; fi
+    grep -q 'Empty Bitwarden --archived' "$root/result"
+  fi
   run > "$root/result" 2>&1
   grep -q 'Earlier attempts' "$root/result"
   grep -qx 'change pass' "$root/result"
