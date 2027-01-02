@@ -63,13 +63,52 @@ my %reviewed = (
     'declaration_file/edit/target.rs:write' => 3,
     # Restore only the declaration text an unsuccessful approval changed.
     'declaration_file/edit/target.rs:restore' => 2,
+    # Only probe whether the generator sandbox can start in the project.
+    'add.rs:require_tools' => 1,
+    # Compare declaration text in both trees and regenerate policy; signing
+    # reviews resolved rules before the staged session writes any values.
+    'add.rs:run' => 4,
+    # TOML text supplies edits only; review the resolved removal before publication.
+    'declaration_file/edit/removal.rs:remove_person' => 2,
+    # Resolve a local declaration path or probe the scaffold, not a value.
+    'declaration_file/edit/target.rs:addition' => 4,
+    # Nix source positions select a tracked module; they cannot authorize a write.
+    'declaration_file/edit/target.rs:user_module' => 2,
+    # Check Git status and commit the exception only; it grants no access.
+    'exposure.rs:accept' => 3,
+    # Unsigned exposure history drives reminders, never reader or value selection.
+    'exposure.rs:load' => 2,
+    # Write only the advisory list, not the signed documents it refers to.
+    'exposure.rs:save' => 2,
+    # Old policy anchors classify a possible key loss, not the new recipients.
+    'exposure/readers.rs:load' => 1,
+    # Locate both repositories for recovery before opening the signed session.
+    'removeuser/mod.rs:open' => 1,
+    # Probe plan existence solely to suggest reviewing the machine.
+    'removeuser/mod.rs:reminder' => 1,
+    # Git author is an extra self-removal veto, not proof of signing authority.
+    'removeuser/mod.rs:review' => 1,
+    # Write the new routing policy to the proposal, then sign the removal.
+    'removeuser/mod.rs:run' => 1,
+    # Splice and parse Nix source in the proposal, subject to signing review.
+    'removeuser/native.rs:apply' => 2,
+    # Tracked Nix files supply candidate edits, not document contents or grants.
+    'removeuser/native.rs:edit' => 2,
+    # Clone clean repositories and remap declarations; the clone is not a
+    # verified value source. Signed reads still go through the session.
+    'stage.rs:new' => 4,
+    # Compare Git tips and transfer proposed bytes without interpreting them;
+    # the session has already signed the writes and readers verify them again.
+    'stage.rs:publish' => 6,
     # Proof reads signed roster, plan and statement records; Bundle verifies
     # their signatures and binds them to the actual document bytes.
     'host/proof.rs:prepared' => 2,
     'init.rs:run' => 3, 'import.rs:declare' => 5,
     'adduser.rs:refuse_existing' => 1, 'adduser.rs:run' => 6,
     'adduser.rs:write_scaffold' => 1, 'rotate.rs:scaffold' => 6,
-    'group.rs:regenerate_policy' => 3, 'group.rs:run' => 3,
+    # Check declaration, policy and exposure paths for conflicts before
+    # editing the membership declaration; resolved changes need approval.
+    'group.rs:regenerate_policy' => 3, 'group.rs:run' => 4,
     'group.rs:commit' => 3, # the staged membership and regenerated policy
     'group.rs:stage_membership' => 2, 'fix.rs:write_policy' => 3,
     # Enrollment reads the declaration and stages the already signed rewrap.
@@ -77,7 +116,16 @@ my %reviewed = (
     'enroll/mod.rs:declaration' => 1, 'enroll/mod.rs:preflight' => 1,
     # Rotation checks Git status and repairs only journalled ciphertext and
     # statement paths. Scripts use the project root to resolve Nix tools.
-    'service_rotation/journal.rs:finish' => 3, 'service_rotation/journal.rs:publish' => 2,
+    'service_rotation/journal.rs:finish' => 3,
+    # Use the Git author for commit attribution only, not signer selection.
+    'service_rotation/journal.rs:commit' => 1,
+    # Restore or finish only declarations matching the journal's digests.
+    'service_rotation/journal.rs:finish_declarations' => 1,
+    # Bind staged files and the prior vault pointer to the private journal;
+    # comparing bytes for recovery does not authorize them as signed inputs.
+    'service_rotation/journal.rs:publish_files' => 2,
+    # Check the outer tip and gitlink before rolling back the exact vault diff.
+    'service_rotation/journal.rs:undo_vault_commit' => 2,
     'service_rotation/mod.rs:rotate' => 1,
     # Probe only the companion's existence, even after a declaration was removed.
     'service_rotation/mod.rs:refuse_replacement' => 1,
