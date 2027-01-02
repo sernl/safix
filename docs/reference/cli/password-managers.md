@@ -125,12 +125,8 @@ The package check runs the standalone command with `safix.toml`; `safix-store-ho
 
 ### Checking earlier writes
 
-If you used 0.10.1, run `safix audit <target>` before syncing again.
-An empty value pushed to `pass`, `age-dotenv`, `sops-file` or `secret-service` could look absent on the next read even though sync reported success.
-A password ending in a line such as `login: alice` could come back from `pass` with that line interpreted as a field.
-`gopass` and `passage` reported these mismatches only after writing.
-A Secret Service write over 8192 bytes could replace the previous item with just the first 8192 bytes before reporting failure.
-Compare both copies with a known good source before choosing which to keep.
+If you used 0.10, run `safix audit` before syncing again.
+See [Check values synced by 0.10](../../guides/upgrading-to-0-11.md#check-values-synced-by-010) for the affected mappings and how to repair them.
 
 ## audit
 
