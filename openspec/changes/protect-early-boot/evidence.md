@@ -21,14 +21,14 @@ A completed subtest counts only up to the first failed assertion.
 | Snapshot with fresh TPM asks for passphrase | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
 | Original TPM still boots after both snapshots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
 | TPM clear invalidates credential; re-enrolment boots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | — | — |
-| Removal returns to passphrase prompt | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | — | — | — |
+| Removal returns to passphrase prompt | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53276492246 / `44fb0e67` | — | — |
 | Null credential refused | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53275116465 / `a9495d95` | — |
 | Setup reports builder and usable TPM | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53275116465 / `a9495d95` | — |
 | Mismatched recipient refused before setup writes | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53275116465 / `a9495d95` | — |
 | Status detects missing and stale kernel images | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53275116465 / `a9495d95` | — |
 | Managed keyscript and broken line report | — | 53270713732 / `c63e6d60` | — | 53270712573 / `c63e6d60` | 53275116465 / `a9495d95` | — |
 | Referenced script retained after removal | — | 53270713732 / `c63e6d60` | — | — | — | — |
-| Unreferenced script removed before reboot | — | — | — | — | — | — |
+| Unreferenced script removed before reboot | — | — | — | 53276492246 / `44fb0e67` | — | — |
 | FAT accepts sealed images and refuses plaintext | — | 53270289921 / `9c732d6e` | — | — | — | — |
 
 ## Scope and failures
@@ -56,3 +56,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53275116373 / `a9495d95` reached the Ubuntu 24.04 resealed boot after both snapshots. Removal ran, but the harness did not confirm the native passphrase prompt.
 - 53274113897 / `ea49eebd` passed the Ubuntu 24.04 plaintext baseline but timed out copying the Ubuntu 26.04 root.
 - 53275926277 / `daed6cf5` passed the Ubuntu 26.04 initramfs-tools kernel upgrade, rotation, rollback and both failed rebuilds through the absent TPM prompt. The next snapshot did not establish the required evidence.
+- 53276492246 / `44fb0e67` removed the unreferenced script, checked all images and booted to the native Ubuntu 24.04 passphrase prompt.

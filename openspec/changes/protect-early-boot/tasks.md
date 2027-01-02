@@ -16,7 +16,7 @@
 - [x] 3.1 Add sealed setup and resealing without changing existing plaintext consent; document and test refusal before writes without a usable TPM.
 - [ ] 3.2 Install the boot hooks and preserve working images on Unix filesystems and FAT; verify failure recovery and retain the plaintext refusal on FAT.
 - [ ] 3.3 Run the encrypted-root and disk-copy cases from NixOS on Debian and both Ubuntu releases, covering initramfs-tools and dracut, and document recovery at the passphrase prompt.
-- [ ] 3.4 Install the keyscript on initramfs-tools, report broken references and reboot after removal both with and without a remaining reference.
+- [x] 3.4 Install the keyscript on initramfs-tools, report broken references and reboot after removal both with and without a remaining reference.
 
 ## 4. Report boot readiness
 
