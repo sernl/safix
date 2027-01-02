@@ -388,6 +388,22 @@ fn unmanaged_login_requires_permission_only_for_an_edit() {
 }
 
 #[test]
+fn a_two_way_pull_cannot_record_agreement_on_a_newer_revision() {
+    let mut fixture = declared();
+    fixture.accept_passkey_replacement("both");
+    let mut login = item("both", "held-by-op");
+    login["version"] = json!(1);
+    fixture.onepassword_seed_item(VAULT, "both", &login);
+    let mut env = fixture.onepassword_env();
+    env.push(("SAFIX_OP_STUB_READ".into(), "change".into()));
+    let run = fixture
+        .run_env(&["sync", "1password", "both"], None, &borrowed(&env))
+        .expect_refusal("agreement is for the original revision");
+    run.says("changed after it was read");
+    assert!(fixture.onepassword_recorded("stdin").is_empty());
+}
+
+#[test]
 fn one_vault_list_serves_multiple_mappings_and_a_limit_stops_further_writes() {
     let mut fixture = Fixture::new();
     for name in ["first", "second"] {
