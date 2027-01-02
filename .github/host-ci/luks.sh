@@ -252,7 +252,7 @@ upgrade() {
     local package=linux-image-amd64 kernel
     if grep -qx 'ID=ubuntu' /etc/os-release; then package=linux-image-virtual; fi
     if [[ -f /etc/fedora-release ]]; then
-        dnf -y install kernel-core kernel-modules-core
+        dnf -y upgrade kernel-core kernel-modules-core
     else
         apt-cache policy "$package"
         apt-get install -y --no-install-recommends "$package"
