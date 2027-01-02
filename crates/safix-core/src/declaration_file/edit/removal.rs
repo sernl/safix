@@ -159,6 +159,8 @@ impl Editor<'_> {
             format: _,
             sops_key: _,
             rotation: _,
+            expires: _,
+            retirement: _,
             mode: _,
             path: _,
             owner: _,
