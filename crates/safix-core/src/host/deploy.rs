@@ -295,6 +295,16 @@ pub fn prepare(
         };
         candidates.push((report, bundle));
     }
+    transfers(candidates, skipped, mode, jobs)
+}
+
+fn transfers(
+    candidates: Vec<(Machine, Bundle)>,
+    mut skipped: Vec<Machine>,
+    mode: Mode,
+    jobs: NonZeroUsize,
+) -> Result<Deployment> {
+    let dry_run = matches!(mode, Mode::Status | Mode::Preview);
     let mut ready = Vec::with_capacity(candidates.len());
     let mut comparisons = if matches!(mode, Mode::Status | Mode::Install { changed: true, .. }) {
         status::compare_all(&candidates, jobs)?.into_iter()

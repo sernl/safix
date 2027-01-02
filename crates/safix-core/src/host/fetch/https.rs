@@ -118,7 +118,7 @@ impl Session {
     }
 
     fn get(&mut self, url: &str) -> Result<Vec<u8>> {
-        let timeout = Duration::from_secs(30 * 60)
+        let timeout = Duration::from_mins(30)
             .saturating_sub(self.start.elapsed())
             .as_secs();
         if timeout == 0 {

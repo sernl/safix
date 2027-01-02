@@ -369,6 +369,7 @@ impl Host<'_> {
             record.confirm_starts(self.user);
         }
         Ok(super::HostStatus {
+            updates: None,
             machine: Some(config.machine().into()),
             user: self.user,
             interrupted,

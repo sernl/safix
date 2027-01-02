@@ -100,7 +100,7 @@ impl Installation {
 pub(crate) struct Attempt {
     version: u32,
     at: u64,
-    result: String,
+    pub(super) result: String,
 }
 
 impl Attempt {
@@ -232,6 +232,8 @@ pub struct HostStatus {
     pub(super) last_attempt: Option<Attempt>,
     pub(super) fetch: Option<super::fetch::Freshness>,
     pub(super) rejected: Option<String>,
+    #[serde(flatten)]
+    pub(super) updates: Option<super::managed::Notice>,
 }
 
 /// Read the selected installation under the same lock as publication.
@@ -245,6 +247,12 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
+        if super::managed::enabled(&host)? {
+            super::secure_cli(user, &super::Action::Status)?;
+            private(&host.root)?;
+            let _lock = host.lock(false, LOCK_PATIENCE)?;
+            return super::managed::status(&host);
+        }
         let last_attempt = crate::install::managed_attempt(user)?;
         let interrupted = last_attempt.as_ref().is_some_and(|a| a.result == "pending");
         let (machine, installation) = if interrupted {
@@ -288,6 +296,10 @@ struct Reply {
     user: bool,
     interrupted: bool,
     installation: Installation,
+    #[serde(default, rename = "olderConfiguration")]
+    older: bool,
+    #[serde(default, rename = "refusedEntries")]
+    refused: Vec<String>,
 }
 
 pub(super) fn digest(value: &str) -> bool {
@@ -305,6 +317,8 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.machine != machine
         || reply.user != user
         || reply.interrupted
+        || reply.older
+        || !reply.refused.is_empty()
         || !digest(&installation.generation)
         || installation.installed_at == 0
         || !installation.complete()

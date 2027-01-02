@@ -197,8 +197,8 @@ pub(super) struct Verified {
 pub(super) struct Trust {
     pub(super) repository: String,
     pub(super) roster: String,
-    plan: String,
-    statements: BTreeMap<String, String>,
+    pub(super) plan: String,
+    pub(super) statements: BTreeMap<String, String>,
 }
 
 fn text(bytes: Vec<u8>) -> Result<String> {
@@ -282,6 +282,10 @@ impl Proof {
         })
     }
 
+    pub(super) fn policy_digest(&self) -> Result<String> {
+        Ok(MachinePlan::parse(self.plan.as_bytes())?.plan)
+    }
+
     pub(super) fn verify(
         &self,
         bundle: &Bundle,
@@ -358,7 +362,7 @@ impl Proof {
         })
     }
 
-    fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
+    pub(super) fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
         let mut seen = BTreeSet::new();
         self.walk(Some(from), to, path, &mut seen)
     }

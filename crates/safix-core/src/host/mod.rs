@@ -7,6 +7,7 @@ pub mod deploy;
 mod evidence;
 pub use evidence::EntryEvidence;
 mod fetch;
+pub(crate) mod managed;
 pub use fetch::Fetch;
 mod publish;
 pub use publish::publish;
@@ -844,7 +845,7 @@ pub fn execute(
     }
     if matches!(action, Action::Setup(_)) {
         mkdir(&host.root)?;
-    } else if !host.configured()? {
+    } else if !host.configured()? && !managed::enabled(&host)? {
         if matches!(action, Action::Status) {
             log(progress, "not configured");
             return Ok(());
@@ -865,6 +866,9 @@ pub fn execute(
         }
     }
     let lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    if managed::enabled(&host)? {
+        return managed::execute(&host, action, lock);
+    }
     if let Action::Setup(options) = action {
         return host.setup(options, confirm);
     }

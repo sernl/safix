@@ -196,6 +196,25 @@ impl Host<'_> {
             .fetch
             .as_ref()
             .ok_or_else(|| refused("run host setup with --fetch first"))?;
+        self.schedule(
+            fetch,
+            &config.subject,
+            config.notify.as_deref(),
+            scheduled,
+            lock,
+            || self.apply(config, super::Action::Fetch { scheduled }),
+        )
+    }
+
+    pub(super) fn schedule(
+        &self,
+        fetch: &Fetch,
+        machine: &str,
+        notify: Option<&[String]>,
+        scheduled: bool,
+        lock: fs::File,
+        apply: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let mut record = self.record(fetch)?;
         let time = now()?;
         let previous = record.health;
@@ -205,7 +224,7 @@ impl Host<'_> {
         }
         let due = !scheduled || time >= record.next;
         let result = if due {
-            self.tick(config, fetch, scheduled, &mut record, time)
+            self.tick(fetch, &mut record, time, apply)
         } else {
             Ok(())
         };
@@ -216,8 +235,8 @@ impl Host<'_> {
         if due {
             self.attempt(&record.result)?;
         }
-        if let (Some(event), Some(argv)) = (event, &config.notify) {
-            let report = serde_json::json!({"schema":"fetch-event/1", "machine":config.subject,
+        if let (Some(event), Some(argv)) = (event, notify) {
+            let report = serde_json::json!({"schema":"fetch-event/1", "machine":machine,
                 "event": event, "fetch": self.freshness(fetch)?});
             drop(lock);
             if !crate::notify::send(argv, &report) {
@@ -240,17 +259,16 @@ impl Host<'_> {
 
     fn tick(
         &self,
-        config: &Config,
         fetch: &Fetch,
-        scheduled: bool,
         record: &mut Record,
         time: u64,
+        apply: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         record.attempted = time;
         record.result = "pending".into();
         self.save_fetch(record)?;
         self.attempt("pending")?;
-        let result = self.apply(config, super::Action::Fetch { scheduled });
+        let result = apply();
         let finished = now()?;
         if finished < time {
             self.reset_schedule(record, finished);
@@ -264,7 +282,9 @@ impl Host<'_> {
         } else {
             record.failures = record.failures.saturating_add(1);
             record.result = "failed".into();
-            fetch.every.min(150 * 2_u64.pow(record.failures.min(8)))
+            fetch
+                .every
+                .min(150_u64.saturating_mul(2_u64.pow(record.failures.min(8))))
         };
         let jitter = crate::random::uniform_index(31, &mut crate::random::Os)?;
         record.next = finished.saturating_add(delay).saturating_add(jitter as u64);
