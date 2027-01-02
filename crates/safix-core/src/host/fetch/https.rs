@@ -19,7 +19,7 @@ fn credential(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
         return Err(invalid());
     }
     let file = OpenOptions::new().read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .custom_flags(i32::try_from((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits()).map_err(|_| invalid())?)
         .open(path).map_err(|_| invalid())?;
     let meta = file.metadata().map_err(|_| invalid())?;
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o077 != 0 {

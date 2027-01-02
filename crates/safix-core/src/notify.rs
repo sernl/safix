@@ -23,14 +23,14 @@ pub fn validate(argv: &[String]) -> Result<()> {
 /// Report false separately; never replace the scheduled command's result.
 #[must_use]
 pub fn send(argv: &[String], report: &impl Serialize) -> bool {
-    let Some((exe, args)) = argv.split_first() else {
+    let Some((exe, arguments)) = argv.split_first() else {
         return false;
     };
     if validate(argv).is_err() {
         return false;
     }
     let Ok(mut child) = Command::new(exe)
-        .args(args)
+        .args(arguments)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

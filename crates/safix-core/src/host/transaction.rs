@@ -376,17 +376,7 @@ impl Host<'_> {
         })
     }
 
-    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
-        let index = self.index()?;
-        let live = self
-            .current()?
-            .map(|path| Bundle::open(&path))
-            .transpose()?;
-        if let Some(bundle) = &live {
-            config.check_target(bundle, self.user)?;
-            index.selected(bundle, false)?;
-        }
-        if matches!(action, Action::Status) {
+    fn show_status(&self, config: &Config, index: &Index) -> Result<()> {
             log(
                 self.progress,
                 &format!(
@@ -410,22 +400,37 @@ impl Host<'_> {
                     "Interrupted deployment; run host boot to restore the selected bundle.",
                 );
             }
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    fn recover(&self, config: &Config, index: &Index, live: Option<&Bundle>) -> Result<bool> {
         let pending = self.root.join("next.json");
-        if pending.try_exists().map_err(io(&pending))? {
-            let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
-            let slot = journal
-                .current
-                .ok_or_else(|| fail("missing interrupted deployment"))?;
-            let candidate = Bundle::open(&self.slot(slot))?;
-            config.check_target(&candidate, self.user)?;
-            journal.selected(&candidate, false)?;
-            self.restore(config, &index, live.as_ref(), &candidate)?;
-            unlink(&pending)?;
-            if matches!(action, Action::Boot) {
-                return Ok(());
-            }
+        if !pending.try_exists().map_err(io(&pending))? { return Ok(false); }
+        let journal = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
+        let slot = journal.current.ok_or_else(|| fail("missing interrupted deployment"))?;
+        let candidate = Bundle::open(&self.slot(slot))?;
+        config.check_target(&candidate, self.user)?;
+        journal.selected(&candidate, false)?;
+        self.restore(config, index, live, &candidate)?;
+        unlink(&pending)?;
+        Ok(true)
+    }
+
+    pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
+        let index = self.index()?;
+        let live = self
+            .current()?
+            .map(|path| Bundle::open(&path))
+            .transpose()?;
+        if let Some(bundle) = &live {
+            config.check_target(bundle, self.user)?;
+            index.selected(bundle, false)?;
+        }
+        if matches!(action, Action::Status) {
+            return self.show_status(config, &index);
+        }
+        if self.recover(config, &index, live.as_ref())? && matches!(action, Action::Boot) {
+            return Ok(());
         }
         let protected = matches!(action, Action::ReceiveProtected);
         if protected && index.current.is_none() {

@@ -259,22 +259,9 @@ pub fn prepare(
                 bundle.attach(proof::prepared(ws, session, &subject, &policy)?)?;
             }
         }
-        let manifest = &bundle.manifest;
-        let outputs = manifest
-            .secrets
-            .iter()
-            .map(|s| &s.path)
-            .chain(manifest.templates.iter().map(|t| &t.path))
-            .cloned()
-            .collect();
-        log(
-            progress,
-            &format!(
-                "{} -> {}",
-                crate::terminal::inline(target.name),
-                target.address
-            ),
-        );
+        let outputs = bundle.manifest.secrets.iter().map(|s| &s.path)
+            .chain(bundle.manifest.templates.iter().map(|t| &t.path)).cloned().collect();
+        log(progress, &format!("{} -> {}", crate::terminal::inline(target.name), target.address));
         bundle.preview(progress);
         let report = Machine {
             name: target.name.into(),
@@ -298,13 +285,13 @@ pub fn prepare(
             skipped.push(Machine { status: Status::Skipped, reason: Some("current"), ..report });
             continue;
         }
-        let files = bundle.transfer()?;
+        let files = if dry_run { Vec::new() } else { bundle.transfer()? };
         ready.push(Transfer {
             report,
             rollback: matches!(mode, Mode::Install { rollback: true, .. }),
             comparison,
             user: target.user.is_some(),
-            files: if dry_run { Vec::new() } else { files },
+            files,
         });
     }
     Ok(Deployment { ready, skipped })

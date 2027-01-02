@@ -63,7 +63,7 @@ pub(super) fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
         });
     }
     Ok(match (installed.lineage, Lineage::of(bundle)?) {
-        (None, None) | (None, Some(_)) => State::Behind,
+        (None, _) => State::Behind,
         (Some(remote), Some(local)) if local.succeeds(&remote) => State::Behind,
         (Some(remote), Some(local)) if remote.succeeds(&local) => State::Ahead,
         _ => State::Unknown,

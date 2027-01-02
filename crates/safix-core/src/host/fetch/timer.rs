@@ -27,7 +27,7 @@ impl Manager {
 "#));
             }
             Self::OpenRc => {
-                files.insert("/etc/init.d/safix-fetch".into(), format!(r#"#!/sbin/openrc-run
+                files.insert("/etc/init.d/safix-fetch".into(), format!(r"#!/sbin/openrc-run
 description='Fetch signed safix updates'
 supervisor=supervise-daemon
 command='{exe}'
@@ -38,7 +38,7 @@ depend() {{
     need safix
     after net
 }}
-"#));
+"));
             }
         }
         Ok(())
