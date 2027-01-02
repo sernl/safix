@@ -256,7 +256,7 @@ pub struct HostStatus {
     pub(super) last_attempt: Option<Attempt>,
     pub(super) fetch: Option<super::fetch::Freshness>,
     pub(super) rejected: Option<String>,
-    #[serde(flatten)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) updates: Option<super::managed::Notice>,
 }
 
@@ -323,10 +323,7 @@ struct Reply {
     user: bool,
     interrupted: bool,
     installation: Installation,
-    #[serde(default, rename = "olderConfiguration")]
-    older: Option<bool>,
-    #[serde(default, rename = "refusedEntries")]
-    refused: Vec<String>,
+    updates: Option<super::managed::Notice>,
 }
 
 pub(super) fn digest(value: &str) -> bool {
@@ -344,8 +341,12 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.machine != machine
         || reply.user != user
         || reply.interrupted
-        || reply.older == Some(true)
-        || !reply.refused.is_empty()
+        || installation.channel != reply.updates.is_some()
+        || reply.updates.is_some_and(|notice| {
+            notice.older_configuration
+                || notice.stale_configuration
+                || !notice.refused_entries.is_empty()
+        })
         || !digest(&installation.generation)
         || installation.installed_at == 0
         || !installation.complete()

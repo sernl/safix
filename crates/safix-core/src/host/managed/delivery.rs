@@ -48,6 +48,7 @@ pub(in crate::host) fn status(host: &Host<'_>) -> Result<HostStatus> {
         record.early.append(&mut state.notice.early);
         if state.notice.pending_rebuild.is_empty()
             && !state.notice.older_configuration
+            && !state.notice.stale_configuration
             && state.notice.refused_entries.is_empty()
         {
             record.bundle = Some(state.selected);
