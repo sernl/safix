@@ -77,6 +77,32 @@ if sys.argv[1] != "current":
 ' "$1"
 }
 
+fat_boot() {
+    apt-get install -y --no-install-recommends dosfstools
+    mkfs.fat -F32 /dev/vdc
+    local kernel image
+    kernel=$(uname -r)
+    image=/boot/initrd.img-$kernel
+    mount -t vfat -o umask=0077 /dev/vdc /mnt
+    cp "$image" "/boot/vmlinuz-$kernel" /mnt
+    mount --move /mnt /boot
+    if safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes >/run/refusal 2>&1; then exit 1; fi
+    tr -s '[:space:]' ' ' </run/refusal | grep -F 'requires hard links and Unix modes'
+    test ! -e /var/lib/safix/setup.json
+    install -d -m 0700 /etc/safix
+    safix host seal-initrd /etc/safix/early.cred </root/early.txt >/dev/null
+    rm /root/early.txt
+    safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes
+    safix host update --from /root/bundle
+    check_status current
+    test -s "/boot/.safix-previous/initrd.img-$kernel"
+    safix host remove --yes
+    test ! -e /boot/.safix-previous
+    list_image "$image" >/run/contents
+    if grep -F 'etc/safix-initrd/identity.' /run/contents; then exit 1; fi
+    echo 'FAT: plaintext refused, sealed image installed and removed.'
+}
+
 prepare() {
     [[ -c /dev/tpmrm0 && -b /dev/vdc ]]
     [[ $(blockdev --getsize64 /dev/vdc) == 10737418240 && -z $(wipefs --noheadings /dev/vdc) ]]
@@ -85,10 +111,14 @@ prepare() {
     touch /root/safix-ci-guest
     if [[ ${1:-false} == true ]]; then plaintext=true; else plaintext=false; fi
     export plaintext
-    bash guest.sh prepare
+    bash guest.sh prepare "${1:-false}"
     printf 'MODULES=dep\nCOMPRESS=gzip\n' >/etc/initramfs-tools/conf.d/safix-test
     apt-get install -y --no-install-recommends cryptsetup-initramfs libtss2-tcti-device0t64 \
         libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
+    if [[ ${1:-false} == fat ]]; then
+        fat_boot
+        return
+    fi
     unlock | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdc
     if head -c 32 /dev/urandom | cryptsetup open --test-passphrase --key-file - /dev/vdc; then exit 1; fi
     unlock | cryptsetup open --key-file - /dev/vdc safixroot

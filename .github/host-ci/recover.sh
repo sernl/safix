@@ -43,6 +43,7 @@ recovery_prompt() {
 encrypted_root() {
     local action slot
     remote bash luks.sh prepare "${1:-false}"
+    if [[ ${1:-false} == fat ]]; then return; fi
     reboot_guest
     remote bash luks.sh verify first inspect
     for action in upgrade rotate rollback missing damaged; do

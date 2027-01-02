@@ -104,15 +104,19 @@ installer.initrd_identity = "early"
 [profiles.default]
 SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
 UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }
-LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }
 BEFORE = { held_by = "alice", shared_with = ["web"], needed_for = "users", format = "age" }
 EOF
+    names=(session unlock before)
+    if [[ ${2:-} != fat ]]; then
+        echo 'LOADER = { held_by = "alice", shared_with = ["web"], needed_for = "bootloader", accept_unencrypted_boot = true, format = "age" }' >>safix.toml
+        names+=(loader)
+    fi
     git add safix.toml
     git commit -qm declare
     safix fix --yes
     git add -A
     git commit --allow-empty -qm policy
-    for name in session unlock loader before; do
+    for name in "${names[@]}"; do
         head -c 24 /dev/urandom | base64 | safix set alice "$name"
     done
     safix bundle web --output /root/bundle

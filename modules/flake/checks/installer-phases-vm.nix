@@ -457,7 +457,7 @@ in
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
                       machine.succeed(
                           "set -eu; cd /run; mkdir -p etc/safix-initrd;"
-                          " systemd-creds encrypt --with-key=null --name=safix-initrd ${fixture.earlyKey} etc/safix-initrd/identity.cred;"
+                          " systemd-creds encrypt --with-key=null --name=safix-initrd - etc/safix-initrd/identity.cred </dev/null;"
                           " echo etc/safix-initrd/identity.cred | ${pkgs.cpio}/bin/cpio -o -H newc >/boot/override.cpio;"
                           " for file in /boot/loader/entries/*.conf; do echo 'initrd /override.cpio' >>$file; done; sync"
                       )
