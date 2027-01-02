@@ -15,10 +15,8 @@ if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
     state=$(mktemp -d /dev/shm/safix-tpm.XXXXXX)
     "$tpm/bin/swtpm" socket --tpm2 --tpmstate "dir=$state" --ctrl "type=unixio,path=$state/sock" --daemon
     qemu-img create -f qcow2 "$work/root.qcow2" 10G
-    qemu-img create -f qcow2 "$work/boot.qcow2" 2G
     extra_drives=(
         -drive file=root.qcow2,format=qcow2,if=virtio
-        -drive file=boot.qcow2,format=qcow2,if=virtio
         -chardev "socket,id=ctpm,path=$state/sock"
         -tpmdev emulator,id=tpm0,chardev=ctpm
         -device tpm-tis,tpmdev=tpm0
