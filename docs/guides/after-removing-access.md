@@ -55,6 +55,14 @@ $ safix rotate --accept-exposure alice deploy-key --reason 'Key revoked at the s
 The reason goes into Git history.
 Never include a secret in it.
 
+The exposure list is not signed.
+Group changes and repairs can write it separately from declaration approval, and replacing a value updates a stamp rather than the list.
+Someone who can push could hide an outstanding replacement.
+In a signed project the text from `safix check` gives the last change to the list and counts open and accepted exposures.
+It shows the last acceptance still on record and flags a still-declared open entry dropped in the latest edit.
+Compare those commits with the removal and replacement history.
+Git authors are claims, not proof.
+
 ## If someone only changed keys
 
 Run `safix fix` after editing the declaration, before replacing the old `.sops.yaml`.

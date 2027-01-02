@@ -77,7 +77,7 @@ my %reviewed = (
     # Check Git status and commit the exception only; it grants no access.
     'exposure.rs:accept' => 3,
     # Unsigned exposure history drives reminders, never reader or value selection.
-    'exposure.rs:load' => 2,
+    'exposure.rs:load_reporting' => 2,
     # Write only the advisory list, not the signed documents it refers to.
     'exposure.rs:save' => 2,
     # Old policy anchors classify a possible key loss, not the new recipients.

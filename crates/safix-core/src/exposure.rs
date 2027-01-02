@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Placement;
 use crate::{Error, Progress, Result, Workspace, fix, service_rotation, stamps};
 
+mod history;
 mod readers;
 use readers::{Change, Readers};
 
@@ -42,6 +43,10 @@ impl Record {
     /// # Errors
     /// Refuses unreadable and unsupported records.
     pub fn load(ws: &Workspace) -> Result<Self> {
+        Self::load_reporting(ws, None)
+    }
+
+    pub(crate) fn load_reporting(ws: &Workspace, progress: Option<&dyn Progress>) -> Result<Self> {
         let repository = crate::merge::Repo {
             git: ws.git(),
             root: ws.root(),
@@ -52,13 +57,19 @@ impl Record {
             ));
         }
         match ws.read_relative(PATH)? {
-            Some(text) => serde_json::from_str(&text).map_err(|_| unsupported()),
+            Some(text) => {
+                let record = serde_json::from_str(&text).map_err(|_| unsupported())?;
+                if let Some(progress) = progress {
+                    history::report(ws, &repository, &record, progress)?;
+                }
+                Ok(record)
+            }
             None if !repository.run(&["rev-parse", "--revs-only", "HEAD"])?.is_empty()
-                && !repository.run(&["log", "--full-history", "-1", "--format=%H", "HEAD", "--", PATH])?.is_empty() =>
+                && let Some(change) = history::last_change(&repository)? =>
             {
-                Err(crate::removeuser::refuse(
-                    "Restore the missing .safix/exposures.json from Git history.",
-                ))
+                Err(crate::removeuser::refuse(format!(
+                    "Restore the missing .safix/exposures.json from Git history. Last change: {change}. Open and accepted counts are unknown. Git authors are claims, not proof."
+                )))
             }
             None if repository.text(&["rev-parse", "--is-shallow-repository"])? == "true" => {
                 Err(crate::removeuser::refuse(

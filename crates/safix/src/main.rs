@@ -1460,7 +1460,11 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         workspace.require_user(user)?;
     }
 
-    let findings = check::run(&workspace, only.as_deref())?;
+    let findings = if json::requested() {
+        check::run(&workspace, only.as_deref())?
+    } else {
+        check::run_with_history(&workspace, only.as_deref(), Some(&Terminal))?
+    };
     let opened = recovery_keys(&workspace, only.as_deref())?;
     if !json::requested() {
         for entry in rotate::overlaps(&workspace, only.as_deref())? {

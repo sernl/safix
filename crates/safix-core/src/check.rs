@@ -596,6 +596,18 @@ impl Finding {
 /// Any refusal from evaluating the nix half, or [`Error::RecipientsUnreadable`]
 /// when a governed file's stanzas cannot be read.
 pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
+    run_with_history(workspace, only, None)
+}
+
+/// Like [`run`], with an optional account of unsigned exposure history.
+///
+/// # Errors
+/// Reports the same errors as [`run`] and failures reading Git history.
+pub fn run_with_history(
+    workspace: &Workspace,
+    only: Option<&str>,
+    progress: Option<&dyn crate::Progress>,
+) -> Result<Vec<Finding>> {
     crate::merge::check_pointer(workspace)?;
     if let Some(session) = &workspace.signed {
         session.check_rules(workspace)?;
@@ -623,7 +635,7 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     stranded(workspace, &mut findings)?;
     recovery(workspace, &mut documents, only, &mut findings)?;
     orphaned(workspace, &mut findings)?;
-    entry_records(workspace, only, &mut findings)?;
+    entry_records(workspace, only, &mut findings, progress)?;
     vault_gitignore(workspace, &mut findings)?;
     vault_relocation(workspace, &mut findings)?;
     presence(workspace, &mut documents, &mut findings)?;
@@ -2154,13 +2166,14 @@ fn entry_records(
     workspace: &Workspace,
     only: Option<&str>,
     findings: &mut Vec<Finding>,
+    progress: Option<&dyn crate::Progress>,
 ) -> Result<()> {
     let placements = workspace.placements()?;
     let mut reported: BTreeSet<String> = BTreeSet::new();
     let mut stale_pairs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut dated: BTreeSet<String> = BTreeSet::new();
     let now = stamps::now();
-    let exposures = crate::exposure::Record::load(workspace)?;
+    let exposures = crate::exposure::Record::load_reporting(workspace, progress)?;
     let mut exposed = BTreeSet::new();
 
     for user in placements.users() {

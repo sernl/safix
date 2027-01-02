@@ -19,6 +19,7 @@ It does not cover the Rust API.
   `check` and `list` show which values a former reader might still know, including after `group remove` or `fix`.
   `safix rotate --exposed` replaces generated values and lists the rest.
   `fix --record-key-loss` also marks values when a reader replaces a lost or compromised key.
+  In signed projects `check` reports changes to the unsigned exposure list, including who claimed to accept an exposure.
 
 ### Fixed
 

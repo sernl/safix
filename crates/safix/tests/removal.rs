@@ -552,22 +552,35 @@ fn verify_keys(f: &Fixture, before: bool) -> std::io::Result<()> {
 
 fn exposure_history(f: &Fixture, env: &[(&str, &str)]) -> std::io::Result<()> {
     let run = |args: &[&str]| f.run_env(args, None, env);
-    run(&["rotate", "--accept-exposure", "alice", "other", "--reason", "retired upstream"])
-        .expect_success("accept one exposure");
+    run(&[
+        "rotate",
+        "--accept-exposure",
+        "alice",
+        "other",
+        "--reason",
+        "retired upstream",
+    ])
+    .expect_success("accept one exposure");
     let accepted = f.head();
     let author = f.git(&["log", "-1", "--format=%an"]);
     let path = f.repo.join(".safix/exposures.json");
     let record = std::fs::read(&path)?;
     let mut changed: serde_json::Value = serde_json::from_slice(&record)?;
     let entries = changed["entries"].as_object_mut().unwrap();
-    let key = entries.iter().find(|(_, v)| v["accepted"].is_null()).unwrap().0.clone();
+    let key = entries
+        .iter()
+        .find(|(_, v)| v["accepted"].is_null())
+        .unwrap()
+        .0
+        .clone();
     entries.remove(&key);
     std::fs::write(&path, serde_json::to_vec(&changed)?)?;
     commit(f);
     run(&["check"])
         .expect_refusal("one open exposure remains")
-        .says(&format!("Last change: {}", f.head().trim()))
-        .says(&format!("Last acceptance: {} by {}", accepted.trim(), author.trim()))
+        .says(&format!("Last change: {}", f.head()))
+        .says(&format!("Last acceptance: {accepted} by {author}"))
+        .says("Git authors are claims, not proof")
         .says("1 open, 1 accepted")
         .says("disappeared without acceptance or replacement")
         .silent_about("retired upstream");
@@ -642,7 +655,7 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     run(&["check"], None)
         .expect_refusal("removed record")
         .says("exposure")
-        .says(f.head().trim());
+        .says(&f.head());
     std::fs::write(&exposures, record)?;
     assert_eq!(f.git(&["rev-parse", "HEAD^"]), head);
     let next = std::fs::read_to_string(f.repo.join(file))?;

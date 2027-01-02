@@ -125,6 +125,12 @@ Removing a grant moves the entry to the file of its new audience and leaves the 
 Removing it with `git rm` keeps later checkouts from carrying it, and every earlier commit still holds it.
 The only remedy is a new value, minted with `safix rotate`, `safix generate --regenerate` or `safix set`; [Custody](custody.md#the-revocation-rule) states the rule and [After removing access](../guides/after-removing-access.md) walks it.
 
+`.safix/exposures.json` is not signed, even when the project requires signatures.
+Someone who can push but cannot sign can accept or remove an exposure and hide a replacement that is still due.
+This grants no access to an encrypted value.
+Review the record and replacement stamps when access changes.
+Git authors are claims, not proof, and a rewritten history can hide the edit.
+
 ### The exposure in 0.6.0 and earlier
 
 From 0.2.0 through 0.6.0, neither `safix fix` nor a write replaced a SOPS file's data key.
