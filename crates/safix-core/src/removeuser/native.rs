@@ -1,6 +1,6 @@
 //! Edit literal flake.safix bindings. Re-evaluate the result before publication.
 
-mod bindings;
+use crate::declaration::bindings;
 
 use super::{Request, refuse, write};
 use crate::{Progress, Result, Workspace, delegation, merge::Repo};

@@ -34,6 +34,8 @@
 //! hand is exactly what the first real run meets. Adding a subject a group already
 //! holds answers the same way, and so does removing one it does not.
 
+pub(crate) mod bindings;
+
 /// What an insertion did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {

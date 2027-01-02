@@ -22,7 +22,7 @@ impl Sidecar {
                 return Ok(());
             }
             Self::Audience if tag == age_audience::FORMAT.as_bytes() => return Ok(()),
-            Self::Stamp if tag == b"v1" => return Ok(()),
+            Self::Stamp if tag == b"v1" || tag == b"v2" => return Ok(()),
             Self::Definition => "generator definition",
             Self::Audience => "raw age audience",
             Self::Stamp => "timestamp",

@@ -160,7 +160,7 @@ impl<'a> Plan<'a> {
                 && let Some(entry) = new
             {
                 if !value.is_empty() && (*exposed || record.open(ws, old)?) {
-                    record.mark(next, entry)?;
+                    record.mark(entry)?;
                     changed = true;
                 }
                 outgoing.push((*entry, value));

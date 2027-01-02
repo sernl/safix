@@ -4,7 +4,7 @@ mod documents;
 mod native;
 mod stage;
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use crate::{Error, Progress, Result, Workspace, delegation, exposure, service_rotation};
 
@@ -29,7 +29,7 @@ pub(crate) fn refuse(reason: impl Into<String>) -> Error {
     }
 }
 
-pub(crate) fn write(path: PathBuf, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or_else(|| refuse("Invalid path."))?;
     std::fs::create_dir_all(parent)
         .and_then(|()| std::fs::write(&path, bytes))
