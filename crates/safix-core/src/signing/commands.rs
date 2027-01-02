@@ -696,6 +696,24 @@ fn show_trust(
     Ok(())
 }
 
+fn previous_roster(
+    ws: &Workspace,
+    local: Option<Trust>,
+    progress: &dyn Progress,
+) -> Result<Option<Roster>> {
+    if let Some(trusted) = local.and_then(|t| t.trusted) {
+        return Ok(Some(trusted));
+    }
+    let Some(bytes) = read(ws.root(), CURRENT)? else {
+        return Ok(None);
+    };
+    let previous = Roster::parse(&bytes).ok();
+    if previous.is_none() {
+        progress.write("The roster this replaces cannot be read, so its changes are not shown.\n");
+    }
+    Ok(previous)
+}
+
 /// Run a signing or trust operation without exposing an unchecked workspace.
 ///
 /// # Errors
@@ -743,21 +761,7 @@ pub fn manage(
             recipients: subjects(&ws)?,
             signer: author.name().to_owned(),
         };
-        let previous = match local.and_then(|t| t.trusted) {
-            Some(trusted) => Some(trusted),
-            None => match read(ws.root(), CURRENT)? {
-                Some(bytes) => {
-                    let previous = Roster::parse(&bytes).ok();
-                    if previous.is_none() {
-                        progress.write(
-                            "The roster this replaces cannot be read, so its changes are not shown.\n",
-                        );
-                    }
-                    previous
-                }
-                None => None,
-            },
-        };
+        let previous = previous_roster(&ws, local, progress)?;
         return start(&ws, &roster, previous.as_ref(), &author, prompt, progress);
     }
     let bytes = trust::current(&ws)?;
