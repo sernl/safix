@@ -9,6 +9,7 @@ BEGIN {
         require_store("secret-service", "gnome/")
         require_store("secret-service", "keepassxc/")
         require_cases("secret-service", "", "gnome/locked gnome/size-boundary keepassxc/size-boundary keepassxc/locked keepassxc/silent gnome/uncertain-write")
+        require_cases("secret-service", "gnome/", "unlocked-session")
     } else {
         print "secret-service", "all", platform, "not applicable: Linux session service"
     }

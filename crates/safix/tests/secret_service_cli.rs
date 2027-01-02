@@ -487,6 +487,45 @@ fn a_two_way_memory_is_a_companion_item() {
         .says("unchanged");
 }
 
+#[test]
+fn a_locked_default_does_not_hide_an_unlocked_session_item() {
+    if !cases::enabled() {
+        return;
+    }
+    let fixture = declared(
+        "secret-service-to-safix",
+        "token",
+        &json!({"account": "alice"}),
+    );
+    let keyring = Keyring::start(&fixture, true);
+    keyring.store("login", &["account", "bob"], b"held-before");
+    let stored = keyring.tool(
+        &[
+            "store",
+            "--collection=/org/freedesktop/secrets/collection/session",
+            "--label=test",
+            "account",
+            "alice",
+        ],
+        Some(b"matrix-canary-session"),
+    );
+    assert!(
+        stored.status.success(),
+        "could not seed the session collection"
+    );
+    keyring.lock();
+    fixture
+        .run_env(&["sync", "secret-service"], None, &borrowed(&keyring.env()))
+        .expect_success("reading a different, unlocked collection")
+        .says("pulled");
+    assert!(
+        fixture
+            .exact_value(harness::ALICE_FILE, "token")
+            .eq("matrix-canary-session")
+    );
+    cases::result("secret-service", "gnome/unlocked-session", "pass");
+}
+
 /// A locked keyring is refused naming the unlock command, before any write.
 #[test]
 fn a_locked_keyring_is_refused() {
