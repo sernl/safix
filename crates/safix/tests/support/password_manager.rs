@@ -162,9 +162,9 @@ pub fn matrix(target: &'static str, live: bool) {
             feed: "",
             other: &|text| {
                 if bw {
-                    client.change_bw(text)
+                    client.change_bw(text);
                 } else {
-                    client.change_op(text)
+                    client.change_op(text);
                 }
             },
         }
