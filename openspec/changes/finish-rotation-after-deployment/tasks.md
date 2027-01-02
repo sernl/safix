@@ -10,7 +10,7 @@
 - [ ] 2.1 Add warning intervals and expiry dates in both resolvers and schemas, then exercise parity and the check, list and due reports.
 - [x] 2.2 Send one value-free notification without changing the scheduled result.
 - [x] 2.3 Install, inspect and remove a daily cron job on OpenRC.
-- [ ] 2.4 Exercise failing notifications under systemd, launchd and OpenRC.
+- [x] 2.4 Exercise failing notifications under systemd, launchd and OpenRC.
 
 ## 3. Finish a rotation
 
