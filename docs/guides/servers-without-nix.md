@@ -239,15 +239,47 @@ For a bootloader entry, set `accept_unencrypted_boot = true` on that entry and i
 Keep `/boot` protected: generated configuration and images can survive a later removal.
 
 An `initrd` entry requires an additional, dedicated age identity that can open the document by itself.
-Declare its public recipient in the document's audience and set `installer.accept_unencrypted_identity = true` on the machine.
-Never choose the SSH host key or an operator's key.
+Never use an operator's identity or the machine's regular identity.
+Keep a separate LUKS passphrase, verify that it works and have recovery media ready.
+On the Linux machine, install `age`, `systemd-creds` and its TPM 2.0 runtime libraries.
+Disable unencrypted disk swap.
+
+```sh
+sudo install -d -m 0700 /etc/safix
+sudo safix host seal-initrd /etc/safix/early.cred --generate
+```
+
+Declare the printed recipient under `[users.early]` and set `installer.initrd_identity = "early"` under `[machines.web]`.
+For the entry set `needed_for = "initrd"` and include both `"web"` and `"early"` in `shared_with`.
+Run `safix fix`, check the changes and build the bundle.
+On the target, with the bundle in `/root/bundle`:
+
+```sh
+sudo safix host setup web --from /root/bundle --sealed-initrd-identity /etc/safix/early.cred
+sudo safix host update --from /root/bundle
+sudo safix host status
+```
+
+Safix installs an early entry named `unlock` at `/run/safix-for-initrd/unlock` before the root opens.
+Configure the distribution's cryptsetup hook to read that file and to ask for the recovery passphrase if the file is absent.
+Safix does not format the disk or manage its key slots.
+When rotating, add the new slot before publishing the value and retain the old slot through a successful reboot and the rollback period.
+
+The TPM binds to no boot measurements and needs no PIN.
+It protects a copied disk, not a machine stolen whole or somebody starting another system on the machine.
+If the TPM is unavailable, use the recovery passphrase.
+After replacing the TPM, run `sudo safix host seal-initrd /etc/safix/early.cred --generate --replace`, change the declared recipient, run `safix fix` and redeploy before rebooting.
+If you kept a recovery copy, pipe the old identity into the same command without `--generate` instead.
+Keep the previous credential until a successful boot.
+
+Without a TPM, explicitly set `installer.accept_unencrypted_identity = true` and use `sudo safix host setup web --initrd-identity /root/initrd.txt --accept-unencrypted-identity` instead.
 Keep the identity file root-only.
-Set up with `sudo safix host setup web --initrd-identity /root/initrd.txt --accept-unencrypted-identity` before the first deployment.
 This authorizes a **plaintext identity in each boot image**; anyone who can read the image can decrypt everything granted to that identity.
 
 Use a conventional `/boot` with initramfs-tools or dracut, a static safix binary, `age` and `sops`.
 Allow at least 1 GiB of available memory for the private build mount and room for both a replacement and a recovery image on `/boot`.
-Use a filesystem with hard links and Unix permissions.
+For a sealed identity on a FAT EFI partition mounted at `/boot`, use `umask=0077` and root ownership.
+For an unencrypted identity use a filesystem with hard links and Unix permissions.
 Setup refuses `--initrd-identity` on FAT, including an EFI system partition mounted at `/boot`, even with a restrictive mount mask.
 Safix saves the original image for each supported kernel under `/boot/.safix-previous/` until removal.
 If the new image fails, boot recovery media, mount `/boot` and copy the matching original image back under its original name before rebooting.

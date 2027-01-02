@@ -138,11 +138,13 @@ The same as `bundle` and `host update`, plus SSH failures.
 
 ```text
 safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
-                 [--initrd-identity PATH --accept-unencrypted-identity]
+                 [--sealed-initrd-identity PATH | --initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
                  [--trusted-roster DIGEST]
                  [--fetch URL [--every INTERVAL] [--max-age INTERVAL]
                   [--credential-file PATH]] [--notify JSON]
+safix host seal-initrd PATH [--generate] [--replace]
+safix host verify-initrd PATH [--from MANIFEST]
 safix host fetch [--due]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
@@ -154,6 +156,12 @@ safix host remove [--user] [--yes]
 ```
 
 `setup` registers boot or login installation.
+On Linux, `seal-initrd` takes a single age identity on non-terminal standard input or creates one in memory with `--generate`.
+It writes a TPM-only credential at the absolute path and prints only the public recipient to standard output.
+It checks the credential type and reopens it before publication.
+To change the recipient or replace a file the current TPM cannot open, pass `--replace`; safix keeps `PATH.previous` and refuses to overwrite a different backup.
+`verify-initrd` opens the credential on this machine and prints the recipient; `--from` also checks that the identity can decrypt an initrd-only installer manifest.
+Both commands require root, `age`, `systemd-creds` with TPM support and no unprotected disk swap.
 For an existing setup, `trust --from` compares the repository, roster and fingerprints and offers to install the signed bundle.
 Forgetting trust requires local confirmation and allows unsigned updates again.
 `update` installs from a bundle directory or a trusted checkout with `safix.toml`.
@@ -212,6 +220,11 @@ Safix rejects redirects.
   Setup and status report this choice.
 - `--user-store NAME` on macOS administers only the named local user's tmpfs.
   `--allow-disk-store` on a Mac user's setup explicitly permits a disk-backed store instead.
+- `--sealed-initrd-identity PATH` embeds the verified TPM credential, never an unsealed key.
+  Setup previews the builder, TPM availability and protection; with `--from` it compares the recipient against the machine's declaration.
+  `status --json` adds `boot` with `builder`, `protection` (`tpm2` or `unencrypted`), `identityReady`, `imagesCurrent` and `staleKernels`.
+  Images must carry the selected bundle and identity marker for every installed non-rescue kernel.
+  This check does not authenticate the boot chain or replace a test boot.
 - `--initrd-identity PATH` and `--accept-unencrypted-identity` authorize embedding a separate age identity in Linux boot images.
   Read the [boot requirements](../../guides/servers-without-nix.md#early-boot) first.
 
