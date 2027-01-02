@@ -662,7 +662,11 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+    fn setup(
+        &self,
+        options: Setup,
+        confirm: impl FnOnce(&str) -> Result<bool>,
+    ) -> Result<units::Manager> {
         self.validate_setup(&options)?;
         let record = self.root.join("setup.json");
         if record.exists() {
@@ -756,7 +760,7 @@ impl Host<'_> {
         if config.fetch.is_some() {
             manager.start_fetch()?;
         }
-        Ok(())
+        Ok(manager)
     }
 
     fn remove(&self, config: &Config, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
@@ -878,7 +882,11 @@ pub fn execute(
         return managed::execute(&host, &action, lock);
     }
     if let Action::Setup(options) = action {
-        return host.setup(options, confirm);
+        let manager = host.setup(options, confirm)?;
+        // A consumer with Requires=safix.service would otherwise start boot
+        // while its first deployment holds this lock waiting for the consumer.
+        drop(lock);
+        return manager.start_registered(user);
     }
     // The operation this one waited for may have been a removal.
     if !host.configured()? {
