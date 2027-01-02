@@ -239,7 +239,9 @@ fn store(arguments: &[String]) -> ! {
     let mut command = Command::new(real);
     command.args(arguments);
     let verb = environment("SAFIX_SHIM_HOLD");
-    if arguments.contains(&verb) {
+    if arguments.contains(&verb)
+        || (verb == "edit" && arguments.iter().any(|word| matches!(word.as_str(), "create" | "add")))
+    {
         write(&mark, "reached");
         match environment("SAFIX_SHIM_FAULT").as_str() {
             "before" => std::process::exit(75),

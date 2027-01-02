@@ -44,6 +44,8 @@ impl Cases<'_> {
             "sops-file" => ("SAFIX_SOPS", "sops", "set"),
             "age-dotenv" => ("SAFIX_AGE", "age", "--encrypt"),
             "ejson" => ("SAFIX_EJSON", "ejson", "decrypt"),
+            "bitwarden" => ("SAFIX_BW", "bw", "edit"),
+            "1password" => ("SAFIX_OP", "op", "edit"),
             _ => unreachable!(),
         }
     }
@@ -54,6 +56,13 @@ impl Cases<'_> {
         let _ = fs::remove_file(&mark);
         let tool_path = if fault == "missing" { "/missing/client" } else { harness::shim() };
         let mut env = harness::borrowed(self.env);
+        let tool = if matches!(tool, "bw" | "op") {
+            let path = env.iter().find(|(key, _)| *key == variable).unwrap().1;
+            assert!(std::path::Path::new(path).is_absolute());
+            path
+        } else {
+            tool
+        };
         env.retain(|(name, _)| *name != variable);
         env.extend([
             (variable, tool_path),
