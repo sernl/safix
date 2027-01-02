@@ -403,6 +403,10 @@ impl Workspace {
         self.resolve(user, &placement)
     }
 
+    pub(crate) fn use_projection(&mut self, projection: Projection) {
+        self.projection = OnceLock::from(projection);
+    }
+
     /// The projection of the declaration file, resolved once.
     pub(crate) fn projection(&self) -> Result<&Projection> {
         cached(&self.projection, || {

@@ -8,7 +8,7 @@ use crate::{Error, Result, Workspace, scratch, set};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 static ACTIVE: Mutex<Option<Undo>> = Mutex::new(None);
 
@@ -25,14 +25,14 @@ fn disk(cause: std::io::Error) -> Error {
 
 struct Backup {
     path: PathBuf,
-    bytes: Option<Vec<u8>>,
+    contents: Option<(Vec<u8>, fs::Permissions)>,
     floor: PathBuf,
 }
 
 impl Backup {
     fn read(path: PathBuf) -> Result<Self> {
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => Some(bytes),
+        let contents = match fs::read(&path) {
+            Ok(bytes) => Some((bytes, path.metadata().map_err(disk)?.permissions())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(disk(e)),
         };
@@ -46,13 +46,14 @@ impl Backup {
     }
 
     fn restore(self) -> Result<()> {
-        if let Some(bytes) = self.bytes {
+        if let Some((bytes, permissions)) = self.contents {
             if fs::read(&self.path).is_ok_and(|b| b == bytes) {
                 return Ok(());
             }
             let tmp = self.path.with_added_extension("restore");
             let mut file = fs::File::create_new(&tmp).map_err(disk)?;
             let result = std::io::Write::write_all(&mut file, &bytes)
+                .and_then(|()| file.set_permissions(permissions))
                 .and_then(|()| fs::rename(&tmp, &self.path));
             if result.is_err() {
                 let _ = fs::remove_file(tmp);
@@ -165,7 +166,8 @@ pub(crate) struct Publication {
     pub(super) declarations: Vec<String>,
     pub(super) documents: BTreeSet<String>,
     pub(super) message: String,
-    vault_commit: Mutex<Option<(String, String)>>,
+    committed: OnceLock<()>,
+    vault_commit: OnceLock<(String, String)>,
 }
 
 impl Publication {
@@ -174,7 +176,8 @@ impl Publication {
             declarations,
             documents: BTreeSet::new(),
             message,
-            vault_commit: Mutex::new(None),
+            committed: OnceLock::new(),
+            vault_commit: OnceLock::new(),
         }
     }
 
@@ -203,15 +206,12 @@ impl Publication {
         } else {
             self.unsigned(ws, progress, documents)
         };
-        if result.is_err()
-            && let Some(old) = before
-        {
+        if result.is_ok() {
+            let _ = self.committed.set(());
+        } else if let Some(old) = before {
             let new = git.head_oid(vault)?;
             if new != old {
-                *self
-                    .vault_commit
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some((old, new));
+                let _ = self.vault_commit.set((old, new));
             }
         }
         result
@@ -245,13 +245,10 @@ pub(crate) struct Publishing<'a> {
 
 impl Drop for Publishing<'_> {
     fn drop(&mut self) {
-        if let Some(undo) = self.guard.as_mut() {
-            undo.vault_commit = self
-                .publication
-                .vault_commit
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
+        if self.publication.committed.get().is_some() {
+            *self.guard = None;
+        } else if let Some(undo) = self.guard.as_mut() {
+            undo.vault_commit = self.publication.vault_commit.get().cloned();
         }
     }
 }
@@ -277,8 +274,4 @@ pub(crate) fn publishing(ws: &Workspace) -> Result<Option<Publishing<'_>>> {
         undo.declarations.push(link.to_owned());
     }
     Ok(Some(Publishing { guard, publication }))
-}
-
-pub(super) fn finish() {
-    *active() = None;
 }

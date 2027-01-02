@@ -8,6 +8,7 @@ use crate::progress::{Progress, note};
 use crate::{Error, Result, Workspace, declaration, generate, set, signing};
 use entry::Entry;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 pub use transaction::cancel;
 pub(crate) use transaction::{Publication, publishing};
@@ -59,20 +60,9 @@ pub fn run(
     crate::service_rotation::refuse_interrupted(&crate::merge::Repo::vault(ws))?;
     let entry = Entry::new(ws, request)?;
     let target = edit::Target::addition(ws, &request.user)?;
-    let toml = target.toml();
-    let file = target.relative;
-    let original = ws.read_relative(&file)?.unwrap_or_default();
-    let edited = if toml {
-        entry.toml(&original, ws.profile())?
-    } else {
-        let lines = entry.nix();
-        declaration::add_assignments(&original, &lines).ok_or_else(|| {
-            let lines = lines.join("\n  flake.safix.");
-            invalid(format!(
-                "in {file}, inside the module's attribute set, add:\n  flake.safix.{lines}"
-            ))
-        })?
-    };
+    let file = &target.relative;
+    let original = ws.read_relative(file)?.unwrap_or_default();
+    let edited = proposed(&entry, &target, &original, ws.profile())?;
     if ws.changed_gitlink()?.is_some() {
         return Err(invalid(
             "record the existing vault change before adding a secret",
@@ -85,6 +75,7 @@ pub fn run(
     if ws.signed.is_some() {
         paths.push(signing::declarations::PATH.to_owned());
     }
+    let mut fresh = target.preview(ws, &edited)?;
     transaction::begin(ws, &paths)?;
     let result = (|| {
         transaction::changing(|| edit::atomic_write(&ws.absolute(&file)?, &edited))?;
@@ -108,6 +99,9 @@ pub fn run(
         let message = format!("feat(safix): add {} for {}", entry.name, request.user);
         let mut publication = Publication::new(paths, message);
         prepare(&fresh, request, &entry, &mut publication)?;
+        if ws.resolved_without_nix() {
+            install()?;
+        }
         transaction::changing(|| write_policy(&ws.absolute(".sops.yaml")?, &policy))?;
         fresh.addition = Some(publication);
         if request.no_value {
@@ -128,7 +122,6 @@ pub fn run(
         }
     })();
     if matches!(result, Ok(0)) {
-        transaction::finish();
         next(ws, progress, request, &entry.name);
     } else {
         transaction::rollback()?;
@@ -183,7 +176,6 @@ fn write_policy(path: &Path, text: &str) -> Result<()> {
     if path.exists() {
         return edit::atomic_write(path, text);
     }
-    use std::io::Write;
     fs::File::create_new(path)
         .and_then(|mut file| file.write_all(text.as_bytes()))
         .map_err(|cause| Error::FileUnwritable {

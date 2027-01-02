@@ -131,31 +131,28 @@ pub fn add_private_entry(declaration: &str, name: &str) -> Edit {
 
 /// Insert sibling assignments in a module without rebuilding any existing line.
 pub(crate) fn add_assignments(text: &str, assignments: &[String]) -> Option<String> {
+    use std::fmt::Write;
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut offset: usize = 0;
     for line in text.split_inclusive('\n') {
-        if matches!(line.trim(), "flake.safix = {" | "safix = {") {
-            let end = offset.checked_add(line.len())?;
-            let indent = indent_of(line);
-            let mut result = text.to_owned();
-            let mut inserted = String::new();
-            for field in assignments {
-                inserted.push_str(&format!("{indent}  {field}{newline}"));
+        let end = offset.checked_add(line.len())?;
+        let (at, prefix) = match line.trim() {
+            "flake.safix = {" | "safix = {" => (end, "  "),
+            field if field.starts_with("flake.safix.") => (offset, "flake.safix."),
+            _ => {
+                offset = end;
+                continue;
             }
-            result.insert_str(end, &inserted);
-            return Some(result);
+        };
+        let indent = indent_of(line);
+        let (before, after) = text.split_at_checked(at)?;
+        let mut result = String::with_capacity(text.len());
+        result.push_str(before);
+        for field in assignments {
+            write!(result, "{indent}{prefix}{field}{newline}").ok()?;
         }
-        if line.trim_start().starts_with("flake.safix.") {
-            let indent = indent_of(line);
-            let mut result = text.to_owned();
-            let mut inserted = String::new();
-            for field in assignments {
-                inserted.push_str(&format!("{indent}flake.safix.{field}{newline}"));
-            }
-            result.insert_str(offset, &inserted);
-            return Some(result);
-        }
-        offset = offset.checked_add(line.len())?;
+        result.push_str(after);
+        return Some(result);
     }
     None
 }
