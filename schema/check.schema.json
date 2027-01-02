@@ -38,6 +38,7 @@
           { "$ref": "#/$defs/derivedValueStale" },
           { "$ref": "#/$defs/rotationDue" },
           { "$ref": "#/$defs/rotationPending" },
+          { "$ref": "#/$defs/exposed" },
           { "$ref": "#/$defs/signatureInvalid" },
           { "$ref": "#/$defs/vaultGitignoreMissing" },
           { "$ref": "#/$defs/vaultCommitDiffers" },
@@ -514,7 +515,19 @@
       "additionalProperties": false,
       "required": ["code", "fails", "remedies", "user", "name"],
       "properties": {
-        "code": { "enum": ["safix::check::rotation_pending", "safix::check::exposed"] },
+        "code": { "const": "safix::check::rotation_pending" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "exposed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name"],
+      "properties": {
+        "code": { "const": "safix::check::exposed" },
         "fails": { "const": true },
         "remedies": { "$ref": "#/$defs/remedies" },
         "user": { "type": "string" },
