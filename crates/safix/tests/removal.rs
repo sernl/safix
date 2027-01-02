@@ -685,8 +685,21 @@ fn unrelated_computed_delivery_changes_are_refused() -> std::io::Result<()> {
     let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
         return Ok(());
     };
+    for change in [
+        r#"restartUnits = if config.flake.safix.users ? bob then [] else [ "unexpected.service" ]"#,
+        r#"sopsKey = if config.flake.safix.users ? bob then null else "unexpected""#,
+    ] {
+        reject_change(&source, change)?;
+    }
+    Ok(())
+}
+
+fn reject_change(source: &str, change: &str) -> std::io::Result<()> {
     let f = Fixture::new();
-    f.write("flake.nix", &format!(r#"{{
+    f.write(
+        "flake.nix",
+        &format!(
+            r#"{{
   inputs.safix.url = "path:{source}";
   outputs = {{ self, safix }}: {{
     safix.lib = safix.lib.mkVault {{
@@ -694,13 +707,16 @@ fn unrelated_computed_delivery_changes_are_refused() -> std::io::Result<()> {
       modules = [ ({{ config, ... }}: {{ flake.safix = {{
         users.alice = {{
           recipient = "{}";
-          private.other.restartUnits = if config.flake.safix.users ? bob then [] else [ "unexpected.service" ];
+          private.other.{change};
         }};
         users.bob = {{ recipient = "{}"; }};
       }}; }}) ];
     }};
   }};
-}}"#, f.alice, f.bob));
+}}"#,
+            f.alice, f.bob
+        ),
+    );
     f.git(&["add", "--force", "flake.nix"]);
     commit(&f);
     assert!(
