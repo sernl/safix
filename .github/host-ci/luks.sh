@@ -18,13 +18,15 @@ prepare() {
     mount -t ramfs -o mode=0700 ramfs /root
     touch /root/safix-ci-guest
     bash guest.sh prepare
-    apt-get install -y --no-install-recommends cryptsetup-initramfs
+    apt-get install -y --no-install-recommends cryptsetup-initramfs fdisk
     unlock | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdc
     if head -c 32 /dev/urandom | cryptsetup open --test-passphrase --key-file - /dev/vdc; then exit 1; fi
     unlock | cryptsetup open --key-file - /dev/vdc safixroot
     mkfs.ext4 -q /dev/mapper/safixroot
-    mkfs.ext4 -q -L safixboot /dev/vdd
-    mount /dev/vdd /mnt
+    printf 'label: gpt\n,\n' | sfdisk /dev/vdd
+    udevadm settle
+    mkfs.ext4 -q -L safixboot /dev/vdd1
+    mount /dev/vdd1 /mnt
     cp -ax /boot/. /mnt
     umount /mnt
     # Leave the cloud image's GRUB installation in place and point it at the new boot disk.
@@ -32,12 +34,16 @@ prepare() {
 serial --unit=0 --speed=115200
 terminal_output serial
 echo 'safix: searching for boot disk'
+insmod configfile
+insmod part_gpt
+insmod ext2
+ls
 search --no-floppy --label --set=root safixboot
 echo "safix: selected $root"
 set prefix=($root)/grub
 configfile /grub/grub.cfg
 GRUB
-    mount /dev/vdd /boot
+    mount /dev/vdd1 /boot
     cat >/lib/cryptsetup/scripts/safix-test <<'SH'
 #!/bin/sh
 if [ -r /run/safix-for-initrd/unlock ]; then exec cat /run/safix-for-initrd/unlock; fi
@@ -70,7 +76,7 @@ prepare) prepare ;;
 verify)
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
-    findmnt -n -o SOURCE /boot | grep -Fx /dev/vdd
+    findmnt -n -o SOURCE /boot | grep -Fx /dev/vdd1
     bash guest.sh verify
     ;;
 *) exit 1 ;;
