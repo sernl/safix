@@ -80,7 +80,8 @@ Do not run a build or evaluate a downloaded flake as root.
 - The users and activation phases supply inputs to operations that have already run by the time the timer fires.
   The bootloader phase writes a boot artifact and the initrd has a separate identity and cannot rely on the real root, network or state directory.
   Do not claim that changing a file later updates any of these consumers.
-  Refuse to enable this channel for a plan containing any such entry rather than install only part of the signed plan.
+  Verify the complete plan, including those inputs, and report changed ones as `pendingRebuild`.
+  A document with any early use is never automatic evidence for retirement, even after rebuilding.
 - Home Manager runs at home activation and through a user service or agent.
   It can report installation, but a system bundle is not a signed user plan and a user must not read the system fetch credential.
   The machine feed does not update homes.
@@ -108,17 +109,21 @@ There is no single signed counter for a bundle.
 Compare signed ancestry of the roster, plan and each document as `Trust::advance` does, retaining the high-water mark of absent paths too.
 A larger serial on a sibling branch proves nothing.
 Under one lock for activation, boot, SSH and fetch, compare the closure and the last accepted selection against durable trust.
-Choose a complete descendant, reuse the selected bundle on equality and refuse a fork or incomparable advances.
-If the old closure's policy differs from the newer selection, refuse installation, including on boot, rather than substitute the old values or combine plans.
-On a live refusal keep the previous installation and report the failed switch; on a cold boot no secrets are installed and dependent services must not start.
+Advance trust independently for the roster, plan and each document, never lowering a component.
+At activation keep the closure policy and select the latest compatible signed statement per path.
+Persist the chosen ciphertext, its proof and ancestry independently of the plan that supplied it.
+An older policy names changed access; a newer policy with old documents reports “configuration built without the latest values; pull and rebuild”.
+A fork of the roster cannot replace the recorded authorities.
+Verify documents against those authorities, withhold only unsupported documents and their dependent templates and fail the unit with names after installing the rest.
+Never treat that installation as evidence for retirement.
 A newer approved closure may change policy only through activation.
 Bind updates to the activated baseline so a timer from the outgoing generation cannot reinstall its policy after a switch.
 
 #### Interruption, rollback and cleanup
 
 Persist a private versioned selection and trust together, independent of the mutable incoming files and of the Nix store.
-Keep complete copies of selected and retained ciphertext and proofs outside the store, even if selected from a closure.
-Stage before publication, journal an interrupted install, recover it under the same lock and prune only unreferenced slots after commit.
+Keep the installed ciphertext and signed statements outside the store, including those selected from a closure.
+Stage an inactive slot and switch the index atomically at publication; reuse only an inactive slot.
 Do not clean the trust record on Nix garbage collection, rollback, disable or transient failure.
 Keep service evidence in runtime storage and require fresh confirmation after boot.
 A failed protected deployment can restore the last good selection without lowering trust or letting the timer retry the rejected bundle.
@@ -128,6 +133,8 @@ An attacker who can replace incoming files can deny service or supply a valid si
 They cannot substitute credentials, restore an older signed value, change policy or authorize a signer.
 Read bounded regular files once without following links, verify those bytes, then stage copies in private storage; never reopen the incoming paths to decrypt them.
 Corrupt or missing selected files are a refusal, not permission to try an old closure.
+Reject a memory-backed state directory and tell the administrator to persist the directory before activation.
+Restore the complete private state from a current backup or explicitly re-enrol from a separately verified current closure, losing prior replay protection.
 If an attacker can roll back the private trust directory too, local counters cannot detect that.
 The same limit applies to lost state, restored disk snapshots, a pre-option system generation or a generation with the option disabled.
 Retire those boot choices and protect the state volume before relying on rollback protection.
@@ -138,3 +145,4 @@ If this is not feasible, prefer a rebuild with controlled boot generations.
 - Model the order of fetch, verification, publication and trust with interruptions, an older bundle and a fork.
 - On real machines: a tampered bundle, an older bundle, another machine’s bundle, an incomplete upload, a fork of signer history, an endless response, a full disk, a wrong certificate, a clock in the past, loss of power during publication, and two updates at once.
 - Fetch on Debian, Fedora, Alpine and macOS, with fetch and deploy used together.
+- Activate a newer policy signed against an older password, then reboot and verify both the rotated password and the independent service.
