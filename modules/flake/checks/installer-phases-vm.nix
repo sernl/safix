@@ -253,8 +253,8 @@ in
                   )
                   machine.fail("cryptsetup open --test-passphrase --key-file /dev/urandom --keyfile-size 32 /dev/vdb")
                   machine.succeed(
-                      "mkfs.ext4 -q /dev/mapper/safixroot && mount /dev/mapper/safixroot /mnt"
-                      " && cp -ax /. /mnt && umount /mnt && cryptsetup close safixroot"
+                      "mkfs.ext4 -q /dev/mapper/safixroot && mount --mkdir /dev/mapper/safixroot /run/new-root"
+                      " && cp -ax /. /run/new-root && umount /run/new-root && cryptsetup close safixroot"
                   )
                   machine.succeed("${specialisations}/initrd/bin/switch-to-configuration boot")
                   machine.succeed("sync")
