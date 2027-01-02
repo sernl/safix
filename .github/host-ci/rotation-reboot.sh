@@ -40,7 +40,13 @@ elif [[ -n ${BOOT_MODE:-} ]]; then
     source "$source_dir/rotation-managed-faults.sh"
 fi
 cp "$record" "$work/pre-boot"
+index_identity() {
+    remote stat -f -c %T "$state/index.json"
+    remote cat "$state/installation.json" | jq -c '.stamp'
+}
+if ! $managed; then index_identity; fi
 reboot_guest
+if ! $managed; then index_identity; fi
 if [[ $platform == alpine ]]; then
     remote rc-service client status
     remote cat "$store/token" |

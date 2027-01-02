@@ -138,21 +138,25 @@ unconfirmed pending 'last attempt interrupted'
 remote mv "$sops.disabled" "$sops"
 repair
 
-if [[ $platform == debian ]]; then
+if [[ $platform == debian || $platform == fedora ]]; then
     begin_fault 'index replaced before installation'
     remote bash -eu <<'SH'
 mkdir -p /etc/systemd/system/safix.service.d
 cat >/etc/systemd/system/safix.service.d/index.conf <<'UNIT'
 [Service]
-ExecStartPre=/bin/cp /var/lib/safix/index.json /var/lib/safix/another.json
+ExecStartPre=/bin/cp -p /var/lib/safix/index.json /var/lib/safix/another.json
 ExecStartPre=/bin/mv /var/lib/safix/another.json /var/lib/safix/index.json
-ExecStartPre=/bin/false
 UNIT
 SH
-    failed_start
-    remote systemctl is-failed safix.service
-    unconfirmed none 'not installed since startup'
+    reboot_guest
+    remote systemctl is-active safix.service client.service
+    verify
+    refuse
+    jq -e '.confirmation.since == null' "$record"
     remote rm /etc/systemd/system/safix.service.d/index.conf
     remote systemctl daemon-reload
-    repair
+    named | jq -e '.result.waitingUntil != null'
+    jq -e --slurpfile old "$work/confirmed" '
+        .confirmation.since > $old[0].confirmation.since and .confirmation.machines != $old[0].confirmation.machines' "$record"
+    database both
 fi
