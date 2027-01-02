@@ -38,7 +38,8 @@ impl Snapshot {
         match self.observations.get(machine) {
             Some(Ok(status)) => Ok(status),
             Some(Err(ObservationError::Unreachable)) => Err("unreachable"),
-            _ => Err("unknown installation"),
+            Some(Err(error)) => Err(error.reason().unwrap_or("unknown installation")),
+            None => Err("unknown installation"),
         }
     }
 

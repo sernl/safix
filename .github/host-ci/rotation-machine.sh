@@ -146,6 +146,11 @@ if $managed; then
     build_generation before
     activate before
 else
+    # A restart during deploy must not start a second writer via the client's dependency.
+    case $platform in
+        debian | fedora) remote systemctl start safix.service ;;
+        alpine) remote rc-service safix start ;;
+    esac
     safix deploy web
 fi
 verify() { safix get alice token | remote cmp -s - "$store/token"; }
