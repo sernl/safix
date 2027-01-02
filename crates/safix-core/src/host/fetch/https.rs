@@ -118,10 +118,9 @@ impl Session {
     }
 
     fn get(&mut self, url: &str) -> Result<Vec<u8>> {
-        let timeout = Duration::from_secs(60)
+        let timeout = Duration::from_secs(30 * 60)
             .saturating_sub(self.start.elapsed())
-            .as_secs()
-            .min(20);
+            .as_secs();
         if timeout == 0 {
             return Err(refused("HTTPS bundle download timed out"));
         }
@@ -145,6 +144,10 @@ impl Session {
                 "0",
                 "--connect-timeout",
                 "8",
+                "--speed-limit",
+                "128",
+                "--speed-time",
+                "20",
                 "--max-time",
                 &timeout.to_string(),
                 "--max-filesize",
@@ -198,8 +201,8 @@ pub(super) fn check(fetch: &Fetch) -> Result<()> {
     Session::open(fetch).map(drop)
 }
 
-pub(super) fn download(fetch: &Fetch, machine: &str) -> Result<Bundle> {
+pub(super) fn download(fetch: &Fetch, machine: &str, live: Option<&Bundle>) -> Result<Bundle> {
     let mut session = Session::open(fetch)?;
     let root = format!("{}/{machine}", fetch.url);
-    Bundle::download(|name| session.get(&format!("{root}/{name}")))
+    Bundle::download(live, |name| session.get(&format!("{root}/{name}")))
 }

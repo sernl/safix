@@ -104,9 +104,11 @@ impl Fetch {
         https::check(self)
     }
 
-    pub(super) fn download(&self, machine: &str) -> Result<Bundle> {
-        self.check(machine, true)?;
-        https::download(self, machine).map_err(|error| match error {
+    pub(super) fn download(&self, machine: &str, live: Option<&Bundle>) -> Result<Bundle> {
+        if self.version != 1 || !valid(&self.url) || !super::publish::safe_name(machine) {
+            return Err(refused("unrecognized fetch configuration"));
+        }
+        https::download(self, machine, live).map_err(|error| match error {
             Error::MachineUpdate { .. } => error,
             _ => refused(
                 "incomplete or unverified machine bundle; check its publication and signatures",

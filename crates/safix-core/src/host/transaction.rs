@@ -544,7 +544,7 @@ impl Host<'_> {
             .fetch
             .as_ref()
             .ok_or_else(|| fail("no fetch source"))?;
-        let incoming = fetch.download(config.machine())?;
+        let incoming = fetch.download(config.machine(), live)?;
         config.check_target(&incoming, self.user)?;
         let fingerprint = incoming.fingerprint()?;
         if scheduled && self.rejected()?.as_ref() == Some(&fingerprint) {
