@@ -65,6 +65,49 @@ fn run(fixture: &Fixture, arguments: &[&str], stdin: Option<&str>) -> Run {
     fixture.run_env(arguments, stdin, &[NO_NIX])
 }
 
+#[test]
+fn check_distinguishes_the_boot_grant_from_the_machine_grant() {
+    let fixture = Fixture::new();
+    let boot = fixture.new_classic_recipient();
+    let declarations = format!(
+        r#"[project]
+name = "demo"
+revision = "1.0"
+[users.alice]
+recipient = "{}"
+[users.early]
+recipient = "{boot}"
+[machines.web]
+recipient = "{}"
+identity.key_file = "/root/web.txt"
+installer.initrd_identity = "early"
+[profiles.default]
+UNLOCK = {{ held_by = "alice", shared_with = ["web"], needed_for = "initrd", format = "age" }}
+OTHER = {{ held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }}
+SESSION = {{ held_by = "alice", shared_with = ["web"], format = "age" }}
+"#,
+        fixture.alice, fixture.bob
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare one missing early grant");
+    run(&fixture, &["fix", "--yes"], None).expect_success("write policy");
+    commit(&fixture, "policy");
+    let report = run(&fixture, &["check", "--json"], None);
+    assert_eq!(report.code, Some(1), "{}", report.combined());
+    let document = report.json();
+    let mut missing = document["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "safix::check::initrd_identity_missing");
+    let finding = missing.next().expect("the early identity cannot open unlock");
+    assert_eq!(finding["machine"], "web");
+    assert_eq!(finding["identity"], "early");
+    assert_eq!(finding["name"], "unlock");
+    assert_eq!(finding["fails"], true);
+    assert!(missing.next().is_none());
+}
+
 /// The first word of every line `list` prints: the names it reports.
 fn listed(run: &Run) -> Vec<String> {
     run.output()
