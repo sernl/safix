@@ -58,7 +58,7 @@ if [[ $(uname) == Linux ]]; then
             -p 127.0.0.1::22 --mount "type=bind,src=$work/bundles,dst=/delivery,readonly" \
             --mount type=bind,src=/usr/local/bin/sops,dst=/usr/local/bin/sops,readonly \
             --mount type=bind,src=/usr/local/bin/safix,dst=/usr/local/bin/safix,readonly alpine:latest sh >"$work/$name.id"
-        target "$name" apk add --no-cache age openrc openssh diffutils
+        target "$name" apk add --no-cache age openrc openssh diffutils git
         target "$name" sh -eu -c '
             ! command -v nix
             mkdir -m 700 /root/.ssh

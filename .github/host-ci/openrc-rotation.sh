@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 [ "$SAFIX_HOST_CI" = disposable ]
-apk add --no-cache git su-exec busybox-suid busybox-openrc
+apk add --no-cache su-exec busybox-suid busybox-openrc
 mkdir -p /run/openrc
 touch /run/openrc/softlevel
 rc-service crond start
