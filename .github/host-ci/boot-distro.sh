@@ -8,7 +8,9 @@ sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud
 sudo setfacl -m "u:$(id -u):rw" /dev/kvm
 work=$(mktemp -d)
 cp .github/host-ci/distro-guest.sh /usr/local/bin/{safix,sops} "$work/"
-if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
+fedora_boot=false
+if [[ $1 == fedora && ${2:-} == dracut ]]; then fedora_boot=true; fi
+if [[ $1 == debian || $1 == noble || $1 == resolute || $fedora_boot == true ]]; then
     sudo swapoff -a
     cp .github/host-ci/{guest,luks,recover}.sh "$work/"
     tpm=$(nix build --impure --no-link --print-out-paths --expr \
@@ -24,7 +26,7 @@ if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
     )
 fi
 if [[ $1 == debian ]]; then bash .github/host-ci/released.sh "$work"; fi
-if [[ $1 != alpine ]]; then
+if [[ $1 != alpine && $fedora_boot == false ]]; then
     nix build -L --out-link "$work/previous" .#safix-upgrade-fixture
     nix build -L --out-link "$work/current" .#safix-release-packages
     cp .github/host-ci/package-guest.sh "$work/"
@@ -96,7 +98,7 @@ alpine)
 esac
 boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
-if [[ $1 != alpine ]]; then
+if [[ $1 != alpine && $fedora_boot == false ]]; then
     scp "${options[@]}" -P 2222 -r package-guest.sh previous current tester@127.0.0.1:
     remote bash package-guest.sh
 fi
@@ -105,7 +107,9 @@ printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 case $1 in
 alpine) remote install safix sops /usr/local/bin/ ;;
-fedora) remote dnf -y install age openssh-clients ;;
+fedora)
+    if [[ $fedora_boot == false ]]; then remote dnf -y install age openssh-clients; fi
+    ;;
 debian)
     remote apt-get install -y curl ca-certificates jq
     remote install safix /usr/local/bin/
@@ -114,10 +118,10 @@ debian)
     remote /opt/released/safix --version | grep -Fx 'safix 0.10.1'
     ;;
 esac
-if [[ $1 == debian || $1 == fedora || $1 == alpine ]]; then
+if [[ $1 == debian || ($1 == fedora && $fedora_boot == false) || $1 == alpine ]]; then
     fetch_test "$1"
 fi
-if [[ $1 == debian || $1 == noble || $1 == resolute ]]; then
+if [[ -f recover.sh ]]; then
     sudo systemd-creds encrypt --with-key=null --name=safix-initrd - - </dev/null >null.cred
     scp "${options[@]}" -P 2222 guest.sh luks.sh null.cred tester@127.0.0.1:
     remote install safix sops /usr/local/bin/
