@@ -566,13 +566,19 @@ fn exposure_history(f: &Fixture, env: &[(&str, &str)]) -> std::io::Result<()> {
     let path = f.repo.join(".safix/exposures.json");
     let record = std::fs::read(&path)?;
     let mut changed: serde_json::Value = serde_json::from_slice(&record)?;
-    let entries = changed["entries"].as_object_mut().unwrap();
+    let entries = changed
+        .get_mut("entries")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| std::io::Error::other("missing exposure entries"))?;
     let key = entries
         .iter()
-        .find(|(_, v)| v["accepted"].is_null())
-        .unwrap()
-        .0
-        .clone();
+        .find_map(|(name, entry)| {
+            entry
+                .get("accepted")
+                .is_none_or(serde_json::Value::is_null)
+                .then(|| name.clone())
+        })
+        .ok_or_else(|| std::io::Error::other("expected an open exposure"))?;
     entries.remove(&key);
     std::fs::write(&path, serde_json::to_vec(&changed)?)?;
     commit(f);
