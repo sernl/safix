@@ -1,5 +1,7 @@
 //! Evidence of publication, never a digest of an installed value.
-use super::{Bundle, Host, LOCK_PATIENCE, Result, fail, io, json, private, sync, unlink, write_new};
+use super::{
+    Bundle, Host, LOCK_PATIENCE, Result, fail, io, json, private, sync, unlink, write_new,
+};
 use crate::progress::Silent;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,12 +26,16 @@ pub struct Installation {
     pub generation: String,
     /// Seconds since the Unix epoch.
     pub installed_at: u64,
-    /// Stored document paths to SHA-256 digests of their ciphertext.
+    /// Stored path to ciphertext SHA-256, keyed by digest for unsigned v1 bundles.
     pub entries: BTreeMap<String, String>,
+    /// Continuous installation evidence by the same key as `entries`.
+    pub(crate) evidence: BTreeMap<String, super::EntryEvidence>,
+    pub(crate) published: u64,
     /// One result per service operation.
     pub actions: Vec<UnitAction>,
     /// Complete standalone bundle identity, including the plan.
     pub(crate) bundle: Option<String>,
+    pub(super) lineage: Option<super::proof::Lineage>,
 }
 
 pub(super) fn now() -> Result<u64> {
@@ -40,18 +46,18 @@ pub(super) fn now() -> Result<u64> {
 }
 
 impl Installation {
-    pub(crate) fn new(
-        entries: BTreeMap<String, String>,
-        bundle: Option<String>,
-    ) -> Result<Self> {
+    pub(crate) fn new(entries: BTreeMap<String, String>, bundle: Option<String>) -> Result<Self> {
         let mut nonce = [0; 16];
         crate::random::fill(&mut nonce)?;
         Ok(Self {
             generation: crate::digest::sha256_hex(&nonce),
             installed_at: now()?,
             entries,
+            evidence: BTreeMap::new(),
+            published: 0,
             actions: Vec::new(),
             bundle,
+            lineage: None,
         })
     }
 
@@ -61,6 +67,7 @@ impl Installation {
                 if action == "reload" && restart.contains(unit) {
                     continue;
                 }
+                self.actions.retain(|a| a.unit != *unit);
                 self.actions.push(UnitAction {
                     unit: unit.clone(),
                     action: action.into(),
@@ -68,46 +75,137 @@ impl Installation {
                 });
             }
         }
+        self.sync_actions();
     }
 
-    pub(super) fn for_bundle(bundle: &Bundle) -> Result<Option<Self>> {
-        bundle
-            .entries()?
-            .map(|entries| Self::new(entries, Some(bundle.fingerprint()?)))
-            .transpose()
+    pub(super) fn for_bundle(bundle: &Bundle, previous: Option<&Self>) -> Result<Self> {
+        let mut record = Self::new(bundle.entries()?, Some(bundle.fingerprint()?))?;
+        record.lineage = super::proof::Lineage::of(bundle)?;
+        record.track(&bundle.manifest, previous, |i| bundle.key(i))?;
+        Ok(record)
     }
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
     version: u32,
     at: u64,
     result: String,
 }
 
-impl Host<'_> {
-    pub(super) fn attempt(&self, result: &str) -> Result<()> {
-        let attempt = Attempt {
+impl Attempt {
+    pub(crate) fn new(result: &str) -> Result<Self> {
+        Ok(Self {
             version: 1,
             at: now()?,
             result: result.into(),
-        };
+        })
+    }
+
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice::<Self>(bytes)
+            .ok()
+            .filter(|attempt| {
+                attempt.version == 1
+                    && matches!(attempt.result.as_str(), "pending" | "succeeded" | "failed")
+            })
+            .ok_or_else(|| fail("unrecognized update attempt; check the safix version"))
+    }
+}
+
+// Replacing the index invalidates this receipt even if an older release
+// later restores exactly the same bytes and ciphertext slots.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt<T> {
+    version: u32,
+    stamp: crate::install::Stamp,
+    index: String,
+    installation: T,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rejection {
+    version: u32,
+    fingerprint: String,
+}
+
+impl Host<'_> {
+    pub(super) fn receipt(&self, index: &[u8]) -> Option<Installation> {
+        let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
+        let receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
+        (receipt.version == 1
+            && receipt.stamp.matches(&self.root.join("index.json"))
+            && receipt.index == crate::digest::sha256_hex(index)
+            && receipt.installation.complete())
+        .then_some(receipt.installation)
+    }
+
+    pub(super) fn save_receipt(&self, installation: &Installation) -> Result<()> {
+        let path = self.root.join("index.json");
+        self.save_report(
+            "installation.json",
+            &Receipt {
+                version: 1,
+                stamp: crate::install::Stamp::of(&path)?,
+                index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
+                installation,
+            },
+        )
+    }
+
+    pub(super) fn reject(&self, fingerprint: &str) -> Result<()> {
+        self.save_report(
+            "rejected.json",
+            &Rejection {
+                version: 1,
+                fingerprint: fingerprint.into(),
+            },
+        )
+    }
+
+    pub(super) fn rejected(&self) -> Result<Option<String>> {
+        let path = self.root.join("rejected.json");
+        if !path.try_exists().map_err(io(&path))? {
+            return Ok(None);
+        }
+        serde_json::from_slice::<Rejection>(&super::bundle::read_file(&path)?)
+            .ok()
+            .filter(|r| r.version == 1 && digest(&r.fingerprint))
+            .map(|r| Some(r.fingerprint))
+            .ok_or_else(|| fail("invalid rejected deployment record"))
+    }
+
+    pub(super) fn clear_reports(&self) -> Result<()> {
+        for name in [
+            "installation.json",
+            "rejected.json",
+            "attempt.json",
+            "attempt.tmp",
+        ] {
+            unlink(&self.root.join(name))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn attempt(&self, result: &str) -> Result<()> {
+        self.save_report("attempt.json", &Attempt::new(result)?)
+    }
+
+    fn save_report(&self, name: &str, report: &impl Serialize) -> Result<()> {
         let temp = self.root.join("attempt.tmp");
         unlink(&temp)?;
-        write_new(&temp, &json(&attempt)?, 0o600)?;
-        fs::rename(&temp, self.root.join("attempt.json")).map_err(io(&temp))?;
+        write_new(&temp, &json(report)?, 0o600)?;
+        fs::rename(&temp, self.root.join(name)).map_err(io(&temp))?;
         sync(&self.root)
     }
 
     pub(super) fn last_attempt(&self) -> Result<Option<Attempt>> {
         let path = self.root.join("attempt.json");
         match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Attempt>(&bytes)
-                .ok()
-                .filter(|attempt| attempt.version == 1)
-                .map(Some)
-                .ok_or_else(|| fail("unrecognized update attempt; check the safix version")),
+            Ok(bytes) => Attempt::decode(&bytes).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io(&path)(error)),
         }
@@ -123,6 +221,8 @@ pub struct HostStatus {
     pub(super) interrupted: bool,
     pub(super) installation: Option<Installation>,
     pub(super) last_attempt: Option<Attempt>,
+    pub(super) fetch: Option<super::fetch::Freshness>,
+    pub(super) rejected: Option<String>,
 }
 
 /// Read the selected installation under the same lock as publication.
@@ -136,11 +236,25 @@ pub fn status(user: bool) -> Result<HostStatus> {
         progress: &Silent,
     };
     if !host.configured()? {
+        let last_attempt = crate::install::managed_attempt(user)?;
+        let interrupted = last_attempt.as_ref().is_some_and(|a| a.result == "pending");
+        let (machine, installation) = if interrupted {
+            (None, None)
+        } else {
+            crate::install::managed_status(user)?
+                .map_or((None, None), |(machine, record)| (machine, Some(record)))
+        };
         return Ok(HostStatus {
+            machine,
             user,
+            interrupted,
+            installation,
+            last_attempt,
             ..HostStatus::default()
         });
     }
+    // Only the standalone report can run external verification tools.
+    super::secure_cli(user, &super::Action::Status)?;
     private(&host.root)?;
     let _lock = host.lock(false, LOCK_PATIENCE)?;
     let config = host.config()?;
@@ -167,8 +281,11 @@ struct Reply {
     installation: Installation,
 }
 
-fn digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+pub(super) fn digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
@@ -181,13 +298,13 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
         || reply.interrupted
         || !digest(&installation.generation)
         || installation.installed_at == 0
+        || !installation.complete()
         || installation.bundle.as_deref().is_some_and(|id| !digest(id))
-        || installation.entries.iter().any(|(path, hash)| path.is_empty() || !digest(hash))
-        || installation.actions.iter().any(|action| {
-            action.unit.is_empty()
-                || !matches!(action.action.as_str(), "restart" | "reload")
-                || !matches!(action.result.as_str(), "pending" | "failed" | "succeeded")
-        })
+        || installation
+            .entries
+            .iter()
+            .any(|(path, hash)| path.is_empty() || !digest(hash))
+        || installation.actions.iter().any(|action| !action.valid())
     {
         return None;
     }

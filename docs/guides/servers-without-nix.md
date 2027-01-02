@@ -177,6 +177,37 @@ Put the consumer in `default` and declare `need safix` in its `depend()` functio
 Use the OpenRC service name, without a `.service` suffix, in `restart_units`.
 Alpine's usual `mkinitfs` is not an initrd builder that safix supports.
 
+## Let a server fetch signed updates
+
+Approve each standalone machine plan on a trusted workstation as described under [Trust a signed project](#trust-a-signed-project).
+For either a flake or `safix.toml`, run `safix bundle --all --output ./release` in the signed project.
+This also works in CI without private keys after the approvals are committed.
+Upload the complete tree under a fresh directory and switch the HTTPS server's document root to it in one rename.
+Disable directory listings and allow each machine to read only its own directory.
+Without access control, anyone who can reach the server can read names and ciphertext.
+The server sees the bearer token, machine name, request times and files served.
+The network can observe traffic timing and size.
+Either can delay or withhold an update, and a server can keep serving the currently trusted release.
+A recent successful fetch proves contact, not that the server disclosed the newest version.
+Check against the operator's project with `safix deploy --status --all`.
+
+On a new installation with an existing identity, copy `release/web` through a trusted channel.
+Install curl and provision the server's bearer token as `/etc/safix/web.token` with owner root and mode `0600` outside the project.
+Compare the roster with the workstation before accepting it.
+
+```sh
+sudo safix host setup web --from ./web --fetch https://updates.example.org/releases \
+  --credential-file /etc/safix/web.token --every 1h --max-age 6h
+sudo safix host fetch
+sudo safix host status --json
+```
+
+The machine requests only `releases/web/` and verifies the plan, document signatures and history locally.
+A partial upload, an untrusted certificate or an older or divergent signed update fails without selecting a new bundle.
+Correct the server or the local clock and run `sudo safix host fetch` to retry immediately.
+The scheduled check retries automatically.
+You can still deploy over SSH; both paths use the same installation lock and trust history.
+
 ## Deliver offline or pull locally
 
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.

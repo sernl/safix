@@ -1990,22 +1990,30 @@ value staged and one for each preview decryption. See `safix log`.
 /// `safix bundle -h`.
 pub const BUNDLE: &str = "\
 safix bundle <name> --output DIR [--user [--machine NAME]]
+safix bundle --all --output DIR
 
 Resolve safix.toml or a flake here and write a new directory containing the
 manifest and encrypted documents for one machine or, with --user, one person.
 Use --machine with --user for per-host and per-tag overrides.
 Signed projects ask for approval at a terminal if the installation plan changes.
+With --all, publish approved standalone machines in separate directories.
+This requires signing and never prompts for approval or signs a plan.
 ";
 
 /// `safix deploy -h`.
 pub const DEPLOY: &str = "\
 safix deploy (<name>... | --all | --tag TAG) [--to ADDRESS]
              [--jobs N] [--keep-going] [--dry-run] [--json]
+             [--changed] [--rollback-on-failure]
+safix deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json]
 safix deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]
 
 Use deploy_to (Nix: deployTo), or --to for one name. Automatic selection skips
 pending machines, system configurations and machines without an address.
 Preview offline with --dry-run. Review all changed plans before connecting.
+Use --status to compare installations over SSH, --changed to skip current
+machines, or --rollback-on-failure to restore a previous installation when
+a service action fails. The last option requires an installed generation.
 The first reachable machine must succeed before the rest run (default: 4 at once).
 --keep-going tries another first machine on connection failure and continues
 after later failures. Interrupt to stop starting transfers and wait for running ones.
@@ -2027,7 +2035,8 @@ safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
-safix host rollback|status [--user]
+safix host rollback [--user]
+safix host status [--user] [--json]
 safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
@@ -2037,6 +2046,10 @@ from safix trust --show with --trusted-roster or SAFIX_TRUSTED_ROSTER.
 Trust offers to install the bundle. Forgetting allows unsigned updates.
 Update from a bundle or a built-in safix.toml checkout. Bundle flakes first.
 Rollback exchanges the active and previous bundles.
+Use --fetch with --from to schedule signed HTTPS updates. Default: 1h.
+Read a bearer token from a root-only file. --notify takes a JSON array
+starting with an absolute executable path. Fetch now, or honor the timer
+with --due. Status --json reports installed ciphertext and fetch age.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
 Only --allow-disk-staging permits rotation to stage plaintext on disk.

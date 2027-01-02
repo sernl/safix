@@ -11,12 +11,13 @@ Standalone and module installations SHALL report the generation, installation ti
 
 ### Requirement: A deployment can compare and restore machines
 
-The operator SHALL be able to list current, behind, ahead, unreachable and unknown machines, skip current machines, and request restoration after a failed restart.
+The operator SHALL be able to list current, behind, ahead, unhealthy, unreachable and unknown machines, skip current machines, and request restoration after a failed restart.
 
 #### Scenario: A failed first restart
 
 - **WHEN** the first machine cannot restart a service under rollback protection
 - **THEN** it restores the previous installation without weakening trust and no later transfer begins
+- **AND** the timer refuses to reapply that rejected bundle without an explicit retry
 
 ### Requirement: A timer installs authenticated updates
 

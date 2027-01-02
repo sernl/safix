@@ -27,6 +27,14 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         "deploy",
         include_str!("../../../../schema/deploy.schema.json"),
     ),
+    (
+        "deploy-status",
+        include_str!("../../../../schema/deploy-status.schema.json"),
+    ),
+    (
+        "host-status",
+        include_str!("../../../../schema/host-status.schema.json"),
+    ),
     ("list", include_str!("../../../../schema/list.schema.json")),
     (
         "migrate-receipt",

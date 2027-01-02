@@ -2,7 +2,7 @@
 
 use super::{Result, fail, home, io, require, run, write_new};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -238,30 +238,6 @@ impl Manager {
                 run(Command::new("launchctl").args(["kickstart", "-k", &target]))?;
                 run(Command::new("launchctl").args(["print", &target]))
             }
-        }
-    }
-
-    pub(super) fn hooks(
-        self,
-        restart: &BTreeSet<String>,
-        reload: &BTreeSet<String>,
-        user: bool,
-    ) -> Result<()> {
-        if self == Self::OpenRc {
-            for (verb, units) in [("restart", restart), ("reload", reload)] {
-                for unit in units {
-                    run(Command::new("rc-service").args([unit, verb]))?;
-                }
-            }
-            return Ok(());
-        }
-        #[cfg(target_os = "macos")]
-        {
-            crate::install::propagate(restart, reload, user)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            crate::install::systemctl_hooks(Path::new("systemctl"), restart, reload, user)
         }
     }
 }

@@ -17,6 +17,8 @@ These invocations print JSON on standard output:
 | `safix sync --json` | `sync/1` |
 | `safix rotate --due --dry-run --json` | `rotate-due/1` |
 | `safix deploy --json` | `deploy/1` |
+| `safix deploy --status --all --json` | `deploy-status/1` |
+| `safix host status --json` | `host-status/1` |
 | `safix log --json` | `access-log-record/1`, one per line |
 
 Any of them, refused, prints a `refusal/1` document instead.
@@ -127,6 +129,20 @@ The separate `summary.notAcknowledged` count covers machines where SSH ended wit
 Run `safix host status` on each of those machines before deciding whether to retry.
 A failed transfer still prints the report, with `ok` false.
 A refusal before transfer prints `refusal/1` instead.
+
+`deploy-status/1` lists the `name` and `status` of each selected machine.
+Only an entirely `current` selection sets `ok` to true.
+`behind` and `ahead` indicate the direction of the difference; `unhealthy` means a service action failed or is pending.
+`unreachable` means SSH failed and `unknown` means the report cannot establish a comparison.
+
+In `host-status/1`, `ok` means the status could be read, not that the last update succeeded.
+Check `lastAttempt.result`, `interrupted` and `installation` before relying on an installation.
+An absent receipt gives `installation: null`.
+`installation.entries` maps stored paths to SHA-256 digests of ciphertext; unsigned version 1 bundles use the digest as the key too.
+`installation.evidence` records continuous installation and the service actions for each document.
+`installed_at`, `lastAttempt.at` and the times in `fetch.record` count seconds since the Unix epoch.
+`fetch.ageSeconds` is null before the first success or when the last success is in the future.
+See [Hosts](cli/hosts.md) for recovery instructions.
 
 ## The refusal document
 

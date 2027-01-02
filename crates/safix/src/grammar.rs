@@ -899,24 +899,51 @@ const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
+const HOST_NOTIFY: Flag = Flag::valued("--notify", Kind::Free);
 const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
     name: "bundle",
-    form: "bundle <name> --output DIR [--user [--machine NAME]]",
+    form: "bundle <name> --output DIR [--user [--machine NAME]] | bundle --all --output DIR",
     summary: "write a ciphertext-only installation bundle",
-    forms: &[form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine])],
+    forms: &[
+        form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine]),
+        form(&[OUTPUT, ALL_ENTRIES], &[]),
+    ],
 };
 const JOBS: Flag = Flag::valued("--jobs", Kind::Free);
 const KEEP_GOING: Flag = Flag::switch("--keep-going");
+const DEPLOY_STATUS: Flag = Flag::switch("--status");
+const CHANGED: Flag = Flag::switch("--changed");
+const ROLLBACK: Flag = Flag::switch("--rollback-on-failure");
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
-        form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
+        form(
+            &[
+                TO,
+                USER_SCOPE,
+                MACHINE,
+                DRY_RUN,
+                JSON,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
+            ],
+            &[Kind::Machine],
+        ),
         Form {
-            flags: &[JOBS, KEEP_GOING, DRY_RUN, JSON],
+            flags: &[
+                JOBS,
+                KEEP_GOING,
+                DRY_RUN,
+                JSON,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
+            ],
             slots: &[Kind::Machine],
             repeats_last: true,
             flags_first: false,
@@ -928,6 +955,9 @@ pub(crate) const DEPLOY: Grammar = Grammar {
                 JOBS,
                 KEEP_GOING,
                 DRY_RUN,
+                DEPLOY_STATUS,
+                CHANGED,
+                ROLLBACK,
                 JSON,
             ],
             &[],
@@ -965,6 +995,11 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
+                HOST_NOTIFY,
+                Flag::valued("--fetch", Kind::Free),
+                Flag::valued("--every", Kind::Free),
+                Flag::valued("--max-age", Kind::Free),
+                Flag::valued("--credential-file", Kind::Path),
                 ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
@@ -978,8 +1013,9 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
             &[Kind::Words(&["trust"])],
         ),
         form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
+        form(&[DUE], &[Kind::Words(&["fetch"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
-        form(&[USER_SCOPE], &[Kind::Words(&["rollback"])]),
+        form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
         form(&[USER_SCOPE, JSON], &[Kind::Words(&["status"])]),
     ],
 };

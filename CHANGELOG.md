@@ -11,6 +11,12 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+### Added
+
+- Compare machines with `safix deploy --status`, skip current installations with `--changed` and restore the previous generation on service failure with `--rollback-on-failure`.
+- Publish signed per-machine directories with `safix bundle --all` and fetch them on a timer with `safix host setup --fetch`.
+  Inspect installation and update evidence with `safix host status --json`.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

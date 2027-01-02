@@ -41,7 +41,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "process", "sync"] }
 # opens a terminal or catches a signal, which stay the command's. `event` is
 # `poll`, which the secretspec endpoint waits on so a write to a reader that
 # stopped reading ends at the request's deadline.
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "time"] }
 # The one regular expression this runtime evaluates, and it is not one of ours:
 # `adduser` holds a name to the alphabet `flake.safix.lib.nameRegex` publishes,
 # so the pattern arrives from the nix half and has to be compiled rather than

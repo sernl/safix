@@ -18,10 +18,11 @@ type Foreground<'a> = Option<(&'a str, &'a dyn Progress)>;
 pub(super) fn send(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> Outcome {
-    let (exit, sent, bytes) = match transfer(address, user, files, foreground) {
+    let (exit, sent, bytes) = match transfer(address, user, rollback, files, foreground) {
         Ok(result) => result,
         Err(error) => {
             return Outcome {
@@ -63,7 +64,12 @@ pub(in crate::host) fn query(
         .spawn()
         .map_err(|_| Unreachable)?;
     let mut bytes = Vec::new();
-    let result = child.stdout.take().ok_or(Unknown)?.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes);
+    let result = child
+        .stdout
+        .take()
+        .ok_or(Unknown)?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes);
     if result.is_err() || bytes.len() > 4 * 1024 * 1024 {
         let _ = child.kill();
         let _ = child.wait();
@@ -104,6 +110,7 @@ fn connection(address: &str, remote: &str, batch: bool) -> Command {
 fn transfer(
     address: &str,
     user: bool,
+    rollback: bool,
     files: &[Vec<u8>],
     foreground: Foreground<'_>,
 ) -> io::Result<(ExitStatus, bool, Vec<u8>)> {
@@ -114,8 +121,13 @@ fn transfer(
     } else {
         "sudo -n safix host receive"
     };
+    let remote = if rollback {
+        format!("{remote} --rollback-on-failure")
+    } else {
+        remote.to_owned()
+    };
     let (mut reader, writer) = io::pipe()?;
-    let mut ssh = connection(address, remote, foreground.is_none());
+    let mut ssh = connection(address, &remote, foreground.is_none());
     let mut child = ssh
         .stdin(Stdio::piped())
         .stdout(writer.try_clone()?)

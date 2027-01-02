@@ -1,6 +1,8 @@
 //! Prepare a complete rollout before opening the first SSH connection.
 
 pub(super) mod ssh;
+mod status;
+pub use status::{Comparison, State};
 
 use super::{Bundle, Result, Workspace, bundle, fail, proof, require, valid_address};
 use crate::{
@@ -71,6 +73,8 @@ struct Transfer {
     report: Machine,
     files: Vec<Vec<u8>>,
     user: bool,
+    rollback: bool,
+    comparison: Option<State>,
 }
 
 /// A fully checked batch, ready to send, or an offline preview with no payloads.
@@ -181,6 +185,33 @@ fn select<'a>(
     Ok(selected)
 }
 
+/// Select a read-only comparison, preview, or transfer policy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Preview locally without SSH.
+    Preview,
+    /// Ask each machine without approving or installing changes.
+    Status,
+    /// Install, optionally skipping current hosts and protecting service health.
+    Install {
+        /// Transfer only to machines not known to be current.
+        changed: bool,
+        /// Restore the previous installation on service failure.
+        rollback: bool,
+    },
+}
+
+fn outputs(bundle: &Bundle) -> Vec<String> {
+    let manifest = &bundle.manifest;
+    manifest
+        .secrets
+        .iter()
+        .map(|entry| &entry.path)
+        .chain(manifest.templates.iter().map(|entry| &entry.path))
+        .cloned()
+        .collect()
+}
+
 /// Resolve and validate all bundles, approving changed plans together unless previewing.
 ///
 /// # Errors
@@ -188,15 +219,16 @@ fn select<'a>(
 pub fn prepare(
     ws: &Workspace,
     targets: Targets<'_>,
-    dry_run: bool,
+    mode: Mode,
     progress: &dyn Progress,
 ) -> Result<Deployment> {
+    let dry_run = matches!(mode, Mode::Status | Mode::Preview);
     if let Some(session) = &ws.signed {
         session.check_deployments(ws)?;
     }
     let mut skipped = Vec::new();
     let selected = select(ws, targets, &mut skipped)?;
-    if !dry_run {
+    if mode != Mode::Preview {
         require("ssh")?;
     }
     let mut bundles = Vec::with_capacity(selected.len());
@@ -238,14 +270,6 @@ pub fn prepare(
                 bundle.attach(proof::prepared(ws, session, &subject, &policy)?)?;
             }
         }
-        let manifest = &bundle.manifest;
-        let outputs = manifest
-            .secrets
-            .iter()
-            .map(|s| &s.path)
-            .chain(manifest.templates.iter().map(|t| &t.path))
-            .cloned()
-            .collect();
         log(
             progress,
             &format!(
@@ -258,7 +282,7 @@ pub fn prepare(
         let report = Machine {
             name: target.name.into(),
             address: Some(target.address),
-            outputs,
+            outputs: outputs(&bundle),
             status: if dry_run {
                 Status::Planned
             } else {
@@ -268,11 +292,30 @@ pub fn prepare(
             needs_approval: review.is_some(),
             changes: review,
         };
-        let files = bundle.transfer()?;
+        let comparison = if matches!(mode, Mode::Status | Mode::Install { changed: true, .. }) {
+            Some(status::compare(&report, &bundle)?)
+        } else {
+            None
+        };
+        if !dry_run && comparison == Some(State::Current) {
+            skipped.push(Machine {
+                status: Status::Skipped,
+                reason: Some("current"),
+                ..report
+            });
+            continue;
+        }
+        let files = if dry_run {
+            Vec::new()
+        } else {
+            bundle.transfer()?
+        };
         ready.push(Transfer {
             report,
+            rollback: matches!(mode, Mode::Install { rollback: true, .. }),
+            comparison,
             user: target.user.is_some(),
-            files: if dry_run { Vec::new() } else { files },
+            files,
         });
     }
     Ok(Deployment { ready, skipped })
@@ -283,6 +326,7 @@ impl Transfer {
         let outcome = ssh::send(
             self.report.address.as_deref().unwrap_or_default(),
             self.user,
+            self.rollback,
             &self.files,
             foreground.map(|progress| (self.report.name.as_str(), progress)),
         );
@@ -310,6 +354,7 @@ pub(super) fn single(bundle: Bundle, address: &str, progress: &dyn Progress) -> 
     let outcome = ssh::send(
         address,
         bundle.manifest.user_mode,
+        false,
         &bundle.transfer()?,
         Some((&name, progress)),
     );
