@@ -6,14 +6,14 @@ reboot_guest() {
     before=$(remote cat /proc/sys/kernel/random/boot_id)
     if [[ $platform == nixos ]]; then
         BOOT_VM=1 PROJECT=$PWD "$nix" build --impure --file "$source_dir/rotation-generation.nix" --out-link "$work/booted"
-        remote systemctl poweroff --no-block
+        remote systemctl poweroff --no-block || [[ $? == 255 ]]
         wait "$vm_pid"
         (cd "$work" && exec booted/bin/run-web-vm >console-after 2>&1) &
         vm_pid=$!
     elif [[ $platform == alpine ]]; then
         remote reboot || [[ $? == 255 ]]
     else
-        remote systemctl reboot --no-block
+        remote systemctl reboot --no-block || [[ $? == 255 ]]
     fi
     for _ in {1..75}; do
         if after=$(remote cat /proc/sys/kernel/random/boot_id 2>/dev/null) && [[ -n $after && $after != "$before" ]]; then
