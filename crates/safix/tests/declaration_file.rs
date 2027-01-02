@@ -66,6 +66,43 @@ fn run(fixture: &Fixture, arguments: &[&str], stdin: Option<&str>) -> Run {
 }
 
 #[test]
+fn automatic_retirement_requires_explicit_consumer_guarantees() {
+    let fixture = Fixture::new();
+    let base =
+        include_str!("../../../modules/flake/checks/declaration-file/fixtures/service/safix.toml");
+    for (declaration, reason) in [
+        (
+            base.replace(", machine_stores_only = true", ""),
+            "machine_stores_only",
+        ),
+        (
+            base.replace("machine_stores_only = true", "machine_stores_only = false"),
+            "--retire",
+        ),
+        (
+            base.replace(", readers_reopen_file = true", ""),
+            "readers_reopen_file",
+        ),
+        (
+            base.replace(
+                "type = \"hex\"",
+                "type = \"hex\"\nrestart_units = [\"app.service\"]",
+            ),
+            "readers_reopen_file",
+        ),
+        (
+            format!("{base}\n[users.alice.per_host.web.force.api_token]\n"),
+            "alice",
+        ),
+    ] {
+        std::fs::write(fixture.repo.join("safix.toml"), declaration).unwrap();
+        run(&fixture, &["list", "alice"], None)
+            .expect_refusal("unsafe consumer assumption")
+            .says(reason);
+    }
+}
+
+#[test]
 fn warnings_do_not_rotate_and_an_expired_value_needs_a_person() {
     let fixture = Fixture::new();
     let declare = |expires: &str| {
@@ -104,9 +141,13 @@ TOKEN = {{ held_by = "alice", rotation = "daily", expires = "{expires}" }}
     assert_eq!(plan["upcoming"][0]["name"], "token");
     assert_eq!(plan["upcoming"][1]["expires"], "9999-12-31");
     declare("2000-02-29");
+    run(&fixture, &["set", "alice", "token"], Some("renewed-canary"))
+        .expect_success("renewal does not edit issuer policy")
+        .says("still expired until you update expires");
     run(&fixture, &["check"], None)
         .expect_refusal("expiry needs a replacement")
-        .says("expired on 2000-02-29 UTC");
+        .says("expired on 2000-02-29 UTC")
+        .says("does not move the expiry date");
     assert_eq!(preview()["typed"][0]["remedy"], "safix set alice token");
     let notice = fixture.repo.join(".git/notice");
     let command = serde_json::json!(["/bin/sh", "-c", "cat > \"$1\"; exit 1", "notify", notice]);

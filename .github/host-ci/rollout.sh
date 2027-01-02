@@ -58,6 +58,8 @@ hooks() {
 cat >>safix.toml <<'EOF'
 [profiles.default.TOKEN.automatic_retirement]
 after = "1h"
+machine_stores_only = true
+readers_reopen_file = true
 [profiles.default.TOKEN.generate]
 bytes = 32
 [profiles.default.TOKEN.generate.service]
@@ -88,7 +90,7 @@ refuse_step pass
 [[ $(git rev-parse '@{u}') == "$initial" ]]
 for name in "${names[@]}"; do safix get --previous alice token | target "$name" cmp -s - "$store/token"; done
 mv "$work/recipient" "$PASSWORD_STORE_DIR/.gpg-id"
-for name in db web worker; do
+for name in db web; do
     { printf 'Host %s\n    Port 1\n' "$name"; cat "$work/base"; } >"$work/config"
     refuse_step "$name"
     safix get --previous alice token | target "$name" cmp -s - "$store/token"
@@ -112,15 +114,19 @@ jq -e '.confirmation.since == null' "$record"
 rotate
 verify
 age_confirmation
+confirmed=$(jq -r .confirmation.since "$record")
 { printf 'Host db\n    Port 1\n'; cat "$work/base"; } >"$work/config"
 refuse_step db
 cp "$work/base" "$work/config"
-rotate
-rotate
-[[ $(cat "$work/events") == change ]]
-age_confirmation
+[[ $(jq -r .confirmation.since "$record") == "$confirmed" ]]
+# Losing the reply to the final push cannot cause a second revocation.
+git remote set-url origin "$work/not-an-upstream"
+if rotate 2>"$work/push-refused"; then exit 1; fi
+grep -F 'Push failed' "$work/push-refused"
+git remote set-url origin "$work/upstream"
 rotate
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
 rotate
 verify
 [[ $(cat "$work/events") == $'change\nretire' ]]
+[[ $(git rev-parse '@{u}') == "$(git rev-parse HEAD)" ]]

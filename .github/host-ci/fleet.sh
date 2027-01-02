@@ -98,6 +98,38 @@ verify() {
 }
 if [[ ${1:-} == rollout ]]; then
     target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh
+    (
+        mkdir "$work/noop"
+        cd "$work/noop"
+        git init -q
+        git config user.name alice
+        git config user.email alice@example.invalid
+        cat >safix.toml <<EOF
+[project]
+name = "noop"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[rotation.daily]
+every = "1d"
+[profiles.default]
+EOF
+        for key in ONE TWO THREE; do
+            printf '%s = { held_by = "alice", shared_with = ["db","web"], type = "hex", generate = true, rotation = "daily" }\n' "$key" >>safix.toml
+        done
+        for name in "${names[@]}"; do
+            printf '[machines.%s]\nrecipient = "%s"\ndeploy_to = "root@%s"\n' "$name" "$(cat "$work/$name.pub")" "$name" >>safix.toml
+        done
+        git add safix.toml
+        git commit -qm declare
+        safix fix --yes
+        git add -A
+        git commit -qm policy --allow-empty
+        safix rotate --due --deploy --yes
+        : >"$work/calls"
+        safix rotate --due --deploy --yes
+        [[ $(wc -l <"$work/calls") == 2 ]]
+    )
     source .github/host-ci/rollout.sh
     exit 0
 fi
