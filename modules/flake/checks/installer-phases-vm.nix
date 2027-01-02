@@ -170,40 +170,51 @@ in
                     } > /run/safix-activation-probe 2>&1 || true
                   '';
 
-              specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
-              specialisation.initrd.configuration = {
-                safix.lib = lib.mkForce (projection (activationToken // diskKey));
-                virtualisation.rootDevice = "/dev/mapper/safixroot";
-                boot.initrd.luks.devices = lib.mkOverride 5 {
-                  safixroot = {
-                    device = "/dev/vdb";
-                    keyFile = "/run/safix-for-initrd/disk-key";
-                  };
-                };
-                safix.initrd =
-                  if sealed then
-                    {
-                      identity.sealedFrom = "/var/lib/safix/early.cred";
-                    }
-                  else
-                    {
-                      identity.keyFile = "/etc/safix/initrd-identity";
-                      identity.embedFrom = "/var/lib/safix/initrd-identity";
-                      acceptUnencryptedIdentity = true;
+              specialisation =
+                let
+                  encrypted = generation: upgraded: {
+                    safix.lib = lib.mkForce (projection (activationToken // diskKey generation));
+                    boot.kernelPackages = lib.mkIf upgraded (lib.mkForce pkgs.linuxPackages_6_12);
+                    virtualisation.rootDevice = "/dev/mapper/safixroot";
+                    boot.initrd.luks.devices = lib.mkOverride 5 {
+                      safixroot = {
+                        device = "/dev/vdb";
+                        keyFile = "/run/safix-for-initrd/disk-key";
+                      };
                     };
-                boot.initrd.systemd.storePaths = [ initrdProbe ];
-                boot.initrd.systemd.services.safix-initrd-probe = {
-                  wantedBy = [ "sysinit.target" ];
-                  after = [ "safix-install-initrd-secrets.service" ];
-                  requires = [ "safix-install-initrd-secrets.service" ];
-                  before = [ "sysinit.target" ];
-                  unitConfig.DefaultDependencies = false;
-                  serviceConfig = {
-                    Type = "oneshot";
-                    ExecStart = "${initrdProbe}";
+                    safix.initrd =
+                      if sealed then
+                        {
+                          identity.sealedFrom = "/var/lib/safix/early.cred";
+                        }
+                      else
+                        {
+                          identity.keyFile = "/etc/safix/initrd-identity";
+                          identity.embedFrom = "/var/lib/safix/initrd-identity";
+                          acceptUnencryptedIdentity = true;
+                        };
+                    boot.initrd.systemd.storePaths = [ initrdProbe ];
+                    boot.initrd.systemd.services.safix-initrd-probe = {
+                      wantedBy = [ "sysinit.target" ];
+                      after = [ "safix-install-initrd-secrets.service" ];
+                      requires = [ "safix-install-initrd-secrets.service" ];
+                      before = [ "sysinit.target" ];
+                      unitConfig.DefaultDependencies = false;
+                      serviceConfig = {
+                        Type = "oneshot";
+                        ExecStart = "${initrdProbe}";
+                      };
+                    };
                   };
+                in
+                {
+                  withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
+                  initrd.configuration = encrypted "initrd" false;
+                }
+                // lib.optionalAttrs sealed {
+                  upgrade.configuration = encrypted "initrd" true;
+                  rotated.configuration = encrypted "rotated" true;
                 };
-              };
             };
 
           testScript =
