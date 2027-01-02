@@ -10,6 +10,8 @@
 mod change;
 #[cfg(test)]
 mod properties;
+mod removal;
+pub(crate) use removal::remove_person;
 mod splice;
 mod target;
 

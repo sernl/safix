@@ -312,7 +312,14 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    execute(workspace, progress, interaction, only, options, collect_due(workspace, only)?)
+    execute(
+        workspace,
+        progress,
+        interaction,
+        only,
+        options,
+        collect_due(workspace, only)?,
+    )
 }
 
 /// Replace exposed entries using the same ordered generator runs as `--due`.
@@ -347,7 +354,9 @@ pub fn exposed(
                 name: name.clone(),
                 policy: "exposure".to_owned(),
                 overdue_seconds: 0,
-                producer: placements.producer_of(owner, name).map(|(id, _)| id.to_owned()),
+                producer: placements
+                    .producer_of(owner, name)
+                    .map(|(id, _)| id.to_owned()),
                 minted_by: None,
             });
         }

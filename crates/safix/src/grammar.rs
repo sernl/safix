@@ -793,6 +793,18 @@ pub(crate) const ADDUSER: Grammar = Grammar {
     forms: &[form(&[HOST, YES], &[Kind::Free, Kind::Free])],
 };
 
+pub(crate) const SUCCESSOR: Flag = Flag::valued("--successor", Kind::User);
+pub(crate) const DISCARD_ENTRIES: Flag = Flag::switch("--discard-entries");
+pub(crate) const REMOVEUSER: Grammar = Grammar {
+    name: "removeuser",
+    form: "removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--yes]",
+    summary: "remove a person and list exposed values",
+    forms: &[
+        form(&[SUCCESSOR, DRY_RUN, YES], &[Kind::User]),
+        form(&[DISCARD_ENTRIES, DRY_RUN, YES], &[Kind::User]),
+    ],
+};
+
 /// `safix enroll`.
 pub(crate) const ENROLL: Grammar = Grammar {
     name: "enroll",
@@ -1064,6 +1076,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &MIGRATE,
     &IDENTITY_VERB,
     &ADDUSER,
+    &REMOVEUSER,
     &ENROLL,
     &GROUP,
     &ROTATE,

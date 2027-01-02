@@ -108,7 +108,10 @@ pub fn run(
     if act == Act::Remove {
         workspace.audiences()?;
         crate::exposure::Record::load(workspace)?;
-        crate::set::refuse_bad_repository_state(workspace, &[(workspace.root(), crate::exposure::PATH)])?;
+        crate::set::refuse_bad_repository_state(
+            workspace,
+            &[(workspace.root(), crate::exposure::PATH)],
+        )?;
     }
     let present = workspace
         .delegation()?

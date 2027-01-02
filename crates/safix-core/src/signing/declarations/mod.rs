@@ -263,6 +263,20 @@ impl Workspace {
 }
 
 impl Session {
+    pub(super) fn review_removal(
+        &self,
+        proposed: &Workspace,
+        roster: &Roster,
+        author: &Author,
+        readers: &str,
+    ) -> Result<()> {
+        let current = self.declarations.lock().map_err(|_| malformed())?;
+        let (parts, diff) = current.compare(proposed, &Selection::prefix(""))?;
+        confirm_changes(&diff, readers)?;
+        let next = Record::seal(parts, roster, author, &[&current])?;
+        next.replace(proposed, Some(&current))
+    }
+
     pub(crate) fn sign_edit(
         &self,
         ws: &Workspace,

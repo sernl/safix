@@ -20,6 +20,7 @@ struct Exposure {
 
 /// Versioned by the variant, so an unfamiliar version is never treated as empty.
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Record {
     version: Version,
     entries: BTreeMap<String, Exposure>,
@@ -56,8 +57,10 @@ impl Record {
         if item.accepted.is_some() {
             return Ok(false);
         }
-        Ok(stamps::read(ws, entry)?.is_none_or(|s| Some(s.updated) <= item.updated)
-            || service_rotation::phase(ws, entry)?.is_some())
+        Ok(
+            stamps::read(ws, entry)?.is_none_or(|s| Some(s.updated) <= item.updated)
+                || service_rotation::phase(ws, entry)?.is_some(),
+        )
     }
 
     pub(crate) fn mark(&mut self, ws: &Workspace, entry: &Placement) -> Result<()> {
@@ -131,7 +134,9 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
         };
         let lost = if let Some(before) = previous {
             fix::file_audience(before.audiences()?, file).is_some_and(|old| {
-                old.recipients.iter().any(|key| !after.recipients.contains(key))
+                old.recipients
+                    .iter()
+                    .any(|key| !after.recipients.contains(key))
             })
         } else if after.format == crate::ciphertext::Format::Age || file.ends_with(".age") {
             let Some(path) = age_audience::record_for(ws.placements()?, file) else {
@@ -142,7 +147,9 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
                 .and_then(age_audience::recorded)
                 .is_some_and(|(old, _)| old != age_audience::audience_digest(&after.recipients))
         } else {
-            fix::recipients(ws, file)?.iter().any(|key| !after.recipients.contains(key))
+            fix::recipients(ws, file)?
+                .iter()
+                .any(|key| !after.recipients.contains(key))
         };
         if lost {
             affected.insert(file);
@@ -172,24 +179,41 @@ pub(crate) fn losses(ws: &Workspace, previous: Option<&Workspace>) -> Result<boo
 ///
 /// # Errors
 /// Refuses an empty reason, a settled entry or a dirty exposure record.
-pub fn accept(ws: &Workspace, progress: &dyn Progress, user: &str, name: &str, reason: &str) -> Result<()> {
+pub fn accept(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    user: &str,
+    name: &str,
+    reason: &str,
+) -> Result<()> {
     if reason.trim().is_empty() || reason.chars().any(char::is_control) {
-        return Err(Error::RemovalRefused { reason: "Give a nonempty, single-line reason.".into() });
+        return Err(Error::RemovalRefused {
+            reason: "Give a nonempty, single-line reason.".into(),
+        });
     }
     let entry = ws.resolve(user, name)?;
     let mut record = Record::load(ws)?;
     if !record.open(ws, entry)? {
-        return Err(Error::RemovalRefused { reason: "This entry has no outstanding exposure.".into() });
+        return Err(Error::RemovalRefused {
+            reason: "This entry has no outstanding exposure.".into(),
+        });
     }
     crate::set::refuse_bad_repository_state(ws, &[(ws.root(), PATH)])?;
     if let Some(session) = &ws.signed {
         session.roster_author(ws)?;
     }
-    record.entries.get_mut(&entry.stamp_record).ok_or_else(unsupported)?.accepted = Some(reason.to_owned());
+    record
+        .entries
+        .get_mut(&entry.stamp_record)
+        .ok_or_else(unsupported)?
+        .accepted = Some(reason.to_owned());
     record.save(ws)?;
     crate::git::commit_written_files(
-        ws.git(), ws.root(), progress,
+        ws.git(),
+        ws.root(),
+        progress,
         &format!("chore(safix): accept exposure of {user} {name}\n\n{reason}"),
-        &[PATH.to_owned()], None,
+        &[PATH.to_owned()],
+        None,
     )
 }

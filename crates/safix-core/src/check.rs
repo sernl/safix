@@ -2381,7 +2381,12 @@ impl Documents {
         self.keys.get(file).ok_or(Error::SopsPipeMissing)
     }
 
-    pub(crate) fn has_value(&mut self, workspace: &Workspace, file: &str, key: &str) -> Result<bool> {
+    pub(crate) fn has_value(
+        &mut self,
+        workspace: &Workspace,
+        file: &str,
+        key: &str,
+    ) -> Result<bool> {
         if key.is_empty() {
             return Ok(crate::public::holds_a_value(
                 &workspace.vault_absolute(file)?,

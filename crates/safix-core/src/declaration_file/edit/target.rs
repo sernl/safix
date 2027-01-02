@@ -68,6 +68,10 @@ fn require_tracked(workspace: &Workspace, path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn declarations(workspace: &Workspace) -> Result<Option<Vec<DeclarationFile>>> {
+    Ok(Project::load(workspace)?.map(|p| p.files))
+}
+
 struct Project {
     root: PathBuf,
     files: Vec<DeclarationFile>,

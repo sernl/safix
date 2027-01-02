@@ -141,6 +141,7 @@ pub mod recipient;
 mod records;
 pub mod recovery;
 mod relocation;
+pub mod removeuser;
 pub mod rotate;
 pub mod sandbox;
 pub mod scratch;

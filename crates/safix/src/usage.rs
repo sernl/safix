@@ -1701,6 +1701,16 @@ and leave no record. Coding-agent detection reads environment variables a caller
 can unset; [reason] require = \"always\" does not depend on it.
 ";
 
+pub const REMOVEUSER: &str = "\
+safix removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--yes]
+
+Remove one person and re-encrypt the affected files. Transfer entries and
+ownership to another reader with --successor. --discard-entries instead
+removes the person's own entries. --dry-run lists changes without writing.
+--yes skips the ordinary confirmation, not a required signing review.
+Replace exposed values afterwards with safix rotate --exposed and the
+commands it lists. A former reader may still have copies.";
+
 /// `safix adduser -h`.
 pub const ADDUSER: &str = "\
 safix adduser <name> <recipient> [--host <hostname>]... [--yes]
@@ -2259,6 +2269,7 @@ Share and recover
   safix keygen       create a protected local identity
   safix identity     verified independent recovery
   safix adduser      declare a person who holds none
+  safix removeuser   remove a person and list exposed values
   safix group        edit a group's membership
   safix enroll       a hardware key, proven
   safix rotate       mint a new value for an aged one
