@@ -28,6 +28,7 @@ Refusals lists the codes particular to the subcommand; the ones [every subcomman
 | Subcommand | What it does | Needs a terminal |
 | --- | --- | --- |
 | [`init`](cli/writing-values.md#init) | Declares a project in `safix.toml` | No; it confirms on standard input unless `--yes` |
+| [`add`](cli/writing-values.md#add) | Declares a secret and stores or generates its first value | Only for guided setup or hidden input |
 | [`set`](cli/writing-values.md#set) | Stores a value you type or pipe in | No; `--missing` does |
 | [`import`](cli/writing-values.md#import) | Brings a dotenv or JSON file's values into custody | Only to confirm deletion, which `--yes` answers; without either the source is kept |
 | [`edit`](cli/writing-values.md#edit) | Opens your editor on a value | Only for the list offered when no name is given; the editor may need one |
@@ -84,7 +85,7 @@ These are read before the subcommand.
 
 An `--entry` ending in `.toml` is a [declaration file](declaration-file.md), resolved by the resolver built into `safix` without nix.
 Without `--entry`, a `safix.toml` at the repository root is one, unless its `[project] resolver` is `"nix"`.
-`adduser`, `enroll`, `group` and `rotation` [choose the declaration to edit](declarations.md#flakesafixdeclarationfile) and commit a TOML edit with its policy; `upload` reads a machine from either form.
+`add`, `adduser`, `enroll`, `group` and `rotation` [choose the declaration to edit](declarations.md#flakesafixdeclarationfile) and commit a TOML edit with its policy; `upload` reads a machine from either form.
 `generate` and `rotate` take tools for [sandboxed fragments](../guides/generators.md#the-sandbox) from `PATH` with the built-in resolver, even on a machine with Nix installed.
 With `--profile`, `list` and `check` report that profile alone.
 

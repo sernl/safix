@@ -5,7 +5,13 @@ Declare who may read each value in `safix.toml` or a Nix flake.
 safix encrypts it with [sops](https://github.com/getsops/sops) or [age](https://age-encryption.org) and gives it to the command, account or service that needs it.
 
 **[Store and share your first secret](docs/tutorials/start.md)** with a colleague, from an empty directory to a committed, encrypted token.
-This is how you give just that token to one program:
+Once both people are declared, add the token and type it twice at the hidden prompts:
+
+```sh title="examples/without-nix/first-steps.sh#store"
+safix add alice API_TOKEN --share-with bob
+```
+
+Give just that token to one program:
 
 ```sh title="examples/without-nix/first-steps.sh#use"
 safix run --only api_token alice -- sh -c 'test -n "$API_TOKEN" && echo ready'

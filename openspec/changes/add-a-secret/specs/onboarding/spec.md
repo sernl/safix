@@ -3,7 +3,7 @@
 ### Requirement: Add one secret without editing declarations by hand
 
 The command `safix add [USER] NAME` SHALL declare one entry in TOML or Nix and store a value as `set` does, generate it for `--type`, or leave it unset for `--no-value`.
-It SHALL accept generator options and a named public output, a description, readers, machines, a rotation policy, an expiry date and a profile where the declaration format supports them.
+It SHALL accept generator options and a named public output, a description, readers, machines, a rotation policy and a profile where the declaration format supports them.
 It SHALL refuse a value on the command line, an existing name or an ambiguous edit.
 It SHALL resolve the new declaration before asking for the value, preserve unrelated bytes and publish the declaration, policy and outputs together.
 

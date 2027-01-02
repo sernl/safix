@@ -72,12 +72,11 @@ unset set
 
 ## Add a value that was never in a file
 
-Declare a new entry by adding a line to `safix.toml` and committing it:
+Use `safix add SESSION_SECRET` to declare and store a value in one step.
+Here we use `--no-value` to see what happens when a required value is missing:
 
 ```console title="examples/without-nix/walk.sh#declare"
-$ tail -1 safix.toml
-SESSION_SECRET = { description = "signs session cookies" }
-$ git commit -qam 'declare SESSION_SECRET'
+$ safix add SESSION_SECRET --description 'signs session cookies' --no-value
 ```
 
 `safix check` now reports the entry as declared and empty, prints the command that fills it, and exits non-zero:

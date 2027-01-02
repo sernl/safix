@@ -11,6 +11,9 @@ It does not cover the Rust API.
 
 ## [Unreleased]
 
+Use `safix add` to declare a secret and store or generate its first value in one command, in TOML or Nix.
+Run it without a name on a terminal for guided setup.
+
 ## [0.10.1] — 2027-01-02
 
 The command behaves as in 0.10.0.

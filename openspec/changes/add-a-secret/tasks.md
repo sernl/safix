@@ -8,6 +8,7 @@
 
 ## 2. Exercise the command
 
-- [ ] 2.1 Exercise stored and generated entries, readers, rotation, expiry and profiles.
+- [ ] 2.1 Exercise stored and generated entries, readers, rotation and profiles.
 - [ ] 2.2 Exercise cancellation, invalid input and refused commits.
 - [ ] 2.3 Update the tutorials, checked examples, help, reference and changelog.
+- [ ] 2.4 Add `--expires` and cover future, past, invalid and malformed dates in both formats once the resolvers support expiry.

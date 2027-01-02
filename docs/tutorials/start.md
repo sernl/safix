@@ -29,29 +29,22 @@ safix keygen --kind age
 
 Ask for the **public recipient** only, one long line starting with `age1`.
 Verify the whole line with Bob over a second channel before granting access.
-Append this to `safix.toml`, immediately below the existing `[profiles.default]` heading, replacing `$recipient` with that line inside the quotes:
+Set `recipient` to that public line in your shell and register Bob:
 
-```toml title="examples/without-nix/first-steps.sh#grant"
-API_TOKEN = { carried_by = ["alice", "bob"], shared = true }
-
-[users.bob]
-recipient = "$recipient"
+```sh title="examples/without-nix/first-steps.sh#grant"
+safix adduser bob "$recipient" --yes
 ```
 
-Update the encryption rules and commit them together with the declaration:
-
-```sh title="examples/without-nix/first-steps.sh#policy"
-safix fix
-git commit -m 'Share API_TOKEN with Bob' -- safix.toml .sops.yaml
-```
+This commits Bob's public recipient but grants him no secrets.
 
 ## Store and use the token
 
 ```sh title="examples/without-nix/first-steps.sh#store"
-safix set alice api_token
+safix add alice API_TOKEN --share-with bob
 ```
 
 Type the token twice at the hidden prompts.
+The command commits the declaration, policy, encrypted value and timestamp together.
 The lower-case name selects the entry; the program receives it as `API_TOKEN`.
 
 ```sh title="examples/without-nix/first-steps.sh#use"

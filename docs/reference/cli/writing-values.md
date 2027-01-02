@@ -2,7 +2,7 @@
 title: "Commands: writing values"
 ---
 
-This page describes `init`, `set`, `import` and `edit`, the subcommands that put values into custody.
+This page describes `init`, `add`, `set`, `import` and `edit`, the subcommands that put values into custody.
 What every subcommand shares, including the global options and the common refusals, is in [Command reference](../cli.md).
 
 ## init
@@ -58,6 +58,37 @@ Where an identity is minted, it is appended to `SAFIX_AGE_KEY_FILE`, or to `$XDG
 | `safix::scaffold_declined` | The confirmation was declined |
 | `safix::key_management`, `safix::keygen_failed` | Minting the identity failed; nothing was appended |
 | `safix::keygen_kind_mismatch` | `age-keygen` minted the other kind of identity than the one asked for; nothing was appended |
+
+## add
+
+```text
+safix add [<user>] <name> [--description <text>] [--share-with <reader>]...
+          [--machine <name>]... [--rotation <policy>] [--profile <name>]
+          [--type <type> [--option <key>=<setting>]... [--public <name>]] [--no-value]
+```
+
+Run `safix add` on a terminal to answer questions and review the declaration before confirming.
+With a name, type the value twice without echo or pipe it in as for [`set`](#set).
+Never pass the value in an argument: other processes and shell history can see it.
+The description and generator settings are public, not places for secrets.
+
+```sh
+safix add alice API_TOKEN --share-with bob
+safix add alice session_key --type hex --option bytes=32 --rotation quarterly
+safix add alice deploy --type ssh_private_key --public deploy_pub
+```
+
+The holder, any other readers or machines, and the rotation policy must already be declared.
+`--profile` selects a declaration file profile.
+For a [typed generator](../declarations.md#options-defaults-and-bounds), repeat `--option` for each setting and separate list items with commas.
+`--public` names the unencrypted companion, such as the recipient of an age identity or the certificate of an X.509 identity.
+`--no-value` commits only the declaration and policy; use `set` or `generate` later.
+
+The command checks the declaration before asking for a value.
+It commits the declaration, policy, encrypted file and associated records together and prints the next command.
+A separate vault has its own commit.
+Use `set` or `rotate` instead for an existing name.
+If the Nix module cannot be edited safely, add the lines the diagnostic gives you by hand.
 
 ## set
 

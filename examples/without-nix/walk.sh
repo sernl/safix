@@ -48,11 +48,8 @@ safix list
 safix run --only api_token -- sh -c 'echo "${DATABASE_URL:-unset} ${API_TOKEN:+set}"'
 # --8<-- [end:only]
 
-printf 'SESSION_SECRET = { description = "signs session cookies" }\n' >>safix.toml
-
 # --8<-- [start:declare]
-tail -1 safix.toml
-git commit -qam 'declare SESSION_SECRET'
+safix add SESSION_SECRET --description 'signs session cookies' --no-value
 # --8<-- [end:declare]
 
 # `check` exits non-zero while a required entry holds no value.

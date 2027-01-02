@@ -44,7 +44,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::declaration_file_unparsable` | The declaration file is not a TOML document | It names the line and column the parser stopped at and what it objected to, never the text of the line |
 | `safix::declaration_field_refused` | A field safix does not honour in a declaration file, such as a provider | It names the table, the field and why safix declines it |
-| `safix::declaration_invalid` | A key or value breaks a rule of the declarations, from an unknown field to a holder with no recipient | It names the table and the rule |
+| `safix::declaration_invalid` | A declaration breaks a rule or `add` cannot safely insert an entry | Follow the diagnostic; use `set` or `rotate` for an existing name and never pass a secret in an argument |
 | `safix::declaration_name_collision` | Two keys reach one entry name or one variable | It names both keys; rename one |
 | `safix::declaration_not_at_root` | A `safix.toml` was found below the repository root | Move it to the root, or name it with `--entry` |
 | `safix::declaration_extends_unresolvable` | A declaration path passes through a symbolic link below the repository root, or an `extends` target is missing, unreadable, outside the repository or part of a cycle | Use a regular declaration file and write its real path in `extends`; remove any cycle |

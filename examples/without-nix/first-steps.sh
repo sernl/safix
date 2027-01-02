@@ -30,20 +30,11 @@ cd "$work/project"
 recipient=$(cat "$work/recipient")
 [[ $recipient == age1* ]]
 
-cat >>safix.toml <<EOF
 # --8<-- [start:grant]
-API_TOKEN = { carried_by = ["alice", "bob"], shared = true }
-
-[users.bob]
-recipient = "$recipient"
+safix adduser bob "$recipient" --yes
 # --8<-- [end:grant]
-EOF
-# --8<-- [start:policy]
-safix fix
-git commit -m 'Share API_TOKEN with Bob' -- safix.toml .sops.yaml
-# --8<-- [end:policy]
 # --8<-- [start:store]
-safix set alice api_token
+safix add alice API_TOKEN --share-with bob
 # --8<-- [end:store]
 # --8<-- [start:use]
 safix run --only api_token alice -- sh -c 'test -n "$API_TOKEN" && echo ready'

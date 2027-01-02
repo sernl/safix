@@ -71,7 +71,7 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 safix() {
   case "$1" in
     init | import) on_prompts '[y/N] ' y -- "$safix_bin" "$@" ;;
-    set) on_prompts 'value: ' "$walk_value" 'again: ' "$walk_value" -- "$safix_bin" "$@" ;;
+    set | add) on_prompts 'value: ' "$walk_value" 'again: ' "$walk_value" -- "$safix_bin" "$@" ;;
     *) "$safix_bin" "$@" ;;
   esac
 }

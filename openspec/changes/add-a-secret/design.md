@@ -11,7 +11,8 @@ A single secret, a generated one, or any secret in a Nix project starts with edi
 
 - With `--type TYPE` and `--option KEY=VALUE`, safix generates the value; a key type also declares its public half with `--public NAME`.
 - Otherwise it asks for the value as `set` does, or reads standard input.
-- `--description`, `--rotation POLICY`, `--expires DATE`, `--share-with NAME`, `--machine NAME` and `--profile NAME` fill in the declaration.
+- `--description`, `--rotation POLICY`, `--share-with NAME`, `--machine NAME` and `--profile NAME` fill in the declaration.
+- Open: add `--expires DATE` after both resolvers support the entry field and validate dates.
 - `--no-value` declares the entry only.
 - On a terminal, `safix add` without a name asks for these in plain words, shows the result and confirms.
 

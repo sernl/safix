@@ -153,7 +153,7 @@ A recipient that needs a physical touch is refused for this field, because activ
 
 `adduser` mints nothing: key creation is `keygen`, run by the person on their own machine.
 It gives the person nothing to hold either.
-Their first secret is a name with `held_by` or `carried_by` in TOML or under `private` or `carries` in nix, then `safix fix` to write the creation rule, then `safix set`.
+Use [`safix add`](writing-values.md#add) to declare and store their first secret.
 
 ### Options
 

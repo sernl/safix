@@ -71,7 +71,7 @@ $ nix flake lock
 
 The lock file gains entries for safix and home-manager.
 
-## Step 2: declare the entry
+## Step 2: declare the holder and machine
 
 Declarations live in a module of their own, `secrets.nix` beside `flake.nix`.
 This file is everything safix knows about your fleet.
@@ -80,9 +80,6 @@ This file is everything safix knows about your fleet.
   flake.safix.users.alice = {
     recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
     recipientNote = "alice — her workstation's software identity";
-
-    private."grafana-admin-password" = { };
-    sharedWith.web."grafana-admin-password" = { };
   };
 
   flake.safix.machines.web = {
@@ -92,8 +89,8 @@ This file is everything safix knows about your fleet.
   };
 ```
 
-`private."grafana-admin-password"` says the entry exists and that alice holds it.
-`sharedWith.web` hands that one name to the machine, so the file is encrypted to alice and to `web` and to nobody else.
+The module declares alice and the machine `web`.
+We will grant the machine access to individual entries when we add them.
 
 Both `recipient` values are placeholders for now.
 The next step prints the first, and the second is the age form of the host's own SSH key.
@@ -154,25 +151,29 @@ It derives the identity from the ed25519 entries of `services.openssh.hostKeys` 
 
 Nothing outside the `safix.*` namespace is set for safix's benefit here; see the namespace rule in [The model](../concepts/model.md).
 
-## Step 5: write the recipient policy
+## Step 5: choose a rotation policy
 
-```console
-$ safix fix
+Add this policy to `secrets.nix` so you can refer to it by name when adding the password:
+
+```nix title="examples/tutorial/secrets.nix#rotation"
+  flake.safix.rotation.quarterly.every = "90d";
 ```
 
-It writes `.sops.yaml` from the declarations and re-wraps each existing file to the audience that policy declares, printing what it touched and committing nothing.
-On a fresh tree no encrypted file exists yet, so it writes the policy and names the file still to be created; the next step creates it.
+Commit the declarations with the public recipients before you add any secrets.
 
-Read the diff, then commit it.
-sops reads `.sops.yaml` off disk, and that file decides whom a new file is encrypted to.
+```console
+$ git add flake.nix flake.lock secrets.nix hosts/web.nix
+$ git commit -m 'Declare alice, web and the quarterly rotation policy'
+```
 
 ## Step 6: write the value
 
 ```console
-$ safix set alice grafana-admin-password
+$ safix add alice grafana-admin-password --machine web --rotation quarterly
 ```
 
-It prompts twice without echoing, writes the value into the file the declarations place that name in, then commits that file and a timestamp record of the write, `state/safix/definitions/alice/grafana-admin-password.stamps`, and nothing else.
+Type the password twice without echo.
+safix commits the declaration, the recipient policy, the encrypted value and the timestamp together.
 
 The file it wrote is `secrets/safix/shared/alice,web/secrets.yaml`, under the key `grafana-admin-password`.
 You chose neither: the audience picked the directory and the name picked the key; see [Storage layout](../concepts/storage-layout.md).
@@ -183,18 +184,6 @@ $ safix list alice
 
 One row per name alice holds: where it came from, whether one value serves every carrier, whether it has a generator, and the key it is read under.
 Three more columns follow: when the value was created and last updated, the file serving it, and how long it has before its rotation deadline.
-The last of those reads `-`, because nothing yet says this value expires.
-
-Say how long it may live.
-A policy is an interval named once, and an entry opts in by naming it.
-Add this to `secrets.nix`:
-
-```nix title="examples/tutorial/secrets.nix#rotation"
-  flake.safix.rotation.quarterly.every = "90d";
-
-  flake.safix.users.alice.private."grafana-admin-password".rotation = "quarterly";
-```
-
 `safix list alice` now counts the value down from ninety days.
 Once that passes, `safix check` reports it and names `safix set` as the remedy, because no generator can mint a password a person chose.
 [Rotating secrets](../guides/rotating-secrets.md) covers generated values, the `rotate` verb and the timer that runs it.
@@ -210,22 +199,15 @@ Anything else is drift, and each finding prints the command that resolves it.
 
 grafana encrypts data in its database with a secret key, and NixOS refuses to build a host that enables grafana without one.
 Nobody needs to know that key, so safix mints it.
-Add this to `secrets.nix`:
 
-```nix title="examples/tutorial/secrets.nix#generator"
-  flake.safix.users.alice.private."grafana-secret-key".generator.type = "hex";
-  flake.safix.users.alice.sharedWith.web."grafana-secret-key" = { };
+```console
+$ safix add alice grafana-secret-key --machine web --type hex
 ```
 
 `type = "hex"` mints 32 random bytes from the operating system and stores them as 64 hexadecimal characters; no script runs.
 The entry has the same audience as the password, so it lands in the same file and `.sops.yaml` does not change.
 It names no rotation policy, because grafana cannot re-encrypt its data under a new key.
 
-```console
-$ safix generate alice
-```
-
-It mints every value alice holds that has a generator and no value yet, and commits the file, the timestamp record and a record of the generator's definition.
 The other types, from passwords to SSH keys, are listed in [Generators](../guides/generators.md#typed-generators).
 
 ## Step 8: rebuild, and read the values in a service
