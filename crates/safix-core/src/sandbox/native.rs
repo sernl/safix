@@ -98,47 +98,80 @@ fn resolve(generator: &str, name: &str) -> Result<PathBuf> {
     Ok(real)
 }
 
-// Debian's pg_wrapper chooses a cluster using configuration outside the
-// sandbox. Select the distribution client directly from the mounted libraries.
-fn postgresql_bin(generator: &str) -> Result<PathBuf> {
+// Do not run Debian's cluster selector or mount Alpine's libexec tree.
+const CLIENT_BIN: &str = "/run/safix-client";
+
+fn trusted_client(client: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let missing = || {
+    client.ancestors().all(|path| {
+        path.symlink_metadata().is_ok_and(|m| {
+            m.uid() == 0
+                && m.mode() & 0o022 == 0
+                && if path == client {
+                    m.is_file() && m.mode() & 1 != 0
+                } else {
+                    m.is_dir()
+                }
+        })
+    })
+}
+
+fn postgresql_client(generator: &str) -> Result<Option<PathBuf>> {
+    let Some(path) = locate(Path::new("psql")) else {
+        return Ok(None);
+    };
+    if path.parent().and_then(|p| p.canonicalize().ok()).as_deref() != Some(Path::new("/usr/bin")) {
+        return Ok(None);
+    }
+    let Ok(real) = path.canonicalize() else {
+        return Ok(None);
+    };
+    if real == Path::new("/usr/bin/psql") {
+        return Ok(None);
+    }
+    let layouts = [
+        ("/usr/lib/postgresql", "", "bin/psql"),
+        ("/usr/libexec", "postgresql", "psql"),
+    ];
+    let mut known = real == Path::new("/usr/share/postgresql-common/pg_wrapper");
+    let mut best = None;
+    for (root, prefix, program) in layouts {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(number) = name.to_str().and_then(|s| s.strip_prefix(prefix)) else {
+                continue;
+            };
+            let Ok(version) = number.parse::<u32>() else {
+                continue;
+            };
+            if number != version.to_string() {
+                continue;
+            }
+            let client = entry.path().join(program);
+            known |= real == client;
+            if trusted_client(&client) && best.as_ref().is_none_or(|(v, _)| version > *v) {
+                best = Some((version, client));
+            }
+        }
+    }
+    if !known {
+        return Err(unavailable(
+            generator,
+            &real.to_string_lossy(),
+            "unknown psql layout; report the distribution and this path",
+        ));
+    }
+    let (_, client) = best.ok_or_else(|| {
         unavailable(
             generator,
             "psql",
             "install postgresql-client with a root-owned versioned psql executable",
         )
-    };
-    let root = Path::new("/usr/lib/postgresql");
-    std::fs::read_dir(root)
-        .map_err(|_| missing())?
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let name = entry.file_name();
-            let version = name.to_str()?.parse::<u32>().ok()?;
-            if name.to_str()? != version.to_string() {
-                return None;
-            }
-            let bin = entry.path().join("bin");
-            let client = bin.join("psql");
-            for path in client.ancestors().take(4) {
-                let meta = path.symlink_metadata().ok()?;
-                if meta.uid() != 0
-                    || meta.mode() & 0o022 != 0
-                    || if path == client {
-                        !meta.is_file() || meta.mode() & 1 == 0
-                    } else {
-                        !meta.is_dir()
-                    }
-                {
-                    return None;
-                }
-            }
-            Some((version, bin))
-        })
-        .max_by_key(|(version, _)| *version)
-        .map(|(_, bin)| bin)
-        .ok_or_else(missing)
+    })?;
+    Ok(Some(client))
 }
 
 fn commands(record: &Generator) -> impl Iterator<Item = &str> {
@@ -164,6 +197,7 @@ pub(crate) struct NativeShell {
     network: bool,
     private_proc: bool,
     store: bool,
+    database_client: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     client_metadata: String,
 }
@@ -190,7 +224,7 @@ impl NativeShell {
     ) -> Result<Self> {
         let shell = resolve(generator, SHELL)?;
         let mut store = shell.starts_with(STORE);
-        let mut database_bin = None;
+        let mut database_client = None;
         #[cfg(target_os = "macos")]
         let mut client_metadata = String::new();
         for name in commands(record) {
@@ -198,12 +232,9 @@ impl NativeShell {
                 && name == "psql"
                 && record.service.as_ref().and_then(|s| s.client)
                     == Some(crate::model::Client::Postgresql)
-                && locate(Path::new(name))
-                    .and_then(|p| p.canonicalize().ok())
-                    .as_deref()
-                    == Some(Path::new("/usr/share/postgresql-common/pg_wrapper"))
+                && let Some(client) = postgresql_client(generator)?
             {
-                database_bin = Some(postgresql_bin(generator)?);
+                database_client = Some(client);
                 continue;
             }
             let executable = resolve(generator, name)?;
@@ -224,14 +255,20 @@ impl NativeShell {
             .filter(|dir| dir.is_absolute())
             .filter_map(|dir| dir.canonicalize().ok())
             .filter(|dir| system_program(dir));
-        let path =
-            std::env::join_paths(database_bin.into_iter().chain(directories)).map_err(|_| {
-                unavailable(
-                    generator,
-                    SHELL,
-                    "a resolved PATH directory contains a colon",
-                )
-            })?;
+        let path = std::env::join_paths(
+            database_client
+                .as_ref()
+                .map(|_| PathBuf::from(CLIENT_BIN))
+                .into_iter()
+                .chain(directories),
+        )
+        .map_err(|_| {
+            unavailable(
+                generator,
+                SHELL,
+                "a resolved PATH directory contains a colon",
+            )
+        })?;
         let backend = backend_of(std::env::consts::OS, true)?;
         let program = match backend {
             Backend::Bubblewrap => std::env::var_os(BWRAP_VARIABLE).filter(|s| !s.is_empty()),
@@ -252,6 +289,7 @@ impl NativeShell {
             network: record.network,
             private_proc: record.service.is_some(),
             store,
+            database_client,
             #[cfg(target_os = "macos")]
             client_metadata,
         };
@@ -348,6 +386,12 @@ impl NativeShell {
         // symlinks into /usr. Never bind /usr itself or the parent's procfs.
         for dir in PROGRAMS.iter().chain(LIBRARIES).chain(SUPPORT) {
             command.args(["--ro-bind-try", dir, dir]);
+        }
+        if let Some(client) = &self.database_client {
+            command
+                .arg("--ro-bind")
+                .arg(client)
+                .arg(Path::new(CLIENT_BIN).join("psql"));
         }
         if self.store {
             command.args(["--ro-bind", STORE, STORE]);

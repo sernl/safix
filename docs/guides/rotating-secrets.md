@@ -229,7 +229,9 @@ On macOS install the Command Line Tools for Xcode (`xcode-select --install`) for
 For the keg-only formulae put `$(brew --prefix libpq)/bin` and `$(brew --prefix openssl@3)/bin` before the system directories on `PATH`.
 
 When Debian or Ubuntu points `psql` at `pg_wrapper`, the built-in client bypasses the wrapper and its cluster configuration.
-It runs the highest numbered system client under `/usr/lib/postgresql` whose executable and directories belong to root and are not writable by group or others.
+On these systems and Alpine, safix selects the highest numbered client at `/usr/lib/postgresql/<n>/bin/psql` or `/usr/libexec/postgresql<n>/psql`.
+The executable and every parent directory must belong to root and not be writable by group or others.
+Only that file is mounted from Alpine's `libexec` tree.
 
 For a single PostgreSQL login, create a role named `blue` with permission to connect to `postgres` and change its own password.
 Set its initial password interactively with `\password blue` in `psql`.
