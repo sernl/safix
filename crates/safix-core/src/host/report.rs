@@ -123,6 +123,14 @@ impl Attempt {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BootAttempt {
+    version: u32,
+    boot: String,
+    attempt: Attempt,
+}
+
 // Replacing the index invalidates this receipt even if an older release
 // later restores exactly the same bytes and ciphertext slots.
 #[derive(Serialize, Deserialize)]
@@ -132,6 +140,8 @@ struct Receipt<T> {
     boot: String,
     stamp: crate::install::Stamp,
     index: String,
+    #[serde(default)]
+    openrc: BTreeMap<String, Option<crate::install::Stamp>>,
     installation: T,
 }
 
@@ -166,13 +176,20 @@ fn boot_session() -> Result<String> {
 impl Host<'_> {
     pub(super) fn receipt(&self, index: &[u8], booting: bool) -> Option<Installation> {
         let bytes = super::bundle::read_file(&self.root.join("installation.json")).ok()?;
-        let receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
-        (receipt.version == 2
-            && (booting || receipt.boot == boot_session().ok()?)
-            && receipt.stamp.matches(&self.root.join("index.json"))
-            && receipt.index == crate::digest::sha256_hex(index)
-            && receipt.installation.complete())
-        .then_some(receipt.installation)
+        let mut receipt: Receipt<Installation> = serde_json::from_slice(&bytes).ok()?;
+        let current_boot = receipt.boot == boot_session().ok()?;
+        if receipt.version != 2
+            || !(booting || current_boot)
+            || !receipt.stamp.matches(&self.root.join("index.json"))
+            || receipt.index != crate::digest::sha256_hex(index)
+            || !receipt.installation.complete()
+        {
+            return None;
+        }
+        if current_boot && !receipt.openrc.is_empty() {
+            receipt.installation.confirm_openrc(&receipt.openrc);
+        }
+        Some(receipt.installation)
     }
 
     pub(super) fn save_receipt(&self, installation: &Installation) -> Result<()> {
@@ -184,6 +201,7 @@ impl Host<'_> {
                 boot: boot_session()?,
                 stamp: crate::install::Stamp::of(&path)?,
                 index: crate::digest::sha256_hex(&fs::read(&path).map_err(io(&path))?),
+                openrc: installation.openrc_markers(self.user),
                 installation,
             },
         )
@@ -224,7 +242,14 @@ impl Host<'_> {
     }
 
     pub(super) fn attempt(&self, result: &str) -> Result<()> {
-        self.save_report("attempt.json", &Attempt::new(result)?)
+        self.save_report(
+            "attempt.json",
+            &BootAttempt {
+                version: 2,
+                boot: boot_session()?,
+                attempt: Attempt::new(result)?,
+            },
+        )
     }
 
     fn save_report(&self, name: &str, report: &impl Serialize) -> Result<()> {
@@ -238,7 +263,24 @@ impl Host<'_> {
     pub(super) fn last_attempt(&self) -> Result<Option<Attempt>> {
         let path = self.root.join("attempt.json");
         match fs::read(&path) {
-            Ok(bytes) => Attempt::decode(&bytes).map(Some),
+            Ok(bytes) => {
+                if let Ok(record) = serde_json::from_slice::<BootAttempt>(&bytes) {
+                    if record.version != 2
+                        || record.attempt.version != 1
+                        || !matches!(
+                            record.attempt.result.as_str(),
+                            "pending" | "succeeded" | "failed"
+                        )
+                    {
+                        return Err(fail(
+                            "invalid installation attempt; check the safix version",
+                        ));
+                    }
+                    Ok((record.boot == boot_session()?).then_some(record.attempt))
+                } else {
+                    Attempt::decode(&bytes).map(|_| None)
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io(&path)(error)),
         }
@@ -298,7 +340,7 @@ pub fn status(user: bool) -> Result<HostStatus> {
     super::secure_cli(user, &super::Action::Status)?;
     private(&host.root)?;
     let _lock = host.lock(false, LOCK_PATIENCE)?;
-    let config = host.config()?;
+    let config = host.checked_config(true)?;
     super::units::check(&config.files, false)?;
     if user && config.manager == super::units::Manager::OpenRc {
         super::cron::check()?;
@@ -313,6 +355,25 @@ pub enum ObservationError {
     Unreachable,
     /// The reply cannot establish what this machine installed.
     Unknown,
+    /// No installation receipt exists for this boot.
+    NotInstalled,
+    /// The current boot's installation attempt failed.
+    AttemptFailed,
+    /// The current boot's installation attempt never finished.
+    AttemptInterrupted,
+}
+
+impl ObservationError {
+    /// Public explanation when the receiver has a specific installation result.
+    #[must_use]
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::NotInstalled => Some("not installed since startup"),
+            Self::AttemptFailed => Some("last attempt failed"),
+            Self::AttemptInterrupted => Some("last attempt interrupted"),
+            Self::Unknown | Self::Unreachable => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -322,7 +383,9 @@ struct Reply {
     machine: String,
     user: bool,
     interrupted: bool,
-    installation: Installation,
+    installation: Option<Installation>,
+    #[serde(rename = "lastAttempt")]
+    last_attempt: Option<Attempt>,
     updates: Option<super::managed::Notice>,
 }
 
@@ -333,14 +396,31 @@ pub(super) fn digest(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
-    let reply: Reply = serde_json::from_slice(bytes).ok()?;
-    let installation = reply.installation;
+fn decode(
+    machine: &str,
+    user: bool,
+    bytes: &[u8],
+) -> std::result::Result<Installation, ObservationError> {
+    use ObservationError::{AttemptFailed, AttemptInterrupted, NotInstalled, Unknown};
+    let reply: Reply = serde_json::from_slice(bytes).map_err(|_| Unknown)?;
     if reply.schema != "host-status/1"
         || !reply.ok
         || reply.machine != machine
         || reply.user != user
-        || reply.interrupted
+    {
+        return Err(Unknown);
+    }
+    let Some(installation) = reply.installation else {
+        return Err(
+            match reply.last_attempt.as_ref().map(|a| a.result.as_str()) {
+                Some("failed") => AttemptFailed,
+                Some("pending") => AttemptInterrupted,
+                None => NotInstalled,
+                _ => Unknown,
+            },
+        );
+    };
+    if reply.interrupted
         || installation.channel != reply.updates.is_some()
         || reply.updates.is_some_and(|notice| {
             notice.older_configuration
@@ -357,9 +437,9 @@ fn decode(machine: &str, user: bool, bytes: &[u8]) -> Option<Installation> {
             .any(|(path, hash)| path.is_empty() || !digest(hash))
         || installation.actions.iter().any(|action| !action.valid())
     {
-        return None;
+        return Err(Unknown);
     }
-    Some(installation)
+    Ok(installation)
 }
 
 /// Ask one machine over SSH without interpreting diagnostics as evidence.
@@ -391,5 +471,5 @@ pub(crate) fn observe_until(
         return Err(ObservationError::Unknown);
     }
     let bytes = super::deploy::ssh::query(address, user, deadline)?;
-    decode(machine, user, &bytes).ok_or(ObservationError::Unknown)
+    decode(machine, user, &bytes)
 }

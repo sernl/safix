@@ -510,12 +510,20 @@ impl Host<'_> {
         self.root.join("identity.txt")
     }
     fn config(&self) -> Result<Config> {
+        self.checked_config(false)
+    }
+
+    fn checked_config(&self, status: bool) -> Result<Config> {
         let path = self.root.join("setup.json");
         let bytes = fs::read(&path).map_err(io(&path))?;
         let config: Config = serde_json::from_slice(&bytes).map_err(|_| {
             fail("invalid host setup record; if a newer release wrote it, upgrade safix")
         })?;
-        tools::verify(&config.programs, self.user)?;
+        if status {
+            tools::capture(self.user)?;
+        } else {
+            tools::verify(&config.programs, self.user)?;
+        }
         Ok(config)
     }
 
@@ -881,8 +889,40 @@ pub fn execute(
     if !host.configured()? {
         return Err(unconfigured());
     }
-    let config = host.config()?;
-    if user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
+    if let Action::Fetch { scheduled } = action {
+        let config = host.config()?;
+        units::check(&config.files, false)?;
+        return host.fetch(&config, scheduled, lock);
+    }
+    let tracked = matches!(
+        action,
+        Action::Boot
+            | Action::Update { .. }
+            | Action::Receive
+            | Action::ReceiveProtected
+            | Action::Rollback
+    );
+    if tracked {
+        host.attempt("pending")?;
+    }
+    let result = dispatch(&host, action, confirm);
+    if tracked {
+        host.attempt(if result.is_ok() {
+            "succeeded"
+        } else {
+            "failed"
+        })?;
+    }
+    result
+}
+
+fn dispatch(
+    host: &Host<'_>,
+    action: Action,
+    confirm: impl FnOnce(&str) -> Result<bool>,
+) -> Result<()> {
+    let config = host.checked_config(matches!(action, Action::Status | Action::Boot))?;
+    if host.user && config.manager == units::Manager::OpenRc && matches!(action, Action::Status) {
         cron::check()?;
     }
     if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
@@ -890,7 +930,7 @@ pub fn execute(
             return Err(error);
         }
         log(
-            progress,
+            host.progress,
             &format!("safix: warning: {error}; continuing at boot"),
         );
     }
@@ -907,28 +947,7 @@ pub fn execute(
     if matches!(action, Action::Forget) {
         return host.forget();
     }
-    if let Action::Fetch { scheduled } = action {
-        return host.fetch(&config, scheduled, lock);
-    }
-    if matches!(
-        action,
-        Action::Boot
-            | Action::Update { .. }
-            | Action::Receive
-            | Action::ReceiveProtected
-            | Action::Rollback
-    ) {
-        host.attempt("pending")?;
-        let result = host.apply(&config, action);
-        host.attempt(if result.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        })?;
-        result
-    } else {
-        host.apply(&config, action)
-    }
+    host.apply(&config, action)
 }
 
 #[cfg(test)]

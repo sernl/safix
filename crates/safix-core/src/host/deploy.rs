@@ -74,7 +74,7 @@ struct Transfer {
     files: Vec<Vec<u8>>,
     user: bool,
     rollback: bool,
-    comparison: Option<State>,
+    comparison: Option<status::Outcome>,
 }
 
 /// A fully checked batch, ready to send, or an offline preview with no payloads.
@@ -313,7 +313,7 @@ fn transfers(
     };
     for (report, bundle) in candidates {
         let comparison = comparisons.next();
-        if !dry_run && comparison == Some(State::Current) {
+        if !dry_run && comparison == Some((State::Current, None)) {
             skipped.push(Machine {
                 status: Status::Skipped,
                 reason: Some("current"),
