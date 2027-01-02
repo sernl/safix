@@ -38,6 +38,11 @@ use std::process::Command;
 
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments == ["get"] && let Some(socket) = std::env::var_os("SAFIX_TEST_BAO_SOCKET") {
+        let mut token = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        std::io::copy(&mut token, &mut std::io::stdout()).unwrap();
+        std::process::exit(0);
+    }
     match environment("SAFIX_SHIM_ROLE").as_str() {
         "spy" => spy(&arguments),
         "store" => store(&arguments),

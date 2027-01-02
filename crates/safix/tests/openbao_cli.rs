@@ -433,24 +433,5 @@ fn a_sealed_server_is_refused_naming_the_unseal() {
 #[path = "support/store_cases.rs"]
 mod cases;
 
-#[test]
-fn supported_store_contract() {
-    if !cases::enabled() {
-        return;
-    }
-    use serde_json::json;
-    cases::modes("openbao", |mode| {
-        let server = Server::start("matrix", TOKEN);
-        let mut f = harness::Fixture::new();
-        f.seed_output("token", harness::ALICE_FILE);
-        f.store_settings_are("openbao", json!({"mount":"secret", "address":server.address}));
-        f.seed_store_mapping("openbao", "item", mode, ("alice", "token"), &json!({"name":"apps/db", "key":"password"}), &json!({}));
-        cases::Cases {
-            fixture: &f,
-            target: "openbao",
-            env: &[("HOME".into(), server.home.display().to_string())],
-            feed: "",
-            other: &|text| { server.bao(&["kv", "put", "-mount=secret", "apps/db", "password=-"], Some(text)); },
-        }.mode(mode);
-    });
-}
+#[path = "support/bao_tls.rs"]
+mod tls;

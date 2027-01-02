@@ -100,15 +100,11 @@ impl Cases<'_> {
         self.run("sync", "").expect_success("sync").says(word);
     }
 
+
     fn row(&self, case: &str, result: &str) {
         let provider = self.env.iter().find(|(key, _)| key == "SAFIX_TEST_PROVIDER");
         let prefix = provider.map_or_else(String::new, |(_, name)| format!("{name}/"));
-        println!(
-            "\nSTORE\t{}\t{prefix}{case}\t{}-{}\t{result}",
-            self.target,
-            std::env::consts::ARCH,
-            std::env::consts::OS,
-        );
+        self::result(self.target, &format!("{prefix}{case}"), result);
     }
 
     fn check(&self, case: &str, test: impl FnOnce()) -> bool {
@@ -273,4 +269,8 @@ pub fn modes(target: &str, mut run: impl FnMut(&str)) {
         }
     }
     assert!(passed, "{target} failed");
+}
+
+pub fn result(target: &str, case: &str, result: &str) {
+    println!("\nSTORE\t{target}\t{case}\t{}-{}\t{result}", std::env::consts::ARCH, std::env::consts::OS);
 }
