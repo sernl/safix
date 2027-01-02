@@ -977,6 +977,20 @@ let
       # written yet, so its manifest names them as text and is held to its schema.
       validate = cfg.installer.validate && !pending;
       files = lib.unique (map (e: e.sopsFile) entries);
+      documentRoot =
+        if cfg.lib == null then null else cfg.lib.documentRoot or (cfg.lib.signingRoots.documents or null);
+      bindings = lib.listToAttrs (
+        lib.concatMap (
+          entry:
+          let
+            prefix = builtins.unsafeDiscardStringContext (toString documentRoot) + "/";
+            source = builtins.unsafeDiscardStringContext (toString entry.sopsFile);
+          in
+          lib.optional (documentRoot != null && lib.hasPrefix prefix source) (
+            lib.nameValuePair entry.name (lib.removePrefix prefix source)
+          )
+        ) entries
+      );
       # Interpolating a path to an individual ciphertext copies only that file
       # to the store, losing the repository path covered by the signature.
       reviewedEntry =
@@ -1040,8 +1054,8 @@ let
           // lib.optionalAttrs (phase != "initrd" && phase != "bootloader") {
             report = {
               machine = if cfg.machine != null then cfg.machine else cfg.hostname;
-              root =
-                if cfg.lib == null then null else cfg.lib.documentRoot or (cfg.lib.signingRoots.documents or null);
+              root = documentRoot;
+              inherit bindings;
             }
             // lib.optionalAttrs (phase == "services" && updatesEnabled cfg) {
               root = cfg.lib.signingRoots.documents;
