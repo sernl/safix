@@ -7,8 +7,15 @@ Each result names the tested source commit and GitHub Actions run, not the tempo
 | Interrupt a PostgreSQL change, retry, wait, retire and test both logins | `3694720a` / 53276080137 | `3694720a` / 53276080220 | `b049f93f` / 53270652573 | `3694720a` / 53276079069 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | `3694720a` / 53279194526 |
 | Refuse rollback and failed restart | `3694720a` / 53276080137 | `3694720a` / 53276080220 | `b049f93f` / 53270652573 | `3694720a` / 53276079069 | `6d5126b0` / 53271287344 | `b049f93f` / 53270651388 | `3694720a` / 53279194526 |
 | Run the account schedule with a failing notifier | `3694720a` / 53276080137 | `3694720a` / 53276080220 | `b049f93f` / 53270652573 | `3694720a` / 53276079069 | `6d5126b0` / 53271287344 | `6d5126b0` / 53271288045 | `5bff92f5` / 53265585250 |
-| Reject absent, failed and interrupted startup before contacting the retirement hook | Not shown: managed boot uses a new receipt | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | `b049f93f` / 53270651388 | Simulated boot change and real startup faults, `3694720a` / 53279194526 |
-| Reboot after confirmation and check the waiting period | `3694720a` / 53276080137 | No reboot on hosted Macs | `b049f93f` / 53270652573 | Isolated SSH receivers do not boot | Not exercised in the Fedora guest | Fault injection only, `b049f93f` / 53270651388 | No reboot on hosted Macs |
+| Reject absent, failed and interrupted startup before contacting the retirement hook | All four NixOS runs below | Owner's Mac before 1.0 | `51e3410c` / 53283415720 | `92deb2a8` / 53280971066 | `51e3410c` / 53283416472 | `92deb2a8` / 53280970897 | Simulated boot change and real startup faults, `3694720a` / 53279194526; owner's Mac before 1.0 |
+| Reboot after confirmation and check the waiting period | All four NixOS runs below | Owner's Mac before 1.0 | `51e3410c` / 53283415720 | `92deb2a8` / 53280971066 | `51e3410c` / 53283416472 | `92deb2a8` / 53280970897 | Owner's Mac before 1.0 |
+
+All four NixOS runs used `dbdcf0b0` and tested both startup faults and an ordinary reboot.
+
+| Installer | Without `safix.updates` | With signed `safix.updates` |
+| --- | --- | --- |
+| Systemd unit | 53282523608 | 53283058434 |
+| Activation script | 53282523675 | 53283058358 |
 
 ## What the runs establish
 
@@ -39,6 +46,7 @@ The managed Linux and Mac runs both checked that the working generator committed
 
 At `3694720a`, run 53276078983 passed clippy, treefmt, compatibility, both consumption checks, declaration file agreement, Secret Service CLI and integration tests.
 The Secret Service test blocked publication, then checked that retrying published to a real keyring without rotating again.
+
 ## Before 1.0: reboot a disposable Mac
 
 Run both trials below on standalone macOS and again on nix-darwin, never on a production machine.
