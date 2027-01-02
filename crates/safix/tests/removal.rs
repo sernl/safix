@@ -109,14 +109,30 @@ fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
     let path = ".safix/exposures.json";
     assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
     // Resolve the other paths so a ciphertext conflict cannot mask this one.
-    f.git(&[
-        "checkout",
-        "--no-overlay",
-        "HEAD",
-        "--",
-        ".",
-        ":(exclude).safix/exposures.json",
-    ]);
+    let exclude = ":(exclude).safix/exposures.json";
+    f.git(&["add", "-A", "--", ".", exclude]);
+    for file in f
+        .git(&[
+            "diff",
+            "--cached",
+            "--name-only",
+            "HEAD",
+            "--",
+            ".",
+            exclude,
+        ])
+        .lines()
+    {
+        f.git(&[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            file,
+        ]);
+    }
+    assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
     f.run(&["check"])
         .expect_refusal("unresolved exposures")
         .says("exposure");

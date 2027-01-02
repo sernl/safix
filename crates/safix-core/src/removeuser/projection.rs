@@ -139,7 +139,8 @@ fn subjects(ws: &Workspace, next: &Workspace, request: &Request<'_>) -> Result<(
             Attribute::Delegation | Attribute::Subjects => retarget(&mut expected, request)?,
             Attribute::GovernedFiles => {
                 for field in ["required", "managed"] {
-                    expected[field] = actual[field].clone();
+                    let list = expected.get_mut(field).ok_or_else(|| different(field))?;
+                    list.clone_from(actual.get(field).ok_or_else(|| different(field))?);
                 }
             }
             Attribute::Contract => delivery(&mut expected, next)?,
@@ -154,27 +155,27 @@ fn subjects(ws: &Workspace, next: &Workspace, request: &Request<'_>) -> Result<(
 
 // File names and the records derived from the audience may move. Everything
 // else, including the full generator and delivery settings, must survive.
-fn settings(entry: &Value) -> Result<impl Iterator<Item = (&String, &Value)>> {
+fn settings(entry: &Value, moving: bool) -> Result<impl Iterator<Item = (&String, &Value)>> {
     let fields = entry.as_object().ok_or_else(|| different("placement"))?;
-    Ok(fields.iter().filter(|(field, _)| {
-        !matches!(
-            field.as_str(),
-            "owner"
-                | "origin"
-                | "file"
-                | "key"
-                | "public"
-                | "statement"
-                | "definitionRecord"
-                | "stampRecord"
-                | "audienceRecord"
-                | "logicalFile"
-                | "logicalKey"
-                | "logicalPublic"
-                | "logicalRecord"
-                | "logicalStamp"
-                | "logicalAudience"
-        )
+    Ok(fields.iter().filter(move |(field, _)| {
+        !moving
+            || !matches!(
+                field.as_str(),
+                "owner"
+                    | "origin"
+                    | "file"
+                    | "key"
+                    | "public"
+                    | "statement"
+                    | "definitionRecord"
+                    | "stampRecord"
+                    | "audienceRecord"
+                    | "logicalFile"
+                    | "logicalPublic"
+                    | "logicalRecord"
+                    | "logicalStamp"
+                    | "logicalAudience"
+            )
     }))
 }
 
@@ -182,6 +183,12 @@ fn audience<'a>(ws: &'a Workspace, entry: &Placement) -> Result<BTreeSet<&'a str
     crate::fix::file_audience(ws.audiences()?, &entry.file)
         .map(|a| a.audience.iter().map(String::as_str).collect())
         .ok_or_else(|| different(&entry.file))
+}
+
+fn declaration<'a>(all: &'a Value, person: &str, name: &str) -> Result<&'a Value> {
+    all.get(person)
+        .and_then(|entries| entries.get(name))
+        .ok_or_else(|| different(name))
 }
 
 fn placements(ws: &Workspace, next: &Workspace, request: &Request<'_>) -> Result<()> {
@@ -209,17 +216,20 @@ fn placements(ws: &Workspace, next: &Workspace, request: &Request<'_>) -> Result
             if entry.origin == Origin::Shared && owner == user {
                 continue;
             }
-            if result.owner != owner
-                || result.origin != entry.origin
-                || !settings(&before[person][name])?.eq(settings(&after[user][name])?)
-            {
-                return Err(different(name));
-            }
             let mut readers = audience(ws, entry)?;
-            if readers.remove(request.name) && (transfer || entry.shared) && !request.discard {
+            let moving = readers.remove(request.name);
+            if moving && (transfer || entry.shared) && !request.discard {
                 readers.insert(request.owner()?);
             }
-            if readers != audience(next, result)? {
+            let old = declaration(before, person, name)?;
+            let new = declaration(after, user, name)?;
+            if result.owner != owner
+                || result.origin != entry.origin
+                || entry.logical_key.as_ref().unwrap_or(&entry.key)
+                    != result.logical_key.as_ref().unwrap_or(&result.key)
+                || !settings(old, moving)?.eq(settings(new, moving)?)
+                || readers != audience(next, result)?
+            {
                 return Err(different(name));
             }
         }
