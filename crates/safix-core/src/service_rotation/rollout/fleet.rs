@@ -16,6 +16,11 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn exclude_document(&mut self, inventory: &super::Inventory<'_>, file: &str) {
+        self.excluded
+            .extend(inventory.consumers(file).map(str::to_owned));
+    }
+
     // A bundle contains all the machine's credentials, including any whose
     // copies failed to converge. Another credential must not bypass that stop.
     pub(super) fn exclude(&mut self, machines: &Machines<'_>) {

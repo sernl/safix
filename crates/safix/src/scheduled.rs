@@ -50,14 +50,16 @@ fn run(
             out.push(json!({"user":item.user,"name":item.name,"state":"due"}));
         }
     }
-    let status = rotate::all(&workspace, &Terminal, &mut prompt::Prompted, only, options)?;
-    if status == 0 && deploy {
+    let status = if deploy {
         use safix_core::service_rotation::rollout;
-        rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only)?;
+        rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only, options)?;
         if push {
             rollout::push(&workspace)?;
         }
-    }
+        0
+    } else {
+        rotate::all(&workspace, &Terminal, &mut prompt::Prompted, only, options)?
+    };
     if status == 0
         && let Some(out) = entries
     {

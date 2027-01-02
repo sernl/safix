@@ -338,6 +338,41 @@ fn select_runs(
     Ok(runs)
 }
 
+pub(crate) fn prepared(
+    workspace: &Workspace,
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<Plan> {
+    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
+    if workspace.signed.is_some() {
+        let mut files = Vec::new();
+        for run in &plan.runs {
+            let regenerating = generate::Options {
+                regenerate: true,
+                ..options
+            };
+            files.extend(generate::writes(
+                workspace,
+                &run.user,
+                &run.order,
+                regenerating,
+            )?);
+        }
+        workspace.review_writes(
+            &crate::signing::declarations::Selection::rotation(only, &plan.runs),
+            &files,
+        )?;
+    }
+    Ok(plan)
+}
+
+pub(crate) fn report_manual(progress: &dyn Progress, plan: &Plan) {
+    report_typed(progress, &plan.due);
+    for item in plan.manual() {
+        note(progress, &item.manual_command());
+    }
+}
+
 /// Re-mint everything past its deadline that a generator can mint, and list
 /// what it cannot.
 ///
@@ -360,26 +395,7 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let plan = plan_for(workspace, collect_due(workspace, only)?)?;
-    if workspace.signed.is_some() {
-        let mut files = Vec::new();
-        for run in &plan.runs {
-            let regenerating = generate::Options {
-                regenerate: true,
-                ..options
-            };
-            files.extend(generate::writes(
-                workspace,
-                &run.user,
-                &run.order,
-                regenerating,
-            )?);
-        }
-        workspace.review_writes(
-            &crate::signing::declarations::Selection::rotation(only, &plan.runs),
-            &files,
-        )?;
-    }
+    let plan = prepared(workspace, only, options)?;
     if plan.due.is_empty() {
         note(progress, "Nothing is past its rotation deadline.");
         return Ok(0);
@@ -404,10 +420,7 @@ pub fn all(
         }
     }
 
-    report_typed(progress, &plan.due);
-    for item in plan.manual() {
-        note(progress, &item.manual_command());
-    }
+    report_manual(progress, &plan);
     Ok(status)
 }
 

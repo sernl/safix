@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable && $(uname) == Linux ]]
 source_dir=$PWD/.github/host-ci
-sudo apt-get install -y pass bubblewrap
+umask 077
 export GNUPGHOME=$work/gpg PASSWORD_STORE_DIR=$work/store
 mkdir -m 700 "$GNUPGHOME"
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key alice@example.invalid default default never

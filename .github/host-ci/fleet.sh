@@ -106,6 +106,7 @@ verify() {
     for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
 }
 if [[ ${1:-} == rollout ]]; then
+    sudo apt-get install -y pass bubblewrap
     target worker env SAFIX_HOST_CI=disposable sh -s <.github/host-ci/openrc-rotation.sh
     (
         mkdir "$work/noop"
@@ -134,6 +135,7 @@ EOF
         safix fix --yes
         git add -A
         git commit -qm policy --allow-empty
+        cp safix.toml "$work/working"
         cat >>safix.toml <<'EOF'
 [profiles.default.BROKEN]
 held_by = "alice"
@@ -144,7 +146,6 @@ EOF
         if safix rotate --due --deploy --yes 2>"$work/fault"; then exit 1; fi
         grep -F broken "$work/fault"
         safix get alice three | target db cmp -s - "$store/three"
-        git show HEAD:'safix.toml' | head -n -4 >"$work/working"
         mv "$work/working" safix.toml
         git commit -qam 'Remove the failure'
         safix rotate --due --deploy --yes

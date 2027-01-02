@@ -10,6 +10,7 @@ use crate::{Progress, Result, Workspace, definition, generate, rotate, stamps, s
 use fleet::Snapshot;
 use machines::{Inventory, Machines, Receipt};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -287,6 +288,74 @@ pub fn named(
     Ok(report)
 }
 
+#[derive(Default)]
+struct Batch {
+    failures: Vec<String>,
+    blocked: BTreeSet<String>,
+}
+
+fn mint_due(
+    ws: &Workspace,
+    progress: &dyn Progress,
+    interaction: &mut dyn generate::Interaction,
+    only: Option<&str>,
+    options: generate::Options,
+) -> Result<Batch> {
+    let plan = rotate::prepared(ws, only, options)?;
+    let mut batch = Batch::default();
+    for run in &plan.runs {
+        let user = &run.user;
+        let graph = ws.generator_plan()?.for_user(user).ok_or_else(invalid)?;
+        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
+        let mut skip = BTreeSet::new();
+        for name in &run.order {
+            if skip.contains(name) {
+                continue;
+            }
+            let result = generate::run_order(
+                ws,
+                progress,
+                interaction,
+                user,
+                std::slice::from_ref(name),
+                generate::Options {
+                    regenerate: true,
+                    ..options
+                },
+            );
+            if crate::scratch::interrupted().is_some() {
+                return Err(fail("Rotation interrupted before deployment."));
+            }
+            let reason = match result {
+                Ok(0) => continue,
+                Ok(status) => format!("generator exited {status}"),
+                Err(
+                    error @ (crate::Error::GeneratorFailed { .. }
+                    | crate::Error::GeneratorProducedNothing { .. }
+                    | crate::Error::ValidationRejected { .. }
+                    | crate::Error::ServiceRotation { .. }),
+                ) => {
+                    ws.rotation_guard
+                        .as_ref()
+                        .ok_or_else(invalid)?
+                        .require_published()?;
+                    error.to_string()
+                }
+                Err(error) => return Err(error),
+            };
+            batch.failures.push(format!("{user}/{name}: {reason}"));
+            for producer in graph.cascade(name) {
+                for output in graph.outputs.get(&producer).into_iter().flatten() {
+                    batch.blocked.insert(format!("{user}/{output}"));
+                }
+                skip.insert(producer);
+            }
+        }
+    }
+    rotate::report_manual(progress, &plan);
+    Ok(batch)
+}
+
 /// Deliver every governed generator, even after promotion reset its stamp.
 ///
 /// # Errors
@@ -294,10 +363,15 @@ pub fn named(
 pub fn due(
     ws: &Workspace,
     progress: &dyn Progress,
-    password: &mut dyn DatabasePassword,
+    password: &mut (impl generate::Interaction + DatabasePassword),
     only: Option<&str>,
+    options: generate::Options,
 ) -> Result<()> {
     review(ws)?;
+    let Batch {
+        mut failures,
+        blocked,
+    } = mint_due(ws, progress, password, only, options)?;
     let placements = ws.placements()?;
     let mut credentials = Vec::new();
     for user in placements.users().filter(|u| only.is_none_or(|v| v == *u)) {
@@ -320,14 +394,20 @@ pub fn due(
             if !open && ws.stored_at(entry)?.is_none() {
                 continue;
             }
-            credentials.push(Credential::new(ws, progress, user, name)?);
+            let credential = Credential::new(ws, progress, user, name)?;
+            if !credential
+                .entries
+                .iter()
+                .any(|entry| blocked.contains(entry))
+            {
+                credentials.push(credential);
+            }
         }
     }
-    if credentials.is_empty() {
+    if credentials.is_empty() && failures.is_empty() {
         return Ok(());
     }
     let inventory = Inventory::load(ws)?;
-    let mut failures = Vec::new();
     let mut jobs = Vec::new();
     for credential in &credentials {
         match Machines::for_entries(ws, &inventory, &credential.entries) {
@@ -338,6 +418,10 @@ pub fn due(
         }
     }
     let mut snapshot = Snapshot::query(jobs.iter().map(|(_, machines)| machines));
+    for qualified in blocked {
+        let (user, name) = qualified.split_once('/').ok_or_else(invalid)?;
+        snapshot.exclude_document(&inventory, &ws.resolve(user, name)?.file);
+    }
     let mut ready = Vec::new();
     for (credential, machines) in &jobs {
         match credential.stage(password, machines, &snapshot) {

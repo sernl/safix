@@ -37,6 +37,16 @@ pub(super) struct Inventory<'a> {
 }
 
 impl<'a> Inventory<'a> {
+    pub(super) fn consumers<'b>(&'b self, file: &'b str) -> impl Iterator<Item = &'a str> + 'b {
+        self.installs.iter().filter_map(move |(&name, install)| {
+            install
+                .secrets
+                .iter()
+                .any(|entry| entry.sops_file.to_str() == Some(file))
+                .then_some(name)
+        })
+    }
+
     pub(super) fn load(ws: &'a Workspace) -> Result<Self> {
         let installs = ws
             .subjects()?
