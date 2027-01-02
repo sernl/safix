@@ -8,6 +8,8 @@ let
   pkgs = source.inputs.nixpkgs.legacyPackages.${system};
   inherit (pkgs) lib;
   rotated = /. + builtins.getEnv "SAFIX_DELIVERY";
+  later = /. + builtins.getEnv "SAFIX_LATER";
+  meanwhile = /. + builtins.getEnv "SAFIX_MEANWHILE";
 in
 pkgs.testers.runNixOSTest {
   name = "safix-service-updates";
@@ -28,14 +30,20 @@ pkgs.testers.runNixOSTest {
     specialisation.earlier.configuration = {
       safix.lib = lib.mkForce (reviewed "SAFIX_PREVIOUS");
     };
+    specialisation.back.configuration = {
+      safix.lib = lib.mkForce (reviewed "SAFIX_BACK");
+    };
   };
   testScript = ''
     import os
 
+    def verify(name, bundle):
+        machine.succeed(f"set -o pipefail; path=$(jq -er '.secrets[] | select(.name == \"{name}\").sopsFile' {bundle}/manifest.json); age -d -i /etc/safix-ci.key {bundle}/$path | cmp -s - /run/safix/{name}", timeout=20)
+
     def installed():
         machine.succeed("safix host status --json | jq -e '.updates.staleConfiguration and (.updates.refusedEntries == [])'", timeout=20)
         for name in ("token", "other"):
-            machine.succeed(f"set -o pipefail; path=$(jq -er '.secrets[] | select(.name == \"{name}\").sopsFile' ${rotated}/manifest.json); age -d -i /etc/safix-ci.key ${rotated}/$path | cmp -s - /run/safix/{name}", timeout=20)
+            verify(name, "${rotated}")
         machine.succeed("test -s /run/safix/env", timeout=10)
 
     machine.start()
@@ -52,6 +60,15 @@ pkgs.testers.runNixOSTest {
     machine.start()
     machine.wait_for_unit("safix-install-secrets.service", timeout=120)
     installed()
+    machine.succeed("safix host update --from ${later}", timeout=45)
+    verify("later", "${later}")
+    machine.succeed("/run/booted-system/specialisation/back/bin/switch-to-configuration test >&2", timeout=90)
+    machine.fail("test -e /run/safix/later", timeout=10)
+    verify("token", "${meanwhile}")
+    machine.succeed("/run/booted-system/bin/switch-to-configuration test >&2", timeout=90)
+    verify("token", "${meanwhile}")
+    verify("later", "${later}")
+    verify("other", "${rotated}")
     machine.fail("unshare --mount sh -ec 'mount -t tmpfs tmpfs /var/lib/safix; /etc/safix-test-install' 2>/run/refusal", timeout=45)
     machine.succeed("grep -F 'volatile state loses replay protection' /run/refusal", timeout=10)
     machine.succeed("printf x >> /var/lib/safix/managed.json", timeout=10)

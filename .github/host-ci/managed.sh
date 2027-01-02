@@ -61,10 +61,21 @@ if [[ ${SAFIX_VM:-} == yes ]]; then
     export SAFIX_CI_KEY=$work/web.txt SAFIX_DELIVERY=$work/rotated
     cp -R . ../rotation
     (cd ../rotation && mint token && safix bundle web --output "$SAFIX_DELIVERY")
+    printf '\n[profiles.default.LATER]\nheld_by = "alice"\nshared_with = ["web"]\nformat = "age"\n' >>safix.toml
+    git commit -qam 'add a document for the newer system'
+    safix fix --yes
+    mint later
     printf '\n[machines.web.templates.env]\ncontent = "TOKEN=<safix:token>"\n' >>safix.toml
     git commit -qam 'change the approved plan independently of the rotation'
     approve sign --machine web
     snapshot
+    export SAFIX_LATER=$work/later SAFIX_BACK=$work/back SAFIX_MEANWHILE=$work/meanwhile
+    cp -R ../rotation/secrets/. secrets/
+    cp -R ../rotation/.safix/statements/. .safix/statements/
+    cp -R ../rotation/.safix/ancestors/. .safix/ancestors/
+    mint later
+    safix bundle web --output "$SAFIX_LATER"
+    (cd ../rotation && mint token && SAFIX_REVIEW=$SAFIX_BACK snapshot && safix bundle web --output "$SAFIX_MEANWHILE")
     sudo apt-get install -y acl
     sudo setfacl -m "u:$(id -u):rw" /dev/kvm
     driver=$(installer vm)
