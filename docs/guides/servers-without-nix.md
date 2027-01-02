@@ -261,7 +261,21 @@ sudo safix host status
 ```
 
 Safix installs an early entry named `unlock` at `/run/safix-for-initrd/unlock` before the root opens.
-Configure the distribution's cryptsetup hook to read that file and to ask for the recovery passphrase if the file is absent.
+On Debian and Ubuntu with initramfs-tools, install `cryptsetup-initramfs` and use the keyscript installed by setup.
+Edit the existing root mapping in `/etc/crypttab`, keeping your own target, source and other disk options.
+For example, for an entry named `unlock`:
+
+```text
+root UUID=DISK-UUID unlock luks,initramfs,keyscript=/lib/cryptsetup/scripts/safix
+```
+
+The third field is a plain entry name, not a path.
+The script asks for the passphrase when the entry is unavailable or empty.
+Run `sudo update-initramfs -u -k all` and check `sudo safix host status` before rebooting.
+Keep the recovery passphrase at hand for the first boot.
+If you remove safix while the row still names the script, removal keeps it so the disk can still prompt.
+To remove the script too, restore the original passphrase mapping before `sudo safix host remove`.
+
 Safix does not format the disk or manage its key slots.
 When rotating, add the new slot before publishing the value and retain the old slot through a successful reboot and the rollback period.
 

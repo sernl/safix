@@ -84,6 +84,11 @@ Keep a previously booting image through every change, and show that it boots.
 Support the boot layouts these systems install by default, including an EFI system partition mounted at `/boot` where the image holds no secret, as with a sealed identity.
 Keep refusing it for an unencrypted identity.
 
+On initramfs-tools, setup installs the keyscript, but the administrator owns the disk mapping in `/etc/crypttab`.
+Do not guess which of several entries belongs to which disk.
+Removal must retain the script as long as a mapping references it, so that the boot can ask for a passphrase.
+Systemd cryptsetup in dracut and NixOS reads the key file directly.
+
 ### Make it usable
 
 `host setup` reports the boot builder, whether a TPM is usable, and what protection results, before changing anything.

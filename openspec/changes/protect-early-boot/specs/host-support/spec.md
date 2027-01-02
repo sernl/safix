@@ -53,3 +53,19 @@ Removal SHALL leave the ordinary disk passphrase usable.
 
 - **WHEN** `host remove` completes and the machine reboots
 - **THEN** the normal disk passphrase prompt remains available and the new image contains no safix identity
+
+### Requirement: Connect initramfs-tools to encrypted disks
+
+On initramfs-tools, early setup SHALL install a keyscript at `/lib/cryptsetup/scripts/safix` and show how to use it without changing `/etc/crypttab`.
+It SHALL read only a plain entry name from the third field and ask for a passphrase when that name is invalid or the key is missing, empty or unreadable.
+Status SHALL identify by line number any reference without a matching early entry.
+
+#### Scenario: A disk still uses the script at removal
+
+- **WHEN** an active crypttab row names the script during removal
+- **THEN** removal reports that the script remains and the next boot requests a passphrase
+
+#### Scenario: No disk uses the script at removal
+
+- **WHEN** no active crypttab row names the script during removal
+- **THEN** removal deletes it and the disk can still request its passphrase

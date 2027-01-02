@@ -223,6 +223,8 @@ Safix rejects redirects.
 - `--sealed-initrd-identity PATH` embeds the verified TPM credential, never an unsealed key.
   Setup previews the builder, TPM availability and protection; with `--from` it compares the recipient against the machine's declaration.
   `status --json` adds `boot` with `builder`, `protection` (`tpm2` or `unencrypted`), `identityReady`, `imagesCurrent` and `staleKernels`.
+  `brokenCrypttabLines` lists the line numbers in `/etc/crypttab` that use the safix keyscript without a matching initrd entry.
+  An empty list does not tell you which entries were intended for a disk.
   Images must carry the selected bundle and identity marker for every installed non-rescue kernel.
   This check does not authenticate the boot chain or replace a test boot.
 - `--initrd-identity PATH` and `--accept-unencrypted-identity` authorize embedding a separate age identity in Linux boot images.
@@ -233,6 +235,8 @@ Safix rejects redirects.
 System state lives in `/var/lib/safix` on Linux and `/var/db/safix` on macOS.
 User state lives in `~/.local/state/safix/host`.
 Setup records the service definitions and their hashes; a generated `identity.txt` survives removal.
+On initramfs-tools with an early identity it installs `/lib/cryptsetup/scripts/safix` but never edits `/etc/crypttab`.
+Removal keeps this script while an active row uses it, so a reboot can still ask for the passphrase.
 If setup stops after creating its record, run `safix host remove` and repeat setup.
 If it stops before creating the record, repeat setup directly.
 A deployment keeps the current and previous encrypted bundles and uses a third slot for staging.
