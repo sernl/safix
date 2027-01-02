@@ -11,5 +11,5 @@
 - [x] 2.1 Exercise stored and generated entries, readers, rotation and profiles.
 - [x] 2.2 Exercise cancellation, invalid input and refused commits.
 - [x] 2.3 Update the tutorials, checked examples, help, reference and changelog.
-- [ ] 2.4 Add `--expires` and cover future, past, invalid and malformed dates in both formats once the resolvers support expiry.
+- [x] 2.4 Add `--expires` and cover future, past, impossible and malformed dates in both formats.
 - [x] 2.5 Run against release binaries and distribution tools on Ubuntu and macOS, in a NixOS VM and on macOS with the Nix modules.

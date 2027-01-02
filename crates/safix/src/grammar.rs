@@ -408,6 +408,7 @@ pub(crate) const ADD_FLAGS: &[Flag] = &[
     Flag::valued("--public", Kind::Free),
     Flag::valued("--description", Kind::Free),
     Flag::valued("--rotation", Kind::Policy),
+    EXPIRES,
     Flag::repeated("--share-with", Kind::Subject),
     Flag::repeated("--machine", Kind::Machine),
     PROFILE,
@@ -418,8 +419,9 @@ pub(crate) const ADD_FLAGS: &[Flag] = &[
 pub(crate) const ADD: Grammar = Grammar {
     name: "add",
     form: "add [--type <type>] [--option <key=value>]... [--public <name>] \
-           [--description <text>] [--rotation <policy>] [--share-with <name>]... \
-           [--machine <name>]... [--profile <name>] [--no-value] [--allow-disk-staging] \
+           [--description <text>] [--rotation <policy>] [--expires <date>] \
+           [--share-with <name>]... [--machine <name>]... [--profile <name>] \
+           [--no-value] [--allow-disk-staging] \
            [[<user>] <name>]",
     summary: "declare a secret and store or generate its first value",
     forms: &[form(ADD_FLAGS, &[Kind::User, Kind::Free])],

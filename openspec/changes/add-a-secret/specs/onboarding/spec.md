@@ -3,7 +3,7 @@
 ### Requirement: Add one secret without editing declarations by hand
 
 The command `safix add [USER] NAME` SHALL declare one entry in TOML or Nix and store a value as `set` does, generate it for `--type`, or leave it unset for `--no-value`.
-It SHALL accept generator options and a named public output, a description, readers, machines, a rotation policy and a profile where the declaration format supports them.
+It SHALL accept generator options and a named public output, a description, readers, machines, a rotation policy, an expiry date and a profile where the declaration format supports them.
 It SHALL refuse a value on the command line, an existing name or an ambiguous edit.
 It SHALL resolve the new declaration before asking for the value, preserve unrelated bytes and publish the declaration, policy and outputs together.
 
@@ -12,6 +12,12 @@ It SHALL resolve the new declaration before asking for the value, preserve unrel
 - **WHEN** Alice adds a password with a length, a reader and a rotation policy
 - **THEN** the declared reader can use the generated password and the entry is governed by that policy
 - **AND** safix shows the next command
+
+#### Scenario: The issuer sets a deadline
+
+- **WHEN** Alice adds a secret with `--expires YYYY-MM-DD` in TOML or Nix
+- **THEN** safix records the date and `check` reports the entry as expired from the start of that day in UTC
+- **AND** a malformed or impossible date is refused before reading a value or changing the checkout
 
 #### Scenario: An interactive run is cancelled
 

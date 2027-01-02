@@ -63,7 +63,7 @@ Where an identity is minted, it is appended to `SAFIX_AGE_KEY_FILE`, or to `$XDG
 
 ```text
 safix add [<user>] <name> [--description <text>] [--share-with <reader>]...
-          [--machine <name>]... [--rotation <policy>] [--profile <name>]
+          [--machine <name>]... [--rotation <policy>] [--expires <date>] [--profile <name>]
           [--type <type> [--option <key>=<setting>]... [--public <name>]] [--no-value]
           [--allow-disk-staging]
 ```
@@ -80,6 +80,9 @@ safix add alice deploy --type ssh_private_key --public deploy_pub
 ```
 
 The holder, any other readers or machines, and the rotation policy must already be declared.
+Use `--expires YYYY-MM-DD` for an issuer's deadline, with or without a rotation policy.
+The value expires at the start of that day in UTC.
+`check` reports a past date as expired, even after a value change, until you update the declaration.
 `--profile` selects a declaration file profile, including one imported by a flake.
 Native Nix entries have no profile table: their module selects the entries to include.
 For standalone installations, see [packages for each generator](../../guides/generators.md#tools-for-safix-add).

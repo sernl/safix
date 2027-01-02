@@ -8,9 +8,9 @@
 /// `safix add -h`.
 pub const ADD: &str = "\
 safix add [--type <type>] [--option <key=value>]... [--public <name>]
-          [--description <text>] [--rotation <policy>] [--share-with <name>]...
-          [--machine <name>]... [--profile <name>] [--no-value]
-          [--allow-disk-staging] [[<user>] <name>]
+          [--description <text>] [--rotation <policy>] [--expires <date>]
+          [--share-with <name>]... [--machine <name>]... [--profile <name>]
+          [--no-value] [--allow-disk-staging] [[<user>] <name>]
 
 Declare a secret and store or generate its first value. Omit the name on a
 terminal for guided entry. Never put the secret in an argument: type it twice
@@ -19,6 +19,7 @@ without echo or pipe it on standard input. Use set or rotate for existing names.
 --type chooses a generator. Give one --option per setting, with comma-separated
 lists. --public names the unencrypted public output of a key generator.
 --description describes the entry; --rotation names a declared policy.
+--expires YYYY-MM-DD sets the issuer's deadline at midnight UTC on that date.
 Repeat --share-with for readers and --machine for machines. --profile selects
 a declaration file profile. --no-value commits only the declaration and policy.
 Where no memory-backed filesystem is available for temporary plaintext the

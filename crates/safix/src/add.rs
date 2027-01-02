@@ -82,6 +82,7 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             "--public" => request.public = Some(value.clone()),
             "--description" => request.description = Some(value.clone()),
             "--rotation" => request.rotation = Some(value.clone()),
+            "--expires" => request.expires = Some(value.clone()),
             "--share-with" => request.readers.push(value.clone()),
             "--machine" => request.machines.push(value.clone()),
             "--profile" => profile = Some(value.clone()),
@@ -193,6 +194,9 @@ fn summary(ws: &Workspace, r: &Request) {
     if let Some(policy) = &r.rotation {
         crate::output::errln!("Follow the {} rotation policy.", inline(policy));
     }
+    if let Some(date) = &r.expires {
+        crate::output::errln!("Expires on {} at midnight UTC.", inline(date));
+    }
     for reader in r.readers.iter().chain(&r.machines) {
         crate::output::errln!("Share it with {}.", inline(reader));
     }
@@ -231,6 +235,9 @@ fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
         )
     {
         r.rotation = optional("Which rotation policy? (blank for none) ")?;
+    }
+    if r.expires.is_none() {
+        r.expires = optional("When does it expire? (YYYY-MM-DD, blank for none) ")?;
     }
     let subjects = ws.subjects()?;
     let people = ws.placements()?.users().filter(|name| *name != r.user);

@@ -123,7 +123,11 @@ impl<'a> Entry<'a> {
         } else {
             original
         };
-        for (field, value) in [("description", &r.description), ("rotation", &r.rotation)] {
+        for (field, value) in [
+            ("description", &r.description),
+            ("rotation", &r.rotation),
+            ("expires", &r.expires),
+        ] {
             if let Some(value) = value {
                 table.insert(field, Value::from(value.as_str()));
             }
@@ -170,6 +174,9 @@ impl<'a> Entry<'a> {
         let mut fields = String::new();
         if let Some(policy) = &r.rotation {
             let _ = write!(fields, "rotation = {}; ", quote(policy));
+        }
+        if let Some(date) = &r.expires {
+            let _ = write!(fields, "expires = {}; ", quote(date));
         }
         if let Some(kind) = r.kind {
             self.generator(&mut fields, kind);

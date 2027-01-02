@@ -20,6 +20,8 @@ pub struct Request {
     pub description: Option<String>,
     /// Declared rotation policy.
     pub rotation: Option<String>,
+    /// First day the issuer no longer accepts this value, in UTC.
+    pub expires: Option<String>,
     /// Other subjects who may read the value.
     pub readers: Vec<String>,
     /// Grants restricted to declared machines.
@@ -44,6 +46,7 @@ fn fingerprint(ws: &Workspace, r: &Request) -> Result<String> {
         &r.key,
         &r.description,
         &r.rotation,
+        &r.expires,
         &r.readers,
         &r.machines,
         r.kind.map(TypedKind::as_str),
@@ -196,6 +199,7 @@ pub fn run(
     if placement.owner != request.user
         || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
         || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()
+        || placement.expires != request.expires
     {
         return Err(invalid(
             "the edited declaration does not resolve to the requested entry",
