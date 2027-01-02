@@ -550,6 +550,32 @@ fn verify_keys(f: &Fixture, before: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+fn exposure_history(f: &Fixture, env: &[(&str, &str)]) -> std::io::Result<()> {
+    let run = |args: &[&str]| f.run_env(args, None, env);
+    run(&["rotate", "--accept-exposure", "alice", "other", "--reason", "retired upstream"])
+        .expect_success("accept one exposure");
+    let accepted = f.head();
+    let author = f.git(&["log", "-1", "--format=%an"]);
+    let path = f.repo.join(".safix/exposures.json");
+    let record = std::fs::read(&path)?;
+    let mut changed: serde_json::Value = serde_json::from_slice(&record)?;
+    let entries = changed["entries"].as_object_mut().unwrap();
+    let key = entries.iter().find(|(_, v)| v["accepted"].is_null()).unwrap().0.clone();
+    entries.remove(&key);
+    std::fs::write(&path, serde_json::to_vec(&changed)?)?;
+    commit(f);
+    run(&["check"])
+        .expect_refusal("one open exposure remains")
+        .says(&format!("Last change: {}", f.head().trim()))
+        .says(&format!("Last acceptance: {} by {}", accepted.trim(), author.trim()))
+        .says("1 open, 1 accepted")
+        .says("disappeared without acceptance or replacement")
+        .silent_about("retired upstream");
+    std::fs::write(path, record)?;
+    commit(f);
+    Ok(())
+}
+
 fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     let f = Fixture::new();
     let recipient = |name: &str| {
@@ -615,7 +641,8 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     std::fs::remove_file(&exposures)?;
     run(&["check"], None)
         .expect_refusal("removed record")
-        .says("exposure");
+        .says("exposure")
+        .says(f.head().trim());
     std::fs::write(&exposures, record)?;
     assert_eq!(f.git(&["rev-parse", "HEAD^"]), head);
     let next = std::fs::read_to_string(f.repo.join(file))?;
@@ -623,13 +650,17 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
     assert!(!next.contains(&people.recovery));
     run(&["check"], None)
         .expect_refusal("copied values")
-        .says("exposed");
+        .says("exposed")
+        .says("3 open, 0 accepted");
+    exposure_history(&f, &env)?;
     for name in names {
         assert_eq!(run(&["get", "alice", name], None).output().trim(), "before");
         run(&["set", "alice", name], Some("after")).expect_success("replace");
     }
     verify_keys(&f, false)?;
-    run(&["check"], None).expect_success("signed replacement");
+    run(&["check"], None)
+        .expect_success("signed replacement")
+        .says("0 open, 1 accepted");
     Ok(())
 }
 

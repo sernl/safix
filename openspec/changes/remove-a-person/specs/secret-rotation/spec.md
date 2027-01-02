@@ -39,3 +39,10 @@
 
 - **WHEN** one branch settles an exposure and another removes a further reader
 - **THEN** the newer exposure remains open or the merge reports a conflict
+
+#### Scenario: Unsigned exposure history in a signed project
+
+- **WHEN** `check` reports a project that has recorded exposures
+- **THEN** the text report names the last change to the record and counts open and accepted entries, or reports that the record is missing
+- **AND** it identifies the last acceptance by commit and claimed Git author without printing the reason
+- **AND** it warns when a still-declared open entry vanished in the latest edit without a recorded replacement
