@@ -174,7 +174,12 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
             .runtime_inputs
             .clone()
             .unwrap_or_else(|| vec!["coreutils".to_owned()]),
-        service: written.service.clone(),
+        service: written.service.clone().map(|mut service| {
+            for name in &mut service.uses {
+                *name = names::placement_name(name, profile);
+            }
+            service
+        }),
         network: written.network.unwrap_or(false),
         tags: written.tags.clone().unwrap_or_default(),
     }

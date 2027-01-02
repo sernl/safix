@@ -180,6 +180,10 @@ Use `safix get --pending alice peer` to inspect that part before promotion and `
 A multi-part rotation uses record version 2; use a current safix in every checkout before starting one.
 Single-part rotations keep version 1.
 
+For a separate administrator password, add `uses = ["ADMIN"]` to the service table and read it once from `"$use_admin"` in each service script.
+Give the administrator credential to the rotating person, not the machines that use the login.
+Changing the administrator password does not regenerate this credential.
+
 ### PostgreSQL with one login
 
 Start with a [project without Nix](../tutorials/first-secret-without-nix.md), a disposable PostgreSQL server on `127.0.0.1:5432`, and Python 3 with `psycopg2` installed for the system interpreter.

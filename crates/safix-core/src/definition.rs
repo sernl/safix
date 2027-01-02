@@ -193,6 +193,9 @@ fn canonical(record: &Generator) -> String {
         for input in &service.runtime_inputs {
             field(&mut out, "service.runtimeInput", input);
         }
+        for authority in &service.uses {
+            field(&mut out, "service.uses", authority);
+        }
     }
 
     count(&mut out, "runtimeInputs", record.runtime_inputs.len());

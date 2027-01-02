@@ -41,6 +41,7 @@ pub(super) struct Scripts<'a> {
     name: &'a str,
     record: &'a Generator,
     service: &'a Service,
+    authorities: Vec<Secret>,
     runner: Runner,
 }
 
@@ -65,6 +66,7 @@ fn refused() -> Error {
 impl<'a> Scripts<'a> {
     pub(super) fn new(
         ws: &'a Workspace,
+        user: &str,
         name: &'a str,
         record: &'a Generator,
         service: &'a Service,
@@ -85,6 +87,21 @@ impl<'a> Scripts<'a> {
             name,
             record,
             service,
+            authorities: service
+                .uses
+                .iter()
+                .map(|key| {
+                    let entry = ws.resolve(user, key)?;
+                    if let Some((owner, _)) = ws.placements()?.producer_of(user, key)
+                        && super::phase(ws, ws.resolve(user, owner)?)?.is_some()
+                    {
+                        return Err(fail(format!(
+                            "First finish rotating {user} {owner} before using it as an authority."
+                        )));
+                    }
+                    super::credential::current(ws, entry)
+                })
+                .collect::<Result<_>>()?,
             runner,
         })
     }
@@ -140,9 +157,20 @@ impl<'a> Scripts<'a> {
                 )
                 .take(count)
         };
-        let names = vars("old", old.len()).chain(vars("new", new.len()));
+        let authorities = if generating {
+            &[][..]
+        } else {
+            self.authorities.as_slice()
+        };
+        let names = vars("old", old.len()).chain(vars("new", new.len())).chain(
+            self.service
+                .uses
+                .iter()
+                .take(authorities.len())
+                .map(|key| format!("use_{key}")),
+        );
         let command = self.command(&inputs(names, script)?, generating, None)?;
-        run(command, old, new, None)
+        run(command, old, new, authorities, None)
     }
 
     fn identity(&self, outputs: &[String]) -> Result<Vec<Secret>> {
@@ -199,7 +227,7 @@ impl<'a> Scripts<'a> {
             for (name, value) in outputs.iter().zip(&values) {
                 let mut cmd = self.command(validation, true, None)?;
                 cmd.env("out_name", name);
-                if !run(cmd, old, &values, Some(value))?.0 {
+                if !run(cmd, old, &values, &[], Some(value))?.0 {
                     return Err(Error::ValidationRejected {
                         generator: self.name.to_owned(),
                         output: name.clone(),
@@ -234,6 +262,7 @@ fn run(
     mut command: Command,
     old: &[Secret],
     new: &[Secret],
+    authorities: &[Secret],
     validation: Option<&Secret>,
 ) -> Result<(bool, Secret)> {
     let mut child = command
@@ -250,7 +279,7 @@ fn run(
             if let Some(value) = validation {
                 return value.write_to(&mut input);
             }
-            for value in old.iter().chain(new) {
+            for value in old.iter().chain(new).chain(authorities) {
                 value.write_to(&mut input)?;
                 input.write_all(&[0])?;
             }
@@ -267,6 +296,7 @@ fn run(
         let mask = Redactor::credentials(
             old.iter()
                 .chain(new)
+                .chain(authorities)
                 .chain(new.is_empty().then_some(&output)),
         )?;
         let mut stream = mask.stream();

@@ -1033,6 +1033,7 @@ let
                 k:
                 builtins.elem k [
                   "verify"
+                  "uses"
                   "change"
                   "retire"
                   "unattended"
@@ -1043,10 +1044,20 @@ let
             )
           then
             invalid file at
-              "generate.service expects verify and optional change, retire, unattended, network and runtime_inputs"
+              "generate.service expects verify and optional uses, change, retire, unattended, network and runtime_inputs"
           else
             {
               verify = string file at "generate.service.verify" s.verify;
+              uses = map (
+                key:
+                let
+                  shaped = ofKey key;
+                in
+                if shaped == null then
+                  invalid file at "generate.service.uses expects declaration keys"
+                else
+                  shaped.entry
+              ) (strings file at "generate.service.uses" (s.uses or [ ]));
               change = optional s "change" (string file at "generate.service.change");
               retire = optional s "retire" (string file at "generate.service.retire");
               unattended = flag file at "generate.service.unattended" (s.unattended or false);
@@ -2335,8 +2346,15 @@ let
           runtimeInputs
           network
           tags
-          service
           ;
+        service =
+          if e.generate.service == null then
+            null
+          else
+            e.generate.service
+            // {
+              uses = map (entry: placementName entry profile) e.generate.service.uses;
+            };
       };
 
   records =

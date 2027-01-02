@@ -1111,6 +1111,7 @@
           "required": ["verify"],
           "properties": {
             "verify": { "type": "string", "minLength": 1 },
+            "uses": { "$ref": "#/$defs/strings" },
             "change": { "type": "string", "minLength": 1 },
             "retire": { "type": "string", "minLength": 1 },
             "unattended": { "type": "boolean" },

@@ -939,6 +939,18 @@ fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) ->
     let placed = registry.sources(user);
     for (name, generator) in registry.own_generators(user) {
         let at = format!("'{name}'");
+        if let Some(service) = &generator.service {
+            let mut inputs = BTreeSet::new();
+            for key in &service.uses {
+                if key == name
+                    || generator.files.contains_key(key)
+                    || !placed.contains_key(key)
+                    || !inputs.insert(key.replace('-', "_"))
+                {
+                    return Err(refuse.at(&at, format!("generate.service.uses requires distinct entries held by {user}, not outputs of this generator")));
+                }
+            }
+        }
         let recipients = |owner: &str, entry: &str| {
             registry.audience_recipients(&registry.audience_of(owner, entry))
         };

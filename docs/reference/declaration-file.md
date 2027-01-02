@@ -407,6 +407,9 @@ Additional outputs such as `PEER_KEY` appear as `$old_peer_key` and `$new_peer_k
 The names are the resolved entry names with hyphens replaced by underscores.
 Use distinct names after this substitution.
 Use `generator.service` in Nix, with `runtimeInputs` instead of `runtime_inputs`.
+List other credentials in `uses` by declaration key (placement name in Nix).
+Only service scripts receive the corresponding `$use_<name>` paths, not the generator or its validation script.
+Authorities must be held, distinct from each other and from the outputs, committed and free of outstanding rotation.
 `verify` must print `old`, `new` or `both` and exit successfully; `change` installs the candidate, and optional `retire` revokes the previous credential after deployment.
 The scripts receive read-once file paths `$old` and `$new`, their own `runtime_inputs` and a separate `network` grant, off by default.
 A `command` generator can read `$old`; giving the generator itself network access requires `retire` and permits omitting `change` for server-issued tokens.

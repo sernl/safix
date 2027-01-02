@@ -641,7 +641,7 @@ pub(crate) fn rotate(
     let current = credential::names(name, generator)
         .map(|output| credential::current(ws, ws.resolve(user, output)?))
         .collect::<Result<Vec<_>>>()?;
-    let scripts = Scripts::new(ws, name, generator, service)?;
+    let scripts = Scripts::new(ws, user, name, generator, service)?;
     Rotation {
         ws,
         guard,

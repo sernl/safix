@@ -1247,6 +1247,13 @@ let
                   removeAttrs entry.generator [ "service" ]
                 else
                   entry.generator
+                  // {
+                    service =
+                      if (entry.generator.service.uses or [ ]) == [ ] then
+                        removeAttrs entry.generator.service [ "uses" ]
+                      else
+                        entry.generator.service;
+                  }
               )
               // {
                 # Derived rather than authored, and true only when every entry
@@ -1530,6 +1537,7 @@ let
               let
                 g = p.${n}.generator;
                 s = g.service or null;
+                uses = s.uses or [ ];
               in
               lib.optional
                 (
@@ -1551,11 +1559,13 @@ let
                     ])
                     || g.prompts != { }
                     || g.dependencies != [ ]
+                    || lib.any (k: !(p ? ${k}) || lib.elem k (outputsOf n)) uses
+                    || lib.length uses != lib.length (lib.unique (map (builtins.replaceStrings [ "-" ] [ "_" ]) uses))
                     || (g.network && s.retire == null)
                     || (!g.network && s.change == null)
                   )
                 )
-                "${at n} needs a random value, command or key pair, verify and change; a network command needs retire and may omit change"
+                "${at n} needs a supported credential, distinct held authorities and valid verification and change operations"
             ) gens;
             fileRecord = n: f: p.${n}.generator.files.${f};
 

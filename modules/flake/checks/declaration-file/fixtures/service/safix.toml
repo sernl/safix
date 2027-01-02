@@ -9,9 +9,13 @@ recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 type = "hex"
 
 [profiles.default.API_TOKEN.generate.service]
+uses = ["ADMIN"]
 verify = "echo old"
 change = "cat > /dev/null < \"$new\""
 retire = "true"
 unattended = true
 network = true
 runtime_inputs = ["curl"]
+
+[profiles.default.ADMIN]
+held_by = "alice"

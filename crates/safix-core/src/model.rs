@@ -292,6 +292,9 @@ pub enum OptionValue {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    /// Additional credentials for service calls, never generator dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
     /// Install the candidate, absent when the generator issues it.
     pub change: Option<String>,
     /// Observe the service without mutating it.

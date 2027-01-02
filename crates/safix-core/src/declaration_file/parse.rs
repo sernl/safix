@@ -1140,7 +1140,14 @@ impl Reader<'_> {
                     {
                         return Err(self.invalid(at, "use generate.service.runtime_inputs"));
                     }
-                    generate.service = Some(self.decode(item, at, "generate.service")?);
+                    let mut service: crate::model::Service =
+                        self.decode(item, at, "generate.service")?;
+                    for key in &mut service.uses {
+                        *key = names::entry_of(key).ok_or_else(|| {
+                            self.invalid(at, "generate.service.uses expects declaration keys")
+                        })?;
+                    }
+                    generate.service = Some(service);
                 }
                 "runtime_inputs" => {
                     let inputs: Vec<RuntimeInput> =

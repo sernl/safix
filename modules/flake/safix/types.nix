@@ -307,6 +307,11 @@ let
         type = lib.types.nullOr (
           lib.types.submodule {
             options = {
+              uses = lib.mkOption {
+                type = lib.types.listOf lib.types.nonEmptyStr;
+                default = [ ];
+                description = "Authorities read only by service calls, not by the generator.";
+              };
               verify = lib.mkOption { type = lib.types.nonEmptyStr; };
               change = lib.mkOption {
                 type = lib.types.nullOr lib.types.nonEmptyStr;
