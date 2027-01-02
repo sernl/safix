@@ -56,7 +56,8 @@ pub(super) fn resolve(path: &Path, name: &str, depth: u8) -> Result<PathBuf> {
     for part in path.components() {
         at.push(part);
         let meta = at.symlink_metadata().map_err(io(&at))?;
-        if meta.uid() != 0 || (!meta.is_symlink() && meta.mode() & 0o022 != 0) {
+        let store = at == Path::new("/nix/store") && meta.mode() & 0o1002 == 0o1000;
+        if meta.uid() != 0 || (!meta.is_symlink() && !store && meta.mode() & 0o022 != 0) {
             return Err(unsafe_path(&at, name));
         }
         if meta.is_symlink() {

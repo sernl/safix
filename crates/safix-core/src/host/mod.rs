@@ -12,7 +12,7 @@ pub(crate) use proof::Policy;
 pub(crate) mod darwin;
 mod runtime;
 mod sealed;
-pub use sealed::{seal_initrd, verify_initrd};
+pub use sealed::{early_manifest, seal_initrd, verify_initrd};
 mod tools;
 mod transaction;
 mod units;

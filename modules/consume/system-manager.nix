@@ -116,6 +116,9 @@ let
     ++ lib.optional (
       cfg.initrd.identity.embedFrom != null
     ) "System Manager has no safix.initrd.identity.embedFrom."
+    ++ lib.optional (
+      cfg.initrd.identity.sealedFrom != null
+    ) "System Manager has no safix.initrd.identity.sealedFrom."
     ++ lib.optional cfg.initrd.acceptUnencryptedIdentity "System Manager has no safix.initrd.acceptUnencryptedIdentity."
     ++ lib.optional (cfg.initrd.afterUnits != [ ]) "System Manager has no safix.initrd.afterUnits."
     ++ lib.optionals cfg.enable (

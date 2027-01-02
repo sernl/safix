@@ -86,11 +86,8 @@ in
           stat -L -c %a:%u /run/safix-for-initrd/disk-key
         } > /run/safix-initrd-probe 2>&1
       '';
-    in
-    {
-      checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        safix-installer-phases-vm = pkgs.testers.runNixOSTest {
-          name = "safix-installer-phases-vm";
+      phases = sealed: pkgs.testers.runNixOSTest {
+          name = if sealed then "safix-installer-sealed-vm" else "safix-installer-phases-vm";
           # A host brought up with nothing granted: it mints its identity at
           # its first activation, and a value encrypted to the recipient it
           # published installs once a configuration grants it.
@@ -174,7 +171,9 @@ in
                     keyFile = "/run/safix-for-initrd/disk-key";
                   };
                 };
-                safix.initrd = {
+                safix.initrd = if sealed then {
+                  identity.sealedFrom = "/var/lib/safix/early.cred";
+                } else {
                   identity.keyFile = "/etc/safix/initrd-identity";
                   identity.embedFrom = "/var/lib/safix/initrd-identity";
                   acceptUnencryptedIdentity = true;
@@ -253,7 +252,13 @@ in
                   assert generated.startswith("age1") and machine.succeed(read).strip() == generated
                   machine.fail(seal + " </dev/null")
                   assert machine.succeed(read).strip() == generated
-                  imported = machine.succeed(seal + " <${fixture}/initrd.txt").strip()
+                  machine.fail(seal + " --generate")
+                  machine.fail(seal + " <${fixture}/initrd.txt")
+                  assert machine.succeed(read).strip() == generated
+                  imported = machine.succeed(seal + " --replace <${fixture}/initrd.txt").strip()
+                  assert machine.succeed(read.replace("early.cred", "early.cred.previous")).strip() == generated
+                  machine.fail(seal + " --generate --replace")
+                  machine.succeed(seal + " <${fixture}/initrd.txt")
                   assert imported == machine.succeed("age-keygen -y ${fixture}/initrd.txt").strip()
                   assert imported != generated and machine.succeed(read).strip() == imported
                   for kind in ("host", "null"):
@@ -264,13 +269,14 @@ in
                       machine.fail("safix host verify-initrd /var/lib/safix/other.cred")
                       machine.succeed("rm /var/lib/safix/other.cred")
                   machine.succeed("safix host verify-initrd /var/lib/safix/early.cred")
-                  machine.succeed("truncate -s 40 /var/lib/safix/early.cred")
-                  machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
+                  machine.succeed("cp /var/lib/safix/early.cred /var/lib/safix/damaged.cred && truncate -s 40 /var/lib/safix/damaged.cred")
+                  machine.fail("safix host verify-initrd /var/lib/safix/damaged.cred")
 
               with subtest("the initrd key opens the LUKS root and is retired before switching roots"):
-                  machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
+                  if not ${if sealed then "True" else "False"}:
+                      machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
                   machine.succeed(
-                      "set -o pipefail; export SOPS_AGE_KEY_FILE=/var/lib/safix/initrd-identity;"
+                      "set -o pipefail; export SOPS_AGE_KEY_FILE=${fixture}/initrd.txt;"
                       " key() { sops decrypt --extract '[\"disk-key\"]' ${fixture}/initrd.yaml; };"
                       " key | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --iter-time 50 --key-file - /dev/vdb"
                       " && key | cryptsetup open --key-file - /dev/vdb safixroot"
@@ -292,8 +298,14 @@ in
                   machine.fail("test -e /run/safix-for-initrd")
                   machine.fail("test -e /etc/safix/initrd-identity")
                   machine.fail("findmnt /run/safix.d-for-initrd")
+                  machine.fail("test -e /etc/safix-initrd/identity.cred")
             '';
         };
+    in
+    {
+      checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-installer-phases-vm = phases false;
+        safix-installer-sealed-vm = phases true;
 
         safix-finix-vm =
           let

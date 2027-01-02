@@ -44,6 +44,7 @@ impl<'a> Args<'a> {
                 | "--yes"
                 | "--generate-key"
                 | "--generate"
+                | "--replace"
                 | "--accept-unencrypted-identity"
                 | "--allow-disk-staging"
                 | "--allow-disk-store" => "",
@@ -287,14 +288,17 @@ pub(super) fn host(input: &[String]) -> Outcome {
         ["seal-initrd", path] if !user => {
             let path = Path::new(*path);
             let generate = args.flag("--generate");
+            let replace = args.flag("--replace");
             args.finish()?;
-            let recipient = host::seal_initrd(path, generate)?;
+            let recipient = host::seal_initrd(path, generate, replace)?;
             output::outln!("{recipient}");
             return Ok(ExitCode::SUCCESS);
         }
         ["verify-initrd", path] if !user => {
+            let path = Path::new(*path);
+            let manifest = args.flags.remove("--from").map(Path::new);
             args.finish()?;
-            let recipient = host::verify_initrd(Path::new(path))?;
+            let recipient = host::verify_initrd(path, manifest)?;
             output::outln!("{recipient}");
             return Ok(ExitCode::SUCCESS);
         }
@@ -337,6 +341,12 @@ pub(super) fn host(input: &[String]) -> Outcome {
             from: args.required("--from")?.into(),
             trusted_roster: args.flags.remove("--trusted-roster").map(str::to_owned),
         },
+        ["early"] if !user && args.flags.contains_key("--from") => {
+            let manifest = Path::new(args.required("--from")?);
+            args.finish()?;
+            host::early_manifest(manifest, &Terminal)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         ["early"] if !user => Action::Early,
         ["update"] | ["update", _] => Action::Update {
             subject,
@@ -361,4 +371,25 @@ pub(super) fn host(input: &[String]) -> Outcome {
         }
     })?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generate_and_replace_are_independent_explicit_choices() {
+        let input = ["seal-initrd", "/run/boot.cred", "--generate"].map(str::to_owned);
+        let mut args = Args::parse(&input, grammar::HOST_VERB.form).unwrap();
+        assert_eq!(args.words, ["seal-initrd", "/run/boot.cred"]);
+        assert!(args.flag("--generate"));
+        assert!(!args.flag("--replace"));
+        assert!(args.finish().is_ok());
+
+        let input = ["seal-initrd", "/run/boot.cred", "--replace"].map(str::to_owned);
+        let mut args = Args::parse(&input, grammar::HOST_VERB.form).unwrap();
+        assert!(!args.flag("--generate"));
+        assert!(args.flag("--replace"));
+        assert!(args.finish().is_ok());
+    }
 }
