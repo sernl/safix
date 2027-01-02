@@ -113,6 +113,17 @@
         safix-onboarding-path =
           from "onboarding" "safix-onboarding-path"
             "three_commands_from_a_dotenv_to_a_running_process";
+        safix-add = from "onboarding" "safix-add" { prefix = "add_"; };
+        safix-add-nix = import ./add-secret.nix {
+          inherit pkgs;
+          inherit (config.packages) safix;
+        };
+        safix-add-signed =
+          from "signing" "safix-add-signed"
+            "declarations::add_signs_the_new_generator_and_the_document_in_one_commit";
+        safix-add-vault =
+          from "declaration_vault" "safix-add-vault"
+            "add_restores_the_vault_when_the_outer_commit_fails";
       };
     };
 }

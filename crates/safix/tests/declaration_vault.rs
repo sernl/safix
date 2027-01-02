@@ -120,6 +120,27 @@ fn vault_head(f: &Fixture) -> String {
     f.git(&["-C", "vault", "rev-parse", "HEAD"])
 }
 
+#[test]
+fn add_restores_the_vault_when_the_outer_commit_fails() {
+    let f = configured(true);
+    let args = ["add", "alice", "private_label", "--type", "hex"];
+    let before = (f.head(), vault_head(&f));
+    let hook = f.repo.join(".git/hooks/pre-commit");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    run(&f, &args, None).expect_refusal("outer commit refused");
+    assert_eq!((f.head(), vault_head(&f)), before);
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert!(f.git(&["-C", "vault", "status", "--porcelain"]).is_empty());
+    fs::remove_file(hook).unwrap();
+    run(&f, &args, None).expect_success("add a generated vault secret");
+    assert_ne!(vault_head(&f), before.1);
+    assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), vault_head(&f));
+    let log = f.git(&["-C", "vault", "log", "-1", "--format=%B", "--name-only"]);
+    assert!(!log.contains("private_label"));
+    run(&f, &["get", "alice", "private_label"], None).expect_success("read back");
+}
+
 fn exercise(submodule: bool) {
     let f = configured(submodule);
     run(&f, &["fix", "--yes"], None).expect_success("create policy");

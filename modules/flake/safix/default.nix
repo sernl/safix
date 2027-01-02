@@ -659,15 +659,16 @@ let
 
   withSources =
     safixOptions:
-    projection
-    // lib.optionalAttrs declared {
-      declarationSources = import ./declaration-sources.nix {
+    let
+      sources = import ./declaration-sources.nix {
         inherit lib;
         inherit (safixOptions) users groups catalogue;
-        path = toString cfg.declarationFile;
+        path = if declared then toString cfg.declarationFile else null;
         root = toString self;
       };
-    };
+    in
+    projection
+    // (if declared then { declarationSources = sources; } else { nativeSources = sources; });
 in
 {
   imports = [

@@ -199,6 +199,34 @@ impl Target {
         project.creation(workspace, native, progress)
     }
 
+    fn user_module(workspace: &Workspace, user: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Native {
+            root: PathBuf,
+            users: Definitions,
+        }
+        let Some(source) = workspace.nix().native_sources::<Native>(workspace.root())? else {
+            return Ok(None);
+        };
+        let Some(entries) = source.users.get(user) else {
+            return Ok(None);
+        };
+        let mut modules = entries.iter().filter_map(|entry| {
+            let path = Path::new(&entry.file).strip_prefix(&source.root).ok()?;
+            (path.extension()? == "nix").then_some(path)
+        });
+        let Some(first) = modules.next() else {
+            return Ok(None);
+        };
+        if modules.any(|other| other != first) {
+            return Ok(None);
+        }
+        require_tracked(workspace, first)?;
+        let relative = first.display().to_string();
+        workspace.absolute(&relative)?;
+        Ok(Some(relative))
+    }
+
     pub(crate) fn addition(workspace: &Workspace, user: &str) -> Result<Self> {
         if let Some(project) = Project::load(workspace)? {
             let file = checked_path(workspace, &project.root)?;
@@ -206,6 +234,9 @@ impl Target {
                 .strip_prefix(workspace.root())
                 .map_err(|_| invalid("safix.toml", "not in this repository"))?;
             return project.target(workspace, relative.display().to_string());
+        }
+        if let Some(module) = Self::user_module(workspace, user)? {
+            return Ok(Self::native(module));
         }
         let module = crate::adduser::scaffold_path(user);
         if workspace.absolute(&module)?.is_file() {

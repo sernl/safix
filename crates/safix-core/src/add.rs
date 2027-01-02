@@ -68,11 +68,15 @@ pub fn run(
         let lines = entry.nix();
         declaration::add_assignments(&original, &lines).ok_or_else(|| {
             let lines = lines.join("\n  flake.safix.");
-            invalid(format!("in {file}, inside the module's attribute set, add:\n  flake.safix.{lines}"))
+            invalid(format!(
+                "in {file}, inside the module's attribute set, add:\n  flake.safix.{lines}"
+            ))
         })?
     };
     if ws.changed_gitlink()?.is_some() {
-        return Err(invalid("record the existing vault change before adding a secret"));
+        return Err(invalid(
+            "record the existing vault change before adding a secret",
+        ));
     }
     if let Some(session) = &ws.signed {
         session.check_rules(ws)?;
@@ -92,7 +96,9 @@ pub fn run(
             || placement.generator.as_ref().and_then(|g| g.kind) != request.kind
             || placement.rotation.as_ref().map(|r| &r.policy) != request.rotation.as_ref()
         {
-            return Err(invalid("the edited declaration does not resolve to the requested entry"));
+            return Err(invalid(
+                "the edited declaration does not resolve to the requested entry",
+            ));
         }
         if let Some(session) = &ws.signed {
             paths.pop();
@@ -130,20 +136,29 @@ pub fn run(
     result
 }
 
-fn prepare(ws: &Workspace, r: &Request, entry: &Entry<'_>, publication: &mut Publication) -> Result<()> {
+fn prepare(
+    ws: &Workspace,
+    r: &Request,
+    entry: &Entry<'_>,
+    publication: &mut Publication,
+) -> Result<()> {
     let docs = &mut publication.documents;
     for name in entry.names() {
         let p = ws.resolve_in_profile(&r.user, name)?;
         let exists = if let Some(path) = &p.public {
-            ws.vault_absolute(path)?.try_exists().map_err(|cause| Error::FileUnwritable {
-                path: path.clone(),
-                cause,
-            })?
+            ws.vault_absolute(path)?
+                .try_exists()
+                .map_err(|cause| Error::FileUnwritable {
+                    path: path.clone(),
+                    cause,
+                })?
         } else {
             set::holds_value(ws, &p.file, &p.key)?
         };
         if exists {
-            return Err(invalid("a stored value already exists; review it before adding this entry"));
+            return Err(invalid(
+                "a stored value already exists; review it before adding this entry",
+            ));
         }
         if !r.no_value {
             docs.insert(p.public.as_ref().unwrap_or(&p.file).clone());
@@ -188,5 +203,8 @@ fn next(ws: &Workspace, progress: &dyn Progress, request: &Request, name: &str) 
     } else {
         String::new()
     };
-    note(progress, &format!("Next: safix {profile}{verb} {} {name}", request.user));
+    note(
+        progress,
+        &format!("Next: safix {profile}{verb} {} {name}", request.user),
+    );
 }

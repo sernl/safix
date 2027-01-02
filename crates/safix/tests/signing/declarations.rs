@@ -1,5 +1,20 @@
 use super::{Project, fs};
 
+#[test]
+fn add_signs_the_new_generator_and_the_document_in_one_commit() {
+    let p = Project::new();
+    let before = p.fixture.head();
+    p.run(&["add", "alice", "session", "--type", "hex"], None)
+        .expect_success("add a signed generator");
+    assert_eq!(p.fixture.git(&["rev-parse", "HEAD^"]), before);
+    p.run(&["get", "alice", "session"], None)
+        .expect_success("verify the new file and rules");
+    p.run(&["get", "alice", "api_token"], None)
+        .expect_success("the older value is still approved");
+    edit(&p, |s| s.replace("generate = true", "generate = { bytes = 7 }"));
+    refuses(&p, &["rotate", "--yes", "alice", "session"], "generator");
+}
+
 fn edit(p: &Project, change: impl FnOnce(&str) -> String) {
     let path = p.fixture.repo.join("safix.toml");
     let original = fs::read_to_string(&path).unwrap();

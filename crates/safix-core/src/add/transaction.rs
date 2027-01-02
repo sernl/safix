@@ -136,7 +136,9 @@ pub(super) fn begin(ws: &Workspace, declarations: &[String]) -> Result<()> {
     }
     let mut guard = active();
     if guard.is_some() || scratch::interrupted().is_some() {
-        return Err(invalid("another addition is running or this one was interrupted"));
+        return Err(invalid(
+            "another addition is running or this one was interrupted",
+        ));
     }
     *guard = Some(Undo {
         git: ws.git().clone(),
@@ -201,10 +203,15 @@ impl Publication {
         } else {
             self.unsigned(ws, progress, documents)
         };
-        if result.is_err() && let Some(old) = before {
+        if result.is_err()
+            && let Some(old) = before
+        {
             let new = git.head_oid(vault)?;
             if new != old {
-                *self.vault_commit.lock().unwrap_or_else(PoisonError::into_inner) = Some((old, new));
+                *self
+                    .vault_commit
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some((old, new));
             }
         }
         result
@@ -220,7 +227,14 @@ impl Publication {
             ws.commit_vault_files(progress, ws.vault_message(&self.message), docs, &identity)?;
             paths.extend(ws.changed_gitlink()?);
         }
-        commit_written_files(git, ws.root(), progress, &self.message, &paths, Some(&identity))
+        commit_written_files(
+            git,
+            ws.root(),
+            progress,
+            &self.message,
+            &paths,
+            Some(&identity),
+        )
     }
 }
 
@@ -232,7 +246,12 @@ pub(crate) struct Publishing<'a> {
 impl Drop for Publishing<'_> {
     fn drop(&mut self) {
         if let Some(undo) = self.guard.as_mut() {
-            undo.vault_commit = self.publication.vault_commit.lock().unwrap_or_else(PoisonError::into_inner).take();
+            undo.vault_commit = self
+                .publication
+                .vault_commit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
         }
     }
 }
@@ -252,7 +271,9 @@ pub(crate) fn publishing(ws: &Workspace) -> Result<Option<Publishing<'_>>> {
         undo.files.push(Backup::read(abs)?);
         undo.documents.push(path.clone());
     }
-    if let Some(link) = ws.portable_vault() && ws.git().gitlink(ws.root(), link)?.is_some() {
+    if let Some(link) = ws.portable_vault()
+        && ws.git().gitlink(ws.root(), link)?.is_some()
+    {
         undo.declarations.push(link.to_owned());
     }
     Ok(Some(Publishing { guard, publication }))

@@ -1,4 +1,6 @@
-use crate::{Refusal, Terminal, abort, grammar, hold_terminal, prompt, stream, value_source, workspace};
+use crate::{
+    Refusal, Terminal, abort, grammar, hold_terminal, prompt, stream, value_source, workspace,
+};
 use safix_core::add::{self, Request};
 use safix_core::generate::Interaction;
 use safix_core::model::TypedKind;
@@ -66,7 +68,10 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             request.no_value = true;
             continue;
         }
-        let value = args.next().filter(|v| !v.starts_with("--")).ok_or_else(usage)?;
+        let value = args
+            .next()
+            .filter(|v| !v.starts_with("--"))
+            .ok_or_else(usage)?;
         match word.as_str() {
             "--type" => request.kind = Some(kind(value)?),
             "--option" => request.options.push(value.clone()),
@@ -138,13 +143,21 @@ fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
         r.rotation = optional("Which rotation policy? (optional) ")?;
     }
     for (question, names) in [
-        ("Other readers, separated by spaces (optional): ", &mut r.readers),
-        ("Machines, separated by spaces (optional): ", &mut r.machines),
+        (
+            "Other readers, separated by spaces (optional): ",
+            &mut r.readers,
+        ),
+        (
+            "Machines, separated by spaces (optional): ",
+            &mut r.machines,
+        ),
     ] {
         let line = prompt::question(question)?;
         names.extend(line.split_whitespace().map(str::to_owned));
     }
-    if !ws.profile_selected() && let Some(profile) = optional("Profile (blank for default): ")? {
+    if !ws.profile_selected()
+        && let Some(profile) = optional("Profile (blank for default): ")?
+    {
         *ws = workspace()?.with_profile(Some(profile));
     }
     if !r.no_value {
@@ -153,7 +166,16 @@ fn guided(ws: &mut Workspace, r: &mut Request) -> Result<bool, Refusal> {
     let source = r.kind.map_or("supplied", TypedKind::as_str);
     crate::output::errln!(
         "Add {} for {} in {}: {source}, options {:?}, public {:?}, description {:?}, rotation {:?}, readers {:?}, machines {:?}, declare only: {}",
-        r.key, r.user, ws.profile(), r.options, r.public, r.description, r.rotation, r.readers, r.machines, r.no_value
+        r.key,
+        r.user,
+        ws.profile(),
+        r.options,
+        r.public,
+        r.description,
+        r.rotation,
+        r.readers,
+        r.machines,
+        r.no_value
     );
     Ok(prompt::Prompted.confirm("Add this secret? [y/N] ")?)
 }

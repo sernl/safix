@@ -651,6 +651,16 @@ impl Nix {
         })
     }
 
+    pub(crate) fn native_sources<T: DeserializeOwned>(&self, root: &Path) -> Result<Option<T>> {
+        let apply = "s: s.lib.nativeSources or null";
+        let target = self.expression(root, "safix", Some(apply.to_owned()));
+        let output = self.evaluate(root, "flake.safix.lib.nativeSources", "--json", target)?;
+        serde_json::from_slice(&output).map_err(|cause| Error::NixSchemaMismatch {
+            attribute: "flake.safix.lib.nativeSources",
+            cause: cause.to_string(),
+        })
+    }
+
     /// Read edit provenance only when a command is about to change a declaration.
     pub(crate) fn declaration_file<T: DeserializeOwned>(&self, root: &Path) -> Result<Option<T>> {
         let apply = "s: if s ? lib.declarationSources then s.lib.declarationSources else if (s.declarationFile or null) == null then null else {}";

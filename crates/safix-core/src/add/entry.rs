@@ -48,9 +48,14 @@ impl<'a> Entry<'a> {
             let (key, text) = field
                 .split_once('=')
                 .ok_or_else(|| invalid("use --option KEY=VALUE"))?;
-            if !names::is_name(key) || declared.insert(key.to_owned(), option(key, text)?).is_some()
+            if !names::is_name(key)
+                || declared
+                    .insert(key.to_owned(), option(key, text)?)
+                    .is_some()
             {
-                return Err(invalid("give each generator option once as --option KEY=VALUE"));
+                return Err(invalid(
+                    "give each generator option once as --option KEY=VALUE",
+                ));
             }
         }
         let public = match r.kind {
@@ -91,7 +96,10 @@ impl<'a> Entry<'a> {
         }
         for key in entry.names() {
             let placed = names::placement_name(key, ws.profile());
-            if ws.placements()?.held_by(&r.user).is_some_and(|m| m.contains_key(&placed))
+            if ws
+                .placements()?
+                .held_by(&r.user)
+                .is_some_and(|m| m.contains_key(&placed))
                 || ws.contract()?.entry(ws.profile(), key).is_some()
             {
                 return Err(existing());
@@ -178,7 +186,10 @@ impl<'a> Entry<'a> {
             ));
         }
         if let Some(text) = &r.description {
-            lines.push(format!("delivery.entries.{name}.description = {};", quote(text)));
+            lines.push(format!(
+                "delivery.entries.{name}.description = {};",
+                quote(text)
+            ));
         }
         lines
     }

@@ -21,7 +21,7 @@ fn empty_project() -> Fixture {
     fixture.write(
         "safix.toml",
         &format!(
-            "[users.alice]\nrecipient = {:?}\n\n[profiles.default] # keep this\n",
+            "[project]\nname = 'demo'\nrevision = '1.0'\n[users.alice]\nrecipient = {:?}\n\n[profiles.default] # keep this\n",
             fixture.alice
         ),
     );
@@ -53,7 +53,8 @@ fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
     let f = empty_project();
     let before = f.git(&["rev-parse", "HEAD"]);
     let args = ["add", "alice", "api_token"];
-    f.run_env(&args, Some(""), &[NO_NIX]).expect_refusal("empty pipe");
+    f.run_env(&args, Some(""), &[NO_NIX])
+        .expect_refusal("empty pipe");
     assert!(f.git(&["status", "--porcelain"]).is_empty());
     f.write(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
     std::fs::set_permissions(
@@ -66,6 +67,92 @@ fn add_rolls_back_a_refused_commit_and_an_empty_pipe() {
         .says("commit");
     assert_eq!(f.git(&["rev-parse", "HEAD"]), before);
     assert!(f.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn add_preserves_comments_in_inline_and_dotted_profiles() {
+    for profile in [
+        "profiles = { default = { old = {} } } # keep\r\n",
+        "profiles.default.old = {} # keep\r\n",
+    ] {
+        let f = empty_project();
+        let original = f.read("safix.toml");
+        let (header, _) = original.split_once("[profiles.default]").unwrap();
+        f.write("safix.toml", &format!("{profile}{header}"));
+        f.git(&["commit", "-qam", "use another layout"]);
+        let args = ["add", "new", "--description", "quotes \" and #", "--no-value"];
+        f.run_env(&args, None, &[NO_NIX]).expect_success("declare");
+        let after = f.read("safix.toml");
+        assert!(after.contains("# keep\r\n"));
+        assert!(after.ends_with(header));
+        let list = f.run_env(&["list", "alice"], None, &[NO_NIX]);
+        list.expect_success("list").says("new").says("old");
+    }
+}
+
+#[test]
+fn add_combines_generation_grants_rotation_and_profile() {
+    let f = empty_project();
+    let text = format!(
+        "{}\n[users.bob]\nrecipient = {:?}\n[rotation.weekly]\nevery = '7d'\n\
+         [machines.web]\npending = true\n[profiles.production]\n",
+        f.read("safix.toml"), f.bob
+    );
+    f.write("safix.toml", &text);
+    f.git(&["commit", "-qam", "declare readers"]);
+    let args = [
+        "add", "alice", "SECRET", "--type", "hex", "--option", "bytes=13",
+        "--share-with", "bob", "--machine", "web", "--rotation", "weekly",
+        "--description", "sample", "--profile", "production",
+    ];
+    f.run_env(&args, None, &[NO_NIX]).expect_success("generate");
+    let read = |user| {
+        f.run_env(&["--profile", "production", "get", user, "secret"], None, &[NO_NIX])
+            .expect_success("read the grant").stdout
+    };
+    let value = read("alice");
+    assert_eq!(value.len(), 26);
+    assert!(read("bob") == value);
+    f.run_env(&["get", "alice", "secret"], None, &[NO_NIX])
+        .expect_refusal("not in default");
+}
+
+#[test]
+fn add_refuses_invalid_settings_without_accepting_a_value() {
+    let f = empty_project();
+    let before = f.head();
+    for extra in [
+        &["--rotation", "unknown"][..],
+        &["--machine", "alice"],
+        &["--share-with", "unknown"],
+        &["--type", "hex", "--option", "bytes=0"],
+        &["--public", "pub"],
+        &["--type", "age_identity", "--public", "secret"],
+        &["--type", "hex", "--option", "bytes=1", "--option", "bytes=2"],
+        &["--profile", "unknown"],
+        &["extra-argument"],
+    ] {
+        let mut args = vec!["add", "alice", "secret"];
+        args.extend_from_slice(extra);
+        f.run_env(&args, None, &[NO_NIX])
+            .expect_refusal("invalid declaration")
+            .silent_about("extra-argument")
+            .silent_about("no value read");
+        assert_eq!(f.head(), before);
+        assert!(f.status().is_empty());
+    }
+}
+
+#[test]
+fn add_rolls_back_when_the_terminal_closes_before_confirmation() {
+    let f = empty_project();
+    let head = f.head();
+    f.set_on_a_terminal(&["add", "alice", "api_token"], "unconfirmed\n")
+        .expect_refusal("confirmation missing")
+        .says("no confirmation read")
+        .silent_about("unconfirmed");
+    assert_eq!(f.head(), head);
+    assert!(f.status().is_empty());
 }
 
 #[test]
