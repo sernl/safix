@@ -23,13 +23,13 @@ A completed subtest counts only up to the first failed assertion.
 | TPM clear invalidates credential; re-enrolment boots | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53275116373 / `a9495d95` | 53277375043 / `ae9e6177` | — |
 | Removal returns to passphrase prompt | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53276492246 / `44fb0e67` | 53277375043 / `ae9e6177` | — |
 | Null credential refused | 53273232189 / `ea49eebd` | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
-| Setup reports builder and usable TPM | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53279455665 / `6244868f` |
-| Mismatched recipient refused before setup writes | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
-| Status detects missing and stale kernel images | — | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
-| Managed keyscript and broken line report | — | 53270713732 / `c63e6d60` | — | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
-| Referenced script retained after removal | — | 53270713732 / `c63e6d60` | — | — | 53277375043 / `ae9e6177` | — |
-| Unreferenced script removed before reboot | — | — | — | 53276492246 / `44fb0e67` | — | — |
-| FAT accepts sealed images and refuses plaintext | — | 53270289921 / `9c732d6e` | — | — | — | — |
+| Setup reports builder and usable TPM | Not applicable: NixOS configures the systemd initrd in the module, not `host setup`. | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | 53279455665 / `6244868f` |
+| Mismatched recipient refused before setup writes | Not applicable to setup: the module checks the declared recipient before installing the boot generation. | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
+| Status detects missing and stale kernel images | Not applicable: NixOS keeps generation-specific images instead of rebuilding a kernel list. Managed updates signal `pendingRebuild` instead. | 53270713732 / `c63e6d60` | 53270092432 / `0a84da68` | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
+| Managed keyscript and broken line report | Not applicable: systemd cryptsetup reads the file directly. | 53270713732 / `c63e6d60` | — | 53270712573 / `c63e6d60` | 53277375043 / `ae9e6177` | — |
+| Referenced script retained after removal | Not applicable: there is no keyscript to retain. | 53270713732 / `c63e6d60` | — | — | 53277375043 / `ae9e6177` | — |
+| Unreferenced script removed before reboot | Not applicable: there is no keyscript to remove. | — | — | 53276492246 / `44fb0e67` | — | — |
+| FAT accepts sealed images and refuses plaintext | Not applicable to standalone setup: NixOS installs generations on the EFI system partition. | 53270289921 / `9c732d6e` | — | — | — | — |
 
 ## Scope and failures
 
