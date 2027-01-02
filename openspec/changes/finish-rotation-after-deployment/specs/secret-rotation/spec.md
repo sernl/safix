@@ -38,6 +38,12 @@ Only `--push` SHALL request a non-forced push to the current upstream.
 - **THEN** safix names the machine and retains the previous credential
 - **AND** repeating the command finishes deployment without replacing the promoted credential again
 
+#### Scenario: Wait for managed machines
+
+- **WHEN** an observed managed machine still runs the previous generation before confirmation
+- **THEN** the command succeeds, names each machine waiting for a rebuild and asks the operator to rebuild and repeat the command
+- **AND** no wait or retirement is authorized until all machines confirm
+
 #### Scenario: Outbound copy fails
 
 - **WHEN** a store refuses a copy and a second credential uses the same machine

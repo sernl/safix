@@ -299,6 +299,10 @@ A successful restart or reload does not prove that a client dropped its cached p
 If a client can keep using the old password after reporting success, check its login yourself and retire manually.
 It commits the machine names, ciphertext digests and evidence of uninterrupted installation with the time of the last confirmation, then reports when to retry.
 Run the same command after that time.
+If a NixOS or nix-darwin machine still has the previous ciphertext, safix names it and reports that it is waiting for a rebuild.
+Rebuild the named machines with your usual tool, including any vault lock update, then repeat the command.
+This wait is not a failed rotation.
+A rollback after confirmation, a failed restart or an unreachable machine is a failure and prevents retirement.
 Safix checks the machines and copies again before authorizing retirement.
 The delay gives clients time to switch; the fresh confirmations protect them, not the clock.
 The delay uses the operator’s wall clock.

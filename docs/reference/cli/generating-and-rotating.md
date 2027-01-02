@@ -115,6 +115,7 @@ Expiry asks for manual renewal and never triggers generation by itself.
 
 [Finish deployment](../../guides/rotating-secrets.md#finish-deployment) with `--deploy`.
 On a named request, `--json` reports `rotate-deploy/1` with `result.action` (`rotate`, `resume` or `deliver`), the last write time `writtenAt`, an optional `next` command and `waitingUntil` for a pending retirement.
+`waitingForRebuild` lists managed machines that need a rebuild before confirmation.
 `--due --deploy` also reconciles previously written, policy-governed values so a retry finishes interrupted delivery.
 
 `--notify '["/home/alice/bin/report-rotation","daily"]'` invokes the executable directly with one JSON document on standard input.

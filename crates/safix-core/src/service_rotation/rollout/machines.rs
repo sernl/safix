@@ -144,10 +144,37 @@ impl<'a> Machines<'a> {
         Ok(Self(targets))
     }
 
+    pub(super) fn awaiting_rebuild(&self, snapshot: &Snapshot) -> BTreeSet<String> {
+        self.0
+            .iter()
+            .filter(|(name, target)| {
+                target.managed
+                    && !target.pending
+                    && snapshot.installation(name).is_ok_and(|status| {
+                        target.files.iter().any(|(&file, doc)| {
+                            status.entries.get(file) != Some(&doc.digest)
+                        })
+                    })
+            })
+            .map(|(&name, _)| name.to_owned())
+            .collect()
+    }
+
     pub(super) fn observe(&self, snapshot: &Snapshot) -> Result<Receipt> {
+        self.observe_except(snapshot, &BTreeSet::new())
+    }
+
+    pub(super) fn observe_except(
+        &self,
+        snapshot: &Snapshot,
+        waiting: &BTreeSet<String>,
+    ) -> Result<Receipt> {
         let mut all = Receipt::new();
         let mut failures = Vec::new();
         for (&name, target) in &self.0 {
+            if waiting.contains(name) {
+                continue;
+            }
             match target.current(snapshot, name) {
                 Ok(proof) => {
                     all.insert(name.to_owned(), proof);

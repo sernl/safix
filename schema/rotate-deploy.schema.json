@@ -17,6 +17,7 @@
         "action": { "enum": ["rotate", "resume", "deliver"] },
         "writtenAt": { "type": ["string", "null"], "format": "date-time" },
         "next": { "type": ["string", "null"] },
+        "waitingForRebuild": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
         "waitingUntil": { "type": ["string", "null"], "format": "date-time" }
       }
     }

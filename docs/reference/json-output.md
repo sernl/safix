@@ -129,6 +129,7 @@ In `rotate-deploy/1`, `result.action` says what the command did: `rotate` starte
 `writtenAt` is when the value found at the start was written, or null if there was no timestamp.
 `next` gives a manual command and `waitingUntil` gives the earliest time to check for retirement.
 Each is null when it does not apply.
+If a managed machine needs a rebuild, `waitingForRebuild` lists its name and `next` tells you to rebuild and repeat the command.
 
 ## Deployments
 

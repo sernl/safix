@@ -50,9 +50,10 @@ fn run(
             out.push(json!({"user":item.user,"name":item.name,"state":"due"}));
         }
     }
+    let mut rebuilds = None;
     let status = if deploy {
         use safix_core::service_rotation::rollout;
-        rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only, options)?;
+        rebuilds = Some(rollout::due(&workspace, &Terminal, &mut prompt::Prompted, only, options)?);
         if push {
             rollout::push(&workspace)?;
         }
@@ -64,6 +65,9 @@ fn run(
         && let Some(out) = entries
     {
         out.clear();
+        for machine in rebuilds.into_iter().flatten() {
+            out.push(json!({"machine": machine, "state": "waitingForRebuild", "next": "Rebuild with your usual tool, then repeat this command."}));
+        }
         for item in rotate::due(&workspace, only)? {
             let next = if item.producer.is_some() {
                 format!("safix rotate {} {}", item.user, item.name)

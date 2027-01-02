@@ -91,11 +91,17 @@ impl Snapshot {
             changed: false,
             rollback: false,
         };
-        let deployment =
-            deploy::prepare(ws, deploy::Targets::Named(&targets, None), mode, progress)?;
+        let jobs = NonZeroUsize::new(JOBS).ok_or_else(super::invalid)?;
+        let deployment = deploy::prepare(
+            ws,
+            deploy::Targets::Named(&targets, None),
+            mode,
+            jobs,
+            progress,
+        )?;
         let excluded = &mut self.excluded;
         deployment.run(
-            NonZeroUsize::new(JOBS).ok_or_else(super::invalid)?,
+            jobs,
             false,
             progress,
             |result| {

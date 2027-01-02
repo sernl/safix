@@ -28,6 +28,8 @@ pub struct Report {
     written_at: Option<String>,
     next: Option<String>,
     waiting_until: Option<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    waiting_for_rebuild: BTreeSet<String>,
 }
 
 struct Credential<'a> {
@@ -134,6 +136,15 @@ impl<'a> Credential<'a> {
     ) -> Result<()> {
         let entry = self.ws.resolve(self.user, self.name)?;
         let generator = entry.generator.as_ref().ok_or_else(super::missing)?;
+        report.waiting_for_rebuild = machines.awaiting_rebuild(snapshot);
+        if !report.waiting_for_rebuild.is_empty() {
+            let names = report.waiting_for_rebuild.iter().cloned().collect::<Vec<_>>().join(", ");
+            let next = format!("Waiting for a rebuild: {names}. Rebuild with your usual tool, then repeat this command.");
+            note(self.progress, &next);
+            report.next = Some(next);
+            machines.observe_except(snapshot, &report.waiting_for_rebuild)?;
+            return self.copies(password, true);
+        }
         let receipt = machines.observe(snapshot)?;
         self.copies(password, true)?;
         if super::phase(self.ws, entry)?.is_none() {
@@ -238,6 +249,7 @@ pub fn named(
         written_at: written_at.clone(),
         next: None,
         waiting_until: None,
+        waiting_for_rebuild: BTreeSet::new(),
     };
     let inventory = Inventory::load(ws)?;
     let mut machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
@@ -284,6 +296,7 @@ pub fn named(
         saved.as_ref(),
     )?;
     if report.action == "deliver"
+        && report.waiting_for_rebuild.is_empty()
         && let Some(next) = &report.next
     {
         note(
@@ -304,7 +317,7 @@ pub fn due(
     password: &mut (impl generate::Interaction + DatabasePassword),
     only: Option<&str>,
     options: generate::Options,
-) -> Result<()> {
+) -> Result<BTreeSet<String>> {
     let started = stamps::now();
     review(ws)?;
     let rotate::Batch {
@@ -345,7 +358,7 @@ pub fn due(
         }
     }
     if credentials.is_empty() && failures.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let inventory = Inventory::load(ws)?;
     let mut jobs = Vec::new();
@@ -380,6 +393,7 @@ pub fn due(
             }
         }
     }
+    let mut waiting = BTreeSet::new();
     if let Err(error) =
         snapshot.deploy(ws, progress, ready.iter().map(|(_, machines, _)| *machines))
     {
@@ -391,18 +405,20 @@ pub fn due(
                 written_at: None,
                 next: None,
                 waiting_until: None,
+                waiting_for_rebuild: BTreeSet::new(),
             };
             if let Err(error) =
                 credential.finish(password, &mut report, machines, &snapshot, saved.as_ref())
             {
                 failures.push(format!("{}/{}: {error}", credential.user, credential.name));
             }
+            waiting.append(&mut report.waiting_for_rebuild);
         }
     }
     if !failures.is_empty() {
         return Err(fail(failures.join("; ")));
     }
-    Ok(())
+    Ok(waiting)
 }
 
 /// Push only the checked-out branch to its configured upstream, vault first.
