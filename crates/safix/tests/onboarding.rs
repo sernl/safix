@@ -246,6 +246,60 @@ fn add_rolls_back_when_the_terminal_closes_before_confirmation() {
 }
 
 #[test]
+fn add_rolls_back_a_hangup_while_reading() {
+    let f = empty_project();
+    let head = f.head();
+    let run = f.interrupt_when(
+        &|_| true,
+        rustix::process::Signal::HUP,
+        harness::Addressee::Group,
+        &["add", "alice", "session"],
+        "unfinished",
+        &[NO_NIX],
+    );
+    assert_eq!(run.code, Some(129));
+    assert_eq!(f.head(), head);
+    assert!(f.status().is_empty());
+}
+
+#[test]
+fn add_guides_the_holder_and_requires_approval() {
+    let f = empty_project();
+    let head = f.head();
+    for answer in ["no", "yes"] {
+        let run = f.dialogue(
+            &["add"],
+            &[
+                ("Who holds", ""),
+                ("What is its name", "session"),
+                ("What is it for", "test"),
+                ("Generator type", "hex"),
+                ("Generator setting", "bytes=12"),
+                ("Generator setting", ""),
+                ("Public output", ""),
+                ("Which rotation", ""),
+                ("Other readers", ""),
+                ("Machines", ""),
+                ("Profile", ""),
+                ("Declare only", "no"),
+                ("Add this secret", answer),
+            ],
+            &[NO_NIX],
+        );
+        if answer == "no" {
+            run.expect_refusal("declined").says("Add session for alice");
+            assert_eq!(f.head(), head);
+        } else {
+            run.expect_success("approved")
+                .says("Next: safix get alice session");
+            let value = f.run_env(&["get", "alice", "session"], None, &[NO_NIX]);
+            assert_eq!(value.expect_success("stored").stdout.len(), 24);
+        }
+        assert!(f.status().is_empty());
+    }
+}
+
+#[test]
 fn three_commands_from_a_dotenv_to_a_running_process() {
     let fixture = Fixture::new();
     fixture.git(&["rm", "-q", ".sops.yaml"]);

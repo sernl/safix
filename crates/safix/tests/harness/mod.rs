@@ -3273,12 +3273,21 @@ impl Fixture {
         self.on_terminal(arguments, "yes\n", extra, Session::Review)
     }
 
+    pub fn dialogue(
+        &self,
+        arguments: &[&str],
+        answers: &[(&str, &str)],
+        extra: &[(&str, &str)],
+    ) -> Run {
+        self.on_terminal(arguments, "", extra, Session::Dialogue(answers))
+    }
+
     fn on_terminal(
         &self,
         arguments: &[&str],
         feed: &str,
         extra: &[(&str, &str)],
-        session: Session,
+        session: Session<'_>,
     ) -> Run {
         use rustix::pty::ptsname;
 
@@ -3301,7 +3310,7 @@ impl Fixture {
                 command.arg(safix());
                 command
             }
-            (Session::Controlled | Session::Review, _) => {
+            (Session::Controlled | Session::Review | Session::Dialogue(_), _) => {
                 let mut command = claiming_the_terminal();
                 command.arg(safix());
                 command
@@ -3338,7 +3347,14 @@ impl Fixture {
         }
         let mut child = command.spawn().expect("could not spawn the command");
         drop(command);
-        if matches!(session, Session::Review) {
+        if let Session::Dialogue(answers) = session {
+            let mut from = 0;
+            for (prompt, answer) in answers {
+                assert!(drawn.wait_for(prompt, from), "missing question: {prompt}");
+                from = drawn.len();
+                writeln!(terminal, "{answer}").unwrap();
+            }
+        } else if matches!(session, Session::Review) {
             if drawn.wait_for("[y/N] ", 0) {
                 let from = drawn.len();
                 terminal.write_all(feed.as_bytes()).unwrap();
@@ -6084,7 +6100,7 @@ fn finish(mut child: Child, stdin: Option<&str>) -> Run {
 
 /// Which session a run on a terminal is started in.
 #[derive(Clone, Copy)]
-enum Session {
+enum Session<'a> {
     /// This process's own.
     Shared,
     /// A session of its own where this process has a controlling terminal,
@@ -6097,6 +6113,7 @@ enum Session {
     /// pseudo-terminal on its standard input.
     Controlled,
     Review,
+    Dialogue(&'a [(&'a str, &'a str)]),
 }
 
 /// Whom [`Fixture::interrupt_when`] sends its signal to.
