@@ -85,7 +85,6 @@ const END_OF_INPUT: u8 = 0x04;
 /// order.
 pub const SHARED_FILE: &str = "secrets/safix/shared/alice,bob/secrets.yaml";
 
-/// The built binary under test.
 /// Feed an actual command's output to the native resolver and removal editor.
 pub fn remove_written(text: &str, name: &str, other: &str, extra: &str) {
     let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
@@ -131,6 +130,7 @@ pub fn remove_written(text: &str, name: &str, other: &str, extra: &str) {
     assert_eq!(f.git(&["status", "--porcelain"]), "");
 }
 
+/// The built binary under test.
 pub fn safix() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_BINARY", env!("CARGO_BIN_EXE_safix")))
@@ -3384,7 +3384,7 @@ impl Fixture {
         let mut child = command.spawn().expect("could not spawn the command");
         drop(command);
         if matches!(session, Session::Review) {
-            if drawn.wait_for("[y/N] ", 0) {
+            if drawn.wait_for_review() {
                 let from = drawn.len();
                 terminal.write_all(feed.as_bytes()).unwrap();
                 if drawn.wait_for("[y/N] ", from) {
@@ -5937,8 +5937,17 @@ impl Drawn {
 
     /// Block until `text` has been drawn after the first `from` bytes, the
     /// run closes the terminal, or the deadline passes.
+    // A review can evaluate a real flake before it reaches the first prompt.
+    fn wait_for_review(&self) -> bool {
+        self.wait_until("[y/N] ", 0, std::time::Duration::from_secs(180))
+    }
+
     fn wait_for(&self, text: &str, from: usize) -> bool {
-        let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
+        self.wait_until(text, from, PICKER_DRAW_DEADLINE)
+    }
+
+    fn wait_until(&self, text: &str, from: usize, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
         let mut seen = self.seen.lock().unwrap();
         while !String::from_utf8_lossy(seen.get(from..).unwrap_or_default()).contains(text) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());

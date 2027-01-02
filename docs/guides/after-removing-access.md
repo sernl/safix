@@ -20,6 +20,7 @@ The command commits the declarations, policy, newly encrypted files and replacem
 If you use a separate vault, publish its commit before publishing the declaration repository.
 If interrupted, retry in the same checkout so safix can recover the interrupted writes.
 Revoke bob's access to Git hosting, machines and other services separately.
+Check machines bob owned or used, copies in other stores and who holds any shared recovery keys.
 Earlier commits still open with bob's key, and bob may have copied any value in a file he could read.
 
 ## Finish the replacements

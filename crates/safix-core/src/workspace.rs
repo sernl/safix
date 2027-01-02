@@ -416,6 +416,32 @@ impl Workspace {
         })
     }
 
+    // A review compares several projections. Evaluate them together from one Nix tree.
+    pub(crate) fn snapshot_inputs(&self, attributes: &[Attribute]) -> Result<()> {
+        if self.resolved_without_nix() {
+            return Ok(());
+        }
+        let inputs = self
+            .signed_inputs
+            .get_or_init(|| Attribute::ALL.map(|_| OnceLock::new()).into());
+        let values = self.nix.inputs(&self.root, attributes)?;
+        let changed = || Error::RemovalRefused {
+            reason: "The declarations changed during review. Start again.".to_owned(),
+        };
+        if values.len() != attributes.len() {
+            return Err(changed());
+        }
+        for (attribute, value) in attributes.iter().zip(values) {
+            let cell = inputs.get(*attribute as usize).ok_or_else(changed)?;
+            if let Err(other) = cell.set(value)
+                && cell.get() != Some(&other)
+            {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+
     /// One attribute, from whichever resolver this run's declarations need.
     pub(crate) fn signed_input(&self, attribute: Attribute) -> Result<&serde_json::Value> {
         if self.resolved_without_nix() {

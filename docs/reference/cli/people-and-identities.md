@@ -191,6 +191,8 @@ safix removeuser <name> [--successor <user> | --discard-entries] [--dry-run] [--
 
 Removes a person from literal declarations and reports the entries they could read.
 Run it from a clean checkout as someone else with access to the affected files.
+The command checks the login name, Git author name and, for a signed project, the signer name.
+It cannot tell whether you also hold a key under another name.
 It reports computed declarations that need a manual edit rather than guessing how to change them.
 
 ### Options
@@ -204,8 +206,11 @@ It reports computed declarations that need a manual edit rather than guessing ho
 
 The command commits the edited declarations, policy, affected encrypted files, records and approvals.
 A separate vault gets its own commit.
-The replacement list in `.safix/exposures.json` records the time of removal and the last write stamp, using opaque entry identifiers for a vault.
+The replacement list in `.safix/exposures.json` records the time of removal and a unique event identifier, using opaque entry identifiers for a vault.
 It stores no values or value digests.
+A write settles an exposure only when safix can compare the previous value in memory and the value changes.
+Concurrent edits to this record conflict in Git.
+Resolve them by keeping every outstanding replacement.
 
 ### Exit status
 

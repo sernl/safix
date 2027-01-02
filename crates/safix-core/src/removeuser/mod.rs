@@ -2,6 +2,7 @@
 
 mod documents;
 mod native;
+mod projection;
 mod stage;
 
 use std::path::Path;
@@ -81,8 +82,48 @@ impl<'a> Request<'a> {
     }
 }
 
-// Both front ends resolve to these types. A new reference-bearing field must
-// be classified here even if a native expression hid it from the source editor.
+fn reminder(ws: &Workspace, name: &str) -> Result<String> {
+    use crate::signing::{MachineScope, MachineTarget, plans};
+    use std::fmt::Write as _;
+    let mut text = String::from(
+        "Revoke access to Git hosting, servers and other services separately. Replace copied values with safix rotate --exposed and the commands it lists.\n",
+    );
+    for (machine, subject) in &ws.subjects()?.machines {
+        let target = MachineTarget {
+            scope: MachineScope::User,
+            machine: machine.clone(),
+            subject: name.to_owned(),
+        };
+        if subject.owner.as_deref() == Some(name) || ws.absolute(&plans::path(&target)?)?.exists() {
+            let _ = writeln!(
+                text,
+                "Review access to {machine}: root can read its installed values."
+            );
+        }
+    }
+    for key in ws.governed_files()?.recovery_keys.keys() {
+        let _ = writeln!(text, "Check who holds shared recovery key {key}.");
+    }
+    for (store, declared) in ws.stores()? {
+        if !declared.mappings.is_empty() {
+            let _ = writeln!(text, "Review copies in {store}.");
+        }
+    }
+    for (store, mapped) in [
+        ("KeePassXC", !ws.keepassxc()?.mappings.is_empty()),
+        ("pass", !ws.pass()?.mappings.is_empty()),
+        ("Bitwarden", !ws.bitwarden()?.mappings.is_empty()),
+        ("1Password", !ws.onepassword()?.mappings.is_empty()),
+        ("Clan", !ws.bridge()?.mappings.is_empty()),
+    ] {
+        if mapped {
+            let _ = writeln!(text, "Review copies in {store}.");
+        }
+    }
+    Ok(text)
+}
+
+// Classify the evaluated references even when a Nix expression hid them from the editor.
 fn remaining(ws: &Workspace, name: &str) -> Result<Vec<String>> {
     use crate::model::{Delegation, GroupSubject, MachineSubject, ServiceSubject, Subjects};
     let Subjects {
@@ -178,12 +219,14 @@ pub fn run(
         .rotation_guard
         .as_ref()
         .ok_or_else(|| refuse("Open a removal session first."))?;
+    projection::snapshot(ws)?;
     request.review(ws, progress)?;
     let stage = stage::Stage::new(ws)?;
     let next = &stage.workspace;
     if !crate::declaration_file::edit::remove_person(ws, next, request, progress)? {
         native::edit(ws, next, request, progress)?;
     }
+    projection::snapshot(next)?;
     let references = remaining(next, request.name)?;
     if !references.is_empty() {
         return Err(refuse(format!(
@@ -191,10 +234,11 @@ pub fn run(
             references.join(", ")
         )));
     }
+    projection::validate(ws, next, request)?;
     let plan = documents::Plan::review(ws, next, request, progress)?;
-    let reminder = "Revoke access to Git hosting, servers and other services separately. Replace copied values with safix rotate --exposed and the commands it lists.\n";
+    let reminder = reminder(ws, request.name)?;
     if request.preview {
-        progress.write(reminder);
+        progress.write(&reminder);
         return Ok(());
     }
     if !request.assume_yes && !confirm.scaffold("  remove this person? [y/N] ")? {
@@ -209,6 +253,6 @@ pub fn run(
         session.sign_removal(ws, next)?;
     }
     stage.publish(ws, guard, progress)?;
-    progress.write(reminder);
+    progress.write(&reminder);
     Ok(())
 }

@@ -115,6 +115,10 @@ fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
     f.run(&["check"])
         .expect_refusal("unresolved exposures")
         .says("exposure");
+    std::fs::remove_file(f.repo.join(path))?;
+    f.run(&["check"])
+        .expect_refusal("deleting the conflicted file does not resolve it")
+        .says("exposure");
     Ok(())
 }
 
@@ -161,6 +165,45 @@ fn concurrent_losses_and_acceptance_cannot_silently_erase_an_exposure() -> std::
         remove("carol");
         conflict(&f, "local")?;
     }
+    Ok(())
+}
+
+#[test]
+fn merging_an_older_replacement_cannot_settle_a_later_removal() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let key = f.work.join("carol.age");
+    harness::mint_identity(&key);
+    declare(
+        &f,
+        &format!(
+            "[users.carol]\nrecipient='{}'\n[profiles.default]\nTOKEN={{held_by='alice',shared_with=['bob','carol']}}\n",
+            harness::recipient_of(&key)
+        ),
+    )?;
+    f.run_with(&["set", "alice", "token"], "before")
+        .expect_success("write");
+    f.run(&["removeuser", "bob", "--yes"])
+        .expect_success("first loss");
+    f.git(&["branch", "other"]);
+    f.git(&["switch", "-c", "local"]);
+    f.run_with(&["set", "alice", "token"], "after")
+        .expect_success("replace for the first removal");
+    f.run(&["check"]).expect_success("first loss settled");
+    let changes = f.git(&["diff", "--name-only", "other", "local"]);
+    let stamp = changes
+        .lines()
+        .find(|path| path.ends_with(".stamps"))
+        .ok_or_else(|| std::io::Error::other("missing replacement record"))?;
+    f.git(&["switch", "other"]);
+    f.run(&["removeuser", "carol", "--yes"])
+        .expect_success("second loss");
+    // Git can take the changed stamp cleanly, even if the ciphertext conflicts.
+    f.git(&["checkout", "local", "--", stamp]);
+    commit(&f);
+    f.run(&["check"])
+        .expect_refusal("later loss")
+        .says("exposed");
+    f.run(&["rotate", "--exposed"]).says("set alice token");
     Ok(())
 }
 
@@ -411,7 +454,8 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
         .says("machines.web.owner")
         .says("services.api.owner")
         .says("organizations.office.managers")
-        .says("groups.ops.members");
+        .says("groups.ops.members")
+        .says("Review access to web");
     let exposures = f.repo.join(".safix/exposures.json");
     let record = std::fs::read(&exposures)?;
     std::fs::remove_file(&exposures)?;
