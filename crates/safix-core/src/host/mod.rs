@@ -864,7 +864,7 @@ pub fn execute(
             return Ok(());
         }
     }
-    let _lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
+    let lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
     if let Action::Setup(options) = action {
         return host.setup(options, confirm);
     }
@@ -896,7 +896,7 @@ pub fn execute(
         return host.forget();
     }
     if let Action::Fetch { scheduled } = action {
-        return host.fetch(&config, scheduled);
+        return host.fetch(&config, scheduled, lock);
     }
     if matches!(
         action,

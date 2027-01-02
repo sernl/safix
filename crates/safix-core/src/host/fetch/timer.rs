@@ -14,17 +14,17 @@ impl Manager {
         match self {
             Self::Systemd => {
                 files.insert("/etc/systemd/system/safix-fetch.service".into(), format!(
-                    "[Unit]\nDescription=Fetch signed safix updates\nAfter=safix.service network-online.target\n\n[Service]\nType=oneshot\nExecStart={exe} host fetch --due\nTimeoutStartSec=5min\n"
+                    "[Unit]\nDescription=Fetch signed safix updates\nAfter=safix.service network-online.target\n\n[Service]\nType=oneshot\nExecStart={exe} host fetch --due\nTimeoutStartSec=45min\n"
                 ));
                 files.insert(format!("/etc/systemd/system/{TIMER}").into(),
-                    "[Unit]\nDescription=Check for safix updates\n\n[Timer]\nOnBootSec=30s\nOnUnitInactiveSec=30s\nAccuracySec=1s\nRandomizedDelaySec=10s\n\n[Install]\nWantedBy=timers.target\n".into());
+                    "[Unit]\nDescription=Check for safix updates\n\n[Timer]\nOnActiveSec=1min\nOnUnitInactiveSec=2min\nAccuracySec=5s\nRandomizedDelaySec=20s\n\n[Install]\nWantedBy=timers.target\n".into());
             }
             Self::Launchd => {
                 files.insert(PLIST.into(), format!(r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>org.safix.fetch</string>
 <key>ProgramArguments</key><array><string>{exe}</string><string>host</string><string>fetch</string><string>--due</string></array>
-<key>StartInterval</key><integer>30</integer>
+<key>StartInterval</key><integer>120</integer>
 <key>RunAtLoad</key><true/>
 </dict></plist>
 "#));
@@ -38,7 +38,7 @@ description='Fetch signed safix updates'
 supervisor=supervise-daemon
 command='{exe}'
 command_args='host fetch --due'
-respawn_delay=30
+respawn_delay=120
 respawn_max=0
 depend() {{
     after safix net
