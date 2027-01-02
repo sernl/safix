@@ -433,6 +433,7 @@ fn changes(repo: &Repo<'_>, files: &Files) -> Result<BTreeMap<String, Change>> {
     Ok(changes)
 }
 
+#[derive(Clone, Copy)]
 enum Operation {
     Rotation,
     Removal,
