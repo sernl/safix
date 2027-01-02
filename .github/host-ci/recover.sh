@@ -23,11 +23,16 @@ recovery_prompt() {
     fi
     : >serial.log
     start_cloud
+    local prompt='Unlock safixroot:|Please unlock disk safixroot:|Please enter passphrase for disk|Please enter passphrase for.*safixroot'
     for _ in {1..90}; do
-        if grep -aqE 'Unlock safixroot:|Please enter passphrase for disk|Please enter passphrase for.*safixroot' serial.log; then break; fi
+        if grep -aqE "$prompt" serial.log; then break; fi
         sleep 1
     done
-    grep -aqE 'Unlock safixroot:|Please enter passphrase for disk|Please enter passphrase for.*safixroot' serial.log
+    if ! grep -aqE "$prompt" serial.log; then
+        echo "Did not see the $mode passphrase prompt" >&2
+        grep -aoEi '(please (enter passphrase for|unlock disk)|unlock safixroot|cryptsetup: (warning|error)|kernel panic)' serial.log | tail -8 >&2 || :
+        return 1
+    fi
     if grep -aq 'safix: initrd installation succeeded' serial.log; then exit 1; fi
     if [[ $mode == removed ]]; then
         if grep -aq 'safix: initrd installation failed' serial.log; then exit 1; fi

@@ -322,6 +322,7 @@ remove)
         if grep -F 'etc/safix-initrd/' /run/contents; then exit 1; fi
     done
     select_kernel "$(uname -r)"
+    echo 'Removed boot files and checked all images'
     ;;
 verify)
     echo 'Checking the running encrypted system'
