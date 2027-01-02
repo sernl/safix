@@ -39,8 +39,10 @@ use std::process::Command;
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments == ["get"] && let Some(socket) = std::env::var_os("SAFIX_TEST_BAO_SOCKET") {
-        let mut token = std::os::unix::net::UnixStream::connect(socket).unwrap();
-        std::io::copy(&mut token, &mut std::io::stdout()).unwrap();
+        let mut token = std::os::unix::net::UnixStream::connect(socket)
+            .unwrap_or_else(|_| refuse("no token helper"));
+        std::io::copy(&mut token, &mut std::io::stdout())
+            .unwrap_or_else(|_| refuse("token pipe closed"));
         std::process::exit(0);
     }
     match environment("SAFIX_SHIM_ROLE").as_str() {
@@ -245,7 +247,7 @@ fn store(arguments: &[String]) -> ! {
     command.args(arguments);
     let verb = environment("SAFIX_SHIM_HOLD");
     if environment("SAFIX_SHIM_FAULT") == "race" && !mark.with_extension("read").exists() {
-        let read = match verb.as_str() {
+        let operation = match verb.as_str() {
             "insert" | "edit" => "show",
             "patch" => "get",
             "set" => "decrypt",
@@ -253,7 +255,7 @@ fn store(arguments: &[String]) -> ! {
             "store" => "lookup",
             _ => refuse("unknown client"),
         };
-        if arguments.iter().any(|word| word == read) {
+        if arguments.iter().any(|word| word == operation) {
             let code = command.status().unwrap_or_else(|_| refuse("no client"));
             if code.success() {
                 write(&mark.with_extension("read"), "ready");
