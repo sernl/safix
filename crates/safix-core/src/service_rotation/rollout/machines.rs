@@ -54,9 +54,13 @@ impl<'a> Inventory<'a> {
             .machines
             .keys()
             .map(|name| Ok((name.as_str(), ws.machine_install(name, None)?)))
-            .collect::<Result<_>>()?;
+            .collect::<Result<BTreeMap<_, _>>>()?;
         Ok(Self {
-            managed: ws.managed_machines()?,
+            managed: if installs.is_empty() {
+                BTreeSet::new()
+            } else {
+                ws.managed_machines()?
+            },
             installs,
         })
     }

@@ -33,6 +33,18 @@ pub struct Report {
     waiting_for_rebuild: BTreeSet<String>,
 }
 
+impl Report {
+    fn new(action: &'static str, written_at: Option<String>) -> Self {
+        Self {
+            action,
+            written_at,
+            next: None,
+            waiting_until: None,
+            waiting_for_rebuild: BTreeSet::new(),
+        }
+    }
+}
+
 struct Credential<'a> {
     ws: &'a Workspace,
     progress: &'a dyn Progress,
@@ -252,13 +264,7 @@ pub fn named(
     let open = super::phase(ws, entry)?;
     let written_at = stamps::read(ws, entry)?.map(|s| crate::access::log::rfc3339(s.updated));
     let when = written_at.as_deref().unwrap_or("an unknown date");
-    let mut report = Report {
-        action: "resume",
-        written_at: written_at.clone(),
-        next: None,
-        waiting_until: None,
-        waiting_for_rebuild: BTreeSet::new(),
-    };
+    let mut report = Report::new("resume", written_at.clone());
     let inventory = Inventory::load(ws)?;
     let mut machines = Machines::for_entries(ws, &inventory, &credential.entries)?;
     let mut snapshot = Snapshot::query(std::iter::once(&machines));
@@ -408,13 +414,7 @@ pub fn due(
         failures.push(error.to_string());
     } else {
         for (credential, machines, saved) in ready {
-            let mut report = Report {
-                action: "reconcile",
-                written_at: None,
-                next: None,
-                waiting_until: None,
-                waiting_for_rebuild: BTreeSet::new(),
-            };
+            let mut report = Report::new("reconcile", None);
             if let Err(error) =
                 credential.finish(password, &mut report, machines, &snapshot, saved.as_ref())
             {

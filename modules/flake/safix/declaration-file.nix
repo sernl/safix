@@ -2325,6 +2325,7 @@ let
         sopsKey
         rotation
         expires
+        automaticRetirement
         mode
         owner
         group
