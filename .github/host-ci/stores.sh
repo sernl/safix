@@ -4,7 +4,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 assets=$(mktemp -d)
 trap 'rm -rf "$assets"' EXIT
-cp .github/host-ci/store-{guest,mapping}.sh "$assets/"
+cp .github/host-ci/store-{guest,mapping}.sh modules/flake/checks/store-results.awk "$assets/"
 cp "$(nix build --no-link --print-out-paths .#safix-standalone)/bin/safix" "$assets/"
 args=()
 for test in store_cli pass_cli pass_tree_cli openbao_cli secret_service_cli sops_file age_dotenv ejson_cli; do

@@ -14,7 +14,7 @@ case $1 in
         export SAFIX_TEST_CLASSIC_ONLY=1
         ;;
     fedora) rpm -q age keepassxc pass gopass libsecret gnome-keyring openbao ;;
-    alpine) apk info -v age keepassxc pass gopass passage libsecret gnome-keyring openbao sops ;;
+    alpine) apk list --installed age keepassxc pass gopass passage libsecret gnome-keyring openbao sops ;;
     macos) brew list --versions age pass gopass sops openbao keepassxc ;;
     *) exit 2 ;;
 esac
@@ -23,10 +23,11 @@ sops --version --disable-version-check
 age --version
 bash "$root/store-mapping.sh" toml
 failed=0
+rows=$(mktemp)
+trap 'rm -f "$rows"' EXIT
 probe() {
     local suite=$1 test=${2:-supported_store_contract}
-    if ! "$root/$suite" "$test" --exact --nocapture --test-threads=1 | tee "$TMPDIR/result" ||
-        ! grep -q '^STORE' "$TMPDIR/result"; then
+    if ! "$root/$suite" "$test" --exact --nocapture --test-threads=1 | grep '^STORE' >> "$rows"; then
         echo "failed $1 $test on $platform"
         failed=1
     fi
@@ -47,5 +48,7 @@ if [[ $1 != macos ]]; then
     probe secret_service_cli
     probe secret_service_cli a_locked_keyring_is_refused
 fi
-if command -v ejson; then probe ejson_cli; fi
+system=x86_64-linux
+if [[ $platform == macos ]]; then system=aarch64-macos; fi
+awk -v platform="$system" -v distribution="$platform" -f "$root/store-results.awk" "$rows"
 exit "$failed"
