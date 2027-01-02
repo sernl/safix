@@ -264,6 +264,7 @@ EOF
         printf '503079b1ff868ada836f9da2886911f5235e8121b009733f39c2955b56ed1e58  %s\n' "$work/release.tar.gz" | sha256sum -c -
         tar -xzf "$work/release.tar.gz" -C "$work" "$stem/safix"
         docker cp "$work/$stem/safix" "$(cat "$work/web.id"):/usr/local/bin/released"
+        target web chmod 755 /usr/local/bin/released
         target web released --version | grep -Fx 'safix 0.10.1'
         target web safix host remove --yes
         target web released host setup web --generate-key --yes
