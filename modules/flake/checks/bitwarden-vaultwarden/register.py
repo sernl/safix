@@ -76,8 +76,9 @@ def organization(
         f"{server}/identity/connect/token", form.encode()
     ) as response:
         token = json.load(response)["access_token"]
+    organization_key = os.urandom(64)
     wrapped = public.encrypt(
-        os.urandom(64),
+        organization_key,
         asymmetric_padding.OAEP(
             mgf=asymmetric_padding.MGF1(hashes.SHA1()),
             algorithm=hashes.SHA1(),
@@ -89,7 +90,9 @@ def organization(
         data=json.dumps(
             {
                 "billingEmail": email,
-                "collectionName": "Team",
+                "collectionName": enc_string(
+                    b"Team", organization_key[:32], organization_key[32:]
+                ),
                 "name": "Fixture",
                 "planType": 0,
                 "key": "4." + b64(wrapped),
