@@ -276,6 +276,17 @@ Keep the recovery passphrase at hand for the first boot.
 If you remove safix while the row still names the script, removal keeps it so the disk can still prompt.
 To remove the script too, restore the original passphrase mapping before `sudo safix host remove`.
 
+With systemd cryptsetup in Debian 13 dracut, use the path to the early file instead of a keyscript.
+Include the crypt module, systemd and your crypttab in the image.
+For example:
+
+```text
+safixroot UUID=DISK-UUID /run/safix-for-initrd/unlock luks,x-initrd.attach
+```
+
+Keep the device name consistent with the root mapping on the kernel command line.
+Rebuild the image, check `sudo safix host status` and keep the recovery passphrase ready for the first boot.
+
 Safix does not format the disk or manage its key slots.
 When rotating, add the new slot before publishing the value and retain the old slot through a successful reboot and the rollback period.
 
