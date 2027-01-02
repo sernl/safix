@@ -139,8 +139,8 @@ remote mv "$sops.disabled" "$sops"
 repair
 
 if [[ $platform == debian || $platform == fedora ]]; then
-    begin_fault 'index replaced before installation'
-    remote bash -eu <<'SH'
+    replace_index() {
+        remote bash -eu <<'SH'
 mkdir -p /etc/systemd/system/safix.service.d
 cat >/etc/systemd/system/safix.service.d/index.conf <<'UNIT'
 [Service]
@@ -148,6 +148,21 @@ ExecStartPre=/bin/cp -p /var/lib/safix/index.json /var/lib/safix/another.json
 ExecStartPre=/bin/mv /var/lib/safix/another.json /var/lib/safix/index.json
 UNIT
 SH
+    }
+    begin_fault 'index replaced and installer never ran'
+    replace_index
+    remote bash -eu <<'SH'
+echo 'ExecStartPre=/bin/false' >>/etc/systemd/system/safix.service.d/index.conf
+SH
+    failed_start
+    remote systemctl is-failed safix.service
+    unconfirmed none 'not installed since startup'
+    remote rm /etc/systemd/system/safix.service.d/index.conf
+    remote systemctl daemon-reload
+    repair
+
+    begin_fault 'index replaced before successful installation'
+    replace_index
     reboot_guest
     remote systemctl is-active safix.service client.service
     verify
