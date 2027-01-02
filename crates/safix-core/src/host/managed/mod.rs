@@ -230,7 +230,11 @@ pub(crate) fn activate(
         {
             return Err(invalid());
         }
-        let held = state.checksum.is_some().then(|| state.selected(&host)).transpose()?;
+        let held = state
+            .checksum
+            .is_some()
+            .then(|| state.selected(&host))
+            .transpose()?;
         let mut selected = match held {
             Some(selection) if state.manifest == path => selection,
             previous => state.merge(&base, previous)?,

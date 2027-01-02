@@ -344,6 +344,11 @@ EOF
     fi
     if [[ $guest != local || $(uname) == Darwin ]]; then
         PATH="$work:$PATH" safix deploy web --to web
+        machine fetch &
+        local concurrent=$!
+        PATH="$work:$PATH" safix deploy web --to web
+        wait "$concurrent"
+        safix get alice token | privileged cmp -s - "$store/token"
         PATH="$work:$PATH" safix deploy web --to web --status --json | jq -e '.machines[0].status == "current"'
     fi
     cd ..
