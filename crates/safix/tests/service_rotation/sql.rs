@@ -544,10 +544,15 @@ fn visible_statement(root: &Path, pg: bool, port: u16) -> Vec<u8> {
 #[cfg(target_os = "linux")]
 fn check_processes(pid: u32, canaries: &[&str], client: &str) -> bool {
     let path = format!("/proc/{pid}");
-    let mut found =
-        std::fs::read_to_string(format!("{path}/comm")).is_ok_and(|s| s.trim() == client);
+    let name = std::fs::read_to_string(format!("{path}/comm")).unwrap();
+    let mut found = name.trim() == client;
     for field in ["cmdline", "environ"] {
-        let bytes = std::fs::read(format!("{path}/{field}")).unwrap();
+        // bubblewrap makes itself non-dumpable across namespace setup.
+        if field == "environ" && name.trim() == "bwrap" {
+            continue;
+        }
+        let bytes = std::fs::read(format!("{path}/{field}"))
+            .unwrap_or_else(|e| panic!("{} {field}: {e}", name.trim()));
         for secret in canaries {
             assert!(
                 !bytes.windows(secret.len()).any(|s| s == secret.as_bytes()),
