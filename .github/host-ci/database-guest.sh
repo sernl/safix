@@ -29,11 +29,10 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
     test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
     if su - tester -c '/usr/bin/bwrap --unshare-user --ro-bind / / -- /usr/bin/true'; then
         grep -q '^VERSION_CODENAME=resolute$' /etc/os-release
+        install -d -m 0755 /var/lib/mysql/safix
         server_dir=/var/lib/mysql/safix
-        apt-get install -y --no-install-recommends acl
-        setfacl -m u:tester:--x /var/lib/mysql
-        mkdir "$server_dir"
         mount -t tmpfs -o size=512M,mode=0700,uid="$(id -u tester)" tmpfs "$server_dir"
+        trap 'journalctl -k -g "apparmor=.*DENIED.*mariadbd" --no-pager | cut -c1-220' ERR
         echo 'Distribution permits user namespaces for bwrap'
     else
         grep -q '^VERSION_CODENAME=noble$' /etc/os-release
