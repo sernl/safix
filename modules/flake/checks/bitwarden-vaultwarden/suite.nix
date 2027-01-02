@@ -1,0 +1,36 @@
+{ pkgs, integration }:
+# Compile the two drivers in the unprivileged job. Neither proprietary clients
+# nor accounts are inputs of this derivation or of the exported closure.
+integration.overrideAttrs {
+  doCheck = false;
+  buildPhaseCargoCommand = ''
+    cargoWithProfile test --locked -p safix --test bitwarden --test onepassword_path --no-run --message-format json >artifacts.json
+  '';
+  installPhaseCommand = ''
+    mkdir -p "$out/bin"
+    jq -r 'select(.reason == "compiler-artifact" and .executable != null)
+            | select(.target.name | IN("bitwarden", "onepassword_path", "safix", "safix-test-shim", "safix-nix-stub"))
+            | "\(.target.name)\t\(.executable)"' artifacts.json |
+      while IFS=$'\t' read -r name executable; do
+        install -m555 "$executable" "$out/bin/$name"
+      done
+    for name in safix safix-test-shim safix-nix-stub bitwarden onepassword_path; do
+      test -x "$out/bin/$name"
+    done
+    cat > "$out/setup" <<EOF
+    export SAFIX_TEST_BINARY=$out/bin/safix
+    export SAFIX_TEST_SHIM=$out/bin/safix-test-shim
+    export SAFIX_TEST_NIX_STUB=$out/bin/safix-nix-stub
+    export SAFIX_TEST_STORE_MATRIX=1
+    export PATH=$out/bin:${
+      pkgs.lib.makeBinPath [
+        pkgs.sops
+        pkgs.age
+        pkgs.git
+        pkgs.coreutils
+        pkgs.util-linux
+      ]
+    }:\$PATH
+    EOF
+  '';
+}
