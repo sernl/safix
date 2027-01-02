@@ -42,9 +42,10 @@ def checkpoint(step):
             time.sleep(0.02)
 
 
-
 class Issuer(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        if self.path == "/retire":
+            pathlib.Path("retire-called").touch()
         body = self.rfile.read(int(self.headers["content-length"]))
         if self.path == "/login":
             result = b"yes" if login(body) else b"no"

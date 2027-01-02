@@ -312,9 +312,10 @@ An unreachable machine blocks retirement but does not erase the confirmation.
 A rollback invalidates the wait, even if the same bytes are later installed again.
 An unrelated deployment preserves the wait if the machine can still prove continuous installation.
 On NixOS, nix-darwin and System Manager a reboot can select a different generation, so the machine must confirm again and the waiting period starts over.
-A standalone machine keeps its confirmation across a reboot if it successfully installs the same deployment from its persistent index.
-A failed installation or a replaced index cannot establish continuity.
-Correct the problem on the named machine and retry.
+A standalone machine keeps its confirmation only if the startup job successfully reinstalls the same deployment from its unchanged index.
+If the job never ran, failed or was interrupted, `host status --json` has no installation to report.
+Run `safix deploy --status` to identify the machine, repair the startup job there and restart the services that read the credential.
+Retry `rotate --deploy` to start a new waiting period.
 Do not roll back, redeploy or edit a mapped store during the final checks and retirement: there is no lock shared by the service, machines and stores.
 
 Use `safix rotate --deploy alice db_login` for a named rotation.

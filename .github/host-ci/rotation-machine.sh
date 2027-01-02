@@ -30,6 +30,21 @@ SH
         block() { remote touch /run/block-client; }
         unblock() { remote rm /run/block-client; remote systemctl reset-failed; }
         ;;
+    alpine)
+        cleanup() { kill "$pid"; }
+        unit=client
+        remote bash -eu <<'SH'
+cat >/etc/init.d/client <<'UNIT'
+#!/sbin/openrc-run
+depend() { need safix; }
+start() { test ! -e /run/block-client && test -s /run/safix/token; }
+UNIT
+chmod 755 /etc/init.d/client
+rc-update add client default
+SH
+        block() { remote touch /run/block-client; }
+        unblock() { remote rm /run/block-client; }
+        ;;
     macos | darwin)
         [[ $(uname) == Darwin ]]
         export SOURCE=$PWD
@@ -173,11 +188,13 @@ fi
 rotate
 verify
 case $platform in
-    debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
+    alpine | debian | fedora | nixos) source "$source_dir/rotation-reboot.sh" ;;
+esac
+case $platform in
+    alpine | debian | macos) source "$source_dir/rotation-faults.sh" ;;
 esac
 age_confirmation
 rotate
 database new
 [[ ! -f $record && $(cat "$work/events") == $'change\nretire' ]]
-if [[ $platform == debian ]]; then failed_boot; fi
 if $managed; then check_schedule; fi

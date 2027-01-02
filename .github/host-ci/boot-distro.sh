@@ -91,11 +91,13 @@ fi
 printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %s/guest\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$work" "$work" >config
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
-if [[ ( $1 == debian || $1 == fedora ) && ${2:-} == rotation ]]; then
+if [[ ${2:-} == rotation ]]; then
     sudo apt-get install -y bubblewrap postgresql python3-psycopg2
     if [[ $1 == debian ]]; then
         remote apt-get update -q
         remote apt-get install -y age git jq bubblewrap dbus-user-session
+    elif [[ $1 == alpine ]]; then
+        remote install -d /usr/local/bin
     else
         remote dnf -y install age git jq bubblewrap openssh-clients
         remote getenforce | grep -x Enforcing
