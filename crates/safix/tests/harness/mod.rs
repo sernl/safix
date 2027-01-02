@@ -4963,6 +4963,7 @@ fn acknowledged(arguments: &[&str]) -> Vec<String> {
         || (arguments.first() == Some(&"rotate")
             && !arguments.contains(&"--dry-run")
             && !arguments.contains(&"--retire")
+            && !arguments.contains(&"--accept-exposure")
             && !arguments.contains(&"--abandon"))
         || (arguments.first() == Some(&"upload") && arguments.contains(&"--to"));
     if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_none()
