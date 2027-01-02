@@ -427,7 +427,7 @@ in
 
                   def recovery_boot():
                       machine.start()
-                      machine.wait_for_console_text("safix::boot_identity", timeout=timedelta(seconds=60))
+                      machine.wait_for_console_text("safix-install-initrd-secrets.*safix::boot_identity", timeout=timedelta(seconds=60))
                       machine.wait_for_console_text("Please enter passphrase for disk safixroot", timeout=timedelta(seconds=60))
                       machine.crash()
 
@@ -468,9 +468,9 @@ in
 
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
                       machine.succeed(
-                          "set -eu; cd /run; mkdir -p etc/safix-initrd;"
-                          " systemd-creds encrypt --with-key=null --name=safix-initrd - etc/safix-initrd/identity.cred </dev/null;"
-                          " echo etc/safix-initrd/identity.cred | ${pkgs.cpio}/bin/cpio -o -H newc >/boot/override.cpio;"
+                          "set -eu; cd /run; path=.initrd-secrets/etc/safix-initrd/identity.cred; mkdir -p $(dirname $path);"
+                          " systemd-creds encrypt --with-key=null --name=safix-initrd - $path </dev/null;"
+                          " echo $path | ${pkgs.cpio}/bin/cpio -o -H newc >/boot/override.cpio;"
                           " for file in /boot/loader/entries/*.conf; do echo 'initrd /override.cpio' >>$file; done; sync"
                       )
                       machine.crash()
