@@ -1,0 +1,2 @@
+set -euo pipefail
+nix eval --json .#checks.aarch64-darwin --apply builtins.attrNames > /tmp/n; jq length /tmp/n; for n in $(jq -r ".[]" /tmp/n); do nix eval --raw ".#checks.aarch64-darwin.$n.drvPath" >/dev/null 2>/tmp/e || { echo "EVALFAIL $n"; tail -3 /tmp/e; }; done; nix build --max-jobs 2 --keep-going --no-link $(jq -r ".[]|\".#checks.aarch64-darwin.\"+." /tmp/n | grep -v guide-ci-blocks) 2>&1 | grep -vE "^(copying path|building|  /nix/store)"
