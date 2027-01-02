@@ -314,6 +314,8 @@ An unrelated deployment preserves the wait if the machine can still prove contin
 On NixOS, nix-darwin and System Manager a reboot can select a different generation, so the machine must confirm again and the waiting period starts over.
 On standalone macOS the wait also starts over because safix cannot distinguish a launchd job restart from a system startup.
 A standalone Linux machine keeps its confirmation only if the startup job successfully reinstalls the same deployment from its unchanged index.
+Across boots, safix checks the index contents, inode and change time, because a filesystem such as Btrfs can assign a new device number at startup.
+Replacing the index, even with an identical copy, starts a new wait.
 If the job never ran, failed or was interrupted, `host status --json` has no installation to report.
 Run `safix deploy --status` to identify the machine, repair the startup job there and restart the services that read the credential.
 Retry `rotate --deploy` to start a new waiting period.

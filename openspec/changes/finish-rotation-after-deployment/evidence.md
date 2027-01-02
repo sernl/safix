@@ -12,16 +12,24 @@ Each result names the tested source commit and GitHub Actions run, not the tempo
 
 ## What the runs establish
 
-The Ubuntu run uses three Alpine SSH receivers and a real `pass` store.
+The Ubuntu rollout run 53276079069 uses three Alpine SSH receivers and a real `pass` store.
 It kills `safix rotate --due --yes --deploy --push` at verification, service change, promotion, copying, deployment and retirement, then retries the same command.
 It also disconnects machines, blocks retirement at the service, rejects a push and checks that retrying does not mint or revoke twice.
 The distribution guests run their own service managers without Nix.
 The PostgreSQL service runs on the controller and tests each login over a connection that requires password authentication.
-The tests advance the unsigned confirmation timestamp instead of changing a machine clock or sleeping through the waiting period.
+The standalone boot trials use full guests, including Ubuntu 24.04.
+Unsigned tests advance the confirmation age instead of sleeping through the waiting period.
+For signed tests only the controller process sees a later wall clock, leaving the signed confirmation and machine clocks unchanged.
 
-The Debian run also replaces the index before installation and checks that an earlier successful report cannot authorize retirement.
+The Debian and Fedora runs also replace the index with an identical copy before both a skipped and a successful installation.
+Neither replacement can preserve an earlier confirmation.
+Before the fix, run 53282179960 lost the confirmation on a clean Fedora boot: Btrfs changed the device number from 52 to 53 without changing the inode or change time.
 A successful Linux boot from an unchanged standalone index preserves the confirmation.
 A managed boot must instead produce a new confirmation.
+Each NixOS trial boots without running the installer, without its identity, with an unusable `sops`, with a blocked mount point and with the installer killed during decryption.
+It checks for no installation in `host status`, an unknown machine in `deploy --status` and refusal in `rotate --deploy` even past the deadline.
+After each repair the installer must confirm a new start of the waiting period.
+
 The hosted Mac can exercise launchd but cannot restart macOS.
 The standalone Mac run tags the last report with a different boot session, removes the identity, removes the receiver's `sops`, blocks the mount point and kills the installer during decryption.
 Each fault must leave both credentials usable and the retirement endpoint untouched until repair and a new confirmation.
