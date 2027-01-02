@@ -1,0 +1,5 @@
+set -euo pipefail
+mapfile -t checks < <(nix eval --json .#checks.x86_64-linux --apply builtins.attrNames | jq -r '.[]|select(test("^(treefmt|safix-(integration|consumption-gate-guard|rs-clippy|compatibility|.*-agreement|json-.*|sign(ed|ing)-.*|add(-nix|-signed|-vault)?|declaration-file-refusals|declaration-sources|readme-snippets|tutorial-.*snippets|guide-.*snippets|example-without-nix|examples-tutorial))$"))|".#checks.x86_64-linux." + .')
+printf 'gate %s\n' "${checks[@]}"
+test "${#checks[@]}" -ge 23
+nix build --keep-going -L --no-link "${checks[@]}"
