@@ -9,7 +9,7 @@ export SAFIX_AGE_KEY_FILE=/root/operator.txt
 unlock() (cd /root/repo && safix get alice unlock)
 
 list_image() {
-    if command -v update-initramfs >/dev/null; then
+    if [[ ! -e /usr/lib/dracut/modules.d/98unlockprobe ]]; then
         lsinitramfs "$1"
     else
         lsinitrd "$1"
@@ -17,8 +17,11 @@ list_image() {
 }
 
 dracut_root() {
-    apt-get install -y --no-install-recommends dracut systemd-cryptsetup
-    if command -v update-initramfs; then exit 1; fi
+    local packages=(dracut)
+    if [[ ! -x /usr/lib/systemd/systemd-cryptsetup ]]; then packages+=(systemd-cryptsetup); fi
+    apt-get install -y --no-install-recommends "${packages[@]}"
+    test -x /usr/lib/systemd/systemd-cryptsetup
+    if command -v update-initramfs; then dpkg-query -S /usr/sbin/update-initramfs; fi
     local uuid
     uuid=$(cryptsetup luksUUID /dev/vdc)
     echo "safixroot UUID=$uuid /run/safix-for-initrd/unlock luks,x-initrd.attach" >/etc/crypttab
@@ -49,7 +52,7 @@ SH
 select_kernel() {
     local version=$1 prefix
     prefix=$(</root/boot-prefix)
-        if command -v update-initramfs; then dpkg-query -S /usr/sbin/update-initramfs; fi
+    test -s "/boot/vmlinuz-$version"
     test -s "/boot/initrd.img-$version"
     cat >/boot/grub/grub.cfg <<GRUB
 serial --unit=0 --speed=115200
@@ -305,7 +308,7 @@ missing | damaged) failed_update "$1" ;;
 remove)
     if [[ ${2:-} == detach ]]; then echo 'safixroot /dev/vdc none luks,initramfs' >/etc/crypttab; fi
     safix host remove --yes
-    if command -v update-initramfs >/dev/null; then
+    if [[ ! -e /usr/lib/dracut/modules.d/98unlockprobe ]]; then
         if [[ ${2:-} == detach ]]; then
             test ! -e /lib/cryptsetup/scripts/safix
         else
