@@ -50,14 +50,16 @@ rotation = "hourly"
     commit(&f);
     f.run(&["fix", "--yes"]).expect_success("policy");
     commit(&f);
-    f.run_env(&["set", "alice", "token"], Some(seed), &[])
-        .expect_success("seed");
-    if format.contains("age") {
-        f.run(&["fix", "--yes"])
-            .expect_success("record raw age audience");
+    if !seed.is_empty() {
+        f.run_env(&["set", "alice", "token"], Some(seed), &[])
+            .expect_success("seed");
+        if format.contains("age") {
+            f.run(&["fix", "--yes"])
+                .expect_success("record raw age audience");
+        }
+        assert!(f.repo.join(STAMP).exists());
+        fs::write(f.repo.join(STAMP), "v1 created=1 updated=1\n").unwrap();
     }
-    assert!(f.repo.join(STAMP).exists());
-    fs::write(f.repo.join(STAMP), "v1 created=1 updated=1\n").unwrap();
     fs::write(&path, base + generate).unwrap();
     commit(&f);
     f
@@ -160,6 +162,12 @@ impl Api {
         let accepts = |token: &str| self.active.iter().any(|s| s == token);
         let pair = (accepts(old), accepts(new));
         match (op, pair) {
+            ("/verify", (false, false)) if old.is_empty() && self.active.is_empty() => "none",
+            ("/create", (false, false)) if old.is_empty() && self.active.is_empty() => {
+                self.active.push(new.to_owned());
+                self.changes = self.changes.saturating_add(1);
+                "created"
+            }
             ("/verify", (true, true)) => "both",
             ("/verify", (true, false)) => "old",
             ("/verify", (false, true)) => "new",
@@ -791,5 +799,49 @@ fn fix_changes_both_audiences_and_partial_commits_name_the_missing_file() {
         commit(&f);
         assert!(token(&f, PREVIOUS).eq(&previous));
         api.run(&f, RETIRE, None);
+    }
+}
+
+#[test]
+fn first_credential_survives_each_lost_reply_without_retention() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for step in 1..=3 {
+        let mut api = Api::new(true);
+        api.active.clear();
+        let endpoint = api.socket.local_addr().unwrap();
+        let request = |op: &str| {
+            format!(
+                r#"test -z "${{old+x}}" && {{ printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/{op}"#
+            )
+        };
+        let f = project(
+            &format!(
+                r#"type = "hex"
+[profiles.default.TOKEN.generate.service]
+runtime_inputs = ["curl", "coreutils"]
+network = true
+verify = '''{}'''
+create = '''{}'''
+change = "exit 1"
+retire = "exit 1"
+"#,
+                request("verify"),
+                request("create")
+            ),
+            "",
+            "",
+        );
+        api.run(&f, ROTATE, Some(step));
+        f.run(GET).expect_refusal("unpromoted first credential");
+        let pending = token(&f, PENDING);
+        assert!(!f.repo.join(STAMP).exists());
+        api.run(&f, ROTATE, None);
+        assert!(token(&f, GET).eq(&pending));
+        assert_eq!(api.changes, 1);
+        assert!(api.active.contains(&pending));
+        f.run(PREVIOUS)
+            .expect_refusal("first credential has no previous value");
     }
 }

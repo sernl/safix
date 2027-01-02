@@ -12,7 +12,7 @@
 
 ## 3. Authorize separately
 
-- [ ] 3.1 Resolve and authenticate uses, reject unsafe references and test the private channel and drift.
+- [x] 3.1 Resolve and authenticate uses, reject unsafe references and test the private channel and drift.
 
 ## 4. Create the first credential
 
