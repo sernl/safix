@@ -341,6 +341,7 @@ Prints every name the person holds, one row each, with nine columns: `NAME`, `OR
 `GENERATOR` shows a generator's own description where it has one, `yes` where it has a generator and no description, and `-` where the value can only be typed or transcribed.
 `CREATED` and `UPDATED` come from the per-value record, in local time, and show `-` for a value written before that record existed.
 `ROTATES` reads `12d 04:12:09` for a value with time left, days alone beyond a year, `due` past the deadline, and `-` for an entry naming no policy.
+`list` names exposed entries below the table and marks them with `"exposed": true` in JSON, independently of the rotation deadline.
 
 Entries declared `stored = false` are named under the table, since nobody holds them; under a flake, `list` names them with `--json` or a selected profile, because reading them otherwise costs an evaluation of its own, and `safix check` always does.
 `--json` prints the same rows as one `list/1` document.

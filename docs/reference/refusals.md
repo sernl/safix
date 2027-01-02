@@ -99,6 +99,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::no_audience_for_file` | The audience map declares no audience for that file, so there is nothing to hold its recipients to | It names the file; nothing was written |
 | `safix::candidate_recipients_unreadable` | The recipients of the document prepared for a file could not be read | It names the file; nothing was published |
 | `safix::recipient_drift` | A file is not encrypted to the audience declared for it | It lists who can open it and is not in its audience, and who is in its audience and cannot; re-wrap with `safix fix`, which also gives the file a new data key when a recipient leaves it, review `git diff`, then re-run |
+| `safix::check::exposed` | A former reader may still know the current value | Run `safix rotate --exposed` and finish each replacement |
 | `safix::no_creation_rule` | The committed policy has no creation rule for that file | Regenerate the policy, review the diff, then re-run; there is deliberately no catch-all rule to fall back on |
 | `safix::rewrap_unschedulable` | A governed file's re-wrap could not be run | It names the cause |
 | `safix::sops_create_failed` | The tool could not create the file | It names the file and carries the tool's own output |
@@ -218,6 +219,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::recipient_kind_undeclared` | The recipient is an `age1<plugin>1…` one whose plugin is not declared, and encrypting to it would run `age-plugin-<plugin>` from `PATH` on every write | It names the plugin and the declared ones; declare it under `flake.safix.agePlugins.<plugin>` or `[age_plugins.<plugin>]`, saying whether it is `interactive` |
 | `safix::rsa_recipient_too_small` | An `ssh-rsa` recipient smaller than 2048 bits, which age and sops refuse to encrypt to | Generate a larger key (`ssh-keygen -t rsa -b 4096`), or use the host's ed25519 key |
 | `safix::already_declared` | The declarations already name that person | `safix list <user>` shows what they hold; changing their recipient is an edit to their declaration followed by `safix fix` |
+| `safix::removal_refused` | Removal or acceptance would be unsafe or ambiguous | Follow the message to resolve ownership, permissions, declaration edits or the reason for acceptance |
 | `safix::scaffold_exists` | The file exists and declares no person | Resolve that by hand before scaffolding over it |
 | `safix::host_without_hook` | `--host` was given and no onboarding hook is set | Set the hook, which receives the name, the recipient and every `--host`; or drop `--host` |
 | `safix::unparsable` | The generated file does not parse | Nothing was staged; report it |

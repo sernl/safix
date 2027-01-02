@@ -49,6 +49,7 @@ Refusals lists the codes particular to the subcommand; the ones [every subcomman
 | [`migrate`](cli/migration-and-installation.md#migrate) | Executes or abandons a migration plan | No |
 | [`identity`](cli/people-and-identities.md#identity) | Backs up or restores the local identity | Only where pinentry asks |
 | [`adduser`](cli/people-and-identities.md#adduser) | Declares a person who holds nothing yet | No; it confirms on standard input unless `--yes` |
+| [`removeuser`](cli/people-and-identities.md#removeuser) | Removes a person and records values to replace | Yes for affected files; signed changes require review |
 | [`enroll`](cli/people-and-identities.md#enroll) | Takes a hardware key to a proven recovery identity | Yes |
 | [`group`](cli/people-and-identities.md#group) | Edits one group's declared membership | No |
 | [`rotate`](cli/generating-and-rotating.md#rotate) | Re-mints a value whose rotation deadline has passed | Only for the cascade confirmation, which `--yes` answers |

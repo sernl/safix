@@ -41,6 +41,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::derived_value_stale` | A generated value one of whose dependencies was written after it, naming `safix generate --regenerate <user> <entry>` for the dependent entry |
 | `safix::check::rotation_due` | A value past the deadline its rotation policy sets |
 | `safix::check::rotation_pending` | A service change is incomplete and clients may be unable to authenticate; retry `safix rotate <user> <name>` |
+| `safix::check::exposed` | A former reader may still know this value; run `safix rotate --exposed` and finish the listed replacements |
 | `safix::check::vault_gitignore_missing` | A vault is declared and its `.gitignore` does not cover `.sops-vault-rules.yaml` |
 | `safix::check::vault_commit_differs` | The vault submodule is not at the commit recorded by the declaration repository |
 | `safix::check::vault_relocation_pending` | A vault is declared and a document, public output or definition record still sits at the declaration root |
@@ -102,6 +103,8 @@ safix fix [--yes] [--vault-rollback]
 Regenerates `.sops.yaml` from the declarations, then re-wraps each governed file's data key to the audience that policy declares.
 The order matters: re-wrapping first would re-wrap to a policy about to change.
 Up to `SAFIX_FIX_CONCURRENCY` files, four by default, are re-wrapped at once.
+When a governed file loses a reader, review and commit `.safix/exposures.json` with the changes.
+An unsigned raw age audience record cannot identify individual readers, so a changed audience digest can also prompt a replacement.
 
 The governed set is the union of the files the declarations imply and the ones named in [`flake.safix.extraGovernedFiles`](../declarations.md#flakesafixextragovernedfiles).
 A file left out of it is not re-wrapped when an audience changes.
