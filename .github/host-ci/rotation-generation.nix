@@ -6,7 +6,16 @@ let
   pkgs = nixpkgs.legacyPackages.${platform};
   mac = pkgs.stdenv.isDarwin;
   initial = builtins.getEnv "PROJECT" == "";
-  root = /. + builtins.getEnv "PROJECT";
+  checkout = /. + builtins.getEnv "PROJECT";
+  root =
+    if builtins.getEnv "LOCAL_PROJECT" == "1" then
+      checkout
+    else
+      builtins.path {
+        path = checkout;
+        name = "encrypted-project";
+        filter = path: _: builtins.baseNameOf path != ".git";
+      };
   vault = source.lib.mkVault {
     inherit root;
     modules = [ { flake.safix.declarationFile = root + "/safix.toml"; } ];
@@ -32,9 +41,7 @@ let
     ++ lib.optional (!mac) pkgs.bubblewrap;
     safix = lib.mkIf (!initial) {
       machine = "web";
-      lib = vault // {
-        signingRoots.documents = root;
-      };
+      lib = vault;
       identity.keyFile = builtins.getEnv "MACHINE_IDENTITY";
       installer.package = package;
       rotation = {

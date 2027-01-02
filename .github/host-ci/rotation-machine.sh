@@ -145,6 +145,8 @@ openssl rand -hex 32 | tr -d '\n' | safix set alice token
 if $managed; then
     build_generation before
     activate before
+    remote safix host status --json | jq -e --arg file "$(git ls-files ':(glob)**/secrets.yaml')" '
+        .installation.entries | keys == [$file]'
 else
     case $platform in
         debian | fedora) remote systemctl is-active safix.service ;;
@@ -158,7 +160,11 @@ source "$source_dir/rotation-database.sh"
 crash changed both
 named() { safix rotate --yes --deploy --json alice token; }
 refuse() {
-    if named >"$work/rejected" 2>"$work/refusal"; then exit 1; fi
+    if named >"$work/rejected" 2>"$work/refusal"; then
+        jq '.result' "$work/rejected" >&2
+        remote safix host status --json | jq '.installation | {entries, actions}' >&2
+        exit 1
+    fi
     grep -F web "$work/rejected" "$work/refusal"
     [[ $(cat "$work/events") == change ]]
     database both
@@ -171,6 +177,7 @@ if $managed; then
     refuse
     unblock
     activate after
+    if [[ $platform == nixos ]]; then remote systemctl restart client.service; fi
 fi
 named | jq -e '.result.action == "resume" and .result.waitingUntil != null'
 verify
