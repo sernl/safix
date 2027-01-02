@@ -199,16 +199,11 @@ fn take_back(
     }
 }
 
-/// Converge every link, and return what happened to each, in link order.
-///
-/// `endpoints` are the opened stores; each link names one by index.
-#[must_use]
-pub fn converge(
+fn decisions(
     workspace: &Workspace,
-    progress: &dyn Progress,
-    endpoints: &mut [&mut dyn Endpoint],
+    endpoints: &[&mut dyn Endpoint],
     links: &[Link<'_>],
-) -> Vec<Outcome> {
+) -> Vec<Leg> {
     let mut legs: Vec<Leg> = links
         .iter()
         .map(|link| match endpoints.get(link.endpoint) {
@@ -222,6 +217,69 @@ pub fn converge(
             reconcile(&mut legs, links, group);
         }
     }
+    legs
+}
+
+pub(crate) fn outbound(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+    verify_only: bool,
+) -> Result<()> {
+    let mut legs = decisions(workspace, endpoints, links);
+    for (link, leg) in links.iter().zip(&mut legs) {
+        match &leg.decision {
+            Decision::Settled(Outcome::Unchanged) if leg.theirs.is_some() => (),
+            Decision::Push { .. } if !verify_only => (),
+            _ => {
+                let decision = std::mem::replace(&mut leg.decision, Decision::Recorded);
+                return Err(match decision {
+                    Decision::Settled(Outcome::Refused(error) | Outcome::NotJudged(error)) => error,
+                    _ => Error::SyncCopyUnconfirmed {
+                        mapping: link.id.to_owned(),
+                    },
+                });
+            }
+        }
+    }
+    if verify_only {
+        return Ok(());
+    }
+    let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
+    write_stores(
+        progress,
+        endpoints,
+        links,
+        &mut legs,
+        &BTreeMap::new(),
+        &mut outcomes,
+    );
+    for (link, outcome) in links.iter().zip(outcomes) {
+        match outcome {
+            Some(Outcome::Updated | Outcome::Unchanged | Outcome::FieldsUpdated(_)) => (),
+            Some(Outcome::Refused(error) | Outcome::NotJudged(error)) => return Err(error),
+            _ => {
+                return Err(Error::SyncCopyUnconfirmed {
+                    mapping: link.id.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Converge every link, and return what happened to each, in link order.
+///
+/// `endpoints` are the opened stores; each link names one by index.
+#[must_use]
+pub fn converge(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+) -> Vec<Outcome> {
+    let mut legs = decisions(workspace, endpoints, links);
 
     let mut outcomes: Vec<Option<Outcome>> = (0..links.len()).map(|_| None).collect();
     let mut pull_refused: BTreeMap<(String, String), String> = BTreeMap::new();

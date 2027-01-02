@@ -353,6 +353,7 @@
       "StoreWriteRefused:safix::store_write_refused",
       "StrandedValue:safix::check::stranded_value",
       "SuppliedIdentityMismatch:safix::supplied_identity_mismatch",
+      "SyncCopyUnconfirmed:safix::sync_copy_unconfirmed",
       "SyncGroupIncomplete:safix::sync_group_incomplete",
       "SyncGroupPullRefused:safix::sync_group_pull_refused",
       "SyncMemoryUnreadable:safix::sync_memory_unreadable",

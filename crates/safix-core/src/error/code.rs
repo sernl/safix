@@ -328,6 +328,7 @@ refusal_codes! {
     ProviderRootsUnsafe => "safix::provider_roots_unsafe",
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
+    SyncCopyUnconfirmed => "safix::sync_copy_unconfirmed",
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
     SyncMemoryUnreadable => "safix::sync_memory_unreadable",
