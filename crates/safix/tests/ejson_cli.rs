@@ -107,9 +107,24 @@ fn supported_store_contract() {
             feed: "",
             other: &|text| {
                 let plain = serde_json::to_vec(&json!({"_public_key": public.trim(), "token":text})).unwrap();
-                let out = cases::pipe(harness::confined("ejson").arg("encrypt"), &plain);
-                assert!(out.status.success());
-                std::fs::write(f.repo.join("app.ejson"), out.stdout).unwrap();
+                // ejson reopens its input to write ciphertext. Unlink the pipe
+                // once the reader has opened it: only ciphertext gets a file.
+                use std::io::Write as _;
+                let input = f.scratch("encrypt.ejson");
+                assert!(harness::confined("mkfifo").arg(&input).status().unwrap().success());
+                let mut child = harness::confined("ejson")
+                    .arg("encrypt")
+                    .arg(&input)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let mut writer = std::fs::OpenOptions::new().write(true).open(&input).unwrap();
+                std::fs::remove_file(&input).unwrap();
+                writer.write_all(&plain).unwrap();
+                drop(writer);
+                assert!(child.wait().unwrap().success());
+                std::fs::rename(&input, f.repo.join("app.ejson")).unwrap();
             },
         }.mode(mode);
     });

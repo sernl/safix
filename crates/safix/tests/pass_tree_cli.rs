@@ -336,7 +336,17 @@ fn supported_store_contract() {
     if !cases::enabled() {
         return;
     }
-    for tool in ["passage", "gopass"] {
+    check_store("passage");
+}
+
+#[test]
+fn gopass_contract() {
+    if cases::enabled() {
+        check_store("gopass");
+    }
+}
+
+fn check_store(tool: &str) {
         cases::modes(tool, |mode| {
             let store = Store::new(tool, mode, &json!({}));
             cases::Cases {
@@ -347,5 +357,4 @@ fn supported_store_contract() {
                 other: &|text| store.person_stores("team/web", text),
             }.mode(mode);
         });
-    }
 }

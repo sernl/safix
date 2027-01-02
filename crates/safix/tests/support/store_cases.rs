@@ -191,7 +191,13 @@ impl Cases<'_> {
             for (name, body) in [("empty", "[]"), ("binary", "[255,0,65]")] {
                 ok &= self.check(name, || {
                     let yaml = format!("token:\n  __safix_bytes_v1: {body}\n");
-                    let encrypted = pipe(harness::confined("sops").args(["encrypt", "--age", &self.fixture.alice, "--input-type", "yaml", "--output-type", "yaml"]), yaml.as_bytes());
+                    let encrypted = pipe(
+                        harness::confined("sops").args([
+                            "--config", "/dev/null", "encrypt", "--age", &self.fixture.alice,
+                            "--input-type", "yaml", "--output-type", "yaml", "/dev/stdin",
+                        ]),
+                        yaml.as_bytes(),
+                    );
                     assert!(encrypted.status.success());
                     fs::write(self.fixture.repo.join(ALICE_FILE), encrypted.stdout).unwrap();
                     let run = self.run("sync", "");
