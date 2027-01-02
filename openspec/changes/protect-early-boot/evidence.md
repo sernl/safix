@@ -57,3 +57,4 @@ A completed subtest counts only up to the first failed assertion.
 - 53274113897 / `ea49eebd` passed the Ubuntu 24.04 plaintext baseline but timed out copying the Ubuntu 26.04 root.
 - 53275926277 / `daed6cf5` passed the Ubuntu 26.04 initramfs-tools kernel upgrade, rotation, rollback and both failed rebuilds through the absent TPM prompt. The next snapshot did not establish the required evidence.
 - 53276492246 / `44fb0e67` removed the unreferenced script, checked all images and booted to the native Ubuntu 24.04 passphrase prompt.
+- 53276157020 and 53276156927 / `4a32426b` passed the entire dracut sequence on Ubuntu 24.04 and 26.04 respectively: first boot, kernel installation, rotation, rollback, missing and damaged credentials, scans, both recovery prompts, original TPM, re-enrolment and removal. Ubuntu 26.04 uses dracut’s `update-initramfs` wrapper.
