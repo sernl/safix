@@ -29,7 +29,7 @@ if [[ $1 == prepare ]]; then
   sudo swapoff -a
   [[ $(stat -f -c %T /dev/shm) == tmpfs ]] || fail 'No memory-backed client home.'
   mkdir -m700 "$root"
-  zstd -dc tests.zst | sudo nix-store --import > "$root/paths"
+  zstd -dc tests.zst | sudo "$(command -v nix-store)" --import > "$root/paths"
   while IFS= read -r path; do
     if [[ -f $path/setup && -x $path/bin/bitwarden ]]; then ln -s "$path" "$root/suite"; fi
   done < "$root/paths"
