@@ -9,7 +9,7 @@ trap 'rm -rf -- "$bin" "$root"' EXIT
 mkdir -m700 "$root" "$root/suite"
 mkdir "$bin/bin"
 ln -s "$bin" "$root/client"
-echo 'export PATH=$root/client/bin:$PATH' > "$root/suite/setup"
+echo "export PATH=$root/client/bin:\$PATH" > "$root/suite/setup"
 cat > "$bin/bin/double" <<'DOUBLE'
 #!/usr/bin/env bash
 set -eu

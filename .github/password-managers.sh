@@ -34,10 +34,10 @@ if [[ $1 == prepare ]]; then
   [[ $(stat -f -c %T /dev/shm) == tmpfs ]] || fail 'No memory-backed client home.'
   mkdir -m700 "$root"
   if [[ -z $cleanup_run ]]; then
-    zstd -dc tests.zst | sudo "$(command -v nix-store)" --import > "$root/paths"
+  zstd -dc tests.zst | sudo "$(command -v nix-store)" --import |
     while IFS= read -r path; do
       if [[ -f $path/setup && -x $path/bin/bitwarden ]]; then ln -s "$path" "$root/suite"; fi
-    done < "$root/paths"
+    done
     test -f "$root/suite/setup"
   fi
   nix build --out-link "$root/client" --impure --expr "
