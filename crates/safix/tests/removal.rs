@@ -79,6 +79,110 @@ fn membership_and_repair_leave_each_exposure_open_until_replaced_or_accepted() -
 }
 
 #[test]
+fn unchanged_values_do_not_close_exposure() -> std::io::Result<()> {
+    let f = Fixture::new();
+    declare(
+        &f,
+        "[profiles.default]\nRAW={held_by='alice',shared_with=['bob'],format='age'}\n",
+    )?;
+    f.run_with(&["set", "alice", "raw"], "before")
+        .expect_success("original");
+    f.run(&["removeuser", "bob", "--yes"])
+        .expect_success("remove");
+    f.run_with(&["set", "alice", "raw"], "before")
+        .expect_success("unchanged");
+    f.run(&["rotate", "--exposed"]).says("set alice raw");
+    f.run_with(&["set", "alice", "raw"], "after")
+        .expect_success("replace");
+    f.run(&["rotate", "--exposed"])
+        .silent_about("set alice raw");
+    Ok(())
+}
+
+fn conflict(f: &Fixture, branch: &str) -> std::io::Result<()> {
+    let output = harness::confined("git")
+        .current_dir(&f.repo)
+        .args(["merge", "--no-edit", branch])
+        .output()?;
+    assert!(!output.status.success());
+    let path = ".safix/exposures.json";
+    assert!(f.git(&["ls-files", "-u", "--", path]).contains(path));
+    f.run(&["check"])
+        .expect_refusal("unresolved exposures")
+        .says("exposure");
+    Ok(())
+}
+
+#[test]
+fn concurrent_losses_and_acceptance_cannot_silently_erase_an_exposure() -> std::io::Result<()> {
+    for accept in [false, true] {
+        let f = Fixture::new();
+        let key = f.work.join("carol.age");
+        harness::mint_identity(&key);
+        declare(
+            &f,
+            &format!(
+                "[users.carol]\nrecipient='{}'\n[profiles.default]\nFIRST={{held_by='alice',shared_with=['bob','carol']}}\nSECOND={{held_by='alice',shared_with=['carol']}}\n",
+                harness::recipient_of(&key)
+            ),
+        )?;
+        for name in ["first", "second"] {
+            f.run_with(&["set", "alice", name], "before")
+                .expect_success("write");
+        }
+        let remove = |who: &str| {
+            f.run(&["removeuser", who, "--yes"])
+                .expect_success("remove");
+        };
+        if accept {
+            remove("bob");
+        }
+        f.git(&["branch", "other"]);
+        f.git(&["switch", "-c", "local"]);
+        if accept {
+            f.run(&[
+                "rotate",
+                "--accept-exposure",
+                "alice",
+                "first",
+                "--reason",
+                "retired upstream",
+            ])
+            .expect_success("accept");
+        } else {
+            remove("bob");
+        }
+        f.git(&["switch", "other"]);
+        remove("carol");
+        conflict(&f, "local")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_transfer_does_not_lose_an_earlier_exposure() -> std::io::Result<()> {
+    let f = Fixture::new();
+    let key = f.work.join("carol.age");
+    harness::mint_identity(&key);
+    declare(
+        &f,
+        &format!(
+            "[users.carol]\nrecipient='{}'\n[profiles.default]\nTOKEN={{held_by='bob',shared_with=['alice','carol']}}\n",
+            harness::recipient_of(&key)
+        ),
+    )?;
+    f.run_with(&["set", "alice", "token"], "before")
+        .expect_success("write");
+    f.run(&["removeuser", "carol", "--yes"])
+        .expect_success("first loss");
+    f.run(&["rotate", "--exposed"]).says("set bob token");
+    f.run(&["removeuser", "bob", "--successor", "alice", "--yes"])
+        .expect_success("transfer");
+    f.run(&["rotate", "--exposed"]).says("set alice token");
+    Ok(())
+}
+
+#[test]
 fn removal_transfers_and_reencrypts_under_the_remaining_key() -> std::io::Result<()> {
     let f = Fixture::new();
     let key = f.work.join("departing.age");
@@ -303,6 +407,13 @@ fn signed_project(source: Option<&str>) -> std::io::Result<()> {
         .says("services.api.owner")
         .says("organizations.office.managers")
         .says("groups.ops.members");
+    let exposures = f.repo.join(".safix/exposures.json");
+    let record = std::fs::read(&exposures)?;
+    std::fs::remove_file(&exposures)?;
+    run(&["check"], None)
+        .expect_refusal("removed record")
+        .says("exposure");
+    std::fs::write(&exposures, record)?;
     assert_eq!(f.git(&["rev-parse", "HEAD^"]), head);
     let next = std::fs::read_to_string(f.repo.join(file))?;
     assert!(!next.contains("carol"));
