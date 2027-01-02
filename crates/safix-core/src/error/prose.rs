@@ -1315,6 +1315,13 @@ pub(super) fn bitwarden_stale(output: &str) -> String {
     )
 }
 
+pub(super) fn bitwarden_blank_search(mapping: &str) -> String {
+    format!(
+        "the mapping '{mapping}' would send a blank search to Bitwarden, returning every item. \
+         Give bitwarden.item a distinct, nonblank title."
+    )
+}
+
 /// One declared address matching more than one item.
 pub(super) fn bitwarden_item_ambiguous(mapping: &str, address: &str, matched: usize) -> String {
     format!(

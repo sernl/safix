@@ -1687,6 +1687,13 @@ pub enum Error {
         reached: String,
     },
 
+    /// The client's normalised search would return the entire vault.
+    #[error("{}", prose::bitwarden_blank_search(mapping))]
+    BitwardenBlankSearch {
+        /// The mapping with no searchable title.
+        mapping: String,
+    },
+
     /// One declared address matches more than one item, and nothing picks
     /// between them.
     #[error("{}", prose::bitwarden_item_ambiguous(mapping, address, *.matched))]

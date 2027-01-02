@@ -216,6 +216,7 @@ refusal_codes! {
     BitwardenLocked => "safix::bitwarden_locked",
     BitwardenCommandFailed => "safix::bitwarden_command_failed",
     BitwardenServerMismatch => "safix::bitwarden_server_mismatch",
+    BitwardenBlankSearch => "safix::bitwarden_blank_search",
     BitwardenItemAmbiguous => "safix::bitwarden_item_ambiguous",
     BitwardenItemAbsent => "safix::bitwarden_item_absent",
     BitwardenItemEmpty => "safix::bitwarden_item_empty",

@@ -323,6 +323,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::bitwarden_unavailable` | The vault's client could not be run | Install it, or point safix at the one you have with `SAFIX_BW` |
 | `safix::bitwarden_locked` | The client is locked with no terminal to ask on, or is not logged in at all | Unlock the client, or log in yourself; safix unlocks a vault and never logs one in |
 | `safix::bitwarden_command_failed` | The client refused an operation or an item changed | Run `bw status` and `safix audit bitwarden` before retrying |
+| `safix::bitwarden_blank_search` | A title reduces to an empty search and would return the whole vault | Give `bitwarden.item` a distinct, nonblank title |
 | `safix::bitwarden_server_mismatch` | The declared server is not the one the unlocked client reports reaching | Point the client at the declared server, or declare the one it reaches; the refusal precedes every read |
 | `safix::bitwarden_stale` | The client could not refresh its local copy | Check the connection and run `bw sync` before comparing the vault |
 | `safix::bitwarden_item_ambiguous` | One declared address matches more than one item | Rename one of the items, or move it to another folder, so the address names exactly one |

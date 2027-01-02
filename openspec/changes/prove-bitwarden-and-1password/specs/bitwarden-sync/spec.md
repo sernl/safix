@@ -37,6 +37,11 @@ It SHALL state that unmapped items were not checked.
 - **THEN** each item search includes the selected title and no inventory is requested
 - **AND** the JSON target has an empty `lingering` array and `lingering_checked: false`
 
+#### Scenario: A title has no search term
+
+- **WHEN** the title would reduce to an empty search in the client
+- **THEN** safix refuses with `safix::bitwarden_blank_search` without requesting items
+
 ### Requirement: audit compares the vault without writing, scoped to the bitwarden target
 
 Bare or targeted audit SHALL compare both sides of each selected mapping without writing either side.

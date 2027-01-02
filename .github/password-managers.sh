@@ -88,7 +88,7 @@ fi
 bw() { BW_SESSION=$session "$SAFIX_BW" --nointeraction "$@" 2>/dev/null; }
 op() { OP_SERVICE_ACCOUNT_TOKEN=$OP_SERVICE_ACCOUNT_TOKEN "$SAFIX_OP" "$@" 2>/dev/null; }
 
-# Only names and identifiers cross these pipes. No client output reaches a log.
+# Only identifiers, titles and a field-presence flag leave the inventory filter.
 inventory() {
   if [[ $client == bw ]]; then
     bw sync >/dev/null || return 1
@@ -97,7 +97,8 @@ inventory() {
     op item list --include-archive --vault "$SAFIX_TEST_VAULT" --format json |
       jq -ce --arg vault "$SAFIX_TEST_VAULT" '
         if type == "array" and all(.[]; .vault.id == $vault and (.id | test("^[a-zA-Z0-9]+\\z")))
-        then map({id, title}) else error("inventory") end' 2>/dev/null
+        then map({id, title, has_fields: any(.. | objects; has("fields") or has("password") or has("value"))})
+        else error("inventory") end' 2>/dev/null
   fi
 }
 
@@ -172,6 +173,10 @@ export SAFIX_TEST_MANAGER_RUN=safix-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$nonce
 cleanup() {
   local rows ids id result=0
   rows=$(inventory) || fail 'Could not check for leftovers. Inspect the test vault.'
+  if [[ $client == op ]] && printf '%s' "$rows" | jq -e 'any(.[]; .has_fields)' >/dev/null; then
+    echo '::error::Item list returned fields instead of metadata.' >&2
+    result=1
+  fi
   ids=$(printf '%s' "$rows" | jq -r --arg prefix "$SAFIX_TEST_MANAGER_RUN-" --arg pat "$pattern" '
     .[] | select(.title | startswith($prefix) and test($pat)) | .id | select(test("^[a-zA-Z0-9-]+$"))') || fail 'Cannot identify test items.'
   while IFS= read -r id; do
@@ -186,14 +191,14 @@ cleanup() {
   if [[ $client == op ]]; then
     usage after 0 0
   fi
-  (( result == 0 )) || fail 'Cleanup failed. Inspect the test vault for leftovers.'
+  (( result == 0 )) || fail 'Service inventory check failed. Inspect the test vault for leftovers.'
 }
 trap cleanup EXIT
 trap 'exit 1' TERM INT
 if [[ $client == bw ]]; then export BW_SESSION=$session; else export OP_SERVICE_ACCOUNT_TOKEN; fi
 "$driver" --ignored --exact live_store_contract --nocapture 2>&1 |
   awk -F '\t' '
-    /^safix::bitwarden_(unavailable|locked|command_failed|server_mismatch|item_ambiguous|item_absent|item_empty|stale)$/ ||
+    /^safix::bitwarden_(unavailable|locked|command_failed|server_mismatch|blank_search|item_ambiguous|item_absent|item_empty|stale)$/ ||
     /^safix::onepassword_(unavailable|signed_out|command_failed|rate_limited|passkey_risk|item_absent|item_empty|vault_absent)$/ {code=$0}
     $1 == "STORE" && $3 ~ /^[a-z0-9/-]+$/ && $5 ~ /^(pass|FAIL)$/ {
       print $3, $5 (($5 == "FAIL" && code != "") ? " " code : "")

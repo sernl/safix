@@ -343,9 +343,9 @@ under sync. Each mapping's outcome is reported as agreeing, diverged,
 diverged in named fields, or unjudgeable; a value divergence takes
 precedence over a field divergence for the same mapping. A diverged mapping
 under a pushing mode is given safix sync bitwarden <mapping> as its remedy;
-one declared bitwarden-to-safix is told instead that the declaration is the
-author of a field. A diverged field is named and never printed. Unmapped items
-are not checked: listing a folder would also return its passwords.
+for bitwarden-to-safix, correct the declared fields in the project. A diverged
+field is named and never printed. Unmapped items are not checked: listing a
+folder would also return its passwords. A blank item search is refused.
 
 \u{2500}\u{2500} the 1password target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written \u{2014}
@@ -825,10 +825,8 @@ admissible on every one of the four. A declared url becomes the item's own
 autofill website rather than a similarly named custom field, because the custom
 field is not what a browser fills from.
 
-A value carrying newlines is written and read back byte-identically. There is no
-value-shape refusal for this target, and that is a property of the transport
-rather than an omission: the refusal keepassxc has exists because its own
-command reads a password as one line.
+Newlines travel inside the JSON string. An empty password is refused before
+the write. After an unconfirmed write, run safix audit 1password before retrying.
 
 \u{2500}\u{2500} the 1password target: the session is yours \u{2500}\u{2500}
 Before any mapping's side is read, one invocation establishes that the service

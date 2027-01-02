@@ -408,6 +408,8 @@ Never use `--session` or put a master password in the job environment.
 
 #### What it refuses
 
+A blank title, because the client would return every item.
+
 Two items of one name in one folder, reported as ambiguous rather than guessed at.
 
 A declared server differing from the one the unlocked session reached.

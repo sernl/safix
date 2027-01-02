@@ -693,11 +693,12 @@ impl Endpoint for Bitwarden {
         }
     }
 
-    /// An ambiguous address is a refusal of the mapping rather than an
-    /// unjudgeable side: nothing about the vault is unknown, and what the
-    /// operator has to do is rename one of two items.
+    /// These addresses need a different title, not a retry.
     fn refuses(&self, error: &Error) -> bool {
-        matches!(error, Error::BitwardenItemAmbiguous { .. })
+        matches!(
+            error,
+            Error::BitwardenItemAmbiguous { .. } | Error::BitwardenBlankSearch { .. }
+        )
     }
 
     fn failed(&self, address: &str, output: String) -> Error {
