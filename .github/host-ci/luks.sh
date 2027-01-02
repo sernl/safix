@@ -113,7 +113,7 @@ prepare() {
     export plaintext
     bash guest.sh prepare "${1:-false}"
     printf 'MODULES=dep\nCOMPRESS=gzip\n' >/etc/initramfs-tools/conf.d/safix-test
-    apt-get install -y --no-install-recommends cryptsetup-initramfs libtss2-tcti-device0t64 \
+    apt-get install -y --no-install-recommends tpm2-tools cryptsetup-initramfs libtss2-tcti-device0t64 \
         libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64
     if [[ ${1:-false} == fat ]]; then
         fat_boot
@@ -162,6 +162,7 @@ SH
         safix host setup web --sealed-initrd-identity /etc/safix/early.cred --from /root/bundle --yes 2>&1 | tee /run/preview
         grep -F "Boot builder: $builder. TPM 2.0: usable." /run/preview
     fi
+    echo 'Building the first boot image'
     safix host update --from /root/bundle
     if [[ ${1:-false} != true ]]; then
         image=/boot/initrd.img-$(uname -r)
@@ -177,6 +178,7 @@ SH
         rm /boot/{initrd.img,vmlinuz}-ci-old
         check_status current
     fi
+    echo 'Preparing the encrypted root filesystem'
     echo "$prefix" >/root/boot-prefix
     uname -r >/root/first-kernel
     unlock | sha256sum | cut -d' ' -f1 >/root/first.digest
@@ -246,6 +248,9 @@ case $1 in
 reseal)
     cd /root/repo
     cred=/etc/safix/early.cred
+    # This is a disposable swtpm in a running guest, after recovery was tested on a snapshot.
+    tpm2_clear
+    if safix host verify-initrd "$cred"; then exit 1; fi
     replacement=$(safix host seal-initrd "$cred" --generate --replace)
     test -s "$cred.previous"
     safix host status --json | python3 -c 'import json, sys; assert not json.load(sys.stdin)["boot"]["identityReady"]'
@@ -283,6 +288,7 @@ remove)
     select_kernel "$(uname -r)"
     ;;
 verify)
+    echo 'Checking the running encrypted system'
     findmnt -n -o SOURCE / | grep -Fx /dev/mapper/safixroot
     cryptsetup status safixroot | grep -F /dev/vdc
     findmnt -n -o SOURCE /boot | grep -E '^/dev/vda'

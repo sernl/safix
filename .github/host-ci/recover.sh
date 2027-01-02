@@ -46,6 +46,7 @@ encrypted_root() {
     if [[ ${1:-false} == fat ]]; then return; fi
     reboot_guest
     remote bash luks.sh verify first inspect
+    if [[ ${1:-false} == true ]]; then return; fi
     for action in upgrade rotate rollback missing damaged; do
         echo "Testing $action"
         remote bash luks.sh "$action"

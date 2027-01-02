@@ -458,6 +458,12 @@ in
                       machine.wait_for_unit("multi-user.target")
                       machine.succeed("cmp -s /run/disk-key.digest ${fixture}/initrd.digest")
 
+                  with subtest("a cleared TPM rejects the old credential and boots after explicit re-enrolment"):
+                      machine.succeed("rm /var/lib/safix/early.cred.previous && ${{pkgs.tpm2-tools}/bin/tpm2_clear")
+                      machine.fail("safix host verify-initrd /var/lib/safix/early.cred")
+                      assert machine.succeed(seal + " --replace <${{fixture.earlyKey}").strip() == imported
+                      boot_generation("initrd", "initrd")
+
                   with subtest("an initrd with a null-key credential asks for recovery even on the original machine"):
                       machine.succeed(
                           "set -eu; cd /run; mkdir -p etc/safix-initrd;"
