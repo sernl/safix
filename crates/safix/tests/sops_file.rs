@@ -497,10 +497,13 @@ fn supported_store_contract() {
             env: &[],
             feed: "",
             other: &|text| {
+                if !file.path.exists() {
+                    std::fs::rename(file.path.with_file_name("renamed.yaml"), &file.path).unwrap();
+                }
                 let mut cmd = harness::confined("sops");
                 cmd.args(["set", "--value-stdin"]).arg(&file.path).arg(r#"["token"]"#).env("SOPS_AGE_KEY_FILE", &file.owner);
                 assert!(cases::pipe(&mut cmd, &serde_json::to_vec(text).unwrap()).status.success());
             },
-        }.mode(mode);
+        }.at_address(mode, |moved| Fixture::relocate(&file.path, moved), None);
     });
 }

@@ -483,6 +483,11 @@ fn supported_store_contract() {
         f.seed_sync_mapping("item", mode, ("alice", "token"), "web", serde_json::json!({}));
         assert!(db.run(&["mkdir", "DATABASE", "safix"], &format!("{UNLOCK}\n")).status);
         std::fs::copy(db.database(), f.kdbx()).unwrap();
+        let edit = |args: &[&str]| {
+            std::fs::copy(f.kdbx(), db.database()).unwrap();
+            assert!(db.run(args, &format!("{UNLOCK}\n")).status);
+            std::fs::copy(db.database(), f.kdbx()).unwrap();
+        };
         cases::Cases {
             fixture: &f,
             target: "keepassxc",
@@ -495,6 +500,16 @@ fn supported_store_contract() {
                 assert!(db.run(&words(&args), &format!("{UNLOCK}\n{text}\n")).status);
                 std::fs::copy(db.database(), f.kdbx()).unwrap();
             },
-        }.mode(mode);
+        }.at_address(mode, |moved| {
+            if moved {
+                edit(&["mkdir", "DATABASE", "other"]);
+                edit(&["mv", "DATABASE", "safix/web", "other"]);
+            } else {
+                edit(&["edit", "--title", "old", "DATABASE", "safix/web"]);
+            }
+        }, Some(&|| {
+            edit(&["mv", "DATABASE", "other/web", "safix"]);
+            edit(&["edit", "--title", "web", "DATABASE", "safix/old"]);
+        }));
     });
 }

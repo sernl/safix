@@ -126,6 +126,6 @@ fn supported_store_contract() {
                 assert!(child.wait().unwrap().success());
                 std::fs::rename(&input, f.repo.join("app.ejson")).unwrap();
             },
-        }.mode(mode);
+        }.at_address(mode, |moved| Fixture::relocate(&f.repo.join("app.ejson"), moved), None);
     });
 }

@@ -491,6 +491,6 @@ fn supported_store_contract() {
             env: &[],
             feed: "",
             other: &|text| encrypt(&shared.path, &format!("TOKEN={text}\n"), &[&alice], false),
-        }.mode(mode);
+        }.at_address(mode, |moved| Fixture::relocate(&shared.path, moved), None);
     });
 }

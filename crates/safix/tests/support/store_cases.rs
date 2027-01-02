@@ -169,6 +169,36 @@ impl Cases<'_> {
         assert!(ok, "store contract failed for {mode}");
     }
 
+    pub fn at_address(&self, mode: &str, relocate: impl Fn(bool), duplicate: Option<&dyn Fn()>) {
+        self.mode(mode);
+        if !mode.ends_with("-to-safix") {
+            return;
+        }
+        let mut ok = true;
+        for (case, moved) in [("renamed", false), ("moved", true)] {
+            ok &= self.check(case, || {
+                (self.other)(FIRST);
+                self.run("sync", "").expect_success("source exists");
+                relocate(moved);
+                self.refuses_changed_address();
+            });
+        }
+        if let Some(make_twins) = duplicate {
+            ok &= self.check("duplicate", || {
+                make_twins();
+                self.refuses_changed_address();
+            });
+        }
+        assert!(ok, "changed address contract failed");
+    }
+
+    fn refuses_changed_address(&self) {
+        let head = self.fixture.head();
+        self.run("sync", "").expect_refusal("source missing or ambiguous");
+        assert_eq!(self.fixture.head(), head);
+        assert!(self.fixture.exact_value(ALICE_FILE, "token").eq(FIRST));
+    }
+
     fn competing_write(&self) {
         self.set("matrix-canary-ours");
         let mark = self.fixture.scratch("boundary");
@@ -254,7 +284,7 @@ impl Cases<'_> {
         }
         ok &= self.check("private-channels", || {
             assert!(self.fixture.holds_anywhere("matrix-canary-").is_none());
-            assert_eq!(self.fixture.scratch_files().len(), 0);
+            assert!(self.fixture.scratch_files().is_empty());
             assert!(!self.fixture.scratch("boundary.leak").exists());
         });
         ok

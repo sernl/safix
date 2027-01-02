@@ -409,6 +409,6 @@ fn supported_store_contract() {
             env: &[("GNUPGHOME".into(), scratch.gnupg().display().to_string())],
             feed: "",
             other: &|text| assert!(scratch.insert("web", text.as_bytes()).status.success()),
-        }.mode(mode);
+        }.at_address(mode, |moved| harness::Fixture::relocate(&scratch.store().join("web.gpg"), moved), None);
     });
 }

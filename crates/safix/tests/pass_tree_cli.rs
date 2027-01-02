@@ -355,6 +355,9 @@ fn check_store(tool: &'static str) {
                 env: &store.env,
                 feed: "",
                 other: &|text| store.person_stores("team/web", text),
-            }.mode(mode);
+            }.at_address(mode, |moved| {
+                let name = if tool == "passage" { "store/team/web.age" } else { "store/team/web.gpg" };
+                Fixture::relocate(&store.fixture.scratch(name), moved);
+            }, None);
         });
 }

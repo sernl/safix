@@ -144,7 +144,11 @@ fn supported_store_contract() {
             env: &server.env,
             feed: "",
             other: &|text| { server.run(&["kv", "put", "-namespace=alice", "-mount=secret", "apps/db", "password=-"], text); },
-        }.mode(mode);
+        }.at_address(mode, |moved| {
+            let dest = if moved { "elsewhere/db" } else { "apps/old" };
+            server.run(&["kv", "put", "-namespace=alice", "-mount=secret", dest, "password=-"], "matrix-canary-first");
+            server.run(&["kv", "delete", "-namespace=alice", "-mount=secret", "apps/db"], "");
+        }, None);
     });
     cases::result("openbao", "tls/namespace", "pass");
 }

@@ -4428,6 +4428,17 @@ impl Fixture {
         self.git(&["commit", "-q", "-m", "fixture: two declared people"]);
     }
 
+    pub fn relocate(path: &std::path::Path, moved: bool) {
+        let dest = if moved {
+            let dir = path.parent().unwrap().join("elsewhere");
+            std::fs::create_dir(&dir).unwrap();
+            dir.join(path.file_name().unwrap())
+        } else {
+            path.with_file_name("renamed").with_extension(path.extension().unwrap())
+        };
+        std::fs::rename(path, dest).unwrap();
+    }
+
     /// A scratch directory of this fixture's own, made rather than named.
     pub fn scratch_dir(&self, name: &str) -> PathBuf {
         let path = self.work.join(name);

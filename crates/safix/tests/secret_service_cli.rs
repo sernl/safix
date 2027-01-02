@@ -613,6 +613,15 @@ fn provider_contract(keepassxc: bool) {
             env: &env,
             feed: "",
             other: &|text| keyring.store("test", &["account", "alice"], text.as_bytes()),
-        }.mode(mode);
+        }.at_address(mode, |moved| {
+            let new_account = if moved { "bob" } else { "carol" };
+            keyring.store("test", &["account", new_account], b"other");
+            assert!(keyring.tool(&["clear", "account", "alice"], None).status.success());
+        }, Some(&|| {
+            for host in ["a", "b"] {
+                keyring.store("test", &["account", "alice", "host", host], b"other");
+            }
+            assert_eq!(keyring.count(&["account", "alice"]), 2);
+        }));
     });
 }
