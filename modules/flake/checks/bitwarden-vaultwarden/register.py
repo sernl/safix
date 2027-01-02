@@ -17,10 +17,11 @@ import hmac
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 
 from cryptography.hazmat.primitives import hashes, padding, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import padding as asymmetric_padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
@@ -56,11 +57,60 @@ def post(url: str, body: dict, accept: str) -> bytes:
         return response.read()
 
 
+def organization(
+    server: str, email: str, password_hash: str, public: rsa.RSAPublicKey
+) -> None:
+    form = urllib.parse.urlencode(
+        {
+            "grant_type": "password",
+            "scope": "api offline_access",
+            "client_id": "cli",
+            "username": email,
+            "password": password_hash,
+            "deviceType": 8,
+            "deviceIdentifier": "b18a6e9c-d946-4079-a20f-cb12a4c0c9bf",
+            "deviceName": "fixture",
+        }
+    )
+    with urllib.request.urlopen(
+        f"{server}/identity/connect/token", form.encode()
+    ) as response:
+        token = json.load(response)["access_token"]
+    wrapped = public.encrypt(
+        os.urandom(64),
+        asymmetric_padding.OAEP(
+            mgf=asymmetric_padding.MGF1(hashes.SHA1()),
+            algorithm=hashes.SHA1(),
+            label=None,
+        ),
+    )
+    request = urllib.request.Request(
+        f"{server}/api/organizations",
+        data=json.dumps(
+            {
+                "billingEmail": email,
+                "collectionName": "Team",
+                "name": "Fixture",
+                "planType": 0,
+                "key": "4." + b64(wrapped),
+            }
+        ).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+    )
+    with urllib.request.urlopen(request) as response:
+        response.read()
+
+
 def main() -> None:
     server, email, password_file = sys.argv[1:4]
     with open(password_file, "rb") as handle:
         password = handle.read().rstrip(b"\n")
-    master = hashlib.pbkdf2_hmac("sha256", password, email.lower().encode(), ITERATIONS, 32)
+    master = hashlib.pbkdf2_hmac(
+        "sha256", password, email.lower().encode(), ITERATIONS, 32
+    )
     master_hash = hashlib.pbkdf2_hmac("sha256", master, password, 1, 32)
     symmetric = os.urandom(64)
     protected = enc_string(symmetric, expand(master, b"enc"), expand(master, b"mac"))
@@ -91,11 +141,14 @@ def main() -> None:
             "key": protected,
             "keys": {
                 "publicKey": b64(public_der),
-                "encryptedPrivateKey": enc_string(private_der, symmetric[:32], symmetric[32:]),
+                "encryptedPrivateKey": enc_string(
+                    private_der, symmetric[:32], symmetric[32:]
+                ),
             },
         },
         "application/json",
     )
+    organization(server, email, b64(master_hash), private.public_key())
 
 
 main()

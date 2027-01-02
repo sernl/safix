@@ -22,6 +22,7 @@ fail() {
 
 # ── the account, the client and the session ──
 register "$server" "$email" "$password_file"
+bw --version
 bw --nointeraction config server "$server" > /dev/null
 BW_SESSION="$(bw --nointeraction --raw login "$email" --passwordfile "$password_file")"
 export BW_SESSION
@@ -30,6 +31,13 @@ export BW_SESSION
 bw --nointeraction get template item \
   | jq '.name = "pulled" | .type = 1 | .login = {username: null, password: "vw-pulled-canary", uris: []} | .notes = null' \
   | bw --nointeraction encode | bw --nointeraction create item > /dev/null
+collection=$(bw --nointeraction list org-collections | jq -er '.[] | select(.name == "Team") | .id')
+org=$(bw --nointeraction list organizations | jq -er '.[] | select(.name == "Fixture") | .id')
+folder=$(printf '%s' '{"name":"work"}' | bw --nointeraction encode | bw --nointeraction create folder | jq -er .id)
+bw --nointeraction get template item | jq --arg org "$org" --arg collection "$collection" --arg folder "$folder" '
+  .name = "team" | .type = 1 | .organizationId = $org | .collectionIds = [$collection] |
+  .folderId = $folder | .login = {username: null, password: "fixture", uris: []}' \
+  | bw --nointeraction encode | bw --nointeraction create item >/dev/null
 bw --nointeraction lock > /dev/null
 unset BW_SESSION
 [ "$(bw --nointeraction status | jq -r .status)" = locked ] || fail "the client is not locked before the run"
@@ -68,6 +76,11 @@ bitwarden = { item = "token", fields = { username = "alice", url = "https://exam
 mode = "bitwarden-to-safix"
 safix = { user = "alice", name = "pulled" }
 bitwarden = { item = "pulled" }
+
+[bitwarden.mappings.team]
+mode = "safix-to-bitwarden"
+safix = { user = "alice", name = "token" }
+bitwarden = { folder = "work", item = "team" }
 TOML
 git add -A
 git commit -qm declare
@@ -121,6 +134,57 @@ after="$(bw --nointeraction get item "$token_id" | jq -r .revisionDate)"
 [ "$before" = "$after" ] || fail "a converged run rewrote the item"
 [ "$(bw --nointeraction list items --search token | jq '[.[] | select(.name == "token")] | length')" = 1 ] \
   || fail "a run created a second item"
+
+bw --nointeraction list items --search team | jq -e --arg org "$org" --arg c "$collection" --arg f "$folder" '
+  length == 1 and .[0].organizationId == $org and .[0].collectionIds == [$c] and .[0].folderId == $f and
+  .[0].login.password == "vw-token-canary-2"' >/dev/null || fail "the organization edit changed placement or value"
+
+# A different client adds a FIDO record while the first still has an old cache.
+other() { BITWARDENCLI_APPDATA_DIR="$work/other" bw --nointeraction "$@"; }
+other config server "$server" >/dev/null
+other_session=$(other --raw login "$email" --passwordfile "$password_file")
+second() { BW_SESSION=$other_session other "$@"; }
+second get item "$token_id" | jq '.login.fido2Credentials = [{
+  credentialId: "72a15c82-5915-4a90-8cb4-c22eeeadfe90", keyType: "public-key", keyAlgorithm: "ECDSA",
+  keyCurve: "P-256", keyValue: "fixture", rpId: "example.invalid", userHandle: "YWxpY2U",
+  userName: "alice", counter: "0", rpName: "Fixture", userDisplayName: "alice",
+  discoverable: "true", creationDate: "2026-01-01T00:00:00.000Z"}]' \
+  | bw --nointeraction encode | second edit item "$token_id" >/dev/null
+credentials() {
+  second sync >/dev/null
+  second get item "$token_id" | jq -ceS '.login.fido2Credentials | select(length == 1 and (.[0] | length) == 13)'
+}
+original=$(credentials) || fail "bw did not store the complete FIDO record"
+printf 'vw-token-canary-3' | safix set alice token >/dev/null
+safix sync bitwarden >/dev/null || fail "the passkey edit failed"
+[[ $(credentials) == "$original" ]] || fail "the edit changed a FIDO member"
+
+# Interpose only on the second refresh, after the decision and before the edit.
+export work token_id
+cat > "$HOME/interpose" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ " $* " == *' sync '* ]]; then
+  if [[ -f $work/read ]]; then
+    (
+      export BITWARDENCLI_APPDATA_DIR="$work/other"
+      BW_SESSION=$(bw --nointeraction --raw unlock --passwordfile "$work/master")
+      export BW_SESSION
+      bw --nointeraction get item "$token_id" | jq '.login.fido2Credentials[0].counter = "1"' \
+        | bw --nointeraction encode | bw --nointeraction edit item "$token_id" >/dev/null
+    )
+  fi
+  touch "$work/read"
+fi
+exec bw "$@"
+SCRIPT
+chmod 700 "$HOME/interpose"
+printf 'vw-token-canary-4' | safix set alice token >/dev/null
+if SAFIX_BW="$HOME/interpose" safix sync bitwarden token >"$work/race" 2>&1; then fail "accepted stale edit"; fi
+grep -q 'changed after it was read' "$work/race" || fail "the revision guard did not fire"
+other_session=$(other --raw unlock --passwordfile "$password_file")
+[[ $(credentials) == "$(jq -cS '.[0].counter = "1"' <<<"$original")" ]] || fail "lost the other client's edit"
+second logout >/dev/null
 
 SAFIX_BW=$(command -v bw)
 export SAFIX_BW SAFIX_TEST_MANAGER_RUN=safix-vaultwarden
