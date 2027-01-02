@@ -926,15 +926,15 @@ const fn deploy_many(flags: &'static [Flag]) -> Form {
 
 pub(crate) const DEPLOY: Grammar = Grammar {
     name: "deploy",
-    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
+    form: "deploy (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--keep-going] [--dry-run] [--json] [--changed] [--rollback-on-failure] | deploy --status (<name>... | --all | --tag TAG) [--to ADDRESS] [--jobs N] [--json] | deploy <person> --user [--machine NAME] [--to ADDRESS] [--dry-run] [--json]",
     summary: "install bundles over SSH",
     forms: &[
         form(&[TO, USER_SCOPE, MACHINE, DRY_RUN, JSON], &[Kind::Machine]),
         form(&[TO, JSON, CHANGED, ROLLBACK], &[Kind::Machine]),
-        form(&[TO, JSON, DEPLOY_STATUS], &[Kind::Machine]),
+        form(&[TO, JSON, JOBS, DEPLOY_STATUS], &[Kind::Machine]),
         deploy_many(&[JOBS, KEEP_GOING, DRY_RUN, JSON]),
         deploy_many(&[JOBS, KEEP_GOING, CHANGED, ROLLBACK, JSON]),
-        deploy_many(&[DEPLOY_STATUS, JSON]),
+        deploy_many(&[DEPLOY_STATUS, JOBS, JSON]),
         form(
             &[ALL_ENTRIES, DEPLOY_TAG, JOBS, KEEP_GOING, DRY_RUN, JSON],
             &[],
@@ -951,7 +951,7 @@ pub(crate) const DEPLOY: Grammar = Grammar {
             ],
             &[],
         ),
-        form(&[ALL_ENTRIES, DEPLOY_TAG, DEPLOY_STATUS, JSON], &[]),
+        form(&[ALL_ENTRIES, DEPLOY_TAG, DEPLOY_STATUS, JOBS, JSON], &[]),
     ],
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {

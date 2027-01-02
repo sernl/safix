@@ -44,7 +44,30 @@ impl Deployment {
     }
 }
 
-pub(super) fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
+pub(super) fn compare_all(
+    candidates: &[(Machine, Bundle)],
+    jobs: std::num::NonZeroUsize,
+) -> Result<Vec<State>> {
+    let mut states = Vec::with_capacity(candidates.len());
+    for batch in candidates.chunks(jobs.get()) {
+        std::thread::scope(|scope| {
+            let queries: Vec<_> = batch
+                .iter()
+                .map(|(report, bundle)| scope.spawn(move || compare(report, bundle)))
+                .collect();
+            for query in queries {
+                let result = query
+                    .join()
+                    .map_err(|_| super::fail("status worker stopped"))?;
+                states.push(result?);
+            }
+            Ok::<_, crate::Error>(())
+        })?;
+    }
+    Ok(states)
+}
+
+fn compare(report: &Machine, bundle: &Bundle) -> Result<State> {
     let address = report.address.as_deref().unwrap_or_default();
     let installed = match observe(&report.name, address, bundle.manifest.user_mode) {
         Ok(record) => record,

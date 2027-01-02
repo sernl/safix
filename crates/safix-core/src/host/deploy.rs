@@ -220,6 +220,7 @@ pub fn prepare(
     ws: &Workspace,
     targets: Targets<'_>,
     mode: Mode,
+    jobs: NonZeroUsize,
     progress: &dyn Progress,
 ) -> Result<Deployment> {
     let dry_run = matches!(mode, Mode::Status | Mode::Preview);
@@ -258,7 +259,7 @@ pub fn prepare(
     } else {
         BTreeMap::new()
     };
-    let mut ready = Vec::with_capacity(bundles.len());
+    let mut candidates = Vec::with_capacity(bundles.len());
     let mut policies = plans.into_iter();
     for (target, mut bundle) in bundles {
         let review = changes.remove(target.name);
@@ -292,11 +293,16 @@ pub fn prepare(
             needs_approval: review.is_some(),
             changes: review,
         };
-        let comparison = if matches!(mode, Mode::Status | Mode::Install { changed: true, .. }) {
-            Some(status::compare(&report, &bundle)?)
-        } else {
-            None
-        };
+        candidates.push((report, bundle));
+    }
+    let mut ready = Vec::with_capacity(candidates.len());
+    let mut comparisons = if matches!(mode, Mode::Status | Mode::Install { changed: true, .. }) {
+        status::compare_all(&candidates, jobs)?.into_iter()
+    } else {
+        Vec::new().into_iter()
+    };
+    for (report, bundle) in candidates {
+        let comparison = comparisons.next();
         if !dry_run && comparison == Some(State::Current) {
             skipped.push(Machine {
                 status: Status::Skipped,
@@ -305,6 +311,7 @@ pub fn prepare(
             });
             continue;
         }
+        let user = bundle.manifest.user_mode;
         let files = if dry_run {
             Vec::new()
         } else {
@@ -314,7 +321,7 @@ pub fn prepare(
             report,
             rollback: matches!(mode, Mode::Install { rollback: true, .. }),
             comparison,
-            user: target.user.is_some(),
+            user,
             files,
         });
     }
